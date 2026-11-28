@@ -4,11 +4,12 @@ import { sidebarText } from "./client/sidebar-strings";
 import { registerToolbox } from "./client/toolbox";
 import { registerPanes } from "./client/panes";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
+import { devLabel } from "./client/dev-label";
 
 export default function contribute(client: PluginClientContext) {
   const removeSidebar = client.addSidebarView({
     id: "atrium",
-    title: "Atrium",
+    title: devLabel ?? "Atrium",
     description: sidebarText.message("viewDescription"),
     Component: NestedSidebar,
   });
