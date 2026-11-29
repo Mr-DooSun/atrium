@@ -38,7 +38,10 @@ export interface PaneProps {
   waitingPermission?: boolean;
   onClose(agent: AgentRef): void;
   onOpen(agent: AgentRef): void;
-  onMoveFamily(agent: AgentRef, delta: -1 | 1): void;
+  /** Swap the family with its neighbor. Omitted (tiled layout): no move buttons. */
+  onMoveFamily?(agent: AgentRef, delta: -1 | 1): void;
+  /** Draw the family band above the pane (the row layout); the tiled layout leaves it out. */
+  band?: boolean;
   /** Drag-to-reorder from the header grip, in page coordinates. Omitted: no grip. */
   reorder?: PaneReorderHandlers;
   /** Resize from the right-edge handle. Omitted: no handle. */
@@ -58,10 +61,10 @@ export type PaneResize =
   | { kind: "cancel" };
 
 export interface PaneReorderHandlers {
-  onStart(agent: AgentRef, pageX: number): void;
-  onMove(pageX: number): void;
+  onStart(agent: AgentRef, pageX: number, pageY: number): void;
+  onMove(pageX: number, pageY: number): void;
   /** null: the gesture was cancelled. */
-  onEnd(pageX: number | null): void;
+  onEnd(pageX: number | null, pageY: number | null): void;
 }
 
 export const PANE_BAND = 24;
@@ -94,6 +97,7 @@ export const Pane = memo(function Pane({
   reorder,
   onResize,
   dragging,
+  band = true,
 }: PaneProps) {
   const { t } = useTranslation(panesText);
   const info = useAgent(agent, (a) => ({
@@ -129,6 +133,7 @@ export const Pane = memo(function Pane({
   return (
     <View style={{ width, height: "100%", opacity: dragging ? 0.45 : 1 }}>
       {/* Family band: one color across the whole family, bridging the gaps between its panes. */}
+      {band ? (
       <View style={{ height: PANE_BAND, justifyContent: "center" }}>
         {linked ? (
           <View
@@ -154,6 +159,7 @@ export const Pane = memo(function Pane({
           <View style={{ position: "absolute", right: -gap / 2 - 4, top: PANE_BAND / 2 - 4, width: 8, height: 8, borderRadius: 4, backgroundColor: link.color }} />
         ) : null}
       </View>
+      ) : null}
       <View
         style={{
           flex: 1,
@@ -167,7 +173,7 @@ export const Pane = memo(function Pane({
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-          {reorder ? <DragGrip agent={agent} handlers={reorder} label={first ? t("dragFamily") : t("drag")} p={p} /> : null}
+          {reorder ? <DragGrip agent={agent} handlers={reorder} label={first && band ? t("dragFamily") : t("drag")} p={p} /> : null}
           <View style={{ paddingLeft: Math.min(link.depth, 4) * 6 }}>
             {gone ? (
               <View style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}>
@@ -185,7 +191,7 @@ export const Pane = memo(function Pane({
             {link.parent ? <ParentLine parent={link.parent} p={p} /> : null}
           </View>
           {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
-          {first ? (
+          {first && onMoveFamily ? (
             <>
               <HeaderButton icon="ChevronLeft" label={t("moveLeft")} p={p} disabled={!link.canMoveLeft} onPress={() => onMoveFamily(agent, -1)} />
               <HeaderButton icon="ChevronRight" label={t("moveRight")} p={p} disabled={!link.canMoveRight} onPress={() => onMoveFamily(agent, 1)} />
@@ -230,11 +236,16 @@ function pageXOf(e: GestureResponderEvent): number {
   return e.nativeEvent.pageX;
 }
 
+function pageYOf(e: GestureResponderEvent): number {
+  return e.nativeEvent.pageY;
+}
+
 /** Header grip: press and drag sideways to move the pane (a family's first pane moves the family). */
 function DragGrip({ agent, handlers, label, p }: { agent: AgentRef; handlers: PaneReorderHandlers; label: string; p: Palette }) {
   const latest = useRef({ agent, handlers });
   latest.current = { agent, handlers };
   const lastX = useRef(0);
+  const lastY = useRef(0);
   const responder = useMemo(
     () =>
       PanResponder.create({
@@ -245,14 +256,16 @@ function DragGrip({ agent, handlers, label, p }: { agent: AgentRef; handlers: Pa
         onPanResponderGrant: (e) => {
           clearTextSelection();
           lastX.current = pageXOf(e);
-          latest.current.handlers.onStart(latest.current.agent, lastX.current);
+          lastY.current = pageYOf(e);
+          latest.current.handlers.onStart(latest.current.agent, lastX.current, lastY.current);
         },
         onPanResponderMove: (e) => {
           lastX.current = pageXOf(e);
-          latest.current.handlers.onMove(lastX.current);
+          lastY.current = pageYOf(e);
+          latest.current.handlers.onMove(lastX.current, lastY.current);
         },
-        onPanResponderRelease: () => latest.current.handlers.onEnd(lastX.current),
-        onPanResponderTerminate: () => latest.current.handlers.onEnd(null),
+        onPanResponderRelease: () => latest.current.handlers.onEnd(lastX.current, lastY.current),
+        onPanResponderTerminate: () => latest.current.handlers.onEnd(null, null),
       }),
     [],
   );

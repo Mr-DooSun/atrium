@@ -24,7 +24,8 @@ export interface DropZone {
   id: string;
   measure(): Promise<Rect | null>;
   onDrop(p: SessionDragPayload, at: { x: number; y: number }): void;
-  onHover?(p: SessionDragPayload | null, at?: { x: number; y: number }): void;
+  /** Returns false when the zone can't take the drop at that point (the drag card says so). */
+  onHover?(p: SessionDragPayload | null, at?: { x: number; y: number }): void | boolean;
 }
 
 const zones = new Map<string, DropZone>();
@@ -32,6 +33,8 @@ let current: SessionDragPayload | null = null;
 /** Zone rects measured when the drag began, refreshed while it moves. */
 let rects = new Map<string, Rect>();
 let hovered: string | null = null;
+/** The hovered zone refused the drop at the last point. */
+let refused = false;
 let measuring = false;
 const dragListeners = new Set<() => void>();
 /** Where the pointer is during a drag (page coordinates), and whether a zone is under it. */
@@ -39,6 +42,8 @@ export interface SessionDragPoint {
   x: number;
   y: number;
   overZone: boolean;
+  /** The zone under the pointer said it can't take the drop there. */
+  refused?: boolean;
 }
 let point: SessionDragPoint | null = null;
 const pointListeners = new Set<() => void>();
@@ -122,7 +127,8 @@ function setHovered(next: DropZone | null, at?: { x: number; y: number }) {
   const prevId = hovered;
   hovered = next?.id ?? null;
   if (prevId && prevId !== hovered) zones.get(prevId)?.onHover?.(null);
-  if (next && current) next.onHover?.(current, at);
+  refused = false;
+  if (next && current) refused = next.onHover?.(current, at) === false;
 }
 
 export function registerDropZone(zone: DropZone): () => void {
@@ -158,7 +164,7 @@ export function moveSessionDrag(pageX: number, pageY: number): void {
   // Zones scroll and resize; re-measure now and then rather than on every frame.
   if (++moves % 10 === 0) refreshRects();
   setHovered(zoneAt(rects, pageX, pageY), { x: pageX, y: pageY });
-  point = { x: pageX, y: pageY, overZone: hovered !== null };
+  point = hovered !== null && refused ? { x: pageX, y: pageY, overZone: true, refused: true } : { x: pageX, y: pageY, overZone: hovered !== null };
   notifyPoint();
 }
 

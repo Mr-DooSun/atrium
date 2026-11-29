@@ -15,19 +15,24 @@ import { getSessionDrag, getSessionDragPoint, subscribeSessionDragPoint, type Se
 /** Distance from the pointer to the card's top-left corner, so the card never hides the target. */
 export const GHOST_OFFSET = { x: 14, y: 10 };
 
-export type GhostHint = "dropHere" | "dropToPanes" | null;
+export type GhostHint = "dropHere" | "dropToPanes" | "noRoom" | null;
 
 /**
  * How the card looks for a pointer: where it sits, and what letting go would do. Over a drop
  * zone it opens the session there; back over the sidebar (`cancel`) it does nothing, so the card
  * dims and says nothing; anywhere else it opens the panes screen with the session.
  */
-export function ghostLook(point: SessionDragPoint, cancel: boolean): { left: number; top: number; hint: GhostHint; active: boolean; opacity: number } {
+export function ghostLook(
+  point: SessionDragPoint,
+  cancel: boolean,
+): { left: number; top: number; hint: GhostHint; active: boolean; refused: boolean; opacity: number } {
+  const refused = !cancel && point.overZone && point.refused === true;
   return {
     left: point.x + GHOST_OFFSET.x,
     top: point.y + GHOST_OFFSET.y,
-    hint: cancel ? null : point.overZone ? "dropHere" : "dropToPanes",
-    active: point.overZone && !cancel,
+    hint: cancel ? null : refused ? "noRoom" : point.overZone ? "dropHere" : "dropToPanes",
+    active: point.overZone && !cancel && !refused,
+    refused,
     opacity: cancel ? 0.55 : 1,
   };
 }
@@ -55,15 +60,15 @@ interface Labels {
   untitled: string;
   dropHere: string;
   dropToPanes: string;
+  noRoom: string;
 }
 
 /** Builds, moves and removes the card for the drags of one sidebar. */
 class Ghost {
   private card: GhostElement | null = null;
-  private title: GhostElement | null = null;
   private hint: GhostElement | null = null;
   private lastHint: GhostHint | "unset" = "unset";
-  private lastActive: boolean | null = null;
+  private lastTone: string | null = null;
 
   constructor(
     private readonly doc: GhostDocument,
@@ -76,7 +81,7 @@ class Ghost {
     this.p = p;
     this.labels = labels;
     this.lastHint = "unset";
-    this.lastActive = null;
+    this.lastTone = null;
   }
 
   update(point: SessionDragPoint | null) {
@@ -87,10 +92,11 @@ class Ghost {
     const card = this.card!;
     card.style.transform = `translate(${look.left}px, ${look.top}px)`;
     card.style.opacity = String(look.opacity);
-    if (look.active !== this.lastActive) {
-      this.lastActive = look.active;
-      card.style.borderColor = look.active ? this.p.running : this.p.guide;
-      this.hint!.style.color = look.active ? this.p.running : this.p.muted;
+    const tone = look.refused ? this.p.danger : look.active ? this.p.running : null;
+    if (tone !== this.lastTone) {
+      this.lastTone = tone;
+      card.style.borderColor = tone ?? this.p.guide;
+      this.hint!.style.color = tone ?? this.p.muted;
     }
     if (look.hint !== this.lastHint) {
       this.lastHint = look.hint;
@@ -133,10 +139,9 @@ class Ghost {
     card.appendChild(hintEl);
     doc.body!.appendChild(card);
     this.card = card;
-    this.title = titleEl;
     this.hint = hintEl;
     this.lastHint = "unset";
-    this.lastActive = null;
+    this.lastTone = null;
     // Next frame, so the starting scale is painted before it grows.
     const raf = (globalThis as { requestAnimationFrame?(cb: () => void): number }).requestAnimationFrame;
     (raf ?? ((cb: () => void) => setTimeout(cb, 16)))(() => {
@@ -147,7 +152,7 @@ class Ghost {
   hide() {
     const card = this.card;
     if (!card) return;
-    this.card = this.title = this.hint = null;
+    this.card = this.hint = null;
     // A short fade, so the card settles instead of vanishing.
     card.style.opacity = "0";
     card.style.scale = "0.96";
@@ -161,7 +166,7 @@ class Ghost {
  */
 export function useSessionDragGhost(p: Palette, inside: (x: number) => boolean): void {
   const { t } = useTranslation(panesText);
-  const labels: Labels = { untitled: t("untitled"), dropHere: t("dropHere"), dropToPanes: t("dropToPanes") };
+  const labels: Labels = { untitled: t("untitled"), dropHere: t("dropHere"), dropToPanes: t("dropToPanes"), noRoom: t("noRoom") };
   const ghost = useRef<Ghost | null>(null);
   ghost.current?.setLook(p, labels);
   const latest = useRef({ p, labels, inside });

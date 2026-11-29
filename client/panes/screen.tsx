@@ -1,7 +1,7 @@
 // The panes screen: many chats side by side, families linked, sessions dropped in from the
 // sidebar. Only panes near the viewport mount and subscribe, so there is no fixed limit.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Animated, Platform, Pressable, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Platform, Pressable, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
   useAgent,
@@ -42,6 +42,8 @@ import {
 } from "./layout";
 import { NO_TEXT_SELECT, PANE_BAND, Pane, type PaneLink, type PaneReorderHandlers, type PaneResize } from "./pane";
 import { setPaneWidth, setPanes, usePaneWidths, usePanes } from "./store";
+import { SLIDE, Slot } from "./motion";
+import { TileArea } from "./tile-area";
 import { usePendingPermissions } from "../pending-permissions";
 
 const GAP = 12;
@@ -165,6 +167,8 @@ export function PanesScreen(props: PluginScreenProps) {
   const [scrollX, setScrollX] = useState(0);
   const [scrollHeight, setScrollHeight] = useState(0);
   const compact = props.layout.compact;
+  // Wide screens tile the panes to fit (tile-area.tsx); phones page through a row of them.
+  const tiled = !compact;
   const width = paneWidth(viewport.width - PAD * 2, GAP);
   const savedWidths = usePaneWidths();
   // Live width while a resize handle is being dragged; committed to the store on release.
@@ -259,7 +263,11 @@ export function PanesScreen(props: PluginScreenProps) {
   const rectRef = useRef<Rect | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const dragging = useSessionDrag();
+  // With panes on screen the tiled layout takes drops itself (it knows which pane is under the
+  // pointer); this zone covers the empty screen and the row layout.
+  const tileZone = tiled && arranged.length > 0;
   useEffect(() => {
+    if (tileZone) return;
     const id = `atrium.panes.${++zoneSeq}`;
     const indexAt = (x: number) => {
       const rect = rectRef.current;
@@ -284,7 +292,7 @@ export function PanesScreen(props: PluginScreenProps) {
         open(payload, indexAt(at.x));
       },
     });
-  }, [open]);
+  }, [open, tileZone]);
   useEffect(() => {
     if (!dragging) setHoverIndex(null);
   }, [dragging]);
@@ -479,6 +487,24 @@ export function PanesScreen(props: PluginScreenProps) {
             {dragging ? t("dropHere") : t(compact ? "emptyCompact" : "empty")}
           </Text>
         </View>
+      ) : tiled ? (
+        <TileArea
+          panes={arranged}
+          parentOf={parentOf}
+          linkOf={linkOf}
+          noLink={NO_LINK}
+          refFor={refFor}
+          p={p}
+          ownHost={ownHost}
+          pendingPermissions={pendingPermissions}
+          gap={GAP}
+          pad={PAD}
+          fresh={fresh.current}
+          dragging={dragging}
+          onClose={onClose}
+          onOpen={onOpen}
+          onAdd={open}
+        />
       ) : (
         <ScrollView
           ref={scrollRef}
@@ -535,28 +561,6 @@ export function PanesScreen(props: PluginScreenProps) {
         />
       ) : null}
     </View>
-  );
-}
-
-/** Web-only transition for a pane's left edge (React Native's types leave these styles out). */
-const SLIDE = { transitionProperty: "left", transitionDuration: "180ms", transitionTimingFunction: "ease-out" } as unknown as ViewStyle;
-
-/** One pane's place. A pane dropped in just now fades and rises in once, on mount. */
-function Slot({ fresh, style, children }: { fresh: boolean; style: StyleProp<ViewStyle>; children: ReactNode }) {
-  const appear = useRef(new Animated.Value(fresh ? 0 : 1)).current;
-  useEffect(() => {
-    if (fresh) Animated.timing(appear, { toValue: 1, duration: 200, useNativeDriver: false }).start();
-    // Only the first render decides.
-  }, []);
-  return (
-    <Animated.View
-      style={[
-        style,
-        { opacity: appear, transform: [{ translateY: appear.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] },
-      ]}
-    >
-      {children}
-    </Animated.View>
   );
 }
 

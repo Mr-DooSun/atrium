@@ -17,7 +17,7 @@ The Panes screen puts the chats of many agents next to each other, across projec
 
 - Parents and their sub-agents stay together and share a color.
 - Each active pane has its own text box. Messages join an active turn, and panes keep the chat history available when a session becomes read-only. Panes show who sent instructions to a sub-agent and link to the original Paseo chat when an agent needs permission.
-- Reorder and resize panes; there is no fixed limit on how many are open.
+- On a wide screen the panes fill the screen without scrolling. Drop a session (or drag a pane by its grip) onto the left, right, top or bottom edge of a pane to split it there; drag the lines between panes to resize them, and double-click a line to share the space equally. Sub-agents open below their parent. On a phone, panes sit in a row and page sideways.
 
 ## Usage for additional accounts
 

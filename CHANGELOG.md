@@ -10,7 +10,8 @@ features or behavior changes go in a minor release (0.2.0).
 ### Changed
 
 - Dragging a session out of the sidebar is one smooth motion: a card with the session's title lifts off the row and follows the pointer across the sidebar's edge, saying what letting go will do ("Drop to open here" over the panes, "Release to open in panes" elsewhere; dimmed and silent back over the sidebar, where letting go cancels). A drag that starts sideways becomes a pane drag at once, instead of first moving the row up or down.
-- On the Panes screen the panes slide apart to open a dashed slot with the session's title where it will land, and the new pane fades in there on drop.
+- On a wide screen the Panes screen tiles the panes to fill the screen instead of scrolling sideways. Dropping a session on the left, right, top or bottom edge of a pane splits that pane in two, with a preview of the half it will take (red, and nothing happens, when the halves would be too small). A pane's grip moves it the same way. The lines between panes drag to resize and double-click to share the space equally. Closing a pane gives its space back to its neighbor. Sub-agents opened with their parent go below it. The layout is saved per browser (`atrium.panes.tiles.v1`); the open panes are unchanged, so older versions keep reading them.
+- On a phone the panes stay in a row: the panes slide apart to open a dashed slot with the session's title where it will land, and the new pane fades in there on drop.
 
 ## [0.9.0] - 2026-12-03
 

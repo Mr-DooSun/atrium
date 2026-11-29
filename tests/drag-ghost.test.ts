@@ -10,7 +10,10 @@ runInNewContext(js,{exports,require:()=>({}),Object,String,setTimeout,globalThis
 const {ghostLook,GHOST_OFFSET}=exports;
 test('the card sits just past the pointer and says what letting go would do',()=>{
  const over=ghostLook({x:100,y:200,overZone:true},false);
- assert.deepEqual({...over},{left:100+GHOST_OFFSET.x,top:200+GHOST_OFFSET.y,hint:'dropHere',active:true,opacity:1});
+ assert.deepEqual({...over},{left:100+GHOST_OFFSET.x,top:200+GHOST_OFFSET.y,hint:'dropHere',active:true,refused:false,opacity:1});
+ const full=ghostLook({x:100,y:200,overZone:true,refused:true},false);
+ assert.equal(full.hint,'noRoom'); assert.equal(full.active,false); assert.equal(full.refused,true);
+ assert.equal(ghostLook({x:100,y:200,overZone:true,refused:true},true).hint,null);
  const away=ghostLook({x:100,y:200,overZone:false},false);
  assert.equal(away.hint,'dropToPanes'); assert.equal(away.active,false); assert.equal(away.opacity,1);
  const back=ghostLook({x:100,y:200,overZone:false},true);

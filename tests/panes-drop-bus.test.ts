@@ -5,7 +5,7 @@ const payload = {kind:'atrium.session',agent:{kind:'agent',key:'a',hostId:'h',id
 afterEach(()=>B.resetDropBus());
 test('register, hover, hit, miss, cancel and unregister', async () => {
  const h: unknown[]=[]; const drops: unknown[]=[];
- const unregister=B.registerDropZone({id:'z',measure:async()=>({x:0,y:0,width:100,height:100}),onHover:(p,at)=>h.push([p,at]),onDrop:(p,at)=>drops.push([p,at])});
+ const unregister=B.registerDropZone({id:'z',measure:async()=>({x:0,y:0,width:100,height:100}),onHover:(p,at)=>{h.push([p,at]);},onDrop:(p,at)=>drops.push([p,at])});
  assert.equal(B.hasDropZones(),true); B.beginSessionDrag(payload); await new Promise(resolve=>setImmediate(resolve));
  B.moveSessionDrag(10,20); B.moveSessionDrag(200,200);
  assert.deepEqual(h,[[payload,{x:10,y:20}],[null,undefined]]);
@@ -63,4 +63,12 @@ test('the drag point follows the pointer, says when a zone is under it, and clea
  B.moveSessionDrag(-5,50); assert.deepEqual(B.getSessionDragPoint(),{x:-5,y:50,overZone:false});
  await B.endSessionDrag(null,null); assert.equal(B.getSessionDragPoint(),null);
  assert.ok(notified>=5); stop();
+});
+test('a zone can refuse the drop at a point, and the drag point says so', async () => {
+ B.registerDropZone({id:'z',measure:async()=>({x:0,y:0,width:100,height:100}),onHover:(_p,at)=>at ? at.x<50 : undefined,onDrop:()=>{}});
+ B.beginSessionDrag(payload); await new Promise(resolve=>setImmediate(resolve));
+ B.moveSessionDrag(20,20); assert.deepEqual(B.getSessionDragPoint(),{x:20,y:20,overZone:true});
+ B.moveSessionDrag(80,20); assert.deepEqual(B.getSessionDragPoint(),{x:80,y:20,overZone:true,refused:true});
+ B.moveSessionDrag(200,20); assert.deepEqual(B.getSessionDragPoint(),{x:200,y:20,overZone:false});
+ await B.endSessionDrag(null,null);
 });
