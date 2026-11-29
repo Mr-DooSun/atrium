@@ -824,21 +824,33 @@ function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: 
   const projectsGroup = ctx.projectsGroup(project.projectKey);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
-  const hasPendingPermission = !open && project.roots.some((node) => {
-    const keys = descendantAgents(node);
-    if (node.kind === "agent") keys.add(node.key);
-    else if (node.agentKey) keys.add(node.agentKey);
-    for (const key of keys) {
-      const agent = ctx.agentRefs.get(key);
-      if (agent && ctx.hasPendingPermission(agent)) return true;
+  const hiddenAgents = new Set<string>();
+  if (!open && !ctx.reordering) {
+    for (const node of project.roots) {
+      if (node.kind === "agent") hiddenAgents.add(node.key);
+      else if (node.agentKey) hiddenAgents.add(node.agentKey);
+      descendantAgents(node, hiddenAgents);
     }
-    return false;
-  });
+  }
+  let hasPendingPermission = false;
+  for (const key of hiddenAgents) {
+    const agent = ctx.agentRefs.get(key);
+    if (agent && ctx.hasPendingPermission(agent)) {
+      hasPendingPermission = true;
+      break;
+    }
+  }
   if (!ref) return null;
   return (
     <DragItem target={target} inset={0} paddingBottom={open ? PROJECT.blockGap : 2} ctx={ctx}>
       <DragTargetContext.Provider value={target}>
-        <ProjectRow reference={ref} open={open} hasPendingPermission={hasPendingPermission} ctx={ctx} />
+        <ProjectRow
+          reference={ref}
+          open={open}
+          hiddenSessions={hiddenAgents.size}
+          hasPendingPermission={hasPendingPermission}
+          ctx={ctx}
+        />
       </DragTargetContext.Provider>
       {open ? (
         // The project's line leaves its chevron and runs down to the first row.
@@ -1691,11 +1703,13 @@ function DiffStat({ workspaceKey, ctx }: { workspaceKey: string; ctx: Ctx }) {
 function ProjectRow({
   reference,
   open,
+  hiddenSessions,
   hasPendingPermission,
   ctx,
 }: {
   reference: ProjectRef;
   open: boolean;
+  hiddenSessions: number;
   hasPendingPermission: boolean;
   ctx: Ctx;
 }) {
@@ -1741,7 +1755,7 @@ function ProjectRow({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open, selected: holdsActive }}
-        accessibilityLabel={name}
+        accessibilityLabel={hiddenSessions > 0 ? `${name} · ${t("collapsedBelow", { n: hiddenSessions })}` : name}
         onPress={ctx.guard(() => (ctx.reordering ? undefined : ctx.toggle(reference.key)))}
         // Desktop reorders by dragging, so a long press does nothing there. Compact layouts have no
         // hover or drag: a long press opens a menu with reordering and removing the project.
@@ -1769,10 +1783,15 @@ function ProjectRow({
         <Text
           numberOfLines={1}
           selectable={false}
-          style={{ flex: 1, color: holdsActive ? p.foreground : p.muted, fontSize: 14, fontWeight: holdsActive ? "600" : "400", textAlign: "left" }}
+          style={{ flexShrink: 1, color: holdsActive ? p.foreground : p.muted, fontSize: 14, fontWeight: holdsActive ? "600" : "400", textAlign: "left" }}
         >
           {displayName}
         </Text>
+        {hiddenSessions > 0 ? (
+          <Text selectable={false} style={{ color: p.muted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+            {hiddenSessions}
+          </Text>
+        ) : null}
       </Pressable>
       {ctx.reordering ? (
         <View style={{ position: "absolute", right: 6, top: 6, flexDirection: "row", gap: 2 }}>
