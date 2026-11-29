@@ -259,3 +259,77 @@ export function unavailableReason(answer: unknown): UnavailableReason | null {
   if (/^(?:agent_)?(?:not_found|missing|deleted|removed)$/i.test(code)) return "removed";
   return null;
 }
+
+/** Several tool calls in a row, shown as one line that opens to list them. */
+export interface ToolGroup {
+  kind: "toolGroup";
+  /** The first call's id, so the group keeps its key as more calls join at the end. */
+  id: string;
+  items: ChatItem[];
+}
+
+export type DisplayEntry = ChatItem | ToolGroup;
+
+/** Joins runs of at least `min` consecutive tool calls into groups; other rows pass through. */
+export function groupTools(items: readonly ChatItem[], min = 2): DisplayEntry[] {
+  const out: DisplayEntry[] = [];
+  let run: ChatItem[] = [];
+  const flush = () => {
+    if (run.length >= min) out.push({ kind: "toolGroup", id: `group:${run[0].id}`, items: run });
+    else out.push(...run);
+    run = [];
+  };
+  for (const item of items) {
+    if (item.kind === "tool") {
+      run.push(item);
+      continue;
+    }
+    flush();
+    out.push(item);
+  }
+  flush();
+  return out;
+}
+
+/** The distinct tool names of a group, in first-use order, for its one-line summary. */
+export function groupToolNames(items: readonly ChatItem[], max = 4): { names: string[]; more: number } {
+  const seen: string[] = [];
+  for (const item of items) {
+    const name = item.toolName || "";
+    if (name && !seen.includes(name)) seen.push(name);
+  }
+  return { names: seen.slice(0, max), more: Math.max(0, seen.length - max) };
+}
+
+/**
+ * The state a group shows: running while any call runs, else its last call's. A call that failed
+ * and was followed by others (the agent tried another way) shows only when the group is open.
+ */
+export function groupStatus(items: readonly ChatItem[]): string | undefined {
+  if (items.some((i) => i.status === "running")) return "running";
+  return items[items.length - 1]?.status;
+}
+
+/**
+ * Markdown with its headings `by` levels smaller (at most h6), code blocks untouched: a pane is
+ * narrow, and the chat's full-size headings would take most of it.
+ */
+export function demoteHeadings(markdown: string, by = 2): string {
+  let fence: string | null = null;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const open = /^\s*(```+|~~~+)/.exec(line);
+      if (open) {
+        if (fence === null) fence = open[1][0];
+        else if (open[1][0] === fence) fence = null;
+        return line;
+      }
+      if (fence !== null) return line;
+      const heading = /^(\s{0,3})(#{1,6})(\s)/.exec(line);
+      if (!heading) return line;
+      const level = Math.min(6, heading[2].length + by);
+      return heading[1] + "#".repeat(level) + line.slice(heading[1].length + heading[2].length);
+    })
+    .join("\n");
+}

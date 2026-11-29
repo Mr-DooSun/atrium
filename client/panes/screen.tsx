@@ -44,7 +44,7 @@ import { NO_TEXT_SELECT, PANE_BAND, Pane, type PaneLink, type PaneReorderHandler
 import { setPaneWidth, setPanes, usePaneWidths, usePanes } from "./store";
 import { SLIDE, Slot } from "./motion";
 import { TileArea } from "./tile-area";
-import { usePendingPermissions } from "../pending-permissions";
+import { usePermissionRequests } from "../pending-permissions";
 
 const GAP = 12;
 /** Quiet time after the last scroll event before compact web snaps to a pane. */
@@ -76,7 +76,8 @@ export function PanesScreen(props: PluginScreenProps) {
   const { t } = useTranslation(panesText);
   const panes = usePanes();
   // The same source the sidebar uses, so a pane and its row agree on "waiting for permission".
-  const pendingPermissions = usePendingPermissions();
+  // Open requests by host and agent: a pane shows its agent's and answers them.
+  const permissionRequests = usePermissionRequests();
   // Timelines and links come from the plugin's own host; other hosts' panes show a notice.
   const ownHost = props.host.id;
 
@@ -496,7 +497,7 @@ export function PanesScreen(props: PluginScreenProps) {
           refFor={refFor}
           p={p}
           ownHost={ownHost}
-          pendingPermissions={pendingPermissions}
+          permissionRequests={permissionRequests}
           gap={GAP}
           pad={PAD}
           fresh={fresh.current}
@@ -532,7 +533,8 @@ export function PanesScreen(props: PluginScreenProps) {
                   p={p}
                   link={linkOf.get(pane.key) ?? NO_LINK}
                   otherHost={pane.hostId === ownHost ? null : pane.hostId}
-                  waitingPermission={pendingPermissions.get(pane.hostId)?.has(pane.id) ?? false}
+                  waitingPermission={permissionRequests.get(pane.hostId)?.has(pane.id) ?? false}
+                  requests={permissionRequests.get(pane.hostId)?.get(pane.id)}
                   onClose={onClose}
                   onOpen={onOpen}
                   onMoveFamily={onMoveFamily}

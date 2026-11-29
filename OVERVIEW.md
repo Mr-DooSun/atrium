@@ -16,7 +16,8 @@ Turn it on under Settings, Sidebar, Sidebar view, Atrium. Sub-agents show under 
 The Panes screen puts the chats of many agents next to each other, across projects. Drag a session out of the sidebar to add it, or use the Command Center. On mobile, use the long-press menu.
 
 - Parents and their sub-agents stay together and share a color.
-- Each active pane has its own text box. Messages join an active turn, and panes keep the chat history available when a session becomes read-only. Panes show who sent instructions to a sub-agent and link to the original Paseo chat when an agent needs permission.
+- Each active pane has its own text box. Messages join an active turn, and panes keep the chat history available when a session becomes read-only. Panes show who sent instructions to a sub-agent. When an agent asks something, the pane answers it in place: pick options or type an answer to a question, approve or reject a plan, allow or deny a tool call. Each pane also links to the original Paseo chat.
+- Tool calls show what they ran or touched (the command, the file, the query) and how they went; runs of tool calls fold into one line. To-do lists show as checklists and reasoning stays folded until opened.
 - On a wide screen the panes fill the screen without scrolling. Drop a session (or drag a pane by its grip) onto the left, right, top or bottom edge of a pane to split it there; drag the lines between panes to resize them, and double-click a line to share the space equally. Sub-agents open below their parent. On a phone, panes sit in a row and page sideways.
 
 ## Usage for additional accounts
@@ -49,7 +50,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 **Network requests the plugin makes**
 
 - Each additional Claude account's OAuth token goes to `https://api.anthropic.com/api/oauth/usage` to read its limits, at most once a minute per account. Redirects are refused, and the token is not logged, stored or returned to the app.
-- Panes reads timelines and parent links through the Paseo daemon. The `chat.send` RPC passes message text and the host and agent IDs to the daemon. It checks the target host, agent, workspace and project before sending the text through Paseo’s agent API. On the server, pane sends are text only and steer active turns.
+- Panes reads timelines, parent links and open permission requests through the Paseo daemon. Answering a request in a pane sends your choice (the picked options or typed answer, or the selected action) to the agent through Paseo's agent API, the same answer Paseo's own chat sends. The `chat.send` RPC passes message text and the host and agent IDs to the daemon. It checks the target host, agent, workspace and project before sending the text through Paseo’s agent API. On the server, pane sends are text only and steer active turns.
 - General reads chat and workspace metadata across the app's configured Paseo hosts. Starting a chat uses that host's existing connection to open its chat project.
 - For a Claude-hosted connector, the daemon passes the Claude authorization link to the Paseo client. The client opens it on `claude.ai` only when you select the browser sign-in action.
 

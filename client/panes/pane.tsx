@@ -1,14 +1,17 @@
 // One chat column: header (provider, title, status, actions) over the agent's timeline.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import { useAgent, useHosts, useRpc, useSubscription, useTranslation, useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
-import { FlatList, Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { FlatList, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/chat/rpc";
 import { panesText } from "../chat-strings";
 import { TITLE_LINE, type Palette } from "../look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { readableOn } from "./layout";
-import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, rowWording, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
+import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
+import { ChatRow } from "./chat-rows";
+import { PermissionCard } from "./permission-card";
+import type { PermissionRequest } from "../pending-permissions";
 import { paneGone, paneTitle, showHostRefused } from "./pane-state";
 
 export interface PaneLink {
@@ -36,6 +39,8 @@ export interface PaneProps {
   otherHost?: string | null;
   /** The agent has a permission request open (the sidebar's source, not the snapshot alone). */
   waitingPermission?: boolean;
+  /** The agent's open permission requests, answered in the pane. */
+  requests?: readonly PermissionRequest[];
   onClose(agent: AgentRef): void;
   onOpen(agent: AgentRef): void;
   /** Swap the family with its neighbor. Omitted (tiled layout): no move buttons. */
@@ -68,6 +73,7 @@ export interface PaneReorderHandlers {
 }
 
 export const PANE_BAND = 24;
+const NO_REQUESTS: readonly PermissionRequest[] = [];
 /** Rows per snapshot and per older page. */
 export const TAIL = 100;
 
@@ -91,6 +97,7 @@ export const Pane = memo(function Pane({
   link,
   otherHost,
   waitingPermission = false,
+  requests = NO_REQUESTS,
   onClose,
   onOpen,
   onMoveFamily,
@@ -128,6 +135,8 @@ export const Pane = memo(function Pane({
   });
   const linked = link.size > 1;
   const first = link.index === 0;
+  // Questions, plans and tool permissions are answered right here, above the composer.
+  const card = info && !gone && requests.length > 0 ? <PermissionCard agent={agent} requests={requests} p={p} onOpen={() => onOpen(agent)} /> : null;
   const last = link.index === link.size - 1;
 
   return (
@@ -201,13 +210,17 @@ export const Pane = memo(function Pane({
           <HeaderButton icon="X" label={t("close")} p={p} onPress={() => onClose(agent)} />
         </View>
         {showHostRefused(hostRefused, gone) ? <HostRefusedBanner onOpen={() => onOpen(agent)} onDismiss={() => setHostRefused(false)} p={p} /> : null}
-        {info && !gone && agentBucket(info, waitingPermission) === "needs_input" ? (
+        {/* Waiting with nothing to answer here (the request hasn't arrived yet): point to Paseo. */}
+        {!card && info && !gone && agentBucket(info, waitingPermission) === "needs_input" ? (
           <PermissionBanner onOpen={() => onOpen(agent)} p={p} />
         ) : null}
         {otherHost ? (
-          <OtherHostNotice hostId={otherHost} p={p} />
+          <>
+            <OtherHostNotice hostId={otherHost} p={p} />
+            {card}
+          </>
         ) : (
-          <PaneBody agent={agent} p={p} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} />
+          <PaneBody agent={agent} p={p} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} />
         )}
       </View>
       {onResize ? <ResizeHandle agent={agent} width={width} gap={gap} onResize={onResize} label={t("resize")} p={p} /> : null}
@@ -411,6 +424,8 @@ function PaneBody(props: {
   gone: UnavailableReason | null;
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
+  /** Shown between the rows and the composer (an open permission request). */
+  footer?: ReactNode;
 }) {
   // Retry = remount: a fresh subscription, without touching the input schema. The rows live here,
   // above the remount, so older pages already loaded survive a retry: the new snapshot has the
@@ -443,12 +458,14 @@ function LiveBody({
   state,
   update: setState,
   onRetry,
+  footer,
 }: {
   agent: AgentRef;
   p: Palette;
   gone: UnavailableReason | null;
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
+  footer?: ReactNode;
   state: Timelines;
   /** Changes the rows, unless this body's generation was replaced by a retry. */
   update(change: (prev: Timelines) => Timelines): void;
@@ -524,7 +541,8 @@ function LiveBody({
 
   // Streamed replies arrive as one row per chunk; join them for display. Newest first for the
   // inverted list, which starts at the bottom and grows upward.
-  const data = useMemo(() => (timeline ? displayItems(timeline.items).reverse() : []), [timeline]);
+  // Runs of tool calls fold into one line each (groupTools).
+  const data = useMemo(() => (timeline ? groupTools(displayItems(timeline.items)).reverse() : []), [timeline]);
 
   return (
     <>
@@ -549,7 +567,7 @@ function LiveBody({
             inverted
             data={data}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <Row item={item} p={p} />}
+            renderItem={({ item }) => <ChatRow entry={item} p={p} />}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}
@@ -569,6 +587,7 @@ function LiveBody({
             }
           />
         )}
+      {footer}
       {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}
     </>
   );
@@ -800,50 +819,6 @@ function HeaderButton({ icon, label, p, onPress, disabled = false }: { icon: str
     </Pressable>
   );
 }
-
-const Row = memo(function Row({ item, p }: { item: ChatItem; p: Palette }) {
-  const { t } = useTranslation(panesText);
-  if (item.kind === "user" && item.senderName) {
-    // An instruction another agent sent (agent_message): who sent it, over the text, on the left,
-    // so a sub-agent's pane shows what it was asked to do and by whom.
-    return (
-      <View style={{ alignSelf: "flex-start", maxWidth: "88%", marginVertical: 4, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, fontWeight: "600", textAlign: "left" }}>
-          {t("fromSender", { name: item.senderName })}
-        </Text>
-        <View style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: p.guide }}>
-          <Text selectable style={{ color: p.foreground, fontSize: 13, lineHeight: 19 }}>{item.text}</Text>
-        </View>
-      </View>
-    );
-  }
-  if (item.kind === "user") {
-    return (
-      <View style={{ alignSelf: "flex-end", maxWidth: "88%", marginVertical: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: p.hover }}>
-        <Text selectable style={{ color: p.foreground, fontSize: 13, lineHeight: 19 }}>{item.text}</Text>
-      </View>
-    );
-  }
-  if (item.kind === "assistant") {
-    return (
-      <View style={{ marginVertical: 4 }}>
-        <Markdown>{item.text}</Markdown>
-      </View>
-    );
-  }
-  const { label, body } = rowWording(item, t);
-  return (
-    <View style={{ flexDirection: "row", gap: 6, marginVertical: 2, opacity: 0.75 }}>
-      {label ? (
-        <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, fontWeight: "600", maxWidth: "40%" }}>{label}</Text>
-      ) : null}
-      <Text numberOfLines={item.kind === "reasoning" ? 4 : 2} style={{ flex: 1, color: p.muted, fontSize: 11, lineHeight: 16 }}>
-        {body}
-      </Text>
-    </View>
-  );
-});
-
 
 function shallowEqual<T extends Record<string, unknown>>(a: T | null, b: T | null): boolean {
   if (a === b) return true;

@@ -8,6 +8,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { panesText } from "../chat-strings";
 import type { Palette } from "../look";
 import { registerDropZone, type SessionDragPayload } from "./drop-bus";
+import type { PermissionRequests } from "../pending-permissions";
 import type { PaneRef } from "./layout";
 import { SLIDE_BOX, Slot, webOnly } from "./motion";
 import { NO_TEXT_SELECT, Pane, type PaneLink, type PaneReorderHandlers } from "./pane";
@@ -48,7 +49,7 @@ export interface TileAreaProps {
   refFor(pane: PaneRef): AgentRef;
   p: Palette;
   ownHost: string;
-  pendingPermissions: ReadonlyMap<string, ReadonlySet<string>>;
+  permissionRequests: PermissionRequests;
   gap: number;
   pad: number;
   /** Panes that just opened and fade in once. */
@@ -253,7 +254,8 @@ export function TileArea(props: TileAreaProps) {
               p={p}
               link={props.linkOf.get(pane.key) ?? props.noLink}
               otherHost={pane.hostId === props.ownHost ? null : pane.hostId}
-              waitingPermission={props.pendingPermissions.get(pane.hostId)?.has(pane.id) ?? false}
+              waitingPermission={props.permissionRequests.get(pane.hostId)?.has(pane.id) ?? false}
+              requests={props.permissionRequests.get(pane.hostId)?.get(pane.id)}
               onClose={props.onClose}
               onOpen={props.onOpen}
               reorder={panes.length > 1 ? reorder : undefined}
