@@ -52,3 +52,15 @@ test('a stale end cannot clear a newer drag', async () => {
  assert.equal(B.getSessionDrag(),next);
  assert.equal(await B.endSessionDrag(null,null),false);
 });
+test('the drag point follows the pointer, says when a zone is under it, and clears at the end', async () => {
+ let notified=0; const stop=B.subscribeSessionDragPoint(()=>notified++);
+ B.registerDropZone({id:'z',measure:async()=>({x:0,y:0,width:100,height:100}),onDrop:()=>{}});
+ assert.equal(B.getSessionDragPoint(),null);
+ B.beginSessionDrag(payload); await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(B.getSessionDragPoint(),null);
+ B.moveSessionDrag(200,50); assert.deepEqual(B.getSessionDragPoint(),{x:200,y:50,overZone:false});
+ B.moveSessionDrag(40,50); assert.deepEqual(B.getSessionDragPoint(),{x:40,y:50,overZone:true});
+ B.moveSessionDrag(-5,50); assert.deepEqual(B.getSessionDragPoint(),{x:-5,y:50,overZone:false});
+ await B.endSessionDrag(null,null); assert.equal(B.getSessionDragPoint(),null);
+ assert.ok(notified>=5); stop();
+});

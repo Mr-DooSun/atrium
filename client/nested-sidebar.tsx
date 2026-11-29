@@ -45,6 +45,7 @@ import {
   openInPanes,
   type SessionDragPayload,
 } from "./panes/drop-bus";
+import { useSessionDragGhost } from "./panes/drag-ghost";
 import {
   applyOrder,
   dropIndex,
@@ -464,6 +465,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       .catch(() => undefined);
   }, []);
   useEffect(() => () => endPane(null), [endPane]);
+  const insideSidebar = useCallback(
+    (x: number) => frameBox.current.right > frameBox.current.left && !outsideSidebar(x, frameBox.current.left, frameBox.current.right),
+    [],
+  );
   const compactRef = useRef(view.layout.compact);
   compactRef.current = view.layout.compact;
   const pressed = useCallback(
@@ -558,6 +563,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   /** This gesture pulled a row with no chat (a workspace with no agent yet) toward the panes:
    *  said so once, and the rest of the gesture is dropped instead of reordering on release. */
   const noChatDrag = useRef(false);
+  /** This gesture began with more sideways than vertical travel. */
+  const sideways = useRef(false);
   const toast = useToast();
   const noChatText = t("panesNoChat");
   const noChatRef = useRef({ toast, noChatText });
@@ -582,7 +589,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       return;
     }
     if (payload) {
-      const toward = isPaneDrag({
+      // A gesture that starts sideways on a session can only be a pull toward the panes: it
+      // becomes one at once, and stays one until release (letting go over the sidebar cancels).
+      const toward = sideways.current || isPaneDrag({
         x: lastX.current,
         startX: pressX.current,
         left: frameBox.current.left,
@@ -633,6 +642,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         onPanResponderGrant: (e) => {
           lastY.current = e.nativeEvent.pageY;
           lastX.current = e.nativeEvent.pageX;
+          sideways.current = Math.abs(lastX.current - pressX.current) > Math.abs(lastY.current - pressY.current);
           if (pressedRef.current) stepRef.current(pressedRef.current);
         },
         onPanResponderMove: (e) => {
@@ -701,6 +711,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const branchesBelowOf = useCallback((nodeKey: string) => summaries.get(nodeKey) ?? null, [summaries]);
 
   const p = useMemo(() => palette(view.theme.colors), [view.theme]);
+  useSessionDragGhost(p, insideSidebar);
   const ctx: Ctx = {
     view,
     hostLabel,

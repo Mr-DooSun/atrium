@@ -1,7 +1,7 @@
 // The panes screen: many chats side by side, families linked, sessions dropped in from the
 // sidebar. Only panes near the viewport mount and subscribe, so there is no fixed limit.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Animated, Platform, Pressable, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
   useAgent,
@@ -40,7 +40,7 @@ import {
   visibleRange,
   type PaneRef,
 } from "./layout";
-import { NO_TEXT_SELECT, Pane, type PaneLink, type PaneReorderHandlers, type PaneResize } from "./pane";
+import { NO_TEXT_SELECT, PANE_BAND, Pane, type PaneLink, type PaneReorderHandlers, type PaneResize } from "./pane";
 import { setPaneWidth, setPanes, usePaneWidths, usePanes } from "./store";
 import { usePendingPermissions } from "../pending-permissions";
 
@@ -208,15 +208,22 @@ export function PanesScreen(props: PluginScreenProps) {
   useEffect(() => {
     if (offerAgent && !familyOffer) setOfferAgent(null);
   }, [offerAgent, familyOffer]);
+  // Panes just dropped in fade in once; any later mount (scrolling back into view) does not.
+  const fresh = useRef(new Set<string>());
+  const markFresh = useCallback((key: string) => {
+    fresh.current.add(key);
+    setTimeout(() => fresh.current.delete(key), 1000);
+  }, []);
   const latest = useRef({ arranged, parentOf, allAgents, widths, scrollX, contentWidth: total + PAD * 2 });
   latest.current = { arranged, parentOf, allAgents, widths, scrollX, contentWidth: total + PAD * 2 };
 
   const open = useCallback((payload: SessionDragPayload, index?: number) => {
     const { parentOf, allAgents } = latest.current;
     const ref = toRef(payload.agent);
+    markFresh(ref.key);
     setPanes((prev) => arrangeByFamily(addPane(arrangeByFamily(prev, parentOf), ref, index), parentOf));
     setOfferAgent(ref);
-  }, []);
+  }, [markFresh]);
 
   const onClose = useCallback((agent: AgentRef) => setPanes((prev) => removePane(prev, agent.key)), []);
   const onMoveFamily = useCallback((agent: AgentRef, delta: -1 | 1) => {
@@ -424,7 +431,17 @@ export function PanesScreen(props: PluginScreenProps) {
     for (const key of refCache.current.keys()) if (!keys.has(key)) refCache.current.delete(key);
   }, [panes]);
 
-  const hoverX = hoverIndex === null ? null : hoverIndex >= arranged.length ? total + GAP / 2 : (offsets[hoverIndex] ?? 0) - GAP / 2;
+  // A session dragged in from the sidebar opens a gap where it would land (the panes after it
+  // slide right); reordering a pane by its grip shows a bar instead.
+  const insertAt = dragging && hoverIndex !== null ? Math.min(hoverIndex, arranged.length) : null;
+  const slot = width + GAP;
+  const leftOf = (index: number) => offsets[index] + (insertAt !== null && index >= insertAt ? slot : 0);
+  const contentWidth = total + (insertAt !== null ? slot : 0);
+  const gapLeft = insertAt === null ? null : insertAt >= arranged.length ? total + GAP : offsets[insertAt];
+  const hoverX = dragging || hoverIndex === null ? null : hoverIndex >= arranged.length ? total + GAP / 2 : (offsets[hoverIndex] ?? 0) - GAP / 2;
+  // Panes slide into place on the web; not while a pane is resized or moved, which must track
+  // the pointer exactly.
+  const slide = Platform.OS === "web" && !reordering && !resizing ? SLIDE : null;
 
   return (
     <View ref={frameRef} onLayout={onLayout} style={{ flex: 1, backgroundColor: p.background }}>
@@ -479,9 +496,9 @@ export function PanesScreen(props: PluginScreenProps) {
               being dragged, which must not unmount mid-gesture. */}
           {/* No text selection while a pane is moved or resized: dragging over the chats would
               select them, and a selection under the pointer can end the gesture (NO_TEXT_SELECT). */}
-          <View style={[{ width: total, height: Math.max(240, scrollHeight - PAD * 2) }, reordering || resizing ? NO_TEXT_SELECT : null]}>
+          <View style={[{ width: contentWidth, height: Math.max(240, scrollHeight - PAD * 2) }, reordering || resizing ? NO_TEXT_SELECT : null]}>
             {mounted.map(({ pane, index }) => (
-              <View key={pane.key} style={{ position: "absolute", left: offsets[index], top: 0, bottom: 0, width: widths[index] }}>
+              <Slot key={pane.key} fresh={fresh.current.has(pane.key)} style={[{ position: "absolute", left: leftOf(index), top: 0, bottom: 0, width: widths[index] }, slide]}>
                 <Pane
                   agent={refFor(pane)}
                   width={widths[index]}
@@ -497,8 +514,11 @@ export function PanesScreen(props: PluginScreenProps) {
                   onResize={compact ? undefined : onResize}
                   dragging={reordering === pane.key}
                 />
-              </View>
+              </Slot>
             ))}
+            {gapLeft !== null && dragging ? (
+              <DropSlot left={gapLeft} width={width} title={dragging.title} p={p} />
+            ) : null}
             {hoverX !== null ? (
               <View
                 pointerEvents="none"
@@ -515,6 +535,68 @@ export function PanesScreen(props: PluginScreenProps) {
         />
       ) : null}
     </View>
+  );
+}
+
+/** Web-only transition for a pane's left edge (React Native's types leave these styles out). */
+const SLIDE = { transitionProperty: "left", transitionDuration: "180ms", transitionTimingFunction: "ease-out" } as unknown as ViewStyle;
+
+/** One pane's place. A pane dropped in just now fades and rises in once, on mount. */
+function Slot({ fresh, style, children }: { fresh: boolean; style: StyleProp<ViewStyle>; children: ReactNode }) {
+  const appear = useRef(new Animated.Value(fresh ? 0 : 1)).current;
+  useEffect(() => {
+    if (fresh) Animated.timing(appear, { toValue: 1, duration: 200, useNativeDriver: false }).start();
+    // Only the first render decides.
+  }, []);
+  return (
+    <Animated.View
+      style={[
+        style,
+        { opacity: appear, transform: [{ translateY: appear.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] },
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/** The gap a dragged session would open into: a dashed outline with its title. */
+function DropSlot({ left, width, title, p }: { left: number; width: number; title?: string; p: Palette }) {
+  const { t } = useTranslation(panesText);
+  const appear = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(appear, { toValue: 1, duration: 160, useNativeDriver: false }).start();
+  }, [appear]);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        // Below the family band, level with the panes' cards.
+        { position: "absolute", left, top: PANE_BAND, bottom: 0, width, opacity: appear },
+        Platform.OS === "web" ? SLIDE : null,
+      ]}
+    >
+      <View
+        style={{
+          flex: 1,
+          borderRadius: 12,
+          borderWidth: 2,
+          borderStyle: "dashed",
+          borderColor: p.running,
+          backgroundColor: p.hover,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 8,
+          padding: 16,
+        }}
+      >
+        <Icon name="PanelRightOpen" size={22} color={p.running} />
+        <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, fontWeight: "500", textAlign: "center" }}>
+          {title || t("untitled")}
+        </Text>
+        <Text style={{ color: p.running, fontSize: 12 }}>{t("dropHere")}</Text>
+      </View>
+    </Animated.View>
   );
 }
 

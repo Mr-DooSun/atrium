@@ -7,6 +7,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Dragging a session out of the sidebar is one smooth motion: a card with the session's title lifts off the row and follows the pointer across the sidebar's edge, saying what letting go will do ("Drop to open here" over the panes, "Release to open in panes" elsewhere; dimmed and silent back over the sidebar, where letting go cancels). A drag that starts sideways becomes a pane drag at once, instead of first moving the row up or down.
+- On the Panes screen the panes slide apart to open a dashed slot with the session's title where it will land, and the new pane fades in there on drop.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added
