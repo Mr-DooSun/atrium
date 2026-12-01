@@ -36,6 +36,13 @@ describe("worktreeBadge", () => {
     assert.equal(worktreeBadge(info({ branch: "master", defaultBranch: "master" })), null);
   });
 
+  test("Atrium session rows show the current branch even when it is the default or the default is unknown", () => {
+    const options = { includeDefault: true };
+    assert.equal(worktreeBadge(info(), options)?.label, "main");
+    assert.equal(worktreeBadge(info({ branch: "develop", defaultBranch: null }), options)?.label, "develop");
+    assert.equal(worktreeBadge({ kind: "none" }, options), null);
+  });
+
   test("main checkout with an unknown default branch: no badge on a branch", () => {
     assert.equal(worktreeBadge(info({ defaultBranch: null })), null);
     assert.equal(worktreeBadge(info({ branch: "feature/x", defaultBranch: null })), null);

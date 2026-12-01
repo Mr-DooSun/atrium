@@ -4,11 +4,11 @@ Atrium is for people who run many agents at once in Paseo. Sub-agents nest under
 
 Turn it on under Settings, Sidebar, Sidebar view, Atrium. Sub-agents show under the agent that started them, at any depth, even when they run in their own worktree workspace. Rows show the provider and whether an agent is running, waiting for permission or failed.
 
-- Worktree badges show which `git worktree` and branch each session works in, with one color per worktree. Paseo’s default sidebar can also show the badge from its Show menu.
+- Each Git session shows its branch under its title, with one color per linked worktree. Paseo’s default sidebar can also show the badge from its Show menu.
 - Drag projects and sessions to set your own order, which every client sees. On mobile, long-press a project header instead.
 - Rename a workspace; the name is saved as its Paseo title, so every client shows it.
-- Hide a project from the Atrium sidebar and bring it back from Hidden projects. Its workspaces, sessions and files remain available in Paseo. Archiving a session also archives its workspace when nothing else runs there.
-- Chats that belong to no project live in a General section pinned at the bottom. With multiple hosts, each host shows its latest chat and can expand independently. Filter by host to narrow the list. An empty host offers to start a chat; on a remote host its chat folder must already exist. Collapsed workspaces show how many sessions they hide. On web and desktop, folded rows and sections stay folded across reloads.
+- Hide a project from the Atrium sidebar and bring it back from Hidden projects. Its workspaces, sessions and files remain available in Paseo. Archiving a session also archives its workspace when nothing else runs there. The sidebar then opens Paseo's New Workspace composer for the same project.
+- Chats that belong to no project live in a General section pinned at the bottom. General shows three recent chats by default. Use its gear to change the preview count or Show more to see the rest. Filter by host to narrow the list. An empty host offers to start a chat; on a remote host its chat folder must already exist. Collapsed workspaces show how many sessions they hide. On web and desktop, folded rows and sections stay folded across reloads.
 
 ## Panes
 
@@ -72,7 +72,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 **Files it writes**
 
 - `~/.paseo/atrium/project-order.json` (or under `$PASEO_HOME`) stores project and session order and `hiddenProjects`, a list of host and project IDs. If the file does not exist yet, an earlier version’s `nested-agents/project-order.json` in the same daemon home is copied once.
-- Web and Electron use local storage for folded sidebar rows, open panes and pane widths.
+- Web and Electron use local storage for folded sidebar rows, open panes and pane widths. Paseo saves the General preview count in the plugin's device settings.
 - The `~/.paseo-chat` folder for General chats.
 - Antigravity's `~/.gemini/config/mcp_config.json` or `<project>/.agents/mcp_config.json`, only when you add or remove an Antigravity MCP server.
 

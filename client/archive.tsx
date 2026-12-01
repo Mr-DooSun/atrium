@@ -1,6 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { usePaseo, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { usePaseo, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
@@ -39,23 +39,33 @@ export interface ArchiveState {
  * worktree archives because the host removes the worktree, uncommitted work included; here
  * every archive asks, and the question says what goes with it.
  */
-export function useArchive(target: ArchiveTarget | null): ArchiveState {
+export function useArchive(
+  target: ArchiveTarget | null,
+  project: ProjectRef | null,
+  openProject: (ref: ProjectRef) => void,
+): ArchiveState {
   const paseo = usePaseo();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
-  const confirm = useCallback(() => {
-    if (!target || pending) return;
+  const confirm = useCallback(async () => {
+    if (!target || inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
-    const run = async () => {
+    const agent = target.kind === "workspace" ? target.rootAgent : target.ref;
+    let archived = false;
+    try {
+      if (agent) {
+        await paseo.agents.ref(agent).archive();
+        archived = true;
+      }
       if (target.kind === "workspace") {
-        if (target.rootAgent) await paseo.agents.ref(target.rootAgent).archive();
         const result = await paseo.workspaces.ref(target.ref).archive();
         if (result.error) throw new Error(result.error);
-      } else {
-        await paseo.agents.ref(target.ref).archive();
+        archived = true;
       }
       // Paseo archives the sub-sessions with their parent but leaves the workspaces they ran
       // in; without this they would stay in the sidebar as empty rows. The row itself is already
@@ -66,18 +76,16 @@ export function useArchive(target: ArchiveTarget | null): ArchiveState {
         if (result.error) failed += 1;
       }
       if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
-      // The row just vanishes otherwise; say where it went.
       else toast.show(t("archiveDone"));
-    };
-    run()
-      .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : t("archiveFailed"));
-      })
-      .finally(() => {
-        setPending(false);
-        setConfirming(false);
-      });
-  }, [paseo, target, pending, toast, t]);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : t("archiveFailed"));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+      setConfirming(false);
+    }
+    if (archived && project) openProject(project);
+  }, [paseo, target, project, openProject, toast, t]);
 
   return {
     confirming,

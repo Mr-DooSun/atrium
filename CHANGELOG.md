@@ -7,6 +7,21 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- Set how many recent General chats to preview from the gear in the sidebar. The default is three, the count is saved on the device, and Show more reveals the rest.
+
+### Changed
+
+- Show the current Git branch below each session title, including the default branch and sessions that share a checkout.
+- On collapsed project headers, show how many sessions are hidden.
+
+### Fixed
+
+- After archiving a session, open Paseo's New Workspace composer for the same project and host.
+
 ## [0.7.0] - 2026-11-28
 
 ### Changed
@@ -169,7 +184,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.5.0
