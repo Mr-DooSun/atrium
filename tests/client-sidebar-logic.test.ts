@@ -4,7 +4,8 @@ import { describe, test } from "node:test";
 import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
-import { createReact, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 import * as naming from "../client/workspace-naming.ts";
@@ -419,4 +420,65 @@ describe("OtherHostNotice (another host's chat, named as the sidebar names it)",
   test("a host with an empty label shows its id", () => {
     assert.equal(notice("srv_b", hosts), 'otherHost:{"host":"srv_b"}');
   });
+});
+
+test("General saves the sidebar's chat limit and applies it after filtering", async () => {
+  const { react, mount } = createReact();
+  const hosts = ["a", "b"].map((serverId) => ({ serverId, label: serverId }));
+  const chats = ["a", "b", "a", "b", "a", "a"].map((hostId, id) => ({ hostId, id, key: String(id) }));
+  let values = chatSettings.schema.parse({});
+  const modal = Object.assign(() => null, { Content: "ModalContent" });
+  const { ChatSection } = loadClient("client/chat.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgents: (query: { groupBy?: unknown }) => query.groupBy ? [] : chats,
+        useHosts: () => hosts,
+        useProjects: () => [],
+        useRpc: () => undefined,
+        useSettings: () => ({
+          status: "ready",
+          values,
+          revision: "current",
+          save: async (next: unknown, revision: string) => {
+            assert.equal(revision, "current");
+            values = chatSettings.schema.parse(next);
+            return true;
+          },
+        }),
+        useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? `${key} ${params.n}` : key }),
+        useWorkspaces: () => [],
+      },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: modal, useToast: () => ({}) },
+      "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
+      "./collapsed-store": { useCollapsed: () => [new Set(), () => undefined] },
+      "./look": { ROW: { minHeight: 36, paddingVertical: 8 } },
+    },
+  });
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: null };
+  const sidebar = mount(ChatSection, props);
+  const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
+  const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];
+
+  assert.deepEqual(shown(), [0, 2, 1]);
+  button("showMore 3").props.onPress();
+  assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3]);
+  button("showLess").props.onPress();
+  assert.deepEqual(shown(), [0, 2, 1]);
+
+  button("showMore 3").props.onPress();
+  const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
+  limitButton.props.onPress();
+  const option = findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === "2")[0];
+  await option.props.onPress();
+  assert.equal(values.visibleChats, 2);
+  assert.deepEqual(shown(), [0, 1]);
+  assert.equal(findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radiogroup").length, 0);
+  sidebar.update({ ...props, view: { layout: { compact: true } } });
+  assert.deepEqual(shown(), [0, 1]);
+  button("showMore 4").props.onPress();
+  const hostOption = findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === "a")[0];
+  hostOption.props.onPress();
+  assert.deepEqual(shown(), [0, 2]);
+  assert.ok(button("showMore 2"));
 });

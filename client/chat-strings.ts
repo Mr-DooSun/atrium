@@ -5,6 +5,7 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
   title: "General",
+  visibleChats: "Chats shown by default",
   newChat: "New chat",
   untitled: "New chat",
   showMore: "Show {{n}} more",
@@ -17,6 +18,7 @@ const en = {
 
 const zhCN = {
   title: "通用",
+  visibleChats: "默认显示的对话数",
   newChat: "新对话",
   untitled: "新对话",
   showMore: "再显示 {{n}} 个",
@@ -29,6 +31,7 @@ const zhCN = {
 
 const ptBR = {
   title: "Geral",
+  visibleChats: "Conversas exibidas por padrão",
   newChat: "Novo chat",
   untitled: "Novo chat",
   showMore: "Mostrar mais {{n}}",
@@ -44,6 +47,7 @@ export const chatText = defineTranslations({
     en,
     ko: {
       title: "일반",
+      visibleChats: "기본 표시 대화 수",
       newChat: "새 대화",
       untitled: "새 대화",
       showMore: "{{n}}개 더 보기",
@@ -55,6 +59,7 @@ export const chatText = defineTranslations({
     },
     ja: {
       title: "一般",
+      visibleChats: "初期表示するチャット数",
       newChat: "新しいチャット",
       untitled: "新しいチャット",
       showMore: "さらに {{n}} 件表示",
@@ -69,6 +74,7 @@ export const chatText = defineTranslations({
     zh: zhCN,
     es: {
       title: "General",
+      visibleChats: "Chats visibles por defecto",
       newChat: "Nuevo chat",
       untitled: "Nuevo chat",
       showMore: "Mostrar {{n}} más",
@@ -80,6 +86,7 @@ export const chatText = defineTranslations({
     },
     fr: {
       title: "Général",
+      visibleChats: "Discussions affichées par défaut",
       newChat: "Nouvelle discussion",
       untitled: "Nouvelle discussion",
       showMore: "Afficher {{n}} de plus",
@@ -93,6 +100,7 @@ export const chatText = defineTranslations({
     pt: ptBR,
     ru: {
       title: "Общее",
+      visibleChats: "Число чатов по умолчанию",
       newChat: "Новый чат",
       untitled: "Новый чат",
       showMore: "Показать ещё {{n}}",
@@ -104,6 +112,7 @@ export const chatText = defineTranslations({
     },
     ar: {
       title: "عام",
+      visibleChats: "عدد المحادثات الظاهرة افتراضيًا",
       newChat: "محادثة جديدة",
       untitled: "محادثة جديدة",
       showMore: "عرض {{n}} أخرى",

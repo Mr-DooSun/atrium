@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AgentRef, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
+import type { ArchiveState, ArchiveTarget } from "../client/archive.tsx";
+import { createReact, loadClient } from "./helpers/client-sandbox.ts";
+
+const agent: AgentRef = { kind: "agent", key: "agent", id: "agent", hostId: "host" };
+const workspace: WorkspaceRef = { kind: "workspace", key: "workspace", id: "workspace", hostId: "host" };
+const project: ProjectRef = { kind: "project", key: "project", id: "project", hostId: "host" };
+const emptied = { refs: [], worktrees: 0 };
+const workspaceTarget: ArchiveTarget = { kind: "workspace", ref: workspace, rootAgent: agent, worktree: false, hasChanges: false, emptied };
+
+function archive(target: ArchiveTarget, failure?: "agent" | "workspace") {
+  const { react, mount } = createReact();
+  const calls: unknown[] = [];
+  const { useArchive } = loadClient<{
+    useArchive(target: ArchiveTarget, project: ProjectRef, openProject: (ref: ProjectRef) => void): ArchiveState;
+  }>("client/archive.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        usePaseo: () => ({
+          agents: { ref: () => ({ archive: async () => {
+            calls.push("archive agent");
+            if (failure === "agent") throw new Error("agent archive failed");
+          } }) },
+          workspaces: { ref: () => ({ archive: async () => {
+            calls.push("archive workspace");
+            return { error: failure === "workspace" ? "workspace archive failed" : null };
+          } }) },
+        }),
+      },
+      "@getpaseo/plugin/client/ui": { useToast: () => ({ show: () => undefined, error: (error: string) => calls.push(error) }) },
+    },
+  });
+  const state = mount(() => useArchive(target, project, (ref) => calls.push(["new workspace", ref])), undefined);
+  state.tree().begin();
+  return { calls, state };
+}
+
+test("archiving a chat workspace opens the project’s new-workspace composer after both archive operations", async () => {
+  const { calls, state } = archive(workspaceTarget);
+  await state.tree().confirm();
+  assert.deepEqual(calls, ["archive agent", "archive workspace", ["new workspace", project]]);
+  assert.equal(state.tree().confirming, false);
+});
+
+test("a workspace archive failure still opens a fresh composer if the agent was archived", async () => {
+  const { calls, state } = archive(workspaceTarget, "workspace");
+  await state.tree().confirm();
+  assert.deepEqual(calls, ["archive agent", "archive workspace", "workspace archive failed", ["new workspace", project]]);
+});
+
+test("a failed chat archive leaves the current screen in place", async () => {
+  const { calls, state } = archive({ kind: "agent", ref: agent, emptied }, "agent");
+  await state.tree().confirm();
+  assert.deepEqual(calls, ["archive agent", "agent archive failed"]);
+});

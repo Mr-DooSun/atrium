@@ -49,20 +49,20 @@ export interface WorktreeBadgeSpec {
 const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /**
- * Whether a session row gets a worktree badge, and what it says. No badge outside git, and none on
- * the main checkout when it sits on the default branch (or the default is unknown), unless it is
- * detached, so only what stands out is shown. A linked worktree always has one.
+ * Describe a checkout. Paseo's own workspace badge only highlights linked worktrees, detached
+ * HEAD, and changes from the default branch. Atrium's session rows show the default branch too.
  */
-export function worktreeBadge(info: WorktreeInfo | null | undefined): WorktreeBadgeSpec | null {
+export function worktreeBadge(
+  info: WorktreeInfo | null | undefined,
+  { includeDefault = false } = {},
+): WorktreeBadgeSpec | null {
   if (!info || info.kind !== "git") return null;
   const label = info.detached ? (info.head ?? "HEAD") : (info.branch ?? info.head ?? "HEAD");
   if (!info.isMain) {
     return { tone: "linked", label, folder: lastSegment(info.worktreePath), detached: info.detached };
   }
-  // A detached main checkout always shows, even when the default branch is unknown.
-  if (info.detached) return { tone: "quiet", label, folder: null, detached: true };
-  if (info.defaultBranch === null || info.branch === info.defaultBranch) return null;
-  return { tone: "quiet", label, folder: null, detached: false };
+  if (!includeDefault && !info.detached && (info.defaultBranch === null || info.branch === info.defaultBranch)) return null;
+  return { tone: "quiet", label, folder: null, detached: info.detached };
 }
 
 /**

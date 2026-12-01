@@ -105,11 +105,10 @@ interface Ctx {
   hostLabel(hostId: string): string | null;
   /**
    * How a row's checkout (worktree folder and branch) meets the rows drawn right above and below it.
-   * Consecutive rows in one checkout form a run: the badge shows on its first row, the color bar runs
-   * unbroken to its last. Rows with no badge (or not drawn) have no lane.
+   * Consecutive rows in one checkout can share an unbroken color bar.
    */
   lane(nodeKey: string): Lane | null;
-  /** The git worktree of a row that shows a badge (see `lane`); null otherwise. */
+  /** The git checkout of this session, when the daemon knows it. */
   rowCheckout(nodeKey: string): Extract<WorktreeInfo, { kind: "git" }> | null;
   /**
    * The branches a row's nested sessions work on, most used first, when any differs from the row's
@@ -126,9 +125,6 @@ interface Ctx {
   agentRefs: ReadonlyMap<string, AgentRef>;
   hasPendingPermission(ref: AgentRef): boolean;
   agentWorkspace: ReadonlyMap<string, string>;
-  /** The git worktree of each session folder on the plugin's own host, keyed by `worktreeKey(hostId, cwd)`;
-   *  folders outside git and other hosts' folders are absent. */
-  worktrees: ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>>;
   collapsed: ReadonlySet<string>;
   toggle(key: string): void;
   /** True while project headers show up/down buttons instead of their rows. */
@@ -239,40 +235,33 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const worktrees = useWorktrees();
   const agentsByCwd = useAgents({ where: visibleAgent, groupBy: (a) => a.cwd });
   const workspacesByDir = useWorkspaces({ where: inTree, groupBy: (w) => w.directory });
-  const rowWorktrees = useMemo(() => {
+  const rowCheckouts = useMemo(() => {
     const map = new Map<string, { key: string; info: Extract<WorktreeInfo, { kind: "git" }> }>();
     const add = (groups: readonly { key: string; items: readonly { key: string; hostId: string }[] }[]) => {
       for (const group of groups) {
         for (const ref of group.items) {
           const info = worktrees.get(worktreeKey(ref.hostId, group.key));
-          if (info && worktreeBadge(info)) map.set(ref.key, { key: checkoutKey(ref.hostId, info), info });
+          if (info) map.set(ref.key, { key: checkoutKey(ref.hostId, info), info });
         }
       }
     };
     add(agentsByCwd);
     add(workspacesByDir);
-    return map;
-  }, [agentsByCwd, workspacesByDir, worktrees]);
-  const rowWorktree = useCallback((nodeKey: string) => rowWorktrees.get(nodeKey)?.key ?? null, [rowWorktrees]);
-  const rowCheckout = useCallback((nodeKey: string) => rowWorktrees.get(nodeKey)?.info ?? null, [rowWorktrees]);
-  // Every row's branch, badge or not (the main checkout on its default branch counts too), for the
-  // nested-branch summary. Keyed like the badge's checkout, so one worktree and branch is one entry.
-  const rowBranches = useMemo(() => {
-    const map = new Map<string, { key: string; label: string; worktreePath: string | null }>();
-    const add = (groups: readonly { key: string; items: readonly { key: string; hostId: string }[] }[]) => {
-      for (const group of groups) {
-        for (const ref of group.items) {
-          const info = worktrees.get(worktreeKey(ref.hostId, group.key));
-          if (!info) continue;
-          const label = info.detached ? (info.head ?? "HEAD") : (info.branch ?? info.head ?? "HEAD");
-          map.set(ref.key, { key: checkoutKey(ref.hostId, info), label, worktreePath: info.isMain ? null : info.worktreePath });
-        }
+    const useSessionCheckout = (node: TreeNode) => {
+      if (node.kind === "workspace" && node.agentKey) {
+        const checkout = map.get(node.agentKey);
+        if (checkout) map.set(node.key, checkout);
       }
+      node.children.forEach(useSessionCheckout);
     };
-    add(agentsByCwd);
-    add(workspacesByDir);
+    for (const block of tree) block.roots.forEach(useSessionCheckout);
     return map;
-  }, [agentsByCwd, workspacesByDir, worktrees]);
+  }, [agentsByCwd, workspacesByDir, worktrees, tree]);
+  const rowWorktree = useCallback((nodeKey: string) => {
+    const checkout = rowCheckouts.get(nodeKey);
+    return checkout && worktreeBadge(checkout.info) ? checkout.key : null;
+  }, [rowCheckouts]);
+  const rowCheckout = useCallback((nodeKey: string) => rowCheckouts.get(nodeKey)?.info ?? null, [rowCheckouts]);
   const projectRefs = useMemo(() => new Map(projects.map((r) => [r.key, r])), [projects]);
   // The saved order names projects by host and root folder, which outlive the project's id; the
   // same folder on two hosts is two projects with places of their own.
@@ -694,15 +683,18 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const lane = useCallback((nodeKey: string) => lanes.get(nodeKey) ?? null, [lanes]);
   const summaries = useMemo(() => {
     const byKey = new Map<string, { label: string; worktreePath: string | null }>();
-    for (const b of rowBranches.values()) byKey.set(b.key, b);
+    for (const { key, info } of rowCheckouts.values()) {
+      const badge = worktreeBadge(info, { includeDefault: true });
+      if (badge) byKey.set(key, { label: badge.label, worktreePath: info.isMain ? null : info.worktreePath });
+    }
     const all = new Map<string, BranchBelow[]>();
     for (const block of blocks) {
-      for (const [node, counts] of branchesBelow(block.roots, (key) => rowBranches.get(key)?.key ?? null)) {
+      for (const [node, counts] of branchesBelow(block.roots, (key) => rowCheckouts.get(key)?.key ?? null)) {
         all.set(node, counts.map(({ key, count }) => ({ ...byKey.get(key)!, count })));
       }
     }
     return all;
-  }, [blocks, rowBranches]);
+  }, [blocks, rowCheckouts]);
   const branchesBelowOf = useCallback((nodeKey: string) => summaries.get(nodeKey) ?? null, [summaries]);
 
   const p = useMemo(() => palette(view.theme.colors), [view.theme]);
@@ -719,7 +711,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     projectRefs,
     agentRefs,
     agentWorkspace,
-    worktrees,
     hasPendingPermission,
     collapsed,
     toggle,
@@ -933,7 +924,6 @@ function Node({
   return (
     <DragItem target={target} inset={slotX(depth) - 6} ctx={ctx}>
       <TrailContext.Provider value={trail}>
-        {lane?.runStart ? <RunHeader nodeKey={node.key} depth={depth} ctx={ctx} /> : null}
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
             <WorkspaceRow node={node} depth={depth} open={open} lane={lane} ctx={ctx} />
@@ -1284,7 +1274,7 @@ function WorkspaceRow({
   node: Extract<TreeNode, { kind: "workspace" }>;
   depth: number;
   open: boolean;
-  /** Null with no badge. When it joins the row above, the badge shrinks to its icon on the title line. */
+  /** How the checkout color bar meets the surrounding rows. */
   lane: Lane | null;
   ctx: Ctx;
 }) {
@@ -1293,6 +1283,7 @@ function WorkspaceRow({
     label: w.title ?? w.name,
     title: w.title,
     customTitle: workspaceCustomTitle(w),
+    project: w.project,
     branch: w.branch,
     directory: w.directory,
     indicator: w.indicator,
@@ -1352,7 +1343,7 @@ function WorkspaceRow({
         : null,
     [reference, rootAgent, ws?.kind, ws?.additions, ws?.deletions, emptied],
   );
-  const archive = useArchive(target);
+  const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject);
   const rename = useRename(reference ?? null, ws?.title ?? null);
   const payload = useSessionPayload(node.key, rootAgent, label, ctx);
   const [menu, setMenu] = useState(false);
@@ -1377,16 +1368,8 @@ function WorkspaceRow({
     />
   ) : null;
   const renameModal = <RenameModal state={rename} fallback={renameFallback(ws.branch, ws.directory)} p={p} />;
-  // A branch only says something when the row works in its own worktree; rows on the project's
-  // checkout would all repeat the same branch.
-  const worktree = ctx.worktrees.get(worktreeKey(reference.hostId, ws.directory)) ?? null;
-  const badge = worktreeBadge(worktree);
-  // A run of rows names its branch once, on the header above it; only a lone row keeps its badge.
-  const inRun = !!lane && (lane.joinAbove || lane.joinBelow);
-  // Our badge says it better; Paseo's own branch is the fallback when there is no answer.
-  const branch = !worktree && ws.kind === "worktree" ? ws.branch : null;
-  const meta: ReactNode[] = [];
-  if (running > 0) meta.push(<Text key="run" style={{ color: p.running }}>{t("runningBelow", { n: running })}</Text>);
+  const worktree = ctx.rowCheckout(node.key);
+  const badge = worktreeBadge(worktree, { includeDefault: true });
   return (
     <>
     {modal}
@@ -1412,7 +1395,9 @@ function WorkspaceRow({
     >
       {(hovered) => (
         <>
-          {worktree && badge && (badge.tone === "linked" || inRun) ? <WorktreeBar info={worktree} spec={badge} lane={lane?.runStart ? { ...lane, joinAbove: true } : lane} p={p} /> : null}
+          {worktree && badge && (badge.tone === "linked" || lane?.joinAbove || lane?.joinBelow) ? (
+            <WorktreeBar info={worktree} spec={badge} lane={lane} p={p} />
+          ) : null}
           <Leading
             node={node}
             mark={
@@ -1455,25 +1440,10 @@ function WorkspaceRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
-            {worktree && badge && !inRun ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
+            {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={ws.branch} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
-            {branch || meta.length > 0 ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                {branch ? (
-                  <View style={{ flexShrink: 0 }}>
-                    <Icon name="GitBranch" size={12} color={p.muted} />
-                  </View>
-                ) : null}
-                <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 12 }}>
-                  {branch ?? ""}
-                  {meta.map((part, i) => (
-                    <Text key={i}>
-                      {branch || i > 0 ? " · " : ""}
-                      {part}
-                    </Text>
-                  ))}
-                </Text>
-              </View>
+            {running > 0 ? (
+              <Text numberOfLines={1} style={{ color: p.running, fontSize: 12 }}>{t("runningBelow", { n: running })}</Text>
             ) : null}
           </View>
         </>
@@ -1496,7 +1466,7 @@ function AgentRow({
   open: boolean;
   /** The agent's workspace when it differs from its parent's; shown under the title. */
   away: string | null;
-  /** Null with no badge. When it joins the row above, the badge shrinks to its icon on the title line. */
+  /** How the checkout color bar meets the surrounding rows. */
   lane: Lane | null;
   ctx: Ctx;
 }) {
@@ -1507,8 +1477,9 @@ function AgentRow({
     status: a.status,
     requiresAttention: a.requiresAttention,
     attentionReason: a.attentionReason,
-    cwd: a.cwd,
+    workspace: a.workspace,
   }));
+  const workspace = useWorkspace(agent?.workspace ?? node.key, (w) => ({ branch: w.branch, project: w.project }));
   const active = ctx.view.active.agent?.key === node.key;
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
@@ -1519,17 +1490,15 @@ function AgentRow({
     () => (reference ? { kind: "agent", ref: reference, emptied } : null),
     [reference, emptied],
   );
-  const archive = useArchive(target);
+  const archive = useArchive(target, workspace?.project ?? null, ctx.view.navigation.openProject);
   const payload = useSessionPayload(node.key, reference, agent?.label, ctx);
   const [menu, setMenu] = useState(false);
   if (!agent || !reference) return null;
   const { p } = ctx;
   const hidden = open ? 0 : countDescendants(node);
   const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
-  const worktree = ctx.worktrees.get(worktreeKey(reference.hostId, agent.cwd)) ?? null;
-  const badge = worktreeBadge(worktree);
-  // A run of rows names its branch once, on the header above it; only a lone row keeps its badge.
-  const inRun = !!lane && (lane.joinAbove || lane.joinBelow);
+  const worktree = ctx.rowCheckout(node.key);
+  const badge = worktreeBadge(worktree, { includeDefault: true });
   const modal = target ? (
     <ArchiveModal
       state={archive}
@@ -1561,7 +1530,9 @@ function AgentRow({
     >
       {(hovered) => (
         <>
-          {worktree && badge && (badge.tone === "linked" || inRun) ? <WorktreeBar info={worktree} spec={badge} lane={lane?.runStart ? { ...lane, joinAbove: true } : lane} p={p} /> : null}
+          {worktree && badge && (badge.tone === "linked" || lane?.joinAbove || lane?.joinBelow) ? (
+            <WorktreeBar info={worktree} spec={badge} lane={lane} p={p} />
+          ) : null}
           <Leading
             node={node}
             mark={<ProviderMark provider={agent.provider} p={ctx.p} />}
@@ -1588,7 +1559,7 @@ function AgentRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
-            {worktree && badge && !inRun ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
+            {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={workspace?.branch ?? null} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
           </View>
         </>
@@ -1600,10 +1571,8 @@ function AgentRow({
 
 /**
  * Under a parent row: the branches its nested sessions work on, e.g. "3 nested: feat/x 2 · main 1".
- * It leads with the count and a "nested" arrow so it never reads as the row's own branch (that is
- * what the badge says). Shown only when the rows below do not already say it: when the row is
- * collapsed, or when its nested sessions span more than one branch. An expanded row whose children
- * are all on one branch leaves it to their badge and color bar.
+ * It leads with the count and a "nested" arrow to distinguish it from the row's own branch.
+ * Shown when the row is collapsed or its nested sessions span more than one branch.
  */
 function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow[] | null; open: boolean; ctx: Ctx }) {
   const { t } = useTranslation(sidebarText);
@@ -1636,41 +1605,18 @@ function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow
   );
 }
 
-/**
- * The line above a run of rows in one checkout: the branch (and worktree folder) once for all of
- * them, lined up with their titles. Not a session and not pressable; the tree lines and the color
- * bar run through it so the rows below still hang from their parent.
- */
-function RunHeader({ nodeKey, depth, ctx }: { nodeKey: string; depth: number; ctx: Ctx }) {
-  const info = ctx.rowCheckout(nodeKey);
-  const spec = worktreeBadge(info);
-  const { continues } = useContext(TrailContext);
-  if (!info || !spec) return null;
-  const { p } = ctx;
-  const x = (column: number) => connectorX(column) - 0.5;
+/** The workspace's recorded branch while the daemon's checkout details are unavailable. */
+function BranchLabel({ branch, p }: { branch: string | null; p: Palette }) {
+  const { t } = useTranslation(sidebarText);
+  if (!branch) return null;
   return (
     <View
-      style={{
-        paddingTop: 6,
-        paddingBottom: 2,
-        // Past the leading slot (16) and the row's gap (8), where the titles start.
-        paddingLeft: slotX(depth) + 16 + 8,
-        paddingRight: 12,
-        flexDirection: "row",
-        alignItems: "center",
-      }}
+      accessible
+      accessibilityLabel={t("worktreeMain", { branch })}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
     >
-      {[...continues, true].map((on, column) =>
-        on ? (
-          <View
-            key={column}
-            pointerEvents="none"
-            style={{ position: "absolute", left: x(column), top: -2, bottom: -2, width: 1, backgroundColor: p.guide }}
-          />
-        ) : null,
-      )}
-      <WorktreeBar info={info} spec={spec} lane={{ joinAbove: false, joinBelow: true }} p={p} />
-      <WorktreeBadge info={info} spec={spec} p={p} />
+      <Icon name="GitBranch" size={12} color={p.muted} />
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 12 }}>{branch}</Text>
     </View>
   );
 }
