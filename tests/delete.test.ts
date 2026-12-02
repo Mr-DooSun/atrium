@@ -1,0 +1,332 @@
+import "./helpers/isolated-home.ts";
+import { after, before, beforeEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { agentDeleteInputSchema, projectDeleteInputSchema, deleteOutputSchema } from "../shared/delete-rpc.ts";
+import { collectDescendants, handleAgentDelete, handleProjectDelete, isDeleteIdle } from "../server/delete.ts";
+import { checkWorktreeDirty } from "../server/core/worktree.ts";
+import { clearOwnHostId } from "../server/core/host-id.ts";
+
+const saved = { bin: process.env.PASEO_BIN, home: process.env.PASEO_HOME };
+let root: string;
+let stateFile: string;
+let logFile: string;
+let cleanDir: string;
+
+type Agent = { id: string; status: string; parentAgentId?: string | null; workspaceId?: string | null };
+type State = {
+  agents: Agent[];
+  projects: string[];
+  workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string }[];
+  failDelete?: string;
+  inspectStatus?: Record<string, string>;
+  delayMs?: number;
+};
+const state = (): State => JSON.parse(readFileSync(stateFile, "utf8"));
+const setState = (s: State) => writeFileSync(stateFile, JSON.stringify(s));
+const calls = (): string[][] => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const destructive = () => calls().filter((a) => a.includes("delete"));
+
+// Fake paseo CLI: logs argv, serves/mutates state.json. Never touches a real daemon.
+const FAKE = `#!${process.execPath}
+const fs = require("node:fs");
+const [stateFile, logFile] = [process.env.FAKE_STATE, process.env.FAKE_LOG];
+const args = process.argv.slice(2);
+fs.appendFileSync(logFile, JSON.stringify(args) + "\\n");
+const s = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+const rest = args.slice(2).filter((a) => a !== "--json");
+const out = (v) => { console.log(JSON.stringify(v)); };
+const save = () => fs.writeFileSync(stateFile, JSON.stringify(s));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  if (rest[0] === "inspect") {
+    const a = s.agents.find((x) => x.id === rest[1]);
+    if (!a) { process.exit(1); }
+    return out({ Id: a.id, Status: (s.inspectStatus || {})[a.id] || a.status });
+  }
+  if (rest[0] === "delete") {
+    if (s.delayMs) await sleep(s.delayMs);
+    if (s.failDelete === rest[1]) process.exit(1);
+    s.agents = s.agents.filter((x) => x.id !== rest[1]); save();
+    return out({ deletedCount: 1, agentIds: [rest[1]] });
+  }
+  if (rest[0] === "project" && rest[1] === "ls") return out(s.projects.map((projectId) => ({ projectId })));
+  if (rest[0] === "project" && rest[1] === "delete") {
+    const removed = s.workspaces.filter((w) => w.projectId === rest[2]).map((w) => w.id);
+    s.projects = s.projects.filter((p) => p !== rest[2]);
+    s.workspaces = s.workspaces.filter((w) => w.projectId !== rest[2]); save();
+    return out({ projectId: rest[2], removedWorkspaceIds: removed });
+  }
+  process.exit(2);
+})();
+`;
+
+const page = (entries: unknown[]) => ({ entries, pageInfo: { hasMore: false, nextCursor: null } });
+function ctx(hostId = "host-1") {
+  return {
+    paseo: {
+      hosts: { list: async () => ({ self: { serverId: hostId } }) },
+      agents: { list: async () => page(state().agents.map((agent) => ({ agent }))) },
+      workspaces: {
+        list: async (o: { filter: { projectId: string } }) => page(state().workspaces.filter((w) => w.projectId === o.filter.projectId)),
+      },
+    },
+  } as never;
+}
+
+before(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "atrium-delete-")));
+  stateFile = join(root, "state.json");
+  logFile = join(root, "calls.log");
+  cleanDir = join(root, "clean");
+  mkdirSync(cleanDir);
+  const bin = join(root, "paseo-fake");
+  writeFileSync(bin, FAKE);
+  chmodSync(bin, 0o755);
+  process.env.PASEO_BIN = bin;
+  process.env.FAKE_STATE = stateFile;
+  process.env.FAKE_LOG = logFile;
+});
+after(() => {
+  for (const [k, v] of [["PASEO_BIN", saved.bin], ["PASEO_HOME", saved.home]] as const) {
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  delete process.env.FAKE_STATE;
+  delete process.env.FAKE_LOG;
+  rmSync(root, { recursive: true, force: true });
+});
+beforeEach(() => {
+  clearOwnHostId();
+  process.env.PASEO_HOME = join(root, "home");
+  rmSync(logFile, { force: true });
+  setState({ agents: [], projects: [], workspaces: [] });
+});
+
+describe("schema", () => {
+  for (const bad of ["", " ", "a b", "a\nb", "a\x00b", "-rf", "--all", "a\tb", "a\x7fb"]) {
+    test(`rejects ${JSON.stringify(bad)}`, () => {
+      assert.equal(agentDeleteInputSchema.safeParse({ agentId: bad, hostId: "h" }).success, false);
+      assert.equal(projectDeleteInputSchema.safeParse({ projectId: "p", hostId: bad }).success, false);
+    });
+  }
+  test("accepts ordinary ids and validates output shape", () => {
+    assert.equal(agentDeleteInputSchema.safeParse({ agentId: "abc-1", hostId: "h" }).success, true);
+    assert.equal(deleteOutputSchema.safeParse({ ok: false, code: "nope", detail: "" }).success, false);
+  });
+  test("handlers throw on invalid input and run no CLI", async () => {
+    await assert.rejects(handleAgentDelete({ agentId: "-x", hostId: "host-1" }, ctx()));
+    assert.deepEqual(calls(), []);
+  });
+});
+
+describe("helpers", () => {
+  test("isDeleteIdle: only idle/closed", () => {
+    assert.equal(isDeleteIdle("idle"), true);
+    assert.equal(isDeleteIdle("closed"), true);
+    for (const s of ["running", "initializing", "error", "", "weird"]) assert.equal(isDeleteIdle(s), false);
+  });
+  test("collectDescendants is leaf-first, handles cycles and missing root", () => {
+    const a = (id: string, parentAgentId?: string) => ({ id, status: "idle", parentAgentId });
+    const agents = [a("root"), a("c1", "root"), a("g1", "c1"), a("c2", "root"), a("other")];
+    const ids = collectDescendants("root", agents).map((x) => x.id);
+    assert.equal(ids.at(-1), "root");
+    assert.equal(new Set(ids).size, 4);
+    assert.ok(ids.indexOf("g1") < ids.indexOf("c1"));
+    assert.ok(!ids.includes("other"));
+    assert.deepEqual(collectDescendants("nope", agents), []);
+    const cyc = [a("x", "y"), a("y", "x")];
+    assert.equal(collectDescendants("x", cyc).length, 2);
+  });
+  test("collectDescendants reads the parent label", () => {
+    const agents = [{ id: "p", status: "idle" }, { id: "k", status: "idle", labels: { "paseo.parent-agent-id": "p" } }];
+    assert.deepEqual(collectDescendants("p", agents).map((x) => x.id), ["k", "p"]);
+  });
+});
+
+describe("checkWorktreeDirty (real git)", () => {
+  const git = (cwd: string, ...a: string[]) => {
+    const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...a], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  let repo: string;
+  beforeEach(() => {
+    repo = join(root, "repo");
+    rmSync(repo, { recursive: true, force: true });
+    mkdirSync(repo);
+    git(repo, "init", "-q");
+    writeFileSync(join(repo, "a.txt"), "1");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "init");
+  });
+  test("clean", async () => assert.equal(await checkWorktreeDirty(repo), "clean"));
+  test("modified tracked file", async () => {
+    writeFileSync(join(repo, "a.txt"), "2");
+    assert.equal(await checkWorktreeDirty(repo), "dirty");
+  });
+  test("untracked file", async () => {
+    writeFileSync(join(repo, "new.txt"), "x");
+    assert.equal(await checkWorktreeDirty(repo), "dirty");
+  });
+  test("not a repo is clean", async () => assert.equal(await checkWorktreeDirty(cleanDir), "clean"));
+  test("missing directory and relative path are unknown", async () => {
+    assert.equal(await checkWorktreeDirty(join(root, "does-not-exist")), "unknown");
+    assert.equal(await checkWorktreeDirty("relative/path"), "unknown");
+  });
+});
+
+describe("agent.delete", () => {
+  const seed = (agents: Agent[], extra: Partial<State> = {}) => setState({ agents, projects: [], workspaces: [], ...extra });
+
+  test("other host: refused, no CLI", async () => {
+    seed([{ id: "a", status: "idle" }]);
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-2" }, ctx("host-1"));
+    assert.deepEqual(r, { ok: false, code: "other-host", detail: (r as { detail: string }).detail });
+    assert.deepEqual(calls(), []);
+  });
+  test("no context: fails closed as other-host", async () => {
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" });
+    assert.equal(r.ok === false && r.code, "other-host");
+    assert.deepEqual(calls(), []);
+  });
+  test("missing PASEO_HOME fails closed with no CLI", async () => {
+    delete process.env.PASEO_HOME;
+    seed([{ id: "a", status: "idle" }]);
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "cli-failed");
+    assert.deepEqual(calls(), []);
+    assert.equal(state().agents.length, 1);
+  });
+  test("not-found", async () => {
+    const r = await handleAgentDelete({ agentId: "ghost", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "not-found");
+    assert.deepEqual(destructive(), []);
+  });
+  test("running agent refused", async () => {
+    seed([{ id: "a", status: "running" }]);
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("running descendant refused; nothing deleted", async () => {
+    seed([{ id: "p", status: "idle" }, { id: "c", status: "running", parentAgentId: "p" }]);
+    const r = await handleAgentDelete({ agentId: "p", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("CLI inspect reporting running (daemon list says idle) is refused", async () => {
+    seed([{ id: "a", status: "idle" }], { inspectStatus: { a: "running" } });
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("success deletes descendants leaf-first and returns ids", async () => {
+    seed([
+      { id: "root", status: "idle" },
+      { id: "kid", status: "closed", parentAgentId: "root" },
+      { id: "grand", status: "idle", parentAgentId: "kid" },
+      { id: "unrelated", status: "running" },
+    ]);
+    const r = await handleAgentDelete({ agentId: "root", hostId: "host-1" }, ctx());
+    assert.deepEqual(r, { ok: true, deleted: ["grand", "kid", "root"] });
+    assert.deepEqual(destructive().map((a) => a.find((x) => ["grand", "kid", "root", "unrelated"].includes(x))), ["grand", "kid", "root"]);
+    assert.deepEqual(state().agents.map((a) => a.id), ["unrelated"]);
+    assert.ok(calls().every((a) => a[0] === "--home" && a.at(-1) === "--json"));
+    assert.equal(deleteOutputSchema.safeParse(r).success, true);
+  });
+  test("CLI delete failure → cli-failed", async () => {
+    seed([{ id: "a", status: "idle" }], { failDelete: "a" });
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "cli-failed");
+    assert.equal(state().agents.length, 1);
+  });
+  test("partial failure stops at the failing agent", async () => {
+    seed([{ id: "p", status: "idle" }, { id: "c", status: "idle", parentAgentId: "p" }], { failDelete: "p" });
+    const r = await handleAgentDelete({ agentId: "p", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "cli-failed");
+    assert.deepEqual(state().agents.map((a) => a.id), ["p"]);
+  });
+  test("overlapping delete → in-flight, and lock is released afterwards", async () => {
+    seed([{ id: "a", status: "idle" }, { id: "b", status: "idle" }], { delayMs: 300 });
+    const first = handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    await new Promise((r) => setTimeout(r, 100));
+    const second = await handleAgentDelete({ agentId: "b", hostId: "host-1" }, ctx());
+    assert.equal(second.ok === false && second.code, "in-flight");
+    assert.deepEqual(await first, { ok: true, deleted: ["a"] });
+    const third = await handleAgentDelete({ agentId: "b", hostId: "host-1" }, ctx());
+    assert.deepEqual(third, { ok: true, deleted: ["b"] });
+  });
+});
+
+describe("project.delete", () => {
+  const ws = (id: string, dir: string, extra = {}) => ({ id, projectId: "proj", workspaceDirectory: dir, ...extra });
+  const seed = (s: Partial<State>) => setState({ agents: [], projects: ["proj"], workspaces: [ws("w1", cleanDir)], ...s });
+
+  test("other host: refused, no CLI", async () => {
+    seed({});
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-2" }, ctx());
+    assert.equal(r.ok === false && r.code, "other-host");
+    assert.deepEqual(calls(), []);
+  });
+  test("missing PASEO_HOME fails closed", async () => {
+    delete process.env.PASEO_HOME;
+    seed({});
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "cli-failed");
+    assert.deepEqual(calls(), []);
+  });
+  test("unknown project → not-found", async () => {
+    seed({ projects: [] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "not-found");
+    assert.deepEqual(destructive(), []);
+  });
+  test("running agent in project workspace refused", async () => {
+    seed({ agents: [{ id: "a", status: "running", workspaceId: "w1" }] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("busy workspace refused", async () => {
+    seed({ workspaces: [ws("w1", cleanDir, { status: "running" })] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("dirty worktree refused (real git repo)", async () => {
+    const repo = join(root, "dirty-repo");
+    mkdirSync(repo);
+    const g = (...a: string[]) => spawnSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", ...a]);
+    g("init", "-q");
+    writeFileSync(join(repo, "f"), "x");
+    seed({ workspaces: [ws("w1", repo)] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "dirty-worktree");
+    assert.deepEqual(destructive(), []);
+  });
+  test("unverifiable workspace folder → cli-failed, nothing deleted", async () => {
+    seed({ workspaces: [ws("w1", join(root, "missing-dir"))] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "cli-failed");
+    assert.deepEqual(destructive(), []);
+  });
+  test("success returns project + workspace ids", async () => {
+    seed({ workspaces: [ws("w1", cleanDir), ws("w2", cleanDir)] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.deepEqual(r, { ok: true, deleted: ["proj", "w1", "w2"] });
+    assert.deepEqual(state().projects, []);
+    assert.equal(deleteOutputSchema.safeParse(r).success, true);
+  });
+  test("overlapping project deletes → in-flight", async () => {
+    seed({});
+    // slow CLI: delayMs only applies to agent delete, so hold the lock via a concurrent agent delete
+    setState({ ...state(), agents: [{ id: "a", status: "idle" }], delayMs: 300 });
+    const first = handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    await new Promise((r) => setTimeout(r, 100));
+    const second = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(second.ok === false && second.code, "in-flight");
+    await first;
+  });
+});
