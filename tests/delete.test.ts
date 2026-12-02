@@ -1,15 +1,18 @@
 import "./helpers/isolated-home.ts";
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync as mk, statSync,  mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { agentDeleteInputSchema, projectDeleteInputSchema, deleteOutputSchema } from "../shared/delete-rpc.ts";
 import { collectDescendants, handleAgentDelete, handleProjectDelete, isDeleteIdle } from "../server/delete.ts";
+import { pruneDeletedProject } from "../server/project-order.ts";
+import { projectOrderKey } from "../shared/project-order.ts";
 import { checkWorktreeDirty } from "../server/core/worktree.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 
+const isolatedHome = process.env.PASEO_HOME!; // the isolation helper has already pointed it at a temp dir
 const saved = { bin: process.env.PASEO_BIN, home: process.env.PASEO_HOME };
 let root: string;
 let stateFile: string;
@@ -21,6 +24,7 @@ type State = {
   agents: Agent[];
   projects: string[];
   workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string }[];
+  projectPath?: Record<string, string>;
   failDelete?: string;
   inspectStatus?: Record<string, string>;
   delayMs?: number;
@@ -53,7 +57,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     s.agents = s.agents.filter((x) => x.id !== rest[1]); save();
     return out({ deletedCount: 1, agentIds: [rest[1]] });
   }
-  if (rest[0] === "project" && rest[1] === "ls") return out(s.projects.map((projectId) => ({ projectId })));
+  if (rest[0] === "project" && rest[1] === "ls") return out(s.projects.map((projectId) => ({ projectId, path: (s.projectPath || {})[projectId] })));
   if (rest[0] === "project" && rest[1] === "delete") {
     const removed = s.workspaces.filter((w) => w.projectId === rest[2]).map((w) => w.id);
     s.projects = s.projects.filter((p) => p !== rest[2]);
@@ -328,5 +332,66 @@ describe("project.delete", () => {
     const second = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
     assert.equal(second.ok === false && second.code, "in-flight");
     await first;
+  });
+});
+
+describe("pruneDeletedProject and project.delete", () => {
+  const file = join(isolatedHome, "atrium", "project-order.json");
+  const legacyKey = "/repo/root";
+  const stored = () => JSON.parse(readFileSync(file, "utf8"));
+  const save = (v: unknown) => { mk(join(isolatedHome, "atrium"), { recursive: true }); writeFileSync(file, JSON.stringify(v)); };
+  beforeEach(() => { rmSync(join(isolatedHome, "atrium"), { recursive: true, force: true }); });
+  after(() => { rmSync(join(isolatedHome, "atrium"), { recursive: true, force: true }); });
+
+  test("removes only this host's hidden + order entry; keeps other hosts and legacy root-only keys", async () => {
+    save({
+      order: [projectOrderKey("h1", "/repo/root"), projectOrderKey("h2", "/repo/root"), legacyKey, projectOrderKey("h1", "/other")],
+      nodes: { g: ["k"] },
+      hiddenProjects: [{ hostId: "h1", projectId: "p1" }, { hostId: "h2", projectId: "p1" }, { hostId: "h1", projectId: "p2" }],
+    });
+    await pruneDeletedProject("h1", "p1", "/repo/root");
+    const s = stored();
+    assert.deepEqual(s.order, [projectOrderKey("h2", "/repo/root"), legacyKey, projectOrderKey("h1", "/other")]);
+    assert.deepEqual(s.hiddenProjects, [{ hostId: "h2", projectId: "p1" }, { hostId: "h1", projectId: "p2" }]);
+    assert.deepEqual(s.nodes, { g: ["k"] });
+  });
+  test("without a root path only the hidden entry goes", async () => {
+    save({ order: [projectOrderKey("h1", "/r")], nodes: {}, hiddenProjects: [{ hostId: "h1", projectId: "p1" }] });
+    await pruneDeletedProject("h1", "p1");
+    assert.deepEqual(stored().order, [projectOrderKey("h1", "/r")]);
+    assert.deepEqual(stored().hiddenProjects, []);
+  });
+  test("no-op writes nothing (no file created, existing file untouched)", async () => {
+    await pruneDeletedProject("h1", "p1", "/r");
+    assert.equal(existsSync(file), false);
+    save({ order: ["x"], nodes: {}, hiddenProjects: [] });
+    const before = statSync(file).mtimeMs;
+    await new Promise((r) => setTimeout(r, 20));
+    await pruneDeletedProject("h1", "p1", "/r");
+    assert.equal(statSync(file).mtimeMs, before);
+  });
+  test("an unreadable preference file is not overwritten (rejects)", async () => {
+    mk(file, { recursive: true }); // a directory where the file should be
+    await assert.rejects(pruneDeletedProject("h1", "p1", "/r"));
+  });
+
+  const ws = (id: string) => ({ id, projectId: "proj", workspaceDirectory: cleanDir });
+  test("project.delete success prunes that host's entries (path from project ls)", async () => {
+    save({ order: [projectOrderKey("host-1", "/the/root"), projectOrderKey("host-2", "/the/root")], nodes: {}, hiddenProjects: [{ hostId: "host-1", projectId: "proj" }, { hostId: "host-2", projectId: "proj" }] });
+    setState({ agents: [], projects: ["proj"], projectPath: { proj: "/the/root" }, workspaces: [ws("w1")] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.deepEqual(r, { ok: true, deleted: ["proj", "w1"] });
+    assert.deepEqual(stored().order, [projectOrderKey("host-2", "/the/root")]);
+    assert.deepEqual(stored().hiddenProjects, [{ hostId: "host-2", projectId: "proj" }]);
+  });
+  test("a prune failure does not fail the RPC (CLI delete still happened once)", async () => {
+    mk(file, { recursive: true });
+    setState({ agents: [], projects: ["proj"], projectPath: { proj: "/the/root" }, workspaces: [ws("w1")] });
+    const warn = console.warn; console.warn = () => {};
+    try {
+      const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+      assert.deepEqual(r, { ok: true, deleted: ["proj", "w1"] });
+    } finally { console.warn = warn; }
+    assert.equal(calls().filter((a) => a.includes("delete")).length, 1);
   });
 });

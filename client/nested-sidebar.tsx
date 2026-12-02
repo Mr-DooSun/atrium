@@ -1349,8 +1349,8 @@ function WorkspaceRow({
   const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject);
   const ownHost = useOwnHost();
   const deleteTarget = useMemo(
-    () => (rootAgent ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
-    [rootAgent],
+    () => (rootAgent && node.agentKey ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
+    [rootAgent, node.agentKey],
   );
   const del = useDelete(deleteTarget, ws?.project ?? null, ctx.view.navigation.openProject);
   const rename = useRename(reference ?? null, ws?.title ?? null);
@@ -1367,7 +1367,8 @@ function WorkspaceRow({
   // Only finished work: nothing in this row or below it is running.
   const canArchive = ws.indicator !== "running" && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = canDeleteSession({
-    hasAgent: !!rootAgent,
+    // Several root sessions: the row only stands for the most recent one, so it isn't a delete target.
+    hasAgent: !!rootAgent && !!node.agentKey,
     running: ws.indicator === "running" || !!root?.activeTurn,
     hasActiveDescendants,
     ownHost,
