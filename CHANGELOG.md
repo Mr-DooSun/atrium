@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-03
+
 ### Added
 
 - Delete a session for good from its row, next to Archive. Its sub-sessions and their history go with it; files on disk stay.
@@ -190,7 +192,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.6.0
