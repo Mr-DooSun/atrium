@@ -6,7 +6,7 @@ import { panesText } from "../chat-strings";
 import { onOpenInPanes, openInPanes } from "./drop-bus";
 import { addPane } from "./layout";
 import { PanesScreen } from "./screen";
-import { setPanes, usePanes, watchOtherWindows } from "./store";
+import { setPanes, setFocusedKey, noteOpen, usePanes, watchOtherWindows } from "./store";
 
 export const PANES_SCREEN = "panes";
 
@@ -31,7 +31,10 @@ export function registerPanes(client: PluginClientContext): () => void {
     // bring the screen up. Registered first, so anything queued before the plugin loaded lands
     // here once; the screen's own listener only offers to add the family.
     onOpenInPanes(({ agent }) => {
-      setPanes((prev) => addPane(prev, { kind: "agent", key: agent.key, hostId: agent.hostId, id: agent.id }));
+      const ref = { kind: "agent" as const, key: agent.key, hostId: agent.hostId, id: agent.id };
+      noteOpen(ref);
+      setPanes((prev) => prev.some(p => p.key === ref.key) ? prev : addPane(prev, ref));
+      setFocusedKey(ref.key);
       client.openScreen({ screenId: PANES_SCREEN });
     }),
     client.addScreen({ id: PANES_SCREEN, title: panesText.message("title"), Component: PanesScreen }),

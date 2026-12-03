@@ -79,7 +79,7 @@ test("duplicate pane keys never reach storage twice", async () => {
   const storage = fakeStorage();
   const { store } = await load(storage);
   store.setPanes([p("a"), p("a"), p("b")]);
-  const saved = JSON.parse(storage.writes.at(-1) ?? "[]") as unknown[][];
+  const saved = JSON.parse(storage.data.get("atrium.panes.v1") ?? "[]") as unknown[][];
   assert.deepEqual(saved.map((e) => e[2]), ["a", "b"]);
 });
 
@@ -133,7 +133,7 @@ test("a width for a pane that is not open does not throw and is not persisted", 
   const { store } = await load(storage);
   store.setPanes([p("a")]);
   assert.doesNotThrow(() => store.setPaneWidth("ghost", 400));
-  const saved = JSON.parse(storage.writes.at(-1) ?? "[]") as unknown[][];
+  const saved = JSON.parse(storage.data.get("atrium.panes.v1") ?? "[]") as unknown[][];
   assert.deepEqual(saved.map((e) => e[2]), ["a"]);
   assert.equal(saved[0].length, 3, "pane a has no custom width");
 });
@@ -310,3 +310,37 @@ test("watchOtherWindows registers nothing without storage, and is harmless witho
 });
 
 test.after(() => hooks.deregister());
+
+test('host restore replaces only its partition and preserves an open requested while loading', async () => {
+  const storage = fakeStorage();
+  const { store } = await load(storage);
+  const ref = (hostId: string, id: string): PaneRef => ({ kind: 'agent', hostId, id, key: JSON.stringify([hostId, id]) });
+  const old = ref('host-a', 'old');
+  const foreign = ref('host-b', 'foreign');
+  const restored = ref('host-a', 'restored');
+  const pending = ref('host-a', 'pending');
+  store.setPanes([old, foreign]);
+  store.setPaneWidth(foreign.key, 470);
+  store.noteOpen(pending);
+  store.applyHostLayout('host-a', { version: 1, panes: serializePanes([restored], new Map([[restored.key, 520]])), tiles: JSON.stringify(restored.key), focusedKey: restored.key });
+  assert.deepEqual(keys(store.getPanes()), [restored.key, pending.key, foreign.key]);
+  assert.equal(store.getPaneWidths().get(restored.key), 520);
+  assert.equal(store.getPaneWidths().get(foreign.key), 470);
+  assert.equal(store.getFocusedKey(), pending.key);
+  const reload = await load(storage);
+  assert.deepEqual(keys(reload.store.getPanes()), [restored.key, pending.key, foreign.key]);
+  assert.equal(reload.store.getPaneWidths().get(restored.key), 520);
+});
+
+test('manual tile proportions and focus survive local reload', async () => {
+  const storage = fakeStorage();
+  const { store } = await load(storage);
+  const a = p('a'), b = p('b');
+  store.setPanes([a, b]);
+  const tree = { kind: 'split' as const, dir: 'row' as const, children: [{ kind: 'leaf' as const, key: a.key }, { kind: 'leaf' as const, key: b.key }], sizes: [0.65, 0.35] };
+  store.setTiles(tree);
+  store.setFocusedKey(b.key);
+  const reloaded = await load(storage);
+  assert.deepEqual(reloaded.store.getTiles(), tree);
+  assert.equal(reloaded.store.getFocusedKey(), b.key);
+});

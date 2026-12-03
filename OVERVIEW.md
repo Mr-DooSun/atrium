@@ -19,6 +19,8 @@ The Panes screen puts the chats of many agents next to each other, across projec
 - Each active pane has its own text box. Messages join an active turn, and panes keep the chat history available when a session becomes read-only. Panes show who sent instructions to a sub-agent. When an agent asks something, the pane answers it in place: pick options or type an answer to a question, approve or reject a plan, allow or deny a tool call. Each pane also links to the original Paseo chat.
 - Tool calls show what they ran or touched (the command, the file, the query) and how they went; runs of tool calls fold into one line. To-do lists show as checklists and reasoning stays folded until opened.
 - On a wide screen the panes fill the screen without scrolling. Drop a session (or drag a pane by its grip) onto the left, right, top or bottom edge of a pane to split it there; drag the lines between panes to resize them, and double-click a line to share the space equally. Sub-agents open below their parent. On a phone, panes sit in a row and page sideways.
+- Select a pane to make it active. Maximize it to read one conversation, then restore the split. Rebalance arranges the sessions in a grid. Save a split view by name to reopen the same set of conversations and their layout, or place the saved split beside the selected pane. Chats that are already open keep their positions.
+- While using the Panes screen, Cmd/Ctrl+1 through 9 selects a pane by position. Cmd/Ctrl+Shift+[ and ] step through the panes.
 
 ## Usage for additional accounts
 
@@ -75,7 +77,8 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 **Files it writes**
 
 - `~/.paseo/atrium/project-order.json` (or under `$PASEO_HOME`) stores project and session order and `hiddenProjects`, a list of host and project IDs. Deleting a project removes its entries for that host. If the file does not exist yet, an earlier version’s `nested-agents/project-order.json` in the same daemon home is copied once.
-- Web and Electron use local storage for folded sidebar rows, open panes and pane widths. Paseo saves the General preview count in the plugin's device settings.
+- The daemon stores its own open agent references, pane dimensions, tile arrangement and focused pane in `$PASEO_HOME/atrium/pane-layout/<host-hash>.json` (under `~/.paseo` by default). The client reads and saves this through the pane layout RPCs. On first use it can initialize the layout from the existing device state.
+- Web and Electron use local storage for folded sidebar rows, open panes, pane widths, focus, tile arrangement and named split views. Views spanning multiple hosts are kept on the device. Paseo saves the General preview count in the plugin's device settings.
 - The `~/.paseo-chat` folder for General chats.
 - Antigravity's `~/.gemini/config/mcp_config.json` or `<project>/.agents/mcp_config.json`, only when you add or remove an Antigravity MCP server.
 
