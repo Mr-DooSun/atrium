@@ -42,6 +42,10 @@ export interface PaneProps {
   /** The agent's open permission requests, answered in the pane. */
   requests?: readonly PermissionRequest[];
   onClose(agent: AgentRef): void;
+  selected?: boolean;
+  maximized?: boolean;
+  onSelect?(agent: AgentRef): void;
+  onMaximize?(agent: AgentRef): void;
   onOpen(agent: AgentRef): void;
   /** Swap the family with its neighbor. Omitted (tiled layout): no move buttons. */
   onMoveFamily?(agent: AgentRef, delta: -1 | 1): void;
@@ -99,6 +103,10 @@ export const Pane = memo(function Pane({
   waitingPermission = false,
   requests = NO_REQUESTS,
   onClose,
+  selected,
+  maximized,
+  onSelect,
+  onMaximize,
   onOpen,
   onMoveFamily,
   reorder,
@@ -140,7 +148,15 @@ export const Pane = memo(function Pane({
   const last = link.index === link.size - 1;
 
   return (
-    <View style={{ width, height: "100%", opacity: dragging ? 0.45 : 1 }}>
+    <View
+      onTouchStart={() => onSelect?.(agent)}
+      {...(Platform.OS === "web" ? {
+        dataSet: { atriumPaneKey: agent.key },
+        onPointerDownCapture: () => onSelect?.(agent),
+        onFocusCapture: () => onSelect?.(agent),
+      } as object : {})}
+      style={{ width, height: "100%", opacity: dragging ? 0.45 : 1 }}
+    >
       {/* Family band: one color across the whole family, bridging the gaps between its panes. */}
       {band ? (
       <View style={{ height: PANE_BAND, justifyContent: "center" }}>
@@ -173,9 +189,9 @@ export const Pane = memo(function Pane({
         style={{
           flex: 1,
           minHeight: 0,
-          borderWidth: 1,
-          borderColor: linked ? link.color : p.guide,
-          borderTopWidth: linked ? 3 : 1,
+          borderWidth: selected ? 2 : 1,
+          borderColor: selected ? p.running : linked ? link.color : p.guide,
+          borderTopWidth: linked ? 3 : selected ? 2 : 1,
           borderRadius: 10,
           backgroundColor: p.background,
           overflow: "hidden",
@@ -192,13 +208,13 @@ export const Pane = memo(function Pane({
               <ProviderMark provider={info?.provider ?? ""} p={p} />
             )}
           </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <Pressable testID="atrium-pane-select" accessibilityRole="button" accessibilityLabel={t("selectPane", { title })} accessibilityState={{ selected }} onPress={() => onSelect?.(agent)} onFocus={() => onSelect?.(agent)} style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ color: gone ? p.muted : p.foreground, fontSize: 14, lineHeight: TITLE_LINE, fontWeight: "600", textAlign: "left" }}>
               {title}
             </Text>
             {info ? <PlaceLine agent={agent} p={p} /> : null}
             {link.parent ? <ParentLine parent={link.parent} p={p} /> : null}
-          </View>
+          </Pressable>
           {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
           {first && onMoveFamily ? (
             <>
@@ -206,6 +222,7 @@ export const Pane = memo(function Pane({
               <HeaderButton icon="ChevronRight" label={t("moveRight")} p={p} disabled={!link.canMoveRight} onPress={() => onMoveFamily(agent, 1)} />
             </>
           ) : null}
+          {onMaximize ? <HeaderButton icon={maximized ? "Minimize2" : "Maximize2"} label={t(maximized ? "restorePane" : "maximizePane")} p={p} onPress={() => onMaximize(agent)} /> : null}
           <HeaderButton icon="ExternalLink" label={t("openInPaseo")} p={p} onPress={() => onOpen(agent)} />
           <HeaderButton icon="X" label={t("close")} p={p} onPress={() => onClose(agent)} />
         </View>
@@ -259,6 +276,8 @@ function DragGrip({ agent, handlers, label, p }: { agent: AgentRef; handlers: Pa
   latest.current = { agent, handlers };
   const lastX = useRef(0);
   const lastY = useRef(0);
+  const grip = useRef<View>(null);
+  const dragging = useRef(false);
   const responder = useMemo(
     () =>
       PanResponder.create({
@@ -268,24 +287,31 @@ function DragGrip({ agent, handlers, label, p }: { agent: AgentRef; handlers: Pa
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (e) => {
           clearTextSelection();
+          dragging.current = true;
+          if (Platform.OS === "web") (grip.current as unknown as { focus?(): void } | null)?.focus?.();
           lastX.current = pageXOf(e);
           lastY.current = pageYOf(e);
           latest.current.handlers.onStart(latest.current.agent, lastX.current, lastY.current);
         },
         onPanResponderMove: (e) => {
+          if (!dragging.current) return;
           lastX.current = pageXOf(e);
           lastY.current = pageYOf(e);
           latest.current.handlers.onMove(lastX.current, lastY.current);
         },
-        onPanResponderRelease: () => latest.current.handlers.onEnd(lastX.current, lastY.current),
-        onPanResponderTerminate: () => latest.current.handlers.onEnd(null, null),
+        onPanResponderRelease: () => { if (dragging.current) latest.current.handlers.onEnd(lastX.current, lastY.current); dragging.current = false; },
+        onPanResponderTerminate: () => { if (dragging.current) latest.current.handlers.onEnd(null, null); dragging.current = false; },
       }),
     [],
   );
   const [hovered, setHovered] = useState(false);
   return (
-    <View
+    <View ref={grip}
       {...responder.panHandlers}
+      {...(Platform.OS === "web" ? { tabIndex: -1, onKeyDown: (e: { key: string; preventDefault(): void; stopPropagation(): void }) => {
+        if (e.key !== "Escape" || !dragging.current) return;
+        dragging.current = false; latest.current.handlers.onEnd(null, null); e.preventDefault(); e.stopPropagation();
+      }} as object : {})}
       accessible
       accessibilityLabel={label}
       onPointerEnter={() => setHovered(true)}
@@ -747,6 +773,7 @@ function Composer({
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6, padding: 8, borderTopWidth: 1, borderTopColor: p.guide }}>
       <TextInput
+        testID="atrium-pane-composer"
         multiline
         value={text}
         onChangeText={setText}

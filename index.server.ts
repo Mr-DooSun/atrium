@@ -3,6 +3,7 @@ import { registerChat } from "./server/chat";
 import { registerProject } from "./server/project";
 import { registerProjectOrder } from "./server/project-order";
 import { registerToolbox } from "./server/toolbox";
+import { registerPaneLayout } from "./server/pane-layout";
 import { registerUsage } from "./server/usage";
 
 export default function contribute(server: PluginServerContext) {
@@ -11,5 +12,6 @@ export default function contribute(server: PluginServerContext) {
   registerProject(server);
   registerProjectOrder(server);
   registerUsage(server);
+  registerPaneLayout(server);
   return () => {};
 }

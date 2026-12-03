@@ -41,8 +41,13 @@ import {
   type PaneRef,
 } from "./layout";
 import { NO_TEXT_SELECT, PANE_BAND, Pane, type PaneLink, type PaneReorderHandlers, type PaneResize } from "./pane";
-import { setPaneWidth, setPanes, usePaneWidths, usePanes } from "./store";
+import { setPaneWidth, setPanes, usePaneWidths, usePanes, setFocusedKey, useFocusedKey, getTiles, setTiles, useTiles, noteOpen, layoutSnapshot, replaceLayout, useReturnHistory, pushReturnLayout, popReturnLayout } from "./store";
 import { SLIDE, Slot } from "./motion";
+import { GroupsMenu } from "./groups-menu";
+import { migratePaneLayout, type PaneLayout } from "../../shared/panes/layout-rpc";
+import { serializePanes } from "./layout";
+import { usePanePersistence } from "./persistence";
+import { adjacentTile, gridTiles, minTileSize, layoutTiles, parseTiles, TILE_MIN_WIDTH, TILE_MIN_HEIGHT, reconcileTiles, settleTiles, tileKeys, resolveFocusedKey, serializeTiles, type TileSide } from "./tiles";
 import { TileArea } from "./tile-area";
 import { usePermissionRequests } from "../pending-permissions";
 
@@ -80,6 +85,40 @@ export function PanesScreen(props: PluginScreenProps) {
   const permissionRequests = usePermissionRequests();
   // Timelines and links come from the plugin's own host; other hosts' panes show a notice.
   const ownHost = props.host.id;
+  const { ready, failed } = usePanePersistence(ownHost);
+  const focusedKey = useFocusedKey();
+  const focusedKeyRef = useRef(focusedKey);
+  focusedKeyRef.current = focusedKey;
+  const [maximizedKey, setMaximizedKey] = useState<string | null>(null);
+  const history = useReturnHistory();
+  const switchSplit = (layout: PaneLayout) => {
+    const before = layoutSnapshot();
+    const previous = migratePaneLayout(before.panes, before.tiles, before.focusedKey);
+    if (JSON.stringify(previous) === JSON.stringify(layout)) return;
+    pushReturnLayout(previous);
+    replaceLayout(layout);
+    setMaximizedKey(null);
+  };
+  const returnSplit = () => {
+    const previous = popReturnLayout();
+    if (!previous) return;
+    replaceLayout(previous);
+    setMaximizedKey(null);
+  };
+  const solo = () => {
+    const pane = panes.find(p => p.key === focusedKey);
+    if (pane) switchSplit({ version: 1, panes: serializePanes([pane]), tiles: JSON.stringify(pane.key), focusedKey: pane.key });
+  };
+  const selectKey = useCallback((key: string | null) => {
+    if (!key) return;
+    setFocusedKey(key);
+    setMaximizedKey(prev => prev ? key : null);
+  }, []);
+  const onSelect = useCallback((agent: AgentRef) => selectKey(agent.key), [selectKey]);
+  const onMaximize = useCallback((agent: AgentRef) => {
+    setFocusedKey(agent.key);
+    setMaximizedKey(prev => prev === agent.key ? null : agent.key);
+  }, []);
 
   // Panes passed in the screen's params (`agents`, the persisted form) open once.
   const paramAgents = props.params.agents;
@@ -87,7 +126,7 @@ export function PanesScreen(props: PluginScreenProps) {
     if (!paramAgents || appliedParams.has(paramAgents)) return;
     appliedParams.add(paramAgents);
     const incoming = parsePanes(paramAgents);
-    if (incoming.length > 0) setPanes((prev) => addPanes(prev, incoming));
+    if (incoming.length > 0) { incoming.forEach(noteOpen); setPanes((prev) => addPanes(prev, incoming)); setFocusedKey(incoming[incoming.length - 1].key); }
   }, [paramAgents]);
 
   // ── Family links: live parent map from client state, chatLinks for the rest ──
@@ -112,7 +151,7 @@ export function PanesScreen(props: PluginScreenProps) {
     [panes, keyById, ownHost],
   );
   const links = useQuery({
-    queryKey: ["atrium", "panes", "links", unknownIds],
+    queryKey: ["atrium", "panes", "links", ownHost, unknownIds],
     queryFn: () => fetchLinks({ agentIds: unknownIds }),
     enabled: unknownIds.length > 0,
     staleTime: 60_000,
@@ -125,18 +164,80 @@ export function PanesScreen(props: PluginScreenProps) {
       const live = parentByKey.get(key);
       if (live) return live;
       const pane = panes.find((x) => x.key === key);
-      if (!pane) return null;
+      if (!pane || pane.hostId !== ownHost) return null;
       const link = links.data?.links.find((l) => l.agentId === pane.id);
       if (!link?.parentAgentId) return null;
       return keyById.get(`${pane.hostId}\u0000${link.parentAgentId}`)
         ?? panes.find((x) => x.hostId === pane.hostId && x.id === link.parentAgentId)?.key
         ?? null;
     },
-    [parentByKey, panes, links.data, keyById],
+    [parentByKey, panes, links.data, keyById, ownHost],
   );
 
   const groups = useMemo(() => groupByFamily(panes, parentOf), [panes, parentOf]);
   const arranged = useMemo(() => groups.flatMap((g) => g.panes), [groups]);
+  const tree = useTiles();
+  useEffect(() => {
+    if (!ready) return;
+    const next = settleTiles(tree, reconcileTiles(tree, arranged.map(p => p.key), parentOf), parentOf);
+    if (serializeTiles(next) !== serializeTiles(tree)) setTiles(next);
+    const focus = resolveFocusedKey(next, focusedKey, tree);
+    if (focus !== focusedKey) setFocusedKey(focus);
+    if (maximizedKey && !arranged.some(p => p.key === maximizedKey)) setMaximizedKey(null);
+    else if (maximizedKey && focusedKey && maximizedKey !== focusedKey) setMaximizedKey(focusedKey);
+  }, [ready, tree, arranged, parentOf, focusedKey, maximizedKey]);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const available = { x: 0, y: 0, width: Math.max(0, viewport.width - PAD * 2), height: Math.max(0, viewport.height - PAD * 2 - 44) };
+  const compact = props.layout.compact || !!(tree && viewport.width > 0 &&
+    (minTileSize(tree, "row", GAP) > available.width || minTileSize(tree, "col", GAP) > available.height ||
+      [...layoutTiles(tree, available, GAP).rects.values()].some(rect => rect.width < TILE_MIN_WIDTH - .01 || rect.height < TILE_MIN_HEIGHT - .01)));
+  const tileOrder = tileKeys(tree);
+  const order = compact ? arranged.map(p => p.key) : tileOrder.length ? tileOrder : arranged.map(p => p.key);
+  const cycle = (delta: number) => {
+    if (!order.length) return;
+    const index = order.indexOf(focusedKey ?? "");
+    selectKey(order[(index + delta + order.length) % order.length]);
+  };
+  type Keyboard = { key: string; code?: string; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; altKey?: boolean; isComposing?: boolean; keyCode?: number;
+    nativeEvent?: { keyCode?: number; isComposing?: boolean; code?: string }; target?: { closest?(selector: string): unknown }; preventDefault(): void; stopPropagation(): void };
+  const focusAfterKeyboard = useRef<string | null>(null);
+  const requestFocus = (key: string | null) => {
+    if (!key) return;
+    focusAfterKeyboard.current = key;
+    selectKey(key);
+    setTimeout(() => focusSelected(key), 30);
+  };
+  const focusSelected = (key: string) => {
+    if (Platform.OS !== "web" || focusAfterKeyboard.current !== key) return;
+    type WebNode = { getAttribute?(name: string): string | null; querySelector?(selector: string): { focus?(): void } | null; querySelectorAll?(selector: string): ArrayLike<WebNode> };
+    const frame = frameRef.current as unknown as WebNode | null;
+    const node = Array.from(frame?.querySelectorAll?.("[data-atrium-pane-key]") ?? []).find(node => node.getAttribute?.("data-atrium-pane-key") === key);
+    if (!node) return;
+    const target = node.querySelector?.('textarea[data-testid="atrium-pane-composer"]:not([disabled]), input[data-testid="atrium-pane-composer"]:not([disabled])') ?? node.querySelector?.('[data-testid="atrium-pane-select"]');
+    if (target?.focus) { target.focus(); focusAfterKeyboard.current = null; }
+  };
+  const onKeyboard = (event: Keyboard) => {
+    if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229 || event.target?.closest?.('[role="dialog"]')) return;
+    if (!ready) return;
+    if (event.key === "Escape" && reorderKey.current) {
+      reorderKey.current = null; pointerX.current = null; setReordering(null); setHoverIndex(null);
+      event.preventDefault(); event.stopPropagation(); return;
+    }
+    if (event.key === "Escape" && maximizedKey) { setMaximizedKey(null); event.preventDefault(); event.stopPropagation(); return; }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey && !event.shiftKey) return;
+    const key = event.key;
+    if (!event.shiftKey && !event.altKey && /^[1-9]$/.test(key) && order[Number(key) - 1]) requestFocus(order[Number(key) - 1]);
+    else if (event.shiftKey && !event.altKey && (["BracketLeft", "BracketRight"].includes(event.code ?? event.nativeEvent?.code ?? "") || ["[", "]", "{", "}"].includes(key))) {
+      if (!order.length) return;
+      const delta = (event.code ?? event.nativeEvent?.code) === "BracketRight" || key === "]" || key === "}" ? 1 : -1;
+      requestFocus(order[(order.indexOf(focusedKey ?? "") + delta + order.length) % order.length]);
+    }
+    else if (event.shiftKey && event.altKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
+      if (compact) cycle(key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1);
+      else requestFocus(adjacentTile(tree, focusedKey, ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" } as Record<string, TileSide>)[key]));
+    } else return;
+    event.preventDefault(); event.stopPropagation();
+  };
   const linkOf = useMemo(() => {
     const out = new Map<string, PaneLink>();
     groups.forEach((g, groupIndex) => {
@@ -164,13 +265,14 @@ export function PanesScreen(props: PluginScreenProps) {
   }, [groups, parentOf]);
 
   // ── Geometry & virtualization ──
-  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+
   const [scrollX, setScrollX] = useState(0);
   const [scrollHeight, setScrollHeight] = useState(0);
-  const compact = props.layout.compact;
+
   // Wide screens tile the panes to fit (tile-area.tsx); phones page through a row of them.
   const tiled = !compact;
-  const width = paneWidth(viewport.width - PAD * 2, GAP);
+  useEffect(() => { if (compact) setMaximizedKey(null); }, [compact]);
+  const width = compact ? Math.max(1, viewport.width - PAD * 2) : paneWidth(viewport.width - PAD * 2, GAP);
   const savedWidths = usePaneWidths();
   // Live width while a resize handle is being dragged; committed to the store on release.
   const [resizing, setResizing] = useState<{ key: string; width: number } | null>(null);
@@ -226,11 +328,20 @@ export function PanesScreen(props: PluginScreenProps) {
     const { parentOf, allAgents } = latest.current;
     const ref = toRef(payload.agent);
     markFresh(ref.key);
+    noteOpen(ref);
+    setFocusedKey(ref.key);
+    setMaximizedKey(null);
     setPanes((prev) => arrangeByFamily(addPane(arrangeByFamily(prev, parentOf), ref, index), parentOf));
     setOfferAgent(ref);
   }, [markFresh]);
 
-  const onClose = useCallback((agent: AgentRef) => setPanes((prev) => removePane(prev, agent.key)), []);
+  const onClose = useCallback((agent: AgentRef) => {
+    const tree = getTiles();
+    const next = settleTiles(tree, reconcileTiles(tree, latest.current.arranged.filter(p => p.key !== agent.key).map(p => p.key), latest.current.parentOf), latest.current.parentOf);
+    setFocusedKey(resolveFocusedKey(next, focusedKeyRef.current, tree));
+    setPanes((prev) => removePane(prev, agent.key));
+    setTiles(next);
+  }, []);
   const onMoveFamily = useCallback((agent: AgentRef, delta: -1 | 1) => {
     const { parentOf } = latest.current;
     setPanes((prev) => moveGroup(arrangeByFamily(prev, parentOf), parentOf, rootOf(agent.key, parentOf), delta));
@@ -268,7 +379,7 @@ export function PanesScreen(props: PluginScreenProps) {
   // pointer); this zone covers the empty screen and the row layout.
   const tileZone = tiled && arranged.length > 0;
   useEffect(() => {
-    if (tileZone) return;
+    if (tileZone || !ready) return;
     const id = `atrium.panes.${++zoneSeq}`;
     const indexAt = (x: number) => {
       const rect = rectRef.current;
@@ -293,7 +404,7 @@ export function PanesScreen(props: PluginScreenProps) {
         open(payload, indexAt(at.x));
       },
     });
-  }, [open, tileZone]);
+  }, [open, tileZone, ready]);
   useEffect(() => {
     if (!dragging) setHoverIndex(null);
   }, [dragging]);
@@ -413,6 +524,14 @@ export function PanesScreen(props: PluginScreenProps) {
   useEffect(() => () => {
     if (snapTimer.current) clearTimeout(snapTimer.current);
   }, []);
+  useEffect(() => {
+    if (!compact || !focusedKey || reordering || resizing) return;
+    const index = arranged.findIndex(p => p.key === focusedKey);
+    if (index >= 0 && Math.abs(scrollXRef.current - offsets[index]) > 2) {
+      scrollRef.current?.scrollTo({ x: offsets[index], animated: false });
+    }
+  }, [compact, focusedKey, arranged, offsets, reordering, resizing]);
+  useEffect(() => { if (focusAfterKeyboard.current) focusSelected(focusAfterKeyboard.current); }, [focusedKey, mounted]);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = e.nativeEvent.contentOffset.x;
     scrollXRef.current = x;
@@ -424,6 +543,9 @@ export function PanesScreen(props: PluginScreenProps) {
       const step = width + GAP;
       const target = Math.round(scrollXRef.current / step) * step;
       if (Math.abs(target - scrollXRef.current) > 1) scrollRef.current?.scrollTo({ x: target, animated: true });
+      const pane = latest.current.arranged[Math.round(target / step)];
+      if (pane) setFocusedKey(pane.key);
+      if (focusAfterKeyboard.current) focusSelected(focusAfterKeyboard.current);
     }, WEB_SNAP_SETTLE_MS);
   };
   // Stable AgentRef per pane key, so memo(Pane) holds across scroll and resize renders.
@@ -453,22 +575,34 @@ export function PanesScreen(props: PluginScreenProps) {
   const slide = Platform.OS === "web" && !reordering && !resizing ? SLIDE : null;
 
   return (
-    <View ref={frameRef} onLayout={onLayout} style={{ flex: 1, backgroundColor: p.background }}>
-      <Toolbar count={arranged.length} p={p} onCloseAll={() => setPanes([])} />
-      {familyOffer ? (
+    <View ref={frameRef} onLayout={onLayout} {...(Platform.OS === "web" ? { onKeyDown: onKeyboard } as object : {})} style={{ flex: 1, backgroundColor: p.background }}>
+      <Toolbar count={ready ? arranged.length : 0} p={p} position={Math.max(0, order.indexOf(focusedKey ?? "")) + 1}
+        onPrevious={() => cycle(-1)} onNext={() => cycle(1)} compact={props.layout.compact}
+        onRestore={maximizedKey ? () => setMaximizedKey(null) : undefined}
+        groups={ready ? <GroupsMenu p={p} compact={props.layout.compact} count={arranged.length} canReturn={history.length > 0} canSolo={arranged.length > 1 && !!focusedKey} onSwitch={switchSplit} onSolo={solo} onReturn={returnSplit} canDock={layout => {
+          if (props.layout.compact) return true;
+          const tree = parseTiles(layout.tiles);
+          const { rects } = layoutTiles(tree, { x: 0, y: 0, width: Math.max(0, viewport.width - PAD * 2), height: Math.max(0, viewport.height - PAD * 2 - 44 - (familyOffer ? 40 : 0)) }, GAP);
+          return [...rects.values()].every(rect => rect.width >= TILE_MIN_WIDTH && rect.height >= TILE_MIN_HEIGHT);
+        }} /> : null}
+        onRebalance={() => { setTiles(gridTiles(reconcileTiles(getTiles(), arranged.map(p => p.key), parentOf), parentOf)); setMaximizedKey(null); }}
+        onCloseAll={() => { setPanes([]); setTiles(null); setFocusedKey(null); setMaximizedKey(null); }} />
+      {failed ? <Text style={{ color: p.danger, paddingHorizontal: PAD }}>{t("layoutSaveFailed")}</Text> : null}
+      {ready && familyOffer ? (
         <FamilyOffer
           offer={familyOffer}
           p={p}
           onAccept={() => {
             const { parentOf } = latest.current;
             const { agent, children } = familyOffer;
+            setMaximizedKey(null);
             setPanes((prev) => addFamilyMembers(prev, parentOf, agent.key, children.map(toRef)));
             setOfferAgent(null);
           }}
           onDismiss={() => setOfferAgent(null)}
         />
       ) : null}
-      {arranged.length === 0 ? (
+      {!ready ? <Text style={{ color: p.muted, padding: PAD }}>{t("loading")}</Text> : arranged.length === 0 ? (
         <View
           style={{
             flex: 1,
@@ -503,6 +637,10 @@ export function PanesScreen(props: PluginScreenProps) {
           fresh={fresh.current}
           dragging={dragging}
           onClose={onClose}
+          focusedKey={focusedKey}
+          maximizedKey={maximizedKey}
+          onSelect={onSelect}
+          onMaximize={onMaximize}
           onOpen={onOpen}
           onAdd={open}
         />
@@ -512,6 +650,11 @@ export function PanesScreen(props: PluginScreenProps) {
           horizontal
           scrollEnabled={!reordering && !resizing}
           onScroll={onScroll}
+          onMomentumScrollEnd={(e) => {
+            if (!compact) return;
+            const index = Math.max(0, Math.min(arranged.length - 1, Math.round(e.nativeEvent.contentOffset.x / (width + GAP))));
+            if (arranged[index]) setFocusedKey(arranged[index].key);
+          }}
           onLayout={(e) => setScrollHeight(e.nativeEvent.layout.height)}
           scrollEventThrottle={32}
           snapToInterval={compact ? width + GAP : undefined}
@@ -535,6 +678,8 @@ export function PanesScreen(props: PluginScreenProps) {
                   otherHost={pane.hostId === ownHost ? null : pane.hostId}
                   waitingPermission={permissionRequests.get(pane.hostId)?.has(pane.id) ?? false}
                   requests={permissionRequests.get(pane.hostId)?.get(pane.id)}
+                  selected={focusedKey === pane.key}
+                  onSelect={onSelect}
                   onClose={onClose}
                   onOpen={onOpen}
                   onMoveFamily={onMoveFamily}
@@ -606,13 +751,24 @@ function DropSlot({ left, width, title, p }: { left: number; width: number; titl
   );
 }
 
-function Toolbar({ count, p, onCloseAll }: { count: number; p: Palette; onCloseAll(): void }) {
+function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, onRebalance, onRestore, groups }: {
+  count: number; p: Palette; onCloseAll(): void; position: number; compact: boolean; groups: React.ReactNode;
+  onPrevious(): void; onNext(): void; onRebalance(): void; onRestore?(): void;
+}) {
   const { t } = useTranslation(panesText);
   const [confirming, setConfirming] = useState(false);
   return (
     <View style={{ height: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, borderBottomWidth: 1, borderBottomColor: p.guide }}>
       <Icon name="Columns3" size={15} color={p.muted} />
       <Text style={{ flex: 1, color: p.muted, fontSize: 13, textAlign: "left" }}>{t("count", { n: count })}</Text>
+      {groups}
+      {onRestore ? <Pressable accessibilityRole="button" accessibilityLabel={t("restorePane")} onPress={onRestore} hitSlop={6}><Icon name="Minimize2" size={18} color={p.foreground} /></Pressable> : null}
+      {count > 1 ? <>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("previousPane")} accessibilityHint={t("paneShortcuts")} onPress={onPrevious} hitSlop={6}><Icon name="ChevronLeft" size={18} color={p.foreground} /></Pressable>
+        <Text style={{ color: p.muted, fontSize: 12 }}>{position}/{count}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("nextPane")} accessibilityHint={t("paneShortcuts")} onPress={onNext} hitSlop={6}><Icon name="ChevronRight" size={18} color={p.foreground} /></Pressable>
+        {!compact ? <Pressable accessibilityRole="button" accessibilityLabel={t("rebalance")} onPress={onRebalance} hitSlop={6}><Icon name="LayoutGrid" size={18} color={p.foreground} /></Pressable> : null}
+      </> : null}
       {count > 0 ? (
         <Pressable
           accessibilityRole="button"

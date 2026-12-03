@@ -7,6 +7,13 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
+### Added
+
+- Panes can arrange chats in a balanced grid, select a chat by keyboard, maximize it, and restore the previous split. Named views let you recall a set of panes with their sizes or dock it beside the selected pane. In an aligned grid you can resize one segment of a divider independently.
+- Each daemon can restore its own open panes and selection. An existing v0.10.0 browser layout seeds the first save. Concurrent saves use a revision check.
+
 ## [0.10.0] - 2026-12-03
 
 ### Changed

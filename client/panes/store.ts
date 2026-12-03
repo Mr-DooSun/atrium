@@ -1,12 +1,17 @@
 // The open panes, kept at module level so they survive the screen unmounting and remounting,
 // and mirrored to localStorage where the platform has it (web, Electron).
+import { validatePaneLayout, type PaneLayout } from "../../shared/panes/layout-rpc";
+import { parsePaneGroups, serializePaneGroups, type PaneGroupSnapshot } from "../../shared/panes/groups";
 import { useSyncExternalStore } from "react";
 import { clampPaneWidth, parsePaneWidths, parsePanes, serializePanes, type PaneRef } from "./layout";
-import { parseTiles, serializeTiles, type Tile } from "./tiles";
+import { parseTiles, serializeTiles, reconcileTiles, settleTiles, type Tile } from "./tiles";
 
 const STORAGE_KEY = "atrium.panes.v1";
 /** The tiled layout of wide screens, kept apart so older versions keep reading the pane list. */
 const TILES_KEY = "atrium.panes.tiles.v1";
+const FOCUS_KEY = "atrium.panes.focus.v1";
+const GROUPS_KEY = "atrium.panes.groups.v1";
+const HISTORY_KEY = "atrium.panes.return.v1";
 
 interface MaybeStorage {
   getItem(key: string): string | null;
@@ -37,17 +42,99 @@ let panes: readonly PaneRef[] = parsePanes(saved);
 let widths: ReadonlyMap<string, number> = parsePaneWidths(saved);
 /** The saved tile tree; the screen reconciles it with the open panes before use. */
 let tiles: Tile | null = parseTiles(readSaved(TILES_KEY));
+let focusedKey = readSaved(FOCUS_KEY) || null;
+function readHistory(text: string | null | undefined): PaneLayout[] {
+  try {
+    const parsed: unknown = JSON.parse(text ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((value): value is PaneLayout => validatePaneLayout(value)).slice(-20) : [];
+  } catch { return []; }
+}
+let history: readonly PaneLayout[] = readHistory(readSaved(HISTORY_KEY));
+function getHistory() { return history; }
+export function useReturnHistory() { return useSyncExternalStore(subscribe, getHistory, getHistory); }
+function writeHistory(next: readonly PaneLayout[]) {
+  history = next;
+  try { storage()?.setItem(HISTORY_KEY, JSON.stringify(history)); } catch { /* device storage unavailable */ }
+  for (const listener of [...listeners]) listener();
+}
+export function pushReturnLayout(layout: PaneLayout) {
+  writeHistory([...history.slice(-19), layout]);
+}
+export function popReturnLayout(): PaneLayout | null {
+  const previous = history[history.length - 1];
+  if (!previous) return null;
+  writeHistory(history.slice(0, -1));
+  return previous;
+}
+
+let groups: readonly PaneGroupSnapshot[] = parsePaneGroups(readSaved(GROUPS_KEY));
+function getGroups() { return groups; }
+export function usePaneGroups() { return useSyncExternalStore(subscribe, getGroups, getGroups); }
+export function setPaneGroups(update: (groups: readonly PaneGroupSnapshot[]) => readonly PaneGroupSnapshot[]) {
+  groups = update(groups);
+  try { storage()?.setItem(GROUPS_KEY, serializePaneGroups(groups)); } catch { /* device storage unavailable */ }
+  for (const listener of [...listeners]) listener();
+}
 const listeners = new Set<() => void>();
+/** Explicit opens that happened before the daemon layout finished loading. */
+const pendingOpens = new Map<string, PaneRef>();
+export function noteOpen(ref: PaneRef) { pendingOpens.set(ref.key, ref); }
+export function takePendingOpens(hostId: string): PaneRef[] {
+  const result = [...pendingOpens.values()].filter(p => p.hostId === hostId);
+  for (const p of result) pendingOpens.delete(p.key);
+  return result;
+}
+export function getFocusedKey() { return focusedKey; }
+export function useFocusedKey() { return useSyncExternalStore(subscribe, getFocusedKey, getFocusedKey); }
+export function setFocusedKey(key: string | null) {
+  if (key === focusedKey) return;
+  focusedKey = key;
+  persist();
+}
+export function layoutSnapshot() {
+  return { version: 1 as const, panes: serializePanes(panes, widths), tiles: serializeTiles(tiles), focusedKey };
+}
+/** Atomically replace the daemon-owned partition while leaving foreign panes local. */
+export function applyHostLayout(hostId: string, layout: ReturnType<typeof layoutSnapshot>) {
+  const foreign = panes.filter(p => p.hostId !== hostId);
+  const local = parsePanes(layout.panes).filter(p => p.hostId === hostId);
+  const pending = takePendingOpens(hostId);
+  const incoming = pending.filter(p => !local.some(q => q.key === p.key));
+  const oldTree = tiles;
+  panes = [...local, ...incoming, ...foreign];
+  widths = new Map([...widths].filter(([key]) => foreign.some(p => p.key === key)).concat([...parsePaneWidths(layout.panes)]));
+  const foreignKeys = foreign.map(p => p.key);
+  const hostTree = parseTiles(layout.tiles);
+  const merged = reconcileTiles(hostTree, [...local, ...incoming, ...foreign].map(p => p.key));
+  // Keep foreign placement on this device when the own-host tree is unchanged.
+  const projected = reconcileTiles(oldTree, local.map(p => p.key));
+  tiles = serializeTiles(projected) === serializeTiles(hostTree) && foreignKeys.length
+    ? reconcileTiles(oldTree, panes.map(p => p.key))
+    : settleTiles(hostTree, merged);
+  focusedKey = pending.at(-1)?.key ?? (foreign.some(p => p.key === focusedKey) ? focusedKey : layout.focusedKey);
+  persist();
+}
+
 
 function persist() {
   try {
     storage()?.setItem(STORAGE_KEY, serializePanes(panes, widths));
+    storage()?.setItem(TILES_KEY, serializeTiles(tiles));
+    storage()?.setItem(FOCUS_KEY, focusedKey ?? "");
   } catch {
     // Quota or private mode: the in-memory list still works.
   }
   for (const listener of [...listeners]) listener();
 }
 
+export function replaceLayout(layout: ReturnType<typeof layoutSnapshot>) {
+  pendingOpens.clear();
+  panes = parsePanes(layout.panes);
+  widths = parsePaneWidths(layout.panes);
+  tiles = parseTiles(layout.tiles);
+  focusedKey = layout.focusedKey;
+  persist();
+}
 export function getPanes(): readonly PaneRef[] {
   return panes;
 }
@@ -56,6 +143,7 @@ export function setPanes(next: readonly PaneRef[] | ((prev: readonly PaneRef[]) 
   const value = typeof next === "function" ? next(panes) : next;
   if (value === panes) return;
   panes = value;
+  if (!panes.some(p => p.key === focusedKey)) focusedKey = panes[0]?.key ?? null;
   // A closed pane forgets its width, in memory as on disk (serializePanes only writes open
   // panes): otherwise reopening it would bring the old width back before a reload but not after.
   const open = new Set(value.map((p) => p.key));
@@ -107,6 +195,18 @@ export function setPaneWidth(key: string, width: number | null): void {
  * this window's next save doesn't bring back panes closed there (or drop ones opened there).
  */
 function onStorage(event: { key?: string | null; newValue?: string | null }) {
+  if (event.key === HISTORY_KEY || event.key === null) {
+    history = readHistory(event.key === null ? readSaved(HISTORY_KEY) : event.newValue);
+    for (const listener of [...listeners]) listener();
+  }
+  if (event.key === GROUPS_KEY || event.key === null) {
+    groups = parsePaneGroups(event.key === null ? readSaved(GROUPS_KEY) : event.newValue);
+    for (const listener of [...listeners]) listener();
+  }
+  if (event.key === FOCUS_KEY || event.key === null) {
+    focusedKey = readSaved(FOCUS_KEY) || null;
+    for (const listener of [...listeners]) listener();
+  }
   if (event.key === TILES_KEY || event.key === null) {
     const text = event.key === null ? readSaved(TILES_KEY) : (event.newValue ?? null);
     if (text !== serializeTiles(tiles)) {
@@ -148,7 +248,7 @@ export function watchOtherWindows(): () => void {
   };
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
