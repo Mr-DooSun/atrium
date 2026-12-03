@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
 ### Changed
 
 - Dragging a session out of the sidebar is one smooth motion: a card with the session's title lifts off the row and follows the pointer across the sidebar's edge, saying what letting go will do ("Drop to open here" over the panes, "Release to open in panes" elsewhere; dimmed and silent back over the sidebar, where letting go cancels). A drag that starts sideways becomes a pane drag at once, instead of first moving the row up or down.
@@ -200,7 +202,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.7.0
