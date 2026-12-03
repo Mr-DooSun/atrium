@@ -26,7 +26,7 @@ function git(cwd: string, ...args: string[]) {
   const env = Object.fromEntries(Object.keys(process.env)
     .filter((key) => key.startsWith("GIT_") && !GIT_CONFIG_ENV.has(key))
     .map((key) => [key, undefined]));
-  return run("git", ["-C", cwd, ...args], { timeoutMs: GIT_TIMEOUT_MS, env });
+  return run("git", ["-C", cwd, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: { ...env, LC_ALL: "C" } });
 }
 
 async function canonicalGitPath(value: string): Promise<string | null> {
@@ -166,4 +166,23 @@ export function getWorktreeInfo(cwd: string): Promise<WorktreeInfo> {
 export function clearWorktreeCache(): void {
   cached.clear();
   inFlight.clear();
+}
+
+/** A destructive-action guard, deliberately uncached. Never treat a failed Git command as clean.
+ * "clean" includes non-repository directories; "unknown" means deletion must not proceed.
+ */
+export async function checkWorktreeDirty(cwd: string): Promise<"clean" | "dirty" | "unknown"> {
+  try {
+    if (checkedCwd(cwd) === null) return "unknown";
+    const result = await git(cwd, "--no-optional-locks", "-c", "core.quotePath=false",
+      "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none");
+    if (failure(result) === null) return result.stdout.length > 0 ? "dirty" : "clean";
+    if (result.code === 128 && !result.timedOut && !result.spawnError && !result.truncated &&
+        /^fatal: not a git repository(?: \(or any of the parent directories\))?[:\r\n]/i.test(result.stderr)) {
+      return "clean";
+    }
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
 }

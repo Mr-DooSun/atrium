@@ -2,7 +2,7 @@ import { access, copyFile, link, mkdir, readFile, rename, unlink, writeFile } fr
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getProjectOrder, setNodeOrder, setProjectOrder } from "../shared/project-order";
+import { getProjectOrder, projectOrderKey, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
 
 /** Beside the daemon's own data, so a second daemon home keeps its own order. */
@@ -46,7 +46,7 @@ async function migrateOrder(): Promise<void> {
   }
 }
 
-async function read(): Promise<Stored> {
+async function read(strict = false): Promise<Stored> {
   migration ??= migrateOrder().catch((error: unknown) => {
     migration = undefined;
     throw error;
@@ -67,7 +67,9 @@ async function read(): Promise<Stored> {
       if (parsed.success) hidden.set(hiddenProjectKey(parsed.data.hostId, parsed.data.projectId), parsed.data);
     }
     return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()] };
-  } catch {
+  } catch (error) {
+    // Best-effort delete cleanup must not overwrite a preference file it couldn't read.
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     // No file yet, or a broken one: the default order.
     return { order: [], nodes: {}, hiddenProjects: [] };
   }
@@ -84,11 +86,10 @@ async function write(stored: Stored) {
 
 // Changes run one at a time: each reads the file, changes one part, and writes it back.
 let queue: Promise<unknown> = Promise.resolve();
-function update(change: (stored: Stored) => void): Promise<Stored> {
+function update(change: (stored: Stored) => void | boolean, strictRead = false): Promise<Stored> {
   const next = queue.then(async () => {
-    const stored = await read();
-    change(stored);
-    await write(stored);
+    const stored = await read(strictRead);
+    if (change(stored) !== false) await write(stored);
     return stored;
   });
   queue = next.catch(() => {});
@@ -103,6 +104,23 @@ export async function setProjectHidden(hostId: string, projectId: string, hidden
     if (hidden) stored.hiddenProjects.push({ hostId, projectId });
   });
   return stored.hiddenProjects;
+}
+
+/** Forget a permanently removed project, without disturbing another host's preferences.
+ * Hidden entries use project IDs; saved project order uses root paths. Legacy root-only keys
+ * have no host namespace and must be preserved because they may belong to a different host.
+ */
+export async function pruneDeletedProject(hostId: string, projectId: string, rootPath?: string): Promise<void> {
+  const hiddenKey = hiddenProjectKey(hostId, projectId);
+  const orderKey = rootPath ? projectOrderKey(hostId, rootPath) : undefined;
+  await update((stored) => {
+    const hiddenProjects = stored.hiddenProjects.filter((entry) => hiddenProjectKey(entry.hostId, entry.projectId) !== hiddenKey);
+    const order = stored.order.filter((key) => key !== orderKey);
+    const changed = hiddenProjects.length !== stored.hiddenProjects.length || order.length !== stored.order.length;
+    stored.hiddenProjects = hiddenProjects;
+    stored.order = order;
+    return changed;
+  }, true);
 }
 
 export function registerProjectOrder(server: PluginServerContext) {

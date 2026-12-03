@@ -3,8 +3,11 @@ import { hideProject, unhideProject, projectWorktrees, projectHostIdSchema, remo
 import { ownHostId } from "./core/host-id.ts";
 import { setProjectHidden } from "./project-order";
 import { getWorktreeInfo } from "./core/worktree.ts";
+import { deleteProject } from "../shared/delete-rpc.ts";
+import { handleProjectDelete } from "./delete.ts";
 
 export function registerProject(server: PluginServerContext) {
+  server.handle(deleteProject, handleProjectDelete);
   server.handle(projectWorktrees, async ({ cwds }, context) => {
     // Looked up alongside the folders, not before them; cached once found.
     const hostId = ownHostId(context?.paseo);

@@ -32,6 +32,9 @@ import {
   type EmptiedWorkspaces,
 } from "./archive";
 import { RenameButton, RenameModal, renameFallback, useRename } from "./rename";
+import { DeleteButton, DeleteSessionModal, DeleteWorkspaceModal, useDelete } from "./delete";
+import { canDeleteProject, canDeleteSession } from "./delete-logic";
+import { useOwnHost } from "./own-host";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import { MoveButton, PanesButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
@@ -1344,6 +1347,12 @@ function WorkspaceRow({
     [reference, rootAgent, ws?.kind, ws?.additions, ws?.deletions, emptied],
   );
   const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject);
+  const ownHost = useOwnHost();
+  const deleteTarget = useMemo(
+    () => (rootAgent && node.agentKey ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
+    [rootAgent, node.agentKey],
+  );
+  const del = useDelete(deleteTarget, ws?.project ?? null, ctx.view.navigation.openProject);
   const rename = useRename(reference ?? null, ws?.title ?? null);
   const payload = useSessionPayload(node.key, rootAgent, label, ctx);
   const [menu, setMenu] = useState(false);
@@ -1357,6 +1366,14 @@ function WorkspaceRow({
   const bucket = mostUrgent(ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
   const canArchive = ws.indicator !== "running" && !root?.activeTurn && !hasActiveDescendants;
+  const canDelete = canDeleteSession({
+    // Several root sessions: the row only stands for the most recent one, so it isn't a delete target.
+    hasAgent: !!rootAgent && !!node.agentKey,
+    running: ws.indicator === "running" || !!root?.activeTurn,
+    hasActiveDescendants,
+    ownHost,
+    hostId: rootAgent?.hostId,
+  });
   const modal = target ? (
     <ArchiveModal
       state={archive}
@@ -1367,12 +1384,14 @@ function WorkspaceRow({
       p={p}
     />
   ) : null;
+  const deleteModal = deleteTarget ? <DeleteSessionModal title={label} descendants={countDescendants(node)} state={del} p={p} /> : null;
   const renameModal = <RenameModal state={rename} fallback={renameFallback(ws.branch, ws.directory)} p={p} />;
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
   return (
     <>
     {modal}
+    {deleteModal}
     {renameModal}
     <SessionMenu
       name={label}
@@ -1381,6 +1400,7 @@ function WorkspaceRow({
       onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
       onRename={rename.begin}
       onArchive={canArchive ? archive.begin : undefined}
+      onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
     <Row
@@ -1427,12 +1447,13 @@ function WorkspaceRow({
                   <Text style={{ color: p.danger }}> -{ws.deletions}</Text>
                 </Text>
               ) : null}
-              {hovered && !archive.confirming && !rename.editing ? (
+              {hovered && !archive.confirming && !del.confirming && !rename.editing ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
                   {/* No agent yet: nothing to open, and the dimmed button says so rather than vanish. */}
                   <PanesButton onPress={payload ? ctx.guard(() => openInPanes(payload)) : undefined} p={p} />
                   <RenameButton onPress={ctx.guard(rename.begin)} p={p} />
                   {canArchive ? <ArchiveButton onPress={ctx.guard(archive.begin)} p={p} /> : null}
+                  {canDelete ? <DeleteButton onPress={ctx.guard(del.begin)} p={p} /> : null}
                   {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
                 </View>
               ) : (
@@ -1491,12 +1512,25 @@ function AgentRow({
     [reference, emptied],
   );
   const archive = useArchive(target, workspace?.project ?? null, ctx.view.navigation.openProject);
+  const ownHost = useOwnHost();
+  const deleteTarget = useMemo(
+    () => (reference ? { kind: "session" as const, agentId: reference.id, hostId: reference.hostId } : null),
+    [reference],
+  );
+  const del = useDelete(deleteTarget, workspace?.project ?? null, ctx.view.navigation.openProject);
   const payload = useSessionPayload(node.key, reference, agent?.label, ctx);
   const [menu, setMenu] = useState(false);
   if (!agent || !reference) return null;
   const { p } = ctx;
   const hidden = open ? 0 : countDescendants(node);
   const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
+  const canDelete = canDeleteSession({
+    hasAgent: true,
+    running: isAgentTurnActive(agent.status),
+    hasActiveDescendants,
+    ownHost,
+    hostId: reference.hostId,
+  });
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
   const modal = target ? (
@@ -1512,12 +1546,14 @@ function AgentRow({
   return (
     <>
     {modal}
+    <DeleteSessionModal title={agent.label} descendants={countDescendants(node)} state={del} p={p} />
     <SessionMenu
       name={agent.label}
       open={menu}
       onClose={() => setMenu(false)}
       onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
       onArchive={canArchive ? archive.begin : undefined}
+      onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
     <Row
@@ -1525,7 +1561,7 @@ function AgentRow({
       active={active}
       label={t("openAgentRow", { name: agent.label })}
       onPress={() => ctx.view.navigation.openAgent(reference)}
-      onLongPress={payload || canArchive ? () => setMenu(true) : undefined}
+      onLongPress={payload || canArchive || canDelete ? () => setMenu(true) : undefined}
       ctx={ctx}
     >
       {(hovered) => (
@@ -1549,10 +1585,11 @@ function AgentRow({
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE }}>
                 {hidden > 0 ? t("collapsedBelow", { n: hidden }) : ""}
               </Text>
-              {hovered && !archive.confirming ? (
+              {hovered && !archive.confirming && !del.confirming ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
                   {payload ? <PanesButton onPress={ctx.guard(() => openInPanes(payload))} p={p} /> : null}
                   {canArchive ? <ArchiveButton onPress={ctx.guard(archive.begin)} p={p} /> : null}
+                  {canDelete ? <DeleteButton onPress={ctx.guard(del.begin)} p={p} /> : null}
                 </View>
               ) : (
                 <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
@@ -1666,6 +1703,13 @@ function ProjectRow({
   const name = displayName && host ? `${displayName} · ${host}` : displayName;
   const [hovered, setHovered] = useState(false);
   const hide = useHideProject(reference);
+  const ownHost = useOwnHost();
+  const deleteTarget = useMemo(
+    () => ({ kind: "project" as const, projectId: reference.id, hostId: reference.hostId }),
+    [reference.id, reference.hostId],
+  );
+  const del = useDelete(deleteTarget, null, ctx.view.navigation.openProject);
+  const canDelete = canDeleteProject({ ownHost, hostId: reference.hostId });
   const [menu, setMenu] = useState(false);
   const { index, last } = ctx.projectIndex.get(reference.key) ?? { index: 0, last: 0 };
   const dragTarget = useContext(DragTargetContext);
@@ -1683,12 +1727,14 @@ function ProjectRow({
   return (
     <>
     <HideProjectModal name={name} state={hide} p={p} />
+    <DeleteWorkspaceModal name={name} state={del} p={p} />
     <ProjectMenu
       name={name}
       open={menu}
       onClose={() => setMenu(false)}
       onReorder={ctx.startReorder}
       onHide={hide.begin}
+      onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
     {/* Hover is tracked on the whole header so moving onto its buttons keeps them shown. */}
@@ -1710,7 +1756,7 @@ function ProjectRow({
           minHeight: ROW.minHeight,
           paddingVertical: ROW.paddingVertical,
           paddingLeft: 8,
-          paddingRight: 64,
+          paddingRight: canDelete ? 92 : 64,
           borderRadius: 8,
           flexDirection: "row",
           alignItems: "center",
@@ -1765,13 +1811,13 @@ function ProjectRow({
       >
         <Icon name="Plus" size={14} color={p.muted} />
       </Pressable>
-      {!open && !ctx.reordering && urgent !== "done" && !(hovered && !hide.confirming) ? (
+      {!open && !ctx.reordering && urgent !== "done" && !(hovered && !hide.confirming && !del.confirming) ? (
         // Same slot as the hide button, which takes it over on hover, as rows do with archive.
         <View pointerEvents="none" style={{ position: "absolute", right: 38, top: ROW.paddingVertical }}>
           <StatusMark bucket={urgent} p={p} />
         </View>
       ) : null}
-      {hovered && !hide.confirming ? (
+      {hovered && !hide.confirming && !del.confirming ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("hide")}
@@ -1790,6 +1836,27 @@ function ProjectRow({
           })}
         >
           <Icon name="EyeOff" size={14} color={p.muted} />
+        </Pressable>
+      ) : null}
+      {hovered && canDelete && !hide.confirming && !del.confirming ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("deleteWorkspace")}
+          hitSlop={6}
+          onPress={ctx.guard(del.begin)}
+          style={({ pressed }) => ({
+            position: "absolute",
+            right: 62,
+            top: 6,
+            width: 24,
+            height: 24,
+            borderRadius: 6,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: pressed ? p.pressed : "transparent",
+          })}
+        >
+          <Icon name="Trash2" size={14} color={p.danger} />
         </Pressable>
       ) : null}
       </>

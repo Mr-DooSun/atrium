@@ -1,0 +1,170 @@
+// Delete a session, or remove a Paseo project (its workspaces and sessions are archived). Both
+// are asked first, say they can't be undone, and keep the dialog open with the reason on failure.
+import { useCallback, useRef, useState } from "react";
+import { Pressable } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRpc, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { deleteAgent, deleteProject } from "../shared/delete-rpc";
+import { ArchiveModal, type ArchiveState } from "./archive";
+import { deleteFailureText, deleteMayBePartial, sessionDeleteWarning } from "./delete-logic";
+import { TITLE_LINE, type Palette } from "./look";
+import { PROJECT_ORDER_KEY } from "./project-order";
+import { sidebarText } from "./sidebar-strings";
+
+export interface DeleteState extends ArchiveState {
+  error: string | null;
+}
+
+export type DeleteTarget =
+  | { kind: "session"; agentId: string; hostId: string | null | undefined }
+  | { kind: "project"; projectId: string; hostId: string | null | undefined };
+
+export function useDelete(
+  target: DeleteTarget | null,
+  /** Where to go after a deleted session (its project); none for a deleted project. */
+  project: ProjectRef | null,
+  openProject: (ref: ProjectRef) => void,
+): DeleteState {
+  const removeAgent = useRpc(deleteAgent);
+  const removeProject = useRpc(deleteProject);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const { t } = useTranslation(sidebarText);
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+
+  const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: PROJECT_ORDER_KEY });
+    void queryClient.invalidateQueries({ queryKey: ["atrium", "worktrees"] });
+  }, [queryClient]);
+
+  const confirm = useCallback(async () => {
+    if (!target || inFlight.current) return;
+    if (!target.hostId) {
+      setError(t("deleteFailed"));
+      return;
+    }
+    inFlight.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const result =
+        target.kind === "session"
+          ? await removeAgent({ agentId: target.agentId, hostId: target.hostId })
+          : await removeProject({ projectId: target.projectId, hostId: target.hostId });
+      if (result.ok) {
+        refresh();
+        setConfirming(false);
+        toast.show(t(target.kind === "session" ? "deleteSessionDone" : "deleteWorkspaceDone"));
+        if (target.kind === "session" && project) openProject(project);
+      } else {
+        if (deleteMayBePartial(result.code)) refresh();
+        setError(deleteFailureText(result, t));
+      }
+    } catch (failure: unknown) {
+      setError(failure instanceof Error && failure.message ? failure.message : t("deleteFailed"));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }, [target, removeAgent, removeProject, refresh, toast, project, openProject, t]);
+
+  return {
+    confirming,
+    pending,
+    error,
+    begin: useCallback(() => {
+      if (!target) return;
+      setError(null);
+      setConfirming(true);
+    }, [target]),
+    cancel: useCallback(() => setConfirming(false), []),
+    confirm,
+  };
+}
+
+/** Trailing hover button, beside archive. */
+export function DeleteButton({ onPress, p }: { onPress(): void; p: Palette }) {
+  const [hovered, setHovered] = useState(false);
+  const { t } = useTranslation(sidebarText);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t("deleteSession")}
+      hitSlop={6}
+      onPress={onPress}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      style={{
+        width: 20,
+        height: TITLE_LINE,
+        borderRadius: 5,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: hovered ? p.pressed : "transparent",
+      }}
+    >
+      <Icon name="Trash2" size={13} color={hovered ? p.danger : p.muted} />
+    </Pressable>
+  );
+}
+
+export function DeleteSessionModal({
+  title,
+  descendants,
+  state,
+  p,
+}: {
+  title: string;
+  descendants: number;
+  state: DeleteState;
+  p: Palette;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const warning = sessionDeleteWarning(descendants)
+    .map((line) => t(line.key, line.n === undefined ? undefined : { n: line.n }))
+    .join("\n");
+  return (
+    <ArchiveModal
+      state={state}
+      title={title}
+      warning={warning}
+      error={state.error}
+      confirmHidden={false}
+      danger
+      p={p}
+      labels={{
+        heading: t("deleteSessionTitle"),
+        icon: "Trash2",
+        confirm: t("deleteConfirm"),
+        pending: t("deleting"),
+        cancel: t("cancel"),
+      }}
+    />
+  );
+}
+
+export function DeleteWorkspaceModal({ name, state, p }: { name: string; state: DeleteState; p: Palette }) {
+  const { t } = useTranslation(sidebarText);
+  return (
+    <ArchiveModal
+      state={state}
+      title={name}
+      warning={t("deleteWorkspaceBody")}
+      error={state.error}
+      confirmHidden={false}
+      danger
+      p={p}
+      labels={{
+        heading: t("deleteWorkspaceTitle"),
+        icon: "Trash2",
+        confirm: t("deleteConfirm"),
+        pending: t("deleting"),
+        cancel: t("cancel"),
+      }}
+    />
+  );
+}

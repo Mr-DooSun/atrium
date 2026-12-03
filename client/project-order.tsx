@@ -176,6 +176,7 @@ export function ProjectMenu({
   onClose,
   onReorder,
   onHide,
+  onDelete,
   p,
 }: {
   name: string;
@@ -183,6 +184,8 @@ export function ProjectMenu({
   onClose(): void;
   onReorder(): void;
   onHide(): void;
+  /** Remove the Paseo project; absent when it can't work from here (another host). */
+  onDelete?: () => void;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
@@ -220,6 +223,7 @@ export function ProjectMenu({
       <Modal.Content>
         {item("ArrowUpDown", t("reorder"), onReorder)}
         {item("EyeOff", t("hide"), onHide)}
+        {onDelete ? item("Trash2", t("deleteWorkspace"), onDelete, true) : null}
       </Modal.Content>
     </Modal>
   );
@@ -299,6 +303,7 @@ export function SessionMenu({
   onOpenInPanes,
   onRename,
   onArchive,
+  onDelete,
   p,
 }: {
   name: string;
@@ -308,10 +313,11 @@ export function SessionMenu({
   /** Workspace rows only: compact layouts have no hover button to rename with. */
   onRename?: () => void;
   onArchive?: () => void;
+  onDelete?: () => void;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const item = (icon: string, label: string, onPress: () => void) => (
+  const item = (icon: string, label: string, onPress: () => void, danger = false) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -329,8 +335,8 @@ export function SessionMenu({
         backgroundColor: pressed ? p.pressed : "transparent",
       })}
     >
-      <Icon name={icon} size={16} color={p.foreground} />
-      <Text style={{ color: p.foreground, fontSize: 14 }}>{label}</Text>
+      <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
+      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14 }}>{label}</Text>
     </Pressable>
   );
   return (
@@ -346,6 +352,7 @@ export function SessionMenu({
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onArchive ? item("Archive", t("archive"), onArchive) : null}
+        {onDelete ? item("Trash2", t("deleteSession"), onDelete, true) : null}
       </Modal.Content>
     </Modal>
   );

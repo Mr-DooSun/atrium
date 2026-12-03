@@ -7,6 +7,12 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Delete a session for good from its row, next to Archive. Its sub-sessions and their history go with it; files on disk stay.
+- Delete a project from Paseo from its header, next to Hide. Its workspaces and sessions are archived, its terminals stop and its folders stay on disk.
+- Both deletes ask first, say they can't be undone, and refuse while a session is running, while a checkout has uncommitted changes (project delete) or when the target is on another host.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
