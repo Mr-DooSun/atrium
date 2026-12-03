@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Added
 
 - Recently archived, at the bottom of the sidebar: the last three sessions archived in the past day, each with Restore. In Paseo, closing an agent's tab (Cmd+W included) archives and stops it with no undo; Restore brings the session back with its conversation and opens it. A session archived within the last minute is highlighted and the section opens by itself, so a tab closed by mistake is one press away. A sub-agent archived with its parent is folded into the parent's row. If its workspace was archived too, the restored session may stay out of the tree until the workspace is restored in Paseo.
+- Session groups: put the sessions you pick, from any project, in named groups at the top of the sidebar. A row's group button (Layers icon; long-press menu on mobile) adds the session to a group or starts a new one. A grouped session leaves its project's tree, with the sessions under it, shows its project's name, and goes back when taken out. Group headers fold, show how many sessions they hold and the most urgent state when folded, and their menu renames, moves or deletes the group (its sessions go back to their projects). Drag a group's sessions to reorder them. Groups are kept by the daemon in `project-order.json` (`groups`), so every client sees them; older clients ignore them.
 
 ## [0.13.0] - 2026-12-05
 

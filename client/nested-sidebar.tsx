@@ -63,6 +63,21 @@ import {
   type BlockLayout,
 } from "../shared/project-order";
 import { sidebarText } from "./sidebar-strings";
+import {
+  addToGroup,
+  createGroup,
+  deleteGroup,
+  groupOf as groupOfKey,
+  moveGroup,
+  newGroupId,
+  orderMembers,
+  removeFromGroups,
+  renameGroup,
+  splitGroups,
+  type GroupedNode,
+  type SessionGroup,
+} from "../shared/session-groups";
+import { GroupButton, GroupMenu, GroupPicker, type GroupPick } from "./session-groups";
 import { usePendingPermissions } from "./pending-permissions";
 import { useWorktrees } from "./worktrees";
 import { useCollapsed } from "./collapsed-store";
@@ -98,6 +113,10 @@ const PROJECTS = "__projects__";
 /** The drag group of the projects in one host's section; all projects share one with a single host. */
 const projectsGroup = (hostId: string | null) => (hostId === null ? PROJECTS : `${PROJECTS}\u0000${hostId}`);
 const isProjectsGroup = (group: string) => group === PROJECTS || group.startsWith(`${PROJECTS}\u0000`);
+/** The drag group of a session group's top rows, and its key for folding. */
+const GROUP_PREFIX = "__session-group__\u0000";
+const sessionGroupKey = (id: string) => `${GROUP_PREFIX}${id}`;
+const sessionGroupId = (group: string) => (group.startsWith(GROUP_PREFIX) ? group.slice(GROUP_PREFIX.length) : null);
 interface DragTarget {
   readonly group: string;
   readonly key: string;
@@ -181,6 +200,8 @@ interface Ctx {
   subagents(agentKey: string): SubagentSummary | null;
   /** Whether that agent has subagents running right now. */
   subagentRunning(agentKey: string): boolean;
+  /** Opens the dialog that puts a session (by node key) in a group. */
+  pickGroup(key: string, name: string): void;
 }
 
 /** Group keys → member keys, plus a key → ref lookup. */
@@ -358,6 +379,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     // Hosts in the app's order, a host it no longer lists last; projects keep their order inside.
     return sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId));
   }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, rootGroup, nodeOrders, hostSections, hosts, hostOf]);
+
+  // Sessions put in a group by hand leave their project's tree and show in the group.
+  const split = useMemo(() => splitGroups(blocks, order.groups), [blocks, order.groups]);
+  const treeBlocks = split.blocks;
+  const groupLists = useMemo(
+    () => order.groups.map((group) => ({ group, nodes: split.groups.get(group.id) ?? [] })),
+    [order.groups, split],
+  );
+  const [picking, setPicking] = useState<GroupPick | null>(null);
+  const pickGroup = useCallback((key: string, name: string) => setPicking({ key, name }), []);
 
   const [reordering, setReordering] = useState(false);
   // A project moves among its own host's projects: a place in another host's section would not show.
@@ -545,6 +576,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         const host = hostOf(target.key);
         const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
         order.save(reorderSection(baseOrder, next, host, hiddenRoots));
+      } else if (sessionGroupId(target.group) !== null) {
+        // A group's own rows: their order is the group's member order.
+        order.saveGroups(orderMembers(order.groups, sessionGroupId(target.group)!, placeAt(shown, [], target.key, land.at)));
       } else {
         // Only the children shown now: archived sessions do not come back, so they need no place.
         order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
@@ -708,12 +742,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   const lanes = useMemo(() => {
     const all = new Map<string, Lane>();
-    for (const block of blocks) {
+    for (const block of treeBlocks) {
       if (collapsed.has(block.projectKey)) continue;
       for (const [key, lane] of checkoutLanes(block.roots, collapsed, rowWorktree)) all.set(key, lane);
     }
+    for (const { group, nodes } of groupLists) {
+      if (collapsed.has(sessionGroupKey(group.id))) continue;
+      for (const [key, lane] of checkoutLanes(nodes.map((n) => n.node), collapsed, rowWorktree)) all.set(key, lane);
+    }
     return all;
-  }, [blocks, collapsed, rowWorktree]);
+  }, [treeBlocks, groupLists, collapsed, rowWorktree]);
   const lane = useCallback((nodeKey: string) => lanes.get(nodeKey) ?? null, [lanes]);
   const summaries = useMemo(() => {
     const byKey = new Map<string, { label: string; worktreePath: string | null }>();
@@ -722,13 +760,14 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       if (badge) byKey.set(key, { label: badge.label, worktreePath: info.isMain ? null : info.worktreePath });
     }
     const all = new Map<string, BranchBelow[]>();
-    for (const block of blocks) {
-      for (const [node, counts] of branchesBelow(block.roots, (key) => rowCheckouts.get(key)?.key ?? null)) {
+    const rootLists = [...treeBlocks.map((b) => b.roots), ...groupLists.map((g) => g.nodes.map((n) => n.node))];
+    for (const roots of rootLists) {
+      for (const [node, counts] of branchesBelow(roots, (key) => rowCheckouts.get(key)?.key ?? null)) {
         all.set(node, counts.map(({ key, count }) => ({ ...byKey.get(key)!, count })));
       }
     }
     return all;
-  }, [blocks, rowCheckouts]);
+  }, [treeBlocks, groupLists, rowCheckouts]);
   const branchesBelowOf = useCallback((nodeKey: string) => summaries.get(nodeKey) ?? null, [summaries]);
 
   // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
@@ -777,7 +816,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     setPayload,
     subagents: subagentsOf,
     subagentRunning,
+    pickGroup,
   };
+  const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
   return (
     <View style={{ flex: 1 }}>
@@ -809,9 +850,23 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           onDone={() => setReordering(false)}
         />
       ) : null}
-      {blocks.map((project, i) => {
+      {reordering
+        ? null
+        : groupLists.map(({ group, nodes }, i) => (
+            <GroupBlock
+              key={group.id}
+              group={group}
+              nodes={nodes}
+              index={i}
+              last={groupLists.length - 1}
+              onSave={order.saveGroups}
+              groups={order.groups}
+              ctx={ctx}
+            />
+          ))}
+      {treeBlocks.map((project, i) => {
         const host = hostOf(project.projectKey);
-        const first = host !== null && (i === 0 || hostOf(blocks[i - 1].projectKey) !== host);
+        const first = host !== null && (i === 0 || hostOf(treeBlocks[i - 1].projectKey) !== host);
         return (
           <Fragment key={project.projectKey}>
             {first ? <HostHeader hostId={host} first={i === 0} ctx={ctx} /> : null}
@@ -824,6 +879,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </ScrollView>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
+    <GroupPicker
+      pick={picking}
+      groups={order.groups}
+      current={pickedGroup}
+      onClose={() => setPicking(null)}
+      onAdd={(id) => picking && order.saveGroups(addToGroup(order.groups, id, picking.key))}
+      onCreate={(name) => picking && order.saveGroups(createGroup(order.groups, newGroupId(), name, picking.key))}
+      onRemove={() => picking && order.saveGroups(removeFromGroups(order.groups, picking.key))}
+      p={p}
+    />
     </View>
   );
 }
@@ -886,7 +951,13 @@ function HostHeader({ hostId, first, ctx }: { hostId: string; first: boolean; ct
 }
 
 /** A project: its header, then its rows on the indented rail; an empty project offers a new chat. */
-function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: readonly TreeNode[] }; ctx: Ctx }) {
+function ProjectBlock({
+  project,
+  ctx,
+}: {
+  project: { projectKey: string; roots: readonly TreeNode[]; grouped?: number };
+  ctx: Ctx;
+}) {
   const ref = ctx.projectRefs.get(project.projectKey);
   // While reordering only the headers show, so the whole list fits and moves read clearly.
   const open = !ctx.reordering && !ctx.collapsed.has(project.projectKey);
@@ -925,7 +996,7 @@ function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: 
           ctx={ctx}
         />
       </DragTargetContext.Provider>
-      {open ? (
+      {open && (!empty || !project.grouped) ? (
         // The project's line leaves its chevron and runs down to the first row.
         <View
           pointerEvents="none"
@@ -940,7 +1011,7 @@ function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: 
           }}
         />
       ) : null}
-      {open && empty ? (
+      {open && empty && !project.grouped ? (
         <TrailContext.Provider value={{ continues: [], last: true }}>
           <StartChatRow reference={ref} ctx={ctx} />
         </TrailContext.Provider>
@@ -959,6 +1030,172 @@ function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: 
           ))
         : null}
     </DragItem>
+  );
+}
+
+/**
+ * A session group: its header, then its sessions from any project, each with the rows under it and
+ * its project's name. The header folds it; its menu renames, moves or deletes the group.
+ */
+function GroupBlock({
+  group,
+  nodes,
+  index,
+  last,
+  groups,
+  onSave,
+  ctx,
+}: {
+  group: SessionGroup;
+  nodes: readonly GroupedNode[];
+  index: number;
+  last: number;
+  groups: readonly SessionGroup[];
+  onSave(groups: readonly SessionGroup[]): void;
+  ctx: Ctx;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const { p } = ctx;
+  const foldKey = sessionGroupKey(group.id);
+  const open = !ctx.collapsed.has(foldKey);
+  const [hovered, setHovered] = useState(false);
+  const [menu, setMenu] = useState(false);
+  // Folded, the header says how many sessions it holds and the most urgent state among them.
+  const all = useMemo(
+    (): TreeNode => ({ kind: "agent", key: foldKey, ownsWorkspace: false, children: nodes.map((n) => n.node) }),
+    [foldKey, nodes],
+  );
+  const urgent = useUrgentBelow(all, !open, ctx);
+  const hidden = open ? 0 : descendantAgents(all).size;
+  const empty = nodes.length === 0;
+  return (
+    <View style={{ paddingBottom: open ? PROJECT.blockGap : 2 }}>
+      <GroupMenu
+        group={group}
+        open={menu}
+        onClose={() => setMenu(false)}
+        onRename={(name) => onSave(renameGroup(groups, group.id, name))}
+        onMove={(delta) => onSave(moveGroup(groups, group.id, delta))}
+        canMoveUp={index > 0}
+        canMoveDown={index < last}
+        onDelete={() => onSave(deleteGroup(groups, group.id))}
+        p={p}
+      />
+      <View
+        style={{ marginBottom: PROJECT.gapBelow }}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          accessibilityLabel={hidden > 0 ? `${group.name} · ${t("collapsedBelow", { n: hidden })}` : group.name}
+          onPress={ctx.guard(() => ctx.toggle(foldKey))}
+          onLongPress={ctx.compact ? () => setMenu(true) : undefined}
+          style={({ pressed }) => ({
+            minHeight: ROW.minHeight,
+            paddingVertical: ROW.paddingVertical,
+            paddingLeft: 8,
+            paddingRight: 40,
+            borderRadius: 8,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent",
+          })}
+        >
+          <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
+            <Icon name={hovered || !open ? (open ? "ChevronDown" : "ChevronRight") : "Layers"} size={14} color={hovered ? p.foreground : p.muted} />
+          </View>
+          <Text numberOfLines={1} selectable={false} style={{ flexShrink: 1, color: p.foreground, fontSize: 14, fontWeight: "600", textAlign: "left" }}>
+            {group.name}
+          </Text>
+          {hidden > 0 ? (
+            <Text selectable={false} style={{ color: p.muted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+              {hidden}
+            </Text>
+          ) : null}
+        </Pressable>
+        {hovered && !ctx.compact ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("groupOptions")}
+            hitSlop={6}
+            onPress={ctx.guard(() => setMenu(true))}
+            style={({ pressed }) => ({
+              position: "absolute",
+              right: 6,
+              top: 6,
+              width: 24,
+              height: 24,
+              borderRadius: 6,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: pressed ? p.pressed : "transparent",
+            })}
+          >
+            <Icon name="Ellipsis" size={14} color={p.muted} />
+          </Pressable>
+        ) : !open && urgent !== "done" ? (
+          <View pointerEvents="none" style={{ position: "absolute", right: 10, top: ROW.paddingVertical }}>
+            <StatusMark bucket={urgent} p={p} />
+          </View>
+        ) : null}
+      </View>
+      {open && !empty ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: CONNECT.x0 - 0.5,
+            top: ROW.minHeight / 2 + 9,
+            height: ROW.minHeight / 2 - 9 + PROJECT.gapBelow + 2,
+            width: 1,
+            backgroundColor: p.guide,
+          }}
+        />
+      ) : null}
+      {open && empty ? (
+        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17, paddingLeft: slotX(0), paddingRight: 12, paddingBottom: 4 }}>
+          {t("groupEmpty")}
+        </Text>
+      ) : null}
+      {open
+        ? nodes.map(({ node, projectKey }, i) => (
+            <Node
+              key={node.key}
+              node={node}
+              group={foldKey}
+              depth={0}
+              place={null}
+              origin={projectKey}
+              trail={{ continues: [], last: i === nodes.length - 1 }}
+              ctx={ctx}
+            />
+          ))
+        : null}
+    </View>
+  );
+}
+
+/** Under a grouped session's title: the project it belongs to. */
+function ProjectOrigin({ projectKey, ctx }: { projectKey: string; ctx: Ctx }) {
+  const reference = ctx.projectRefs.get(projectKey);
+  return reference ? <ProjectOriginOf reference={reference} ctx={ctx} /> : null;
+}
+
+function ProjectOriginOf({ reference, ctx }: { reference: ProjectRef; ctx: Ctx }) {
+  const name = useProject(reference, (pr) => pr.displayName);
+  if (!name) return null;
+  const host = ctx.hostLabel(reference.hostId);
+  const { p } = ctx;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}>
+      <Icon name="Folder" size={12} color={p.muted} />
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 12 }}>
+        {host ? `${name} · ${host}` : name}
+      </Text>
+    </View>
   );
 }
 
@@ -986,6 +1223,7 @@ function Node({
   group,
   depth,
   place,
+  origin,
   trail,
   ctx,
 }: {
@@ -994,6 +1232,8 @@ function Node({
   group: string;
   depth: number;
   place: string | null;
+  /** A session group's top row: the project it comes from, named under its title. */
+  origin?: string;
   trail: Trail;
   ctx: Ctx;
 }) {
@@ -1011,9 +1251,9 @@ function Node({
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} ctx={ctx} />
+            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} origin={origin} ctx={ctx} />
           ) : (
-            <AgentRow node={node} depth={depth} open={open} away={here !== place ? here : null} lane={lane} ctx={ctx} />
+            <AgentRow node={node} depth={depth} open={open} away={here !== place ? here : null} lane={lane} origin={origin} ctx={ctx} />
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>
@@ -1382,6 +1622,7 @@ function WorkspaceRow({
   depth,
   open,
   lane,
+  origin,
   ctx,
 }: {
   node: Extract<TreeNode, { kind: "workspace" }>;
@@ -1389,6 +1630,7 @@ function WorkspaceRow({
   open: boolean;
   /** How the checkout color bar meets the surrounding rows. */
   lane: Lane | null;
+  origin?: string;
   ctx: Ctx;
 }) {
   const reference = ctx.workspaceRefs.get(node.key);
@@ -1516,6 +1758,7 @@ function WorkspaceRow({
       onClose={() => setMenu(false)}
       onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
       onRename={rename.begin}
+      onGroup={() => ctx.pickGroup(node.key, label)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -1569,6 +1812,7 @@ function WorkspaceRow({
                   {/* No agent yet: nothing to open, and the dimmed button says so rather than vanish. */}
                   <PanesButton onPress={payload ? ctx.guard(() => openInPanes(payload)) : undefined} p={p} />
                   <RenameButton onPress={ctx.guard(rename.begin)} p={p} />
+                  <GroupButton onPress={ctx.guard(() => ctx.pickGroup(node.key, label))} p={p} />
                   {canArchive ? <ArchiveButton onPress={ctx.guard(archive.begin)} p={p} /> : null}
                   {canDelete ? <DeleteButton onPress={ctx.guard(del.begin)} p={p} /> : null}
                   {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
@@ -1578,6 +1822,7 @@ function WorkspaceRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
+            {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
             {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={ws.branch} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
             {running > 0 ? (
@@ -1597,6 +1842,7 @@ function AgentRow({
   open,
   away,
   lane,
+  origin,
   ctx,
 }: {
   node: Extract<TreeNode, { kind: "agent" }>;
@@ -1606,6 +1852,7 @@ function AgentRow({
   away: string | null;
   /** How the checkout color bar meets the surrounding rows. */
   lane: Lane | null;
+  origin?: string;
   ctx: Ctx;
 }) {
   const reference = ctx.agentRefs.get(node.key);
@@ -1675,6 +1922,7 @@ function AgentRow({
       open={menu}
       onClose={() => setMenu(false)}
       onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
+      onGroup={() => ctx.pickGroup(node.key, agent.label)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -1684,7 +1932,7 @@ function AgentRow({
       active={active}
       label={t("openAgentRow", { name: agent.label })}
       onPress={() => ctx.view.navigation.openAgent(reference)}
-      onLongPress={payload || canArchive || canDelete ? () => setMenu(true) : undefined}
+      onLongPress={() => setMenu(true)}
       ctx={ctx}
     >
       {(hovered) => (
@@ -1711,6 +1959,7 @@ function AgentRow({
               {hovered && !archive.confirming && !del.confirming ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
                   {payload ? <PanesButton onPress={ctx.guard(() => openInPanes(payload))} p={p} /> : null}
+                  <GroupButton onPress={ctx.guard(() => ctx.pickGroup(node.key, agent.label))} p={p} />
                   {canArchive ? <ArchiveButton onPress={ctx.guard(archive.begin)} p={p} /> : null}
                   {canDelete ? <DeleteButton onPress={ctx.guard(del.begin)} p={p} /> : null}
                 </View>
@@ -1719,6 +1968,7 @@ function AgentRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
+            {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
             {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={workspace?.branch ?? null} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
           </View>

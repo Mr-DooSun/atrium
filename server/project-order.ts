@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getProjectOrder, projectOrderKey, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
+import { cleanGroups, setSessionGroups, type SessionGroup } from "../shared/session-groups";
 
 /** Beside the daemon's own data, so a second daemon home keeps its own order. */
 const HOME_DIR = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
@@ -14,6 +15,7 @@ interface Stored {
   order: string[];
   nodes: Record<string, string[]>;
   hiddenProjects: HiddenProject[];
+  groups: SessionGroup[];
 }
 
 const strings = (value: unknown): string[] =>
@@ -53,7 +55,7 @@ async function read(strict = false): Promise<Stored> {
   });
   await migration;
   try {
-    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown };
+    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown; groups?: unknown };
     const nodes: Record<string, string[]> = {};
     if (value.nodes && typeof value.nodes === "object") {
       for (const [group, list] of Object.entries(value.nodes)) {
@@ -66,12 +68,12 @@ async function read(strict = false): Promise<Stored> {
       const parsed = hiddenProjectSchema.safeParse(entry);
       if (parsed.success) hidden.set(hiddenProjectKey(parsed.data.hostId, parsed.data.projectId), parsed.data);
     }
-    return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()] };
+    return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()], groups: cleanGroups(value.groups) };
   } catch (error) {
     // Best-effort delete cleanup must not overwrite a preference file it couldn't read.
     if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     // No file yet, or a broken one: the default order.
-    return { order: [], nodes: {}, hiddenProjects: [] };
+    return { order: [], nodes: {}, hiddenProjects: [], groups: [] };
   }
 }
 
@@ -135,6 +137,12 @@ export function registerProjectOrder(server: PluginServerContext) {
     await update((stored) => {
       if (order.length > 0) stored.nodes[group] = order;
       else delete stored.nodes[group];
+    });
+    return { ok: true as const };
+  });
+  server.handle(setSessionGroups, async ({ groups }) => {
+    await update((stored) => {
+      stored.groups = cleanGroups(groups);
     });
     return { ok: true as const };
   });
