@@ -32,6 +32,23 @@ export const ChatItem = z.object({
   messageId: z.string().optional(),
   /** A whole entry from the projected history: never a streaming chunk to join with others. */
   projected: z.boolean().optional(),
+  /**
+   * What a tool call did, in a line: its detail type (shell, read, edit, write, search, fetch,
+   * sub_agent, plain_text, plan, …) and a short summary (the command, the file, the query). Edits
+   * count the lines they add and remove. Older clients ignore it and show the tool's name.
+   */
+  tool: z
+    .object({
+      type: z.string(),
+      summary: z.string().optional(),
+      added: z.number().int().nonnegative().optional(),
+      removed: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  /** A to-do list row's items; `text` keeps the same list as Markdown for older clients. */
+  todos: z.array(z.object({ text: z.string(), done: z.boolean() })).max(200).optional(),
+  /** An error row (as opposed to a notification). */
+  error: z.boolean().optional(),
 });
 
 /** Row codes this version knows (`ChatItem.code`). */

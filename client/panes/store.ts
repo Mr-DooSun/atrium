@@ -2,8 +2,11 @@
 // and mirrored to localStorage where the platform has it (web, Electron).
 import { useSyncExternalStore } from "react";
 import { clampPaneWidth, parsePaneWidths, parsePanes, serializePanes, type PaneRef } from "./layout";
+import { parseTiles, serializeTiles, type Tile } from "./tiles";
 
 const STORAGE_KEY = "atrium.panes.v1";
+/** The tiled layout of wide screens, kept apart so older versions keep reading the pane list. */
+const TILES_KEY = "atrium.panes.tiles.v1";
 
 interface MaybeStorage {
   getItem(key: string): string | null;
@@ -19,9 +22,9 @@ function storage(): MaybeStorage | null {
   }
 }
 
-function readSaved(): string | null {
+function readSaved(key = STORAGE_KEY): string | null {
   try {
-    return storage()?.getItem(STORAGE_KEY) ?? null;
+    return storage()?.getItem(key) ?? null;
   } catch {
     // Storage access can throw (blocked cookies, sandboxed frames): start empty.
     return null;
@@ -32,6 +35,8 @@ const saved = readSaved();
 let panes: readonly PaneRef[] = parsePanes(saved);
 /** Custom widths by pane key; panes without one use the screen's default width. */
 let widths: ReadonlyMap<string, number> = parsePaneWidths(saved);
+/** The saved tile tree; the screen reconciles it with the open panes before use. */
+let tiles: Tile | null = parseTiles(readSaved(TILES_KEY));
 const listeners = new Set<() => void>();
 
 function persist() {
@@ -60,6 +65,28 @@ export function setPanes(next: readonly PaneRef[] | ((prev: readonly PaneRef[]) 
   persist();
 }
 
+export function getTiles(): Tile | null {
+  return tiles;
+}
+
+/** Saves the tile tree (the screen passes it reconciled with the open panes). */
+export function setTiles(next: Tile | null): void {
+  if (next === tiles) return;
+  const text = serializeTiles(next);
+  if (text === serializeTiles(tiles)) return;
+  tiles = next;
+  try {
+    storage()?.setItem(TILES_KEY, text);
+  } catch {
+    // Quota or private mode: the in-memory layout still works.
+  }
+  for (const listener of [...listeners]) listener();
+}
+
+export function useTiles(): Tile | null {
+  return useSyncExternalStore(subscribe, getTiles, getTiles);
+}
+
 export function getPaneWidths(): ReadonlyMap<string, number> {
   return widths;
 }
@@ -80,6 +107,13 @@ export function setPaneWidth(key: string, width: number | null): void {
  * this window's next save doesn't bring back panes closed there (or drop ones opened there).
  */
 function onStorage(event: { key?: string | null; newValue?: string | null }) {
+  if (event.key === TILES_KEY || event.key === null) {
+    const text = event.key === null ? readSaved(TILES_KEY) : (event.newValue ?? null);
+    if (text !== serializeTiles(tiles)) {
+      tiles = parseTiles(text);
+      for (const listener of [...listeners]) listener();
+    }
+  }
   if (event.key !== STORAGE_KEY && event.key !== null) return;
   const text = event.key === null ? readSaved() : (event.newValue ?? null);
   if (text === serializePanes(panes, widths)) return;

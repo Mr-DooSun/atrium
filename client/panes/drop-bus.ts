@@ -24,7 +24,8 @@ export interface DropZone {
   id: string;
   measure(): Promise<Rect | null>;
   onDrop(p: SessionDragPayload, at: { x: number; y: number }): void;
-  onHover?(p: SessionDragPayload | null, at?: { x: number; y: number }): void;
+  /** Returns false when the zone can't take the drop at that point (the drag card says so). */
+  onHover?(p: SessionDragPayload | null, at?: { x: number; y: number }): void | boolean;
 }
 
 const zones = new Map<string, DropZone>();
@@ -32,8 +33,24 @@ let current: SessionDragPayload | null = null;
 /** Zone rects measured when the drag began, refreshed while it moves. */
 let rects = new Map<string, Rect>();
 let hovered: string | null = null;
+/** The hovered zone refused the drop at the last point. */
+let refused = false;
 let measuring = false;
 const dragListeners = new Set<() => void>();
+/** Where the pointer is during a drag (page coordinates), and whether a zone is under it. */
+export interface SessionDragPoint {
+  x: number;
+  y: number;
+  overZone: boolean;
+  /** The zone under the pointer said it can't take the drop there. */
+  refused?: boolean;
+}
+let point: SessionDragPoint | null = null;
+const pointListeners = new Set<() => void>();
+
+function notifyPoint() {
+  for (const listener of [...pointListeners]) listener();
+}
 const openListeners = new Set<(p: SessionDragPayload) => void>();
 
 function notifyDrag() {
@@ -110,7 +127,8 @@ function setHovered(next: DropZone | null, at?: { x: number; y: number }) {
   const prevId = hovered;
   hovered = next?.id ?? null;
   if (prevId && prevId !== hovered) zones.get(prevId)?.onHover?.(null);
-  if (next && current) next.onHover?.(current, at);
+  refused = false;
+  if (next && current) refused = next.onHover?.(current, at) === false;
 }
 
 export function registerDropZone(zone: DropZone): () => void {
@@ -134,8 +152,10 @@ export function beginSessionDrag(p: SessionDragPayload): void {
   current = p;
   rects = new Map();
   hovered = null;
+  point = null;
   refreshRects();
   notifyDrag();
+  notifyPoint();
 }
 
 let moves = 0;
@@ -144,6 +164,8 @@ export function moveSessionDrag(pageX: number, pageY: number): void {
   // Zones scroll and resize; re-measure now and then rather than on every frame.
   if (++moves % 10 === 0) refreshRects();
   setHovered(zoneAt(rects, pageX, pageY), { x: pageX, y: pageY });
+  point = hovered !== null && refused ? { x: pageX, y: pageY, overZone: true, refused: true } : { x: pageX, y: pageY, overZone: hovered !== null };
+  notifyPoint();
 }
 
 export async function endSessionDrag(pageX: number | null, pageY: number | null): Promise<boolean> {
@@ -169,7 +191,9 @@ export async function endSessionDrag(pageX: number | null, pageY: number | null)
   current = null;
   rects = new Map();
   moves = 0;
+  point = null;
   notifyDrag();
+  notifyPoint();
   return accepted;
 }
 
@@ -187,6 +211,22 @@ export function subscribeSessionDrag(listener: () => void): () => void {
 /** The drag in progress, or null. */
 export function useSessionDrag(): SessionDragPayload | null {
   return useSyncExternalStore(subscribeSessionDrag, getSessionDrag, getSessionDrag);
+}
+
+export function getSessionDragPoint(): SessionDragPoint | null {
+  return point;
+}
+
+export function subscribeSessionDragPoint(listener: () => void): () => void {
+  pointListeners.add(listener);
+  return () => {
+    pointListeners.delete(listener);
+  };
+}
+
+/** The pointer during a drag, or null; updates on every move, so only small views should use it. */
+export function useSessionDragPoint(): SessionDragPoint | null {
+  return useSyncExternalStore(subscribeSessionDragPoint, getSessionDragPoint, getSessionDragPoint);
 }
 
 /**
@@ -219,7 +259,9 @@ export function resetDropBus(): void {
   hovered = null;
   measuring = false;
   moves = 0;
+  point = null;
   pending.length = 0;
   dragListeners.clear();
+  pointListeners.clear();
   openListeners.clear();
 }

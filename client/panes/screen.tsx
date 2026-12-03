@@ -1,7 +1,7 @@
 // The panes screen: many chats side by side, families linked, sessions dropped in from the
 // sidebar. Only panes near the viewport mount and subscribe, so there is no fixed limit.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Animated, Platform, Pressable, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
   useAgent,
@@ -40,9 +40,11 @@ import {
   visibleRange,
   type PaneRef,
 } from "./layout";
-import { NO_TEXT_SELECT, Pane, type PaneLink, type PaneReorderHandlers, type PaneResize } from "./pane";
+import { NO_TEXT_SELECT, PANE_BAND, Pane, type PaneLink, type PaneReorderHandlers, type PaneResize } from "./pane";
 import { setPaneWidth, setPanes, usePaneWidths, usePanes } from "./store";
-import { usePendingPermissions } from "../pending-permissions";
+import { SLIDE, Slot } from "./motion";
+import { TileArea } from "./tile-area";
+import { usePermissionRequests } from "../pending-permissions";
 
 const GAP = 12;
 /** Quiet time after the last scroll event before compact web snaps to a pane. */
@@ -74,7 +76,8 @@ export function PanesScreen(props: PluginScreenProps) {
   const { t } = useTranslation(panesText);
   const panes = usePanes();
   // The same source the sidebar uses, so a pane and its row agree on "waiting for permission".
-  const pendingPermissions = usePendingPermissions();
+  // Open requests by host and agent: a pane shows its agent's and answers them.
+  const permissionRequests = usePermissionRequests();
   // Timelines and links come from the plugin's own host; other hosts' panes show a notice.
   const ownHost = props.host.id;
 
@@ -165,6 +168,8 @@ export function PanesScreen(props: PluginScreenProps) {
   const [scrollX, setScrollX] = useState(0);
   const [scrollHeight, setScrollHeight] = useState(0);
   const compact = props.layout.compact;
+  // Wide screens tile the panes to fit (tile-area.tsx); phones page through a row of them.
+  const tiled = !compact;
   const width = paneWidth(viewport.width - PAD * 2, GAP);
   const savedWidths = usePaneWidths();
   // Live width while a resize handle is being dragged; committed to the store on release.
@@ -208,15 +213,22 @@ export function PanesScreen(props: PluginScreenProps) {
   useEffect(() => {
     if (offerAgent && !familyOffer) setOfferAgent(null);
   }, [offerAgent, familyOffer]);
+  // Panes just dropped in fade in once; any later mount (scrolling back into view) does not.
+  const fresh = useRef(new Set<string>());
+  const markFresh = useCallback((key: string) => {
+    fresh.current.add(key);
+    setTimeout(() => fresh.current.delete(key), 1000);
+  }, []);
   const latest = useRef({ arranged, parentOf, allAgents, widths, scrollX, contentWidth: total + PAD * 2 });
   latest.current = { arranged, parentOf, allAgents, widths, scrollX, contentWidth: total + PAD * 2 };
 
   const open = useCallback((payload: SessionDragPayload, index?: number) => {
     const { parentOf, allAgents } = latest.current;
     const ref = toRef(payload.agent);
+    markFresh(ref.key);
     setPanes((prev) => arrangeByFamily(addPane(arrangeByFamily(prev, parentOf), ref, index), parentOf));
     setOfferAgent(ref);
-  }, []);
+  }, [markFresh]);
 
   const onClose = useCallback((agent: AgentRef) => setPanes((prev) => removePane(prev, agent.key)), []);
   const onMoveFamily = useCallback((agent: AgentRef, delta: -1 | 1) => {
@@ -252,7 +264,11 @@ export function PanesScreen(props: PluginScreenProps) {
   const rectRef = useRef<Rect | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const dragging = useSessionDrag();
+  // With panes on screen the tiled layout takes drops itself (it knows which pane is under the
+  // pointer); this zone covers the empty screen and the row layout.
+  const tileZone = tiled && arranged.length > 0;
   useEffect(() => {
+    if (tileZone) return;
     const id = `atrium.panes.${++zoneSeq}`;
     const indexAt = (x: number) => {
       const rect = rectRef.current;
@@ -277,7 +293,7 @@ export function PanesScreen(props: PluginScreenProps) {
         open(payload, indexAt(at.x));
       },
     });
-  }, [open]);
+  }, [open, tileZone]);
   useEffect(() => {
     if (!dragging) setHoverIndex(null);
   }, [dragging]);
@@ -424,7 +440,17 @@ export function PanesScreen(props: PluginScreenProps) {
     for (const key of refCache.current.keys()) if (!keys.has(key)) refCache.current.delete(key);
   }, [panes]);
 
-  const hoverX = hoverIndex === null ? null : hoverIndex >= arranged.length ? total + GAP / 2 : (offsets[hoverIndex] ?? 0) - GAP / 2;
+  // A session dragged in from the sidebar opens a gap where it would land (the panes after it
+  // slide right); reordering a pane by its grip shows a bar instead.
+  const insertAt = dragging && hoverIndex !== null ? Math.min(hoverIndex, arranged.length) : null;
+  const slot = width + GAP;
+  const leftOf = (index: number) => offsets[index] + (insertAt !== null && index >= insertAt ? slot : 0);
+  const contentWidth = total + (insertAt !== null ? slot : 0);
+  const gapLeft = insertAt === null ? null : insertAt >= arranged.length ? total + GAP : offsets[insertAt];
+  const hoverX = dragging || hoverIndex === null ? null : hoverIndex >= arranged.length ? total + GAP / 2 : (offsets[hoverIndex] ?? 0) - GAP / 2;
+  // Panes slide into place on the web; not while a pane is resized or moved, which must track
+  // the pointer exactly.
+  const slide = Platform.OS === "web" && !reordering && !resizing ? SLIDE : null;
 
   return (
     <View ref={frameRef} onLayout={onLayout} style={{ flex: 1, backgroundColor: p.background }}>
@@ -462,6 +488,24 @@ export function PanesScreen(props: PluginScreenProps) {
             {dragging ? t("dropHere") : t(compact ? "emptyCompact" : "empty")}
           </Text>
         </View>
+      ) : tiled ? (
+        <TileArea
+          panes={arranged}
+          parentOf={parentOf}
+          linkOf={linkOf}
+          noLink={NO_LINK}
+          refFor={refFor}
+          p={p}
+          ownHost={ownHost}
+          permissionRequests={permissionRequests}
+          gap={GAP}
+          pad={PAD}
+          fresh={fresh.current}
+          dragging={dragging}
+          onClose={onClose}
+          onOpen={onOpen}
+          onAdd={open}
+        />
       ) : (
         <ScrollView
           ref={scrollRef}
@@ -479,9 +523,9 @@ export function PanesScreen(props: PluginScreenProps) {
               being dragged, which must not unmount mid-gesture. */}
           {/* No text selection while a pane is moved or resized: dragging over the chats would
               select them, and a selection under the pointer can end the gesture (NO_TEXT_SELECT). */}
-          <View style={[{ width: total, height: Math.max(240, scrollHeight - PAD * 2) }, reordering || resizing ? NO_TEXT_SELECT : null]}>
+          <View style={[{ width: contentWidth, height: Math.max(240, scrollHeight - PAD * 2) }, reordering || resizing ? NO_TEXT_SELECT : null]}>
             {mounted.map(({ pane, index }) => (
-              <View key={pane.key} style={{ position: "absolute", left: offsets[index], top: 0, bottom: 0, width: widths[index] }}>
+              <Slot key={pane.key} fresh={fresh.current.has(pane.key)} style={[{ position: "absolute", left: leftOf(index), top: 0, bottom: 0, width: widths[index] }, slide]}>
                 <Pane
                   agent={refFor(pane)}
                   width={widths[index]}
@@ -489,7 +533,8 @@ export function PanesScreen(props: PluginScreenProps) {
                   p={p}
                   link={linkOf.get(pane.key) ?? NO_LINK}
                   otherHost={pane.hostId === ownHost ? null : pane.hostId}
-                  waitingPermission={pendingPermissions.get(pane.hostId)?.has(pane.id) ?? false}
+                  waitingPermission={permissionRequests.get(pane.hostId)?.has(pane.id) ?? false}
+                  requests={permissionRequests.get(pane.hostId)?.get(pane.id)}
                   onClose={onClose}
                   onOpen={onOpen}
                   onMoveFamily={onMoveFamily}
@@ -497,8 +542,11 @@ export function PanesScreen(props: PluginScreenProps) {
                   onResize={compact ? undefined : onResize}
                   dragging={reordering === pane.key}
                 />
-              </View>
+              </Slot>
             ))}
+            {gapLeft !== null && dragging ? (
+              <DropSlot left={gapLeft} width={width} title={dragging.title} p={p} />
+            ) : null}
             {hoverX !== null ? (
               <View
                 pointerEvents="none"
@@ -515,6 +563,46 @@ export function PanesScreen(props: PluginScreenProps) {
         />
       ) : null}
     </View>
+  );
+}
+
+/** The gap a dragged session would open into: a dashed outline with its title. */
+function DropSlot({ left, width, title, p }: { left: number; width: number; title?: string; p: Palette }) {
+  const { t } = useTranslation(panesText);
+  const appear = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(appear, { toValue: 1, duration: 160, useNativeDriver: false }).start();
+  }, [appear]);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        // Below the family band, level with the panes' cards.
+        { position: "absolute", left, top: PANE_BAND, bottom: 0, width, opacity: appear },
+        Platform.OS === "web" ? SLIDE : null,
+      ]}
+    >
+      <View
+        style={{
+          flex: 1,
+          borderRadius: 12,
+          borderWidth: 2,
+          borderStyle: "dashed",
+          borderColor: p.running,
+          backgroundColor: p.hover,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 8,
+          padding: 16,
+        }}
+      >
+        <Icon name="PanelRightOpen" size={22} color={p.running} />
+        <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, fontWeight: "500", textAlign: "center" }}>
+          {title || t("untitled")}
+        </Text>
+        <Text style={{ color: p.running, fontSize: 12 }}>{t("dropHere")}</Text>
+      </View>
+    </Animated.View>
   );
 }
 

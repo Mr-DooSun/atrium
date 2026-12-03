@@ -164,3 +164,33 @@ test('agent_message without a call id keeps the sequence id', () => {
   const row = toChatItem({item:{type:'tool_call', name:'agent_message', agentMessage:{text:'t'}}, seqStart:11, timestamp:'t'} as Parameters<typeof toChatItem>[0]);
   assert.deepEqual([row.kind, row.id], ['user', '11']);
 });
+
+test('tool calls carry a one-line summary of what they did', async () => {
+  const { toolSummary, diffCounts, TOOL_SUMMARY_MAX } = await import('../shared/chat/convert.ts');
+  assert.deepEqual(toolSummary({type:'shell', command:'npm   test\n --watch'}), {type:'shell', summary:'npm test --watch'});
+  assert.deepEqual(toolSummary({type:'read', filePath:'src/a.ts'}), {type:'read', summary:'src/a.ts'});
+  assert.deepEqual(toolSummary({type:'edit', filePath:'a.ts', unifiedDiff:'--- a\n+++ b\n@@\n-x\n+y\n+z'}), {type:'edit', summary:'a.ts', added:2, removed:1});
+  assert.deepEqual(toolSummary({type:'edit', filePath:'a.ts', oldString:'a\nb', newString:'c'}), {type:'edit', summary:'a.ts', added:1, removed:2});
+  assert.deepEqual(toolSummary({type:'edit', filePath:'a.ts'}), {type:'edit', summary:'a.ts'});
+  assert.deepEqual(toolSummary({type:'search', query:'foo'}), {type:'search', summary:'foo'});
+  assert.deepEqual(toolSummary({type:'fetch', url:'https://x'}), {type:'fetch', summary:'https://x'});
+  assert.deepEqual(toolSummary({type:'sub_agent', subAgentType:'Explore'}), {type:'sub_agent', summary:'Explore'});
+  assert.deepEqual(toolSummary({type:'plan', text:'long plan'}), {type:'plan'});
+  assert.equal(toolSummary(undefined), undefined); assert.equal(toolSummary({}), undefined); assert.equal(toolSummary('x'), undefined);
+  assert.equal(toolSummary({type:'shell', command:'x'.repeat(1000)})!.summary!.length, TOOL_SUMMARY_MAX);
+  assert.deepEqual(diffCounts(''), {added:0, removed:0});
+  const row = toChatItem({item:{type:'tool_call', callId:'c', name:'Bash', status:'completed', detail:{type:'shell', command:'ls'}}, seqStart:1, timestamp:'t'} as Parameters<typeof toChatItem>[0]);
+  assert.deepEqual(row.tool, {type:'shell', summary:'ls'}); assert.equal(ChatItem.safeParse(row).success, true);
+  const bare = toChatItem({item:{type:'tool_call', callId:'c', name:'Bash'}, seqStart:1, timestamp:'t'} as Parameters<typeof toChatItem>[0]);
+  assert.equal('tool' in bare, false);
+});
+
+test('to-do rows carry their items and errors are marked', () => {
+  const todo = toChatItem({item:{type:'todo', items:[{text:'a', completed:true}, {text:'b'}, null]}, seqStart:1, timestamp:'t'} as Parameters<typeof toChatItem>[0]);
+  assert.deepEqual(todo.todos, [{text:'a', done:true}, {text:'b', done:false}, {text:'', done:false}]);
+  assert.equal(ChatItem.safeParse(todo).success, true);
+  const error = toChatItem({item:{type:'error', message:'x'}, seqStart:1, timestamp:'t'} as Parameters<typeof toChatItem>[0]);
+  assert.equal(error.error, true);
+  const note = toChatItem({item:{type:'notification', message:'x'}, seqStart:1, timestamp:'t'} as Parameters<typeof toChatItem>[0]);
+  assert.equal('error' in note, false);
+});

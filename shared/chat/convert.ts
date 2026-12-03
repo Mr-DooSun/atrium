@@ -40,6 +40,82 @@ function stringOrEmpty(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** Longest tool summary sent to clients; a pane shows one line of it. */
+export const TOOL_SUMMARY_MAX = 300;
+
+function clip(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > TOOL_SUMMARY_MAX ? `${line.slice(0, TOOL_SUMMARY_MAX - 1)}…` : line;
+}
+
+function lineCount(text: unknown): number {
+  return typeof text === "string" && text.length > 0 ? text.split("\n").length : 0;
+}
+
+/** Lines a unified diff adds and removes, file headers aside. */
+export function diffCounts(diff: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("+")) added++;
+    else if (line.startsWith("-")) removed++;
+  }
+  return { added, removed };
+}
+
+/** A tool call's detail, cut down to what a pane shows: its type, one line, and edit counts. */
+export function toolSummary(detail: unknown): ChatItem["tool"] {
+  const d = record(detail);
+  const type = stringOrEmpty(d?.type);
+  if (!d || !type) return undefined;
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = d[key];
+      if (typeof value === "string" && value.trim()) return clip(value);
+    }
+    return undefined;
+  };
+  const out: NonNullable<ChatItem["tool"]> = { type };
+  let summary: string | undefined;
+  switch (type) {
+    case "shell":
+      summary = pick("command");
+      break;
+    case "read":
+    case "write":
+      summary = pick("filePath");
+      break;
+    case "edit": {
+      summary = pick("filePath");
+      const counts = typeof d.unifiedDiff === "string" && d.unifiedDiff
+        ? diffCounts(d.unifiedDiff)
+        : { added: lineCount(d.newString), removed: lineCount(d.oldString) };
+      if (counts.added || counts.removed) Object.assign(out, counts);
+      break;
+    }
+    case "search":
+      summary = pick("query");
+      break;
+    case "fetch":
+      summary = pick("url");
+      break;
+    case "sub_agent":
+      summary = pick("description", "subAgentType");
+      break;
+    case "plain_text":
+      summary = pick("label", "text");
+      break;
+    case "worktree_setup":
+      summary = pick("branchName", "worktreePath");
+      break;
+    default:
+      // plan, unknown and types added later: the name is enough.
+      break;
+  }
+  return summary ? { ...out, summary } : out;
+}
+
 /** `text` of a plugin row without pluginId/kind, and of an unknown item without a type. */
 export const PLUGIN_FALLBACK_TEXT = "Plugin";
 export const UNKNOWN_FALLBACK_TEXT = "Unknown timeline item";
@@ -93,17 +169,21 @@ export function toChatItem({ item, seqStart, timestamp, seqEnd }: TimelineEntry)
         text: status ? `${label} (${status})` : label,
         toolName,
         status,
+        ...((tool) => (tool ? { tool } : {}))(toolSummary(item.detail)),
       };
     }
-    case "todo":
+    case "todo": {
+      const tasks = (Array.isArray(item.items) ? item.items : []).slice(0, 200)
+        .map((task) => ({ text: stringOrEmpty(record(task)?.text), done: record(task)?.completed === true }));
       return {
         ...base,
         kind: "status",
-        text: (Array.isArray(item.items) ? item.items : [])
-          .map((task) => `- [${task?.completed ? "x" : " "}] ${stringOrEmpty(task?.text)}`)
-          .join("\n"),
+        text: tasks.map((task) => `- [${task.done ? "x" : " "}] ${task.text}`).join("\n"),
+        todos: tasks,
       };
+    }
     case "error":
+      return { ...base, kind: "status", text: stringOrEmpty(item.message), error: true };
     case "notification":
       return { ...base, kind: "status", text: stringOrEmpty(item.message) };
     case "compaction":
