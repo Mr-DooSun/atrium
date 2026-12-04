@@ -64,9 +64,42 @@ export function canDeleteProject(input: { ownHost?: string | null; hostId?: stri
   return !isOtherHost(input.ownHost, input.hostId);
 }
 
-/** Confirmation lines for deleting a session: always the base, plus the nested count when any. */
-export function sessionDeleteWarning(descendants: number): { key: "deleteSessionBody" | "deleteSessionDescendants"; n?: number }[] {
-  const lines: { key: "deleteSessionBody" | "deleteSessionDescendants"; n?: number }[] = [{ key: "deleteSessionBody" }];
+type SessionDeleteLine = "deleteSessionBody" | "deleteSessionDescendants" | "deleteSessionWorkspace" | "deleteSessionWorktree";
+
+/**
+ * Confirmation lines for deleting a session: always the base, plus the nested count, the
+ * workspaces it leaves empty (archived with it) and how many of those are worktrees, when any.
+ */
+export function sessionDeleteWarning(
+  descendants: number,
+  emptied: { workspaces: number; worktrees: number } = { workspaces: 0, worktrees: 0 },
+): { key: SessionDeleteLine; n?: number }[] {
+  const lines: { key: SessionDeleteLine; n?: number }[] = [{ key: "deleteSessionBody" }];
   if (descendants > 0) lines.push({ key: "deleteSessionDescendants", n: descendants });
+  if (emptied.workspaces > 0) lines.push({ key: "deleteSessionWorkspace", n: emptied.workspaces });
+  if (emptied.worktrees > 0) lines.push({ key: "deleteSessionWorktree", n: emptied.worktrees });
   return lines;
+}
+
+/**
+ * A General chat's sub-sessions at every level (the delete takes them too), and whether the
+ * chat and those sub-sessions are every session in its workspace, so the delete empties it.
+ */
+export function chatFamily(
+  rootKey: string,
+  children: ReadonlyMap<string, readonly string[]>,
+  workspaceAgents: readonly string[],
+): { descendants: string[]; emptiesWorkspace: boolean } {
+  const family = new Set([rootKey]);
+  const descendants: string[] = [];
+  const queue = [rootKey];
+  while (queue.length) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      if (family.has(child)) continue;
+      family.add(child);
+      descendants.push(child);
+      queue.push(child);
+    }
+  }
+  return { descendants, emptiesWorkspace: workspaceAgents.every((key) => family.has(key)) };
 }

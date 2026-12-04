@@ -9,8 +9,8 @@ Atrium 适合在 Paseo 中同时运行多个代理的人。子代理显示在发
 - 拖动项目和会话调整顺序，结果会同步到各客户端。在移动端可以长按项目标题。
 - 重命名工作区会更新其 Paseo 标题，各客户端都会显示新名称。
 - 可以在 Atrium 侧边栏隐藏项目，并在「隐藏的项目」中恢复显示。项目、工作区、会话和文件仍可在 Paseo 中访问。归档某个会话时，如果其工作区没有其他会话，也会一并归档该工作区。归档后，侧边栏会打开同一项目的 Paseo「新建工作区」输入界面。
-- 可以在会话行上永久删除会话，也可以在项目标题上将项目从 Paseo 中删除。两者都会先确认，并说明删除无法撤销。删除会话会移除该会话及其子会话和对话记录，磁盘上的文件保持不变。删除项目会将其从 Paseo 中移除，归档其工作区和会话并停止其终端，项目文件夹保留在磁盘上。如果其中有会话正在运行，Atrium 会拒绝删除；如果项目的某个检出有未提交的更改，会拒绝删除项目；且只在其守护进程所在的主机上执行删除。
-- 不属于项目的聊天集中在底部的「通用」区。默认显示最近三场对话。可通过齿轮调整显示数量，点击「显示更多」展开其余对话，也可以按主机筛选。没有聊天的主机提供「开始新对话」入口，远程主机需要已有聊天目录。折叠的工作区显示隐藏的会话数。网页端和桌面端会在刷新后保留折叠状态。
+- 可以在会话行上永久删除会话，也可以在项目标题上将项目从 Paseo 中删除。两者都会先确认，并说明删除无法撤销。删除会话会移除该会话及其子会话和对话记录，磁盘上的文件保持不变。因此不再有会话的工作区也会一并归档，不会留在 Paseo 侧边栏中；变空的工作树会连同其文件夹一起移除，有未提交更改的则保留。删除项目会将其从 Paseo 中移除，归档其工作区和会话并停止其终端，项目文件夹保留在磁盘上。如果其中有会话正在运行，Atrium 会拒绝删除；如果项目的某个检出有未提交的更改，会拒绝删除项目；且只在其守护进程所在的主机上执行删除。
+- 不属于项目的聊天集中在底部的「通用」区。默认显示最近三场对话。可通过齿轮调整显示数量，点击「显示更多」展开其余对话，也可以按主机筛选。聊天也能在其所在行永久删除，方式与树中的会话相同。没有聊天的主机提供「开始新对话」入口，远程主机需要已有聊天目录。折叠的工作区显示隐藏的会话数。网页端和桌面端会在刷新后保留折叠状态。
 
 ## 分屏
 
@@ -61,7 +61,7 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 - 用户确认后，Claude 托管的连接器使用所选配置运行 `claude mcp login --no-browser -- <name>`，以获取浏览器授权链接。
 - 插件变更包括 `claude plugin install`、`uninstall`、`enable`、`disable`、`update` 和市场的 `add`、`remove`、`update`。Codex 支持插件的 `add`、`remove` 和市场的 `add`、`remove`、`upgrade`。Antigravity 支持插件的 `install`、`uninstall`、`enable`、`disable`。Claude Code 用 `-s` 指明范围，未添加的市场可用 `--marketplace` 指定。
 - 在会话目录运行只读 Git 命令 `rev-parse`、`worktree list`、`symbolic-ref`、`for-each-ref` 以读取工作树和默认分支。忽略守护进程的 `GIT_DIR` 等变量，结果短时缓存。
-- 仅在你于侧边栏确认删除之后：使用守护进程自身目录运行 Paseo CLI（`paseo --home $PASEO_HOME`）。它会读取 `inspect <agent> --json`、`project ls --json`，在工作区文件夹未知时读取 `workspace ls --background --json`，然后对会话及每个子会话运行 `delete <agent> --json`，或运行 `project delete <project> --json`。删除项目前，会在每个工作区文件夹中运行 `git status --porcelain --untracked-files=all --ignore-submodules=none`，且不获取可选锁。守护进程 API 还会列出代理和工作区（包括已归档和后台的），以确认没有正在运行的内容。
+- 仅在你于侧边栏确认删除之后：使用守护进程自身目录运行 Paseo CLI（`paseo --home $PASEO_HOME`）。它会读取 `inspect <agent> --json`、`project ls --json`，在工作区文件夹未知时读取 `workspace ls --background --json`，然后对会话及每个子会话运行 `delete <agent> --json`，或运行 `project delete <project> --json`。删除会话后，会通过守护进程 API 归档每个不再有会话的工作区，对工作树会先在其文件夹中运行同样的 `git status`。删除项目前，会在每个工作区文件夹中运行 `git status --porcelain --untracked-files=all --ignore-submodules=none`，且不获取可选锁。守护进程 API 还会列出代理和工作区（包括已归档和后台的），以确认没有正在运行的内容。
 - macOS 使用 `/usr/bin/security find-generic-password` 从钥匙串读取额外 Claude 账户的登录凭证。
 
 **读取的文件**

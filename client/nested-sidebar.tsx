@@ -1396,7 +1396,14 @@ function WorkspaceRow({
       p={p}
     />
   ) : null;
-  const deleteModal = deleteTarget ? <DeleteSessionModal title={label} descendants={countDescendants(node)} state={del} p={p} /> : null;
+  // A single-session row is its workspace: deleting the session empties it as well.
+  const deleteEmptied = {
+    workspaces: emptied.refs.length + 1,
+    worktrees: emptied.worktrees + (ws.kind === "worktree" ? 1 : 0),
+  };
+  const deleteModal = deleteTarget ? (
+    <DeleteSessionModal title={label} descendants={countDescendants(node)} emptied={deleteEmptied} state={del} p={p} />
+  ) : null;
   const renameModal = <RenameModal state={rename} fallback={renameFallback(ws.branch, ws.directory)} p={p} />;
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
@@ -1558,7 +1565,13 @@ function AgentRow({
   return (
     <>
     {modal}
-    <DeleteSessionModal title={agent.label} descendants={countDescendants(node)} state={del} p={p} />
+    <DeleteSessionModal
+      title={agent.label}
+      descendants={countDescendants(node)}
+      emptied={{ workspaces: emptied.refs.length, worktrees: emptied.worktrees }}
+      state={del}
+      p={p}
+    />
     <SessionMenu
       name={agent.label}
       open={menu}

@@ -7,6 +7,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Delete a chat for good from its row in General, as in the tree: the trash button on hover, or Delete session in the long-press menu on touch. It takes the chat's sub-sessions and archives the chat's workspace when nothing else is left in it.
+
+### Fixed
+
+- Deleting a session no longer leaves an empty workspace behind in Paseo's sidebar. The workspace it leaves without a session is archived with it; an empty worktree goes with its folder unless it has uncommitted changes, and a toast says when one stays. The confirmation lists what goes.
+
 ## [0.12.0] - 2026-12-04
 
 ### Added

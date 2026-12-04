@@ -19,11 +19,13 @@ let stateFile: string;
 let logFile: string;
 let cleanDir: string;
 
-type Agent = { id: string; status: string; parentAgentId?: string | null; workspaceId?: string | null };
+type Agent = { id: string; status: string; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null };
 type State = {
   agents: Agent[];
   projects: string[];
-  workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string }[];
+  workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string; workspaceKind?: string }[];
+  archived?: string[];
+  failArchive?: string;
   projectPath?: Record<string, string>;
   failDelete?: string;
   inspectStatus?: Record<string, string>;
@@ -75,7 +77,16 @@ function ctx(hostId = "host-1") {
       hosts: { list: async () => ({ self: { serverId: hostId } }) },
       agents: { list: async () => page(state().agents.map((agent) => ({ agent }))) },
       workspaces: {
-        list: async (o: { filter: { projectId: string } }) => page(state().workspaces.filter((w) => w.projectId === o.filter.projectId)),
+        list: async (o: { filter: { projectId?: string } }) =>
+          page(state().workspaces.filter((w) => !o.filter.projectId || w.projectId === o.filter.projectId)),
+        archive: async (id: string) => {
+          const s = state();
+          if (s.failArchive === id) return { error: "nope" };
+          s.workspaces = s.workspaces.filter((w) => w.id !== id);
+          s.archived = [...(s.archived ?? []), id];
+          setState(s);
+          return { error: null };
+        },
       },
     },
   } as never;
@@ -234,11 +245,59 @@ describe("agent.delete", () => {
       { id: "unrelated", status: "running" },
     ]);
     const r = await handleAgentDelete({ agentId: "root", hostId: "host-1" }, ctx());
-    assert.deepEqual(r, { ok: true, deleted: ["grand", "kid", "root"] });
+    assert.deepEqual(r, { ok: true, deleted: ["grand", "kid", "root"], keptWorkspaces: 0 });
     assert.deepEqual(destructive().map((a) => a.find((x) => ["grand", "kid", "root", "unrelated"].includes(x))), ["grand", "kid", "root"]);
     assert.deepEqual(state().agents.map((a) => a.id), ["unrelated"]);
     assert.ok(calls().every((a) => a[0] === "--home" && a.at(-1) === "--json"));
     assert.equal(deleteOutputSchema.safeParse(r).success, true);
+  });
+  test("archives the workspaces the delete leaves empty, and only those", async () => {
+    seed([
+      { id: "root", status: "idle", workspaceId: "w-root" },
+      { id: "kid", status: "idle", parentAgentId: "root", workspaceId: "w-kid" },
+      { id: "shared", status: "idle", parentAgentId: "root", workspaceId: "w-shared" },
+      { id: "neighbour", status: "idle", workspaceId: "w-shared" },
+      { id: "old", status: "closed", workspaceId: "w-root", archivedAt: "2026-01-01T00:00:00Z" },
+    ], {
+      workspaces: [
+        { id: "w-root", projectId: "p", workspaceKind: "local_checkout" },
+        { id: "w-kid", projectId: "p", workspaceKind: "local_checkout" },
+        { id: "w-shared", projectId: "p", workspaceKind: "local_checkout" },
+        { id: "w-other", projectId: "p", workspaceKind: "local_checkout" },
+      ],
+    });
+    const r = await handleAgentDelete({ agentId: "root", hostId: "host-1" }, ctx());
+    assert.deepEqual(r.ok && { kept: r.keptWorkspaces, archived: state().archived?.sort() }, { kept: 0, archived: ["w-kid", "w-root"] });
+    assert.equal(deleteOutputSchema.safeParse(r).success, true);
+  });
+  test("keeps an emptied worktree with uncommitted changes; archives a clean one", async () => {
+    const repo = (name: string, dirty: boolean) => {
+      const dir = join(root, name);
+      mkdirSync(dir);
+      spawnSync("git", ["-C", dir, "init", "-q"]);
+      if (dirty) writeFileSync(join(dir, "f"), "x");
+      return dir;
+    };
+    seed([
+      { id: "a", status: "idle", workspaceId: "w-dirty" },
+      { id: "b", status: "idle", parentAgentId: "a", workspaceId: "w-clean" },
+    ], {
+      workspaces: [
+        { id: "w-dirty", projectId: "p", workspaceKind: "worktree", workspaceDirectory: repo("wt-dirty", true) },
+        { id: "w-clean", projectId: "p", workspaceKind: "worktree", workspaceDirectory: repo("wt-clean", false) },
+      ],
+    });
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.deepEqual(r.ok && { kept: r.keptWorkspaces, archived: state().archived }, { kept: 1, archived: ["w-clean"] });
+  });
+  test("an archive failure after the delete is reported as kept, not as a failed delete", async () => {
+    seed([{ id: "a", status: "idle", workspaceId: "w1" }], {
+      workspaces: [{ id: "w1", projectId: "p", workspaceKind: "local_checkout" }],
+      failArchive: "w1",
+    });
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.deepEqual(r, { ok: true, deleted: ["a"], keptWorkspaces: 1 });
+    assert.equal(state().agents.length, 0);
   });
   test("CLI delete failure → cli-failed", async () => {
     seed([{ id: "a", status: "idle" }], { failDelete: "a" });
@@ -258,9 +317,9 @@ describe("agent.delete", () => {
     await new Promise((r) => setTimeout(r, 100));
     const second = await handleAgentDelete({ agentId: "b", hostId: "host-1" }, ctx());
     assert.equal(second.ok === false && second.code, "in-flight");
-    assert.deepEqual(await first, { ok: true, deleted: ["a"] });
+    assert.deepEqual(await first, { ok: true, deleted: ["a"], keptWorkspaces: 0 });
     const third = await handleAgentDelete({ agentId: "b", hostId: "host-1" }, ctx());
-    assert.deepEqual(third, { ok: true, deleted: ["b"] });
+    assert.deepEqual(third, { ok: true, deleted: ["b"], keptWorkspaces: 0 });
   });
 });
 
