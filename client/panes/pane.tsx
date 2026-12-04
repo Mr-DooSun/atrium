@@ -1,6 +1,6 @@
 // One chat column: header (provider, title, status, actions) over the agent's timeline.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
+import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View, type FlatList as NativeFlatList, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import { useAgent, useHosts, useRpc, useSubscription, useTranslation, useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { FlatList, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/chat/rpc";
@@ -9,7 +9,8 @@ import { TITLE_LINE, type Palette } from "../look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
-import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
+import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, focusIndex, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
+import { clearPaneFocus, isPaneFocusStale, usePaneFocus } from "./drop-bus";
 import { ChatRow } from "./chat-rows";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
@@ -81,6 +82,8 @@ export const PANE_BAND = 24;
 const NO_REQUESTS: readonly PermissionRequest[] = [];
 /** Rows per snapshot and per older page. */
 export const TAIL = 100;
+/** How long a row brought into view stays tinted. */
+const FOCUS_HIGHLIGHT_MS = 1600;
 
 /** Why another host's chat shows nothing here, naming the host as the sidebar does (its label). */
 function OtherHostNotice({ hostId, p }: { hostId: string; p: Palette }) {
@@ -583,6 +586,34 @@ function LiveBody({
   // Runs of tool calls fold into one line each (groupTools).
   const data = useMemo(() => (timeline ? groupTools(displayItems(timeline.items)).reverse() : []), [timeline]);
 
+  // A row asked for from outside (a subagent row in the sidebar): once the rows are in, scroll to
+  // it and tint it briefly. Only rows already loaded count; one that isn't (older than the tail)
+  // leaves the pane at the bottom as usual, without loading older pages to find it.
+  const focus = usePaneFocus(agent.key);
+  const listRef = useRef<NativeFlatList<DisplayEntry>>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const scrollRetried = useRef(false);
+  useEffect(() => {
+    if (!focus) return;
+    if (isPaneFocusStale(focus)) {
+      clearPaneFocus(focus.seq);
+      return;
+    }
+    // Still connecting: keep the request until the snapshot arrives.
+    if (!timeline) return;
+    clearPaneFocus(focus.seq);
+    const index = focusIndex(data, focus.rowId);
+    if (index < 0) return;
+    scrollRetried.current = false;
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+    setHighlight(data[index].id);
+  }, [focus, timeline, data]);
+  useEffect(() => {
+    if (highlight === null) return;
+    const timer = setTimeout(() => setHighlight(null), FOCUS_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+
   return (
     <>
         {banner ? (
@@ -603,10 +634,25 @@ function LiveBody({
           </View>
         ) : (
           <FlatList
+            ref={listRef}
             inverted
             data={data}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <ChatRow entry={item} p={p} />}
+            extraData={highlight}
+            renderItem={({ item }) => (
+              <View style={{ borderRadius: 6, backgroundColor: item.id === highlight ? p.selected : "transparent" }}>
+                <ChatRow entry={item} p={p} />
+              </View>
+            )}
+            // The row is loaded but not laid out yet (outside the rendered window): jump near it by
+            // the average row height, then aim again once those rows exist. Once, so it can't loop.
+            onScrollToIndexFailed={(info) => {
+              const list = listRef.current;
+              if (!list || scrollRetried.current) return;
+              scrollRetried.current = true;
+              list.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+              setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 60);
+            }}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}

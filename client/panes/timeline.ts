@@ -333,3 +333,13 @@ export function demoteHeadings(markdown: string, by = 2): string {
     })
     .join("\n");
 }
+
+/**
+ * Where a chat row sits among the displayed entries: its own entry, or the tool group it was
+ * folded into. -1 when it isn't loaded (older than the tail, or not in this timeline at all).
+ */
+export function focusIndex(entries: readonly DisplayEntry[], rowId: string): number {
+  return entries.findIndex((entry) =>
+    entry.kind === "toolGroup" ? entry.items.some((item) => item.id === rowId) : entry.id === rowId,
+  );
+}
