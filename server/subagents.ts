@@ -3,8 +3,16 @@
 //
 // Stream lifetime: started by the first subscriber, using that subscriber's `paseo` (the plugin
 // host scopes it to the subscriber, so the stream can't outlive it). When the owner leaves and
-// others remain, the stream moves to another subscriber's `paseo`; the old one is released first,
-// so the daemon never holds two. When the last subscriber leaves the stream stops and the store is
+// others remain, the stream moves to another subscriber's `paseo`. The replacement starts only once
+// the old release has settled, so the daemon never holds two. A release always settles: the SDK
+// times its request out after 60 s, and a failed release disposes the whole connection, which
+// ends the stream on the daemon (`@getpaseo/client` daemon-client.js, DEFAULT_SESSION_RPC_TIMEOUT_MS
+// and the `release` handler of `ConnectionSubscriptions`). Events in the gap are caught up by the
+// reseed that follows the new stream's snapshot.
+//
+// Seeding: one seed run at a time. A snapshot during a run asks for one more run after it, however
+// many arrive; a run for a stream that was replaced stops writing. Every daemon read (agent list
+// pages, timeline tails, parent refreshes) goes through one 4-at-a-time limit. When the last subscriber leaves the stream stops and the store is
 // dropped: nobody would see the rows, and the stream also carries every subagent's inner timeline
 // items (`kind: "timeline"`, the bulk of its traffic), which is not worth receiving for no one.
 // The next subscriber seeds from scratch.
@@ -33,11 +41,6 @@ const EXPIRE_MS = 60_000;
 const READ_CONCURRENCY = 4;
 /** Timeline entries read per parent while seeding. */
 const SEED_TAIL = 50;
-/**
- * Longest wait for the old stream's release before a replacement starts. A release that hangs
- * this long means the connection is gone, and the daemon dropped that stream with it.
- */
-const RELEASE_WAIT_MS = 10_000;
 const retryDelays = [1000, 2000, 5000, 10_000, 30_000];
 
 type Subscriber = { paseo: Paseo; emit(event: SubagentEvent): void };
@@ -48,7 +51,6 @@ export type SubagentHubOptions = {
   flushMs?: number;
   expireMs?: number;
   retryDelays?: readonly number[];
-  releaseWaitMs?: number;
 };
 
 /** Runs at most `limit` tasks at once; the rest wait in order. */
@@ -68,16 +70,17 @@ function limiter(limit: number) {
 }
 
 /** Non-archived agents that are running or changed within the done-line window. */
-async function recentAgents(paseo: Paseo, now: number): Promise<SeedAgent[]> {
+async function recentAgents(paseo: Paseo, now: number, read: <T>(task: () => Promise<T>) => Promise<T>): Promise<SeedAgent[]> {
   const out = new Map<string, SeedAgent>();
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
   do {
-    const { entries, pageInfo } = await paseo.agents.list({
+    const page = { limit: 200, cursor };
+    const { entries, pageInfo } = await read(() => paseo.agents.list({
       filter: { includeArchived: false },
       includeBackground: true,
-      page: { limit: 200, cursor },
-    });
+      page,
+    }));
     for (const { agent } of entries) {
       if (agent.archivedAt) continue;
       const updatedAt = Date.parse(agent.updatedAt);
@@ -96,7 +99,6 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   const flushMs = options.flushMs ?? FLUSH_MS;
   const expireMs = options.expireMs ?? EXPIRE_MS;
   const delays = options.retryDelays ?? retryDelays;
-  const releaseWaitMs = options.releaseWaitMs ?? RELEASE_WAIT_MS;
 
   const store = new SubagentStore();
   const read = limiter(READ_CONCURRENCY);
@@ -116,6 +118,8 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   /** Whether a full seed finished since the store was last empty. */
   let seeded = false;
   let checkingParents = false;
+  let seedRunning = false;
+  let seedPending = false;
   /** Pending seed-retry waits, ended early when their stream goes. */
   const sleeps = new Set<{ timer: ReturnType<typeof setTimeout>; resolve: () => void }>();
 
@@ -237,19 +241,20 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
           }
           provider = snapshot.agent.provider || provider;
         }
+        const readTick = store.tick();
         const page = await ref.timeline.refetch({ direction: "tail", limit: SEED_TAIL, projection: "projected" });
         if (!live(gen)) return;
         const entries: TimelineSeedEntry[] = page.entries;
-        if (store.seedTimeline(agent.id, provider ?? store.providerOf(agent.id), entries, now())) markDirty(agent.id);
+        if (store.seedTimeline(agent.id, provider ?? store.providerOf(agent.id), entries, now(), readTick)) markDirty(agent.id);
       } catch {
         // One unreadable tail must not stop the rest; its next provider event fills it in.
       }
     });
   }
 
-  /** On every (re-)establishment of the stream: a full seed until one finished, else running parents. */
+  /** One seed: a full one until one finished, else the parents with unconfirmed running subagents. */
   async function seed(gen: number, paseo: Paseo) {
-    const running = store.markStale();
+    const running = store.staleParentIds();
     if (seeded) {
       await Promise.all(running.map((id) => seedParent(gen, paseo, { id }, true)));
       return;
@@ -257,7 +262,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     let agents: SeedAgent[] | undefined;
     for (let attempt = 0; !agents; attempt++) {
       try {
-        agents = await recentAgents(paseo, now());
+        agents = await recentAgents(paseo, now(), read);
       } catch (error) {
         if (!live(gen)) return;
         if (attempt === 0) console.warn("Subagent rows: listing agents failed, retrying", error);
@@ -273,20 +278,37 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     if (live(gen)) seeded = true;
   }
 
+  /** Runs seeds one at a time; a request during a run becomes one more run after it. */
+  async function runSeeds() {
+    seedPending = true;
+    if (seedRunning) return;
+    seedRunning = true;
+    try {
+      while (seedPending && stream) {
+        seedPending = false;
+        const { generation: gen, owner } = stream;
+        try {
+          await seed(gen, owner.paseo);
+        } catch (error) {
+          console.warn("Subagent rows: seeding failed", error);
+        }
+      }
+    } finally {
+      seedRunning = false;
+    }
+  }
+
   function releaseStream() {
     const current = stream;
     stream = undefined;
     generation += 1;
     cancelSleeps();
     if (!current) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const released: Promise<void> = Promise.race([
-      current.handle.release().catch(() => {}),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, releaseWaitMs);
-      }),
-    ]).then(() => {
-      clearTimeout(timer);
+    // Settles within the SDK's request timeout either way (see the top of this file).
+    const released: Promise<void> = current.handle.release().then(
+      () => {},
+      () => {},
+    ).then(() => {
       if (releasing === released) releasing = undefined;
     });
     releasing = released;
@@ -336,7 +358,9 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
         snapshot: () => {
           if (!live(gen)) return;
           retryAttempt = 0;
-          void seed(gen, owner.paseo).catch((error) => console.warn("Subagent rows: seeding failed", error));
+          // Events may have been missed: running subagents are unconfirmed until news or a reseed.
+          store.markStale();
+          void runSeeds();
         },
         update: (message) => {
           if (!live(gen)) return;
@@ -360,6 +384,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     clearInterval(expireTimer);
     flushTimer = retryTimer = expireTimer = undefined;
     retryAttempt = 0;
+    seedPending = false;
     store.clear();
     published.clear();
     dirty.clear();

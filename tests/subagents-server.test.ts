@@ -20,8 +20,11 @@ function fakePaseo(options: {
   tails?: Record<string, unknown[]>;
   state?: Record<string, AgentState>;
   releaseMs?: number;
+  releaseError?: Error;
   readMs?: number;
   listError?: Error;
+  /** Per-parent tail answers, one per read, each after its own delay. */
+  tailQueue?: Record<string, { delayMs: number; items: unknown[] }[]>;
 } = {}) {
   const counters = options.counters ?? daemon();
   const streams: { observer?: Observer; released: boolean }[] = [];
@@ -53,17 +56,19 @@ function fakePaseo(options: {
         },
         async release() {
           if (options.releaseMs) await tick(options.releaseMs);
+          // A failed release ends the connection, and the daemon's stream with it.
           if (!stream.released) counters.activeStreams -= 1;
           stream.released = true;
+          if (options.releaseError) throw options.releaseError;
         },
       };
     },
     agents: {
-      async list() {
+      list: () => reading(() => {
         listCalls += 1;
         if (options.listError) throw options.listError;
         return { entries: (options.agents ?? []).map((agent) => ({ agent })), pageInfo: { nextCursor: null } };
-      },
+      }),
       ref(id: string) {
         return {
           refresh: () => reading(() => {
@@ -71,10 +76,15 @@ function fakePaseo(options: {
             return state ? { agent: { id, provider: state.provider, archivedAt: state.archivedAt ?? null } } : null;
           }),
           timeline: {
-            refetch: () => reading(() => {
-              refetched.push(id);
-              return { entries: (options.tails?.[id] ?? []).map((item, i) => ({ item, timestamp: at(T0 + i), seqStart: i })) };
-            }),
+            refetch: async () => {
+              const queued = options.tailQueue?.[id]?.shift();
+              if (queued) await tick(queued.delayMs);
+              return reading(() => {
+                refetched.push(id);
+                const items = queued?.items ?? options.tails?.[id] ?? [];
+                return { entries: items.map((item, i) => ({ item, timestamp: at(T0 + i), seqStart: i })) };
+              });
+            },
           },
         };
       },
@@ -293,22 +303,108 @@ test("S4: at most four daemon reads at once, even across overlapping seeds", asy
   }
 });
 
-test("N3: stopping ends the pending seed retry instead of leaving it to fire", async () => {
+test("N3: stopping clears the pending seed retry timer", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
   const fake = fakePaseo({ listError: new Error("daemon busy") });
-  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [5000] });
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, expireMs: 3_600_000, retryDelays: [3_600_000] });
   const a = subscriber(fake.paseo);
   const warn = console.warn;
   console.warn = () => {};
   try {
+    const before = timers();
     hub.subscribe(a.context);
     fake.streams[0]!.observer!.snapshot({});
     await tick();
     assert.equal(fake.listCalls(), 1);
+    // The expiry interval and the hour-long retry wait.
+    assert.equal(timers(), before + 2);
     a.controller.abort();
     await tick();
-    assert.equal(fake.listCalls(), 1, "the cancelled wait does not list again");
+    assert.equal(timers(), before, "no timer is left behind, the retry wait included");
+    assert.equal(fake.listCalls(), 1);
   } finally {
     console.warn = warn;
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("R2-M1: seeds run one at a time, so an older tail read can't land after a newer one", async () => {
+  const tailQueue: Record<string, { delayMs: number; items: unknown[] }[]> = {};
+  const fake = fakePaseo({ tailQueue });
+  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    await tick();
+    observer.update(upsert("toolu_a", "running"));
+    await tick();
+    const item = (status: string) => ({
+      type: "tool_call", callId: "toolu_a", name: "Agent", status,
+      detail: { type: "sub_agent", subAgentType: "Explore", description: "task toolu_a" },
+    });
+    // The first reconnect's read is slow and stale (running); the second's is quick (completed).
+    tailQueue.p1 = [{ delayMs: 60, items: [item("running")] }, { delayMs: 1, items: [item("completed")] }];
+    observer.snapshot({});
+    await tick(5);
+    observer.snapshot({});
+    await tick(150);
+    assert.deepEqual(fake.refetched, ["p1", "p1"]);
+    const last = a.events.at(-1);
+    assert.equal(last.parentId, "p1");
+    assert.equal(last.summary.runningTotal, 0);
+    assert.equal(last.summary.done.completed, 1);
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("R2-M2: a slow release holds the replacement back until it settles, resolved or rejected", async () => {
+  for (const releaseError of [undefined, new Error("release timed out")]) {
+    const counters = daemon();
+    const first = fakePaseo({ counters, releaseMs: 200, releaseError });
+    const second = fakePaseo({ counters });
+    const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
+    const a = subscriber(first.paseo);
+    const b = subscriber(second.paseo);
+    try {
+      hub.subscribe(a.context);
+      hub.subscribe(b.context);
+      a.controller.abort();
+      await tick(150);
+      assert.equal(second.streams.length, 0, "still waiting for the release");
+      await tick(100);
+      assert.equal(second.streams.length, 1);
+      assert.equal(counters.peakStreams, 1);
+      // The new stream's snapshot reseeds as usual.
+      second.streams[0]!.observer!.snapshot({});
+      await tick();
+      assert.equal(second.listCalls(), 1);
+    } finally {
+      a.controller.abort();
+      b.controller.abort();
+      hub.stop();
+    }
+  }
+});
+
+test("R2-M3: a snapshot storm gives one agent listing, and listing shares the read limit", async () => {
+  const agents = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, provider: "claude", status: "running", updatedAt: at(T0) }));
+  const fake = fakePaseo({ agents, readMs: 10 });
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    for (let i = 0; i < 10; i++) observer.snapshot({});
+    await tick(200);
+    assert.equal(fake.listCalls(), 1);
+    assert.equal(fake.refetched.length, 12, "one coalesced rerun reads only unconfirmed running parents (none)");
+    assert.ok(fake.counters.peakReads <= 4, `peak ${fake.counters.peakReads}`);
+  } finally {
     a.controller.abort();
     hub.stop();
   }

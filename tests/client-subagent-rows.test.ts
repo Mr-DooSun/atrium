@@ -10,13 +10,16 @@ import {
   nodeAgentKey,
   subagentChatRowId,
   subagentGuideColumns,
+  SUBAGENT_TEXT_MAX,
   subagentRowText,
   subagentsRunningUnder,
   summaryForAgent,
   type SubagentMap,
 } from "../client/subagent-rows-logic.ts";
 import { entryHolds, focusIndex, groupTools, type DisplayEntry } from "../client/panes/timeline.ts";
-import { createFocusScroll, FOCUS_RETRY_MS } from "../client/panes/focus-scroll.ts";
+import { alignOffset, createFocusScroll, FOCUS_ALIGN_MS, FOCUS_RETRY_MS } from "../client/panes/focus-scroll.ts";
+import { createReact, findAll, loadClient, stubModule, typeName } from "./helpers/client-sandbox.ts";
+import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
 import type { ChatItem } from "../shared/chat/rpc.ts";
@@ -93,11 +96,22 @@ test("whether a summary draws anything", () => {
   assert.equal(hasSubagentRows(summary("p", { done: { completed: 1, failed: 0, lastAt: "x" } })), true);
 });
 
-test("row text: type · label, without saying the type twice", () => {
-  assert.equal(subagentRowText({ label: "find the parser", type: "general-purpose" }), "general-purpose · find the parser");
-  assert.equal(subagentRowText({ label: "Count f1", type: "Count f1" }), "Count f1");
+test("row text: the server's label as is, never prefixed again, never over 120 (R2-S4)", () => {
+  // The server joins "type · description" itself; the client adds nothing.
   assert.equal(subagentRowText({ label: "Explore · tree.ts users", type: "Explore" }), "Explore · tree.ts users");
+  assert.equal(subagentRowText({ label: "Count f1", type: "Count f1" }), "Count f1");
   assert.equal(subagentRowText({ label: "just a label" }), "just a label");
+  // A 120-char title clipped by the server: the label no longer starts with "type · ", and the type
+  // must still not be put in front of it.
+  const title = "T".repeat(120);
+  const clipped = `${title.slice(0, 119)}…`;
+  assert.equal(subagentRowText({ label: clipped, type: title }), clipped);
+  assert.ok(subagentRowText({ label: clipped, type: title }).length <= SUBAGENT_TEXT_MAX);
+  // Defensive: an over-long label is clipped here too.
+  const long = subagentRowText({ label: "x".repeat(300), type: "Explore" });
+  assert.equal(long.length, SUBAGENT_TEXT_MAX);
+  assert.ok(long.endsWith("…"));
+  // The type only stands in for an empty label.
   assert.equal(subagentRowText({ label: "  ", type: "Explore" }), "Explore");
   assert.equal(subagentRowText({ label: "x", type: "  " }), "x");
   assert.equal(subagentChatRowId("toolu_01"), "tool:toolu_01");
@@ -281,4 +295,123 @@ test("focus scroll: a retry whose row disappeared does nothing", () => {
   h.setEntries([msg("fresh snapshot")]);
   h.fire();
   assert.deepEqual(h.calls, ["index 1", "offset 20"]);
+});
+
+test("focus scroll: a call inside a group is jumped to, then aligned once it has laid out (R2-M4)", () => {
+  const entries = groupTools([msg("m1"), tool("tool:a"), tool("tool:b"), tool("tool:c"), msg("m2")]).reverse();
+  const calls: string[] = [];
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  let next = 0;
+  const scroll = createFocusScroll(
+    () => entries,
+    () => ({
+      scrollToIndex: ({ index, animated }) => calls.push(`index ${index}${animated ? "" : " jump"}`),
+      scrollToOffset: ({ offset }) => calls.push(`offset ${offset}`),
+    }),
+    { set: (fn, ms) => (timers.set(++next, { fn, ms }), next), clear: (h) => timers.delete(h as number) },
+  );
+  const fire = () => {
+    const due = [...timers.values()];
+    timers.clear();
+    for (const { fn } of due) fn();
+  };
+  const group = entries.findIndex((e) => e.kind === "toolGroup");
+  scroll.start(7, "tool:a");
+  assert.deepEqual(calls, [`index ${group} jump`], "no animation, so the call is measured where it lands");
+
+  let aligned = 0;
+  scroll.innerReady(6, () => aligned++);
+  assert.equal(timers.size, 0, "another request's call is ignored");
+  scroll.innerReady(7, () => aligned++);
+  scroll.innerReady(7, () => aligned++);
+  assert.equal(timers.size, 1, "laid out again before settling: one alignment, rescheduled");
+  assert.equal([...timers.values()][0].ms, FOCUS_ALIGN_MS);
+  fire();
+  assert.equal(aligned, 1);
+
+  // A newer request cancels a pending alignment.
+  scroll.innerReady(7, () => aligned++);
+  scroll.start(8, "tool:c");
+  fire();
+  assert.equal(aligned, 1);
+
+  // After a retry scroll the call is aligned again, since the retry moved the list.
+  scroll.innerReady(8, () => aligned++);
+  scroll.failed({ index: group, averageItemLength: 50 });
+  fire();
+  assert.equal(aligned, 2, "the alignment already pending ran");
+  fire();
+  assert.equal(aligned, 3, "the retry scroll scheduled one more, since it moved the list");
+
+  // A plain row (not in a group) still scrolls with animation.
+  calls.length = 0;
+  scroll.start(9, "m1");
+  assert.deepEqual(calls, [`index ${entries.findIndex((e) => e.id === "m1")}`]);
+});
+
+test("alignOffset: the scroll that centres the call, in the inverted chat list", () => {
+  const frame = { y: 100, height: 400 }; // middle at 300
+  // The call sits 150px above the middle: an inverted list scrolls toward older rows (larger offset).
+  assert.equal(alignOffset({ y: 140, height: 20 }, frame, 1000), 1150);
+  // Below the middle: back toward newer rows, never past 0.
+  assert.equal(alignOffset({ y: 440, height: 20 }, frame, 1000), 850);
+  assert.equal(alignOffset({ y: 440, height: 20 }, frame, 50), 0);
+  // Already centred (within a few px): nothing to do.
+  assert.equal(alignOffset({ y: 288, height: 20 }, frame, 1000), null);
+  // A list that isn't inverted moves the other way.
+  assert.equal(alignOffset({ y: 140, height: 20 }, frame, 1000, false), 850);
+});
+
+// ── General section, folded (R2-S5) ──
+
+function loadGeneral(options: { indicators: string[]; collapsed: boolean; running: boolean }) {
+  const { react, mount } = createReact();
+  const URGENT = ["needs_input", "failed", "running", "attention"];
+  const chats = [{ hostId: "h", id: "c1", key: "h:c1" }];
+  const workspaces = options.indicators.map((indicator, i) => ({
+    key: `w${i}`, projectRootPath: "/chat", background: false, archivingAt: null, indicator,
+  }));
+  const { ChatSection } = loadClient("client/chat.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgents: (query: { groupBy?: unknown }) => (query.groupBy ? [] : chats),
+        useHosts: () => [{ serverId: "h", label: "h" }],
+        useProjects: () => [],
+        useRpc: () => undefined,
+        useSettings: () => ({ status: "ready", values: chatSettings.schema.parse({}), revision: "r", save: async () => true }),
+        useTranslation: () => ({ t: (key: string) => key }),
+        useWorkspaces: (query: { where?: (w: unknown) => boolean }) => workspaces.filter((w) => query.where?.(w) ?? true),
+      },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }), useToast: () => ({}) },
+      "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
+      "../shared/chat/folder": { isChatFolder: () => true, CHAT_DIR_NAME: ".paseo-chat" },
+      "./collapsed-store": { useCollapsed: () => [new Set(options.collapsed ? ["atrium:general"] : []), () => undefined] },
+      "./look": { ROW: { minHeight: 36, paddingVertical: 8 } },
+      "./marks": stubModule({
+        URGENT,
+        mostUrgent: (...buckets: unknown[]) => URGENT.find((level) => buckets.includes(level)) ?? "done",
+      }),
+      "./subagent-rows-logic": stubModule({
+        hasRunningSubagents: (s: { runningTotal: number } | null) => !!s && s.runningTotal > 0,
+        hasSubagentRows: () => false,
+      }),
+    },
+  });
+  const summary = options.running ? { parentId: "c1", running: [], runningTotal: 1, failed: [], done: null } : null;
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents: () => summary };
+  const header = mount(ChatSection, props).tree();
+  return findAll(header, (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
+}
+
+test("a folded General header shows its chats' most urgent state, subagents included", () => {
+  assert.deepEqual(loadGeneral({ indicators: ["done", "running"], collapsed: true, running: false }), ["running"]);
+  assert.deepEqual(loadGeneral({ indicators: ["running", "failed"], collapsed: true, running: false }), ["failed"]);
+  assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: true }), ["running"], "an idle chat whose subagents run");
+  assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: false }), [], "nothing urgent: no mark");
+  // Open, the header has no mark of its own (each chat row shows its state).
+  assert.deepEqual(
+    loadGeneral({ indicators: ["running"], collapsed: false, running: true }).length,
+    0,
+  );
 });

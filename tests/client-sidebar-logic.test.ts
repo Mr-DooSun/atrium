@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
-import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, plain, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -453,6 +453,8 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
       "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
       "./collapsed-store": { useCollapsed: () => [new Set(), () => undefined] },
       "./look": { ROW: { minHeight: 36, paddingVertical: 8 } },
+      // The folded header ranks states with these; the rest of ./marks stays stubbed.
+      "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
   const props = { view: { layout: { compact: false } }, p: {}, chatDir: null };

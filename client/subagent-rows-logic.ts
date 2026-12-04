@@ -60,17 +60,18 @@ export function hasSubagentRows(summary: SubagentSummary | null | undefined): bo
   return summary.running.length > 0 || summary.failed.length > 0 || moreRunning(summary) > 0 || doneLine(summary) !== null;
 }
 
+/** Longest row text drawn, as the server clips it. */
+export const SUBAGENT_TEXT_MAX = 120;
+
 /**
- * What a row says: "type · label" (Claude: "general-purpose · find the parser"), or the label alone
- * when there is no type or the label already says it (Codex puts its title in both).
+ * What a row says: the server's label as is. It already chose and joined the parts ("Explore ·
+ * find the parser" for Claude, the title alone for Codex) and clipped them, so the client adds no
+ * type of its own (a clipped label would not start with it and get it twice). The type only stands
+ * in for an empty label. Never longer than SUBAGENT_TEXT_MAX.
  */
 export function subagentRowText(row: Pick<SubagentRow, "label" | "type">): string {
-  const label = row.label.trim();
-  const type = row.type?.trim();
-  if (!type) return label;
-  if (!label) return type;
-  if (label === type || label.startsWith(`${type} · `)) return label;
-  return `${type} · ${label}`;
+  const text = row.label.trim() || row.type?.trim() || "";
+  return text.length > SUBAGENT_TEXT_MAX ? `${text.slice(0, SUBAGENT_TEXT_MAX - 1)}…` : text;
 }
 
 /** The chat row a subagent's tool call becomes in the parent's timeline. */

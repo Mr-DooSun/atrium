@@ -410,3 +410,58 @@ test("N1: the type is clipped like the label", () => {
   const type = summary(store, T0)!.running[0]!.type!;
   assert.equal(type.length, SUBAGENT_LABEL_MAX);
 });
+
+test("R2-M1: a timeline read issued before a later read can't undo it", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_a"), T0);
+  store.markStale();
+  const older = store.tick();
+  const newer = store.tick();
+  // The newer read lands first and finishes it; the older one, landing after, says running.
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_a", "completed"), timestamp: at(T0 + 1000) }], T0 + 2000, newer);
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_a", "running"), timestamp: at(T0) }], T0 + 2000, older);
+  assert.equal(summary(store, T0 + 2000)?.runningTotal, 0);
+  assert.equal(summary(store, T0 + 2000)?.done?.completed, 1);
+});
+
+test("R2-M1: a timeline read issued before provider news can't undo the news", () => {
+  const store = new SubagentStore();
+  // Seeded running (foreground call), then a read is issued, then the provider finishes it.
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_f", "running"), timestamp: at(T0) }], T0);
+  const read = store.tick();
+  store.upsertProvider(provider("toolu_f", { status: "completed", updatedAt: at(T0 + 1000) }), T0 + 1000);
+  // The provider entry is authoritative anyway; also check a stale-and-missing finish respects order.
+  store.upsertProvider(provider("toolu_g"), T0 + 1000);
+  store.markStale();
+  const early = store.tick();
+  store.upsertProvider(provider("toolu_g", { updatedAt: at(T0 + 1500) }), T0 + 1500);
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_f", "running"), timestamp: at(T0) }], T0 + 2000, read);
+  store.seedTimeline("parent", "claude", [], T0 + 2000, early);
+  const result = summary(store, T0 + 2000)!;
+  assert.deepEqual(result.running.map((row) => row.id), ["toolu_g"]);
+  assert.equal(result.done?.completed, 1);
+});
+
+test("R2-S1: a descriptor that drops its toolCallId again stays on the same entry", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("uuid-1", { toolCallId: "call_1", provider: "codex", title: "Sleep one" }), T0);
+  store.upsertProvider(provider("uuid-1", { toolCallId: null, provider: "codex", title: "Sleep one" }), T0 + 1000);
+  assert.deepEqual(summary(store, T0 + 1000)?.running.map((row) => row.id), ["call_1"]);
+  store.upsertProvider(provider("uuid-1", { toolCallId: null, provider: "codex", title: "Sleep one", status: "completed", updatedAt: at(T0 + 2000) }), T0 + 2000);
+  const result = summary(store, T0 + 2000)!;
+  assert.equal(result.runningTotal, 0);
+  assert.equal(result.done?.completed, 1);
+  assert.equal(store.removeProvider("parent", "uuid-1", T0 + 3000), undefined, "already finished");
+});
+
+test("R2-S2: a later seed fills in a missing description", () => {
+  const store = new SubagentStore();
+  const transient = {
+    type: "tool_call", callId: "toolu_e", name: "Agent", status: "running",
+    detail: { type: "unknown", input: { subagent_type: "Explore" }, output: null },
+  };
+  store.seedTimeline("parent", "claude", [{ item: transient, timestamp: at(T0) }], T0);
+  assert.equal(summary(store, T0)?.running[0]?.label, "Explore");
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_e", "running", { subAgentType: "Explore", description: "find parser" }), timestamp: at(T0) }], T0);
+  assert.equal(summary(store, T0)?.running[0]?.label, "Explore · find parser");
+});

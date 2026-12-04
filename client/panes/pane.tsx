@@ -11,8 +11,8 @@ import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
 import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, entryHolds, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
 import { clearPaneFocus, isPaneFocusStale, usePaneFocus } from "./drop-bus";
-import { ChatRow, type RowFocus } from "./chat-rows";
-import { createFocusScroll } from "./focus-scroll";
+import { ChatRow, type FocusReady, type RowFocus } from "./chat-rows";
+import { alignOffset, createFocusScroll } from "./focus-scroll";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
 import { paneGone, paneTitle, showHostRefused } from "./pane-state";
@@ -598,6 +598,22 @@ function LiveBody({
   const [highlight, setHighlight] = useState<RowFocus | null>(null);
   const scroller = useMemo(() => createFocusScroll(() => dataRef.current, () => listRef.current), []);
   useEffect(() => () => scroller.cancel(), [scroller]);
+  // For a call inside a tool group: where the list is on screen and how far it is scrolled, so the
+  // opened group's call can be brought to the middle once it has laid out (not only the group's edge).
+  const frameRef = useRef<View>(null);
+  const scrollY = useRef(0);
+  const onFocusReady = useCallback<FocusReady>(
+    (seq, row) =>
+      scroller.innerReady(seq, () =>
+        row.measureInWindow((_x, y, _w, height) =>
+          frameRef.current?.measureInWindow((_fx, fy, _fw, fheight) => {
+            const offset = alignOffset({ y, height }, { y: fy, height: fheight }, scrollY.current);
+            if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: true });
+          }),
+        ),
+      ),
+    [scroller],
+  );
   useEffect(() => {
     if (!focus) return;
     if (isPaneFocusStale(focus)) {
@@ -640,9 +656,14 @@ function LiveBody({
             <Text style={{ color: p.muted, fontSize: 12 }}>{t("noMessages")}</Text>
           </View>
         ) : (
+          <View ref={frameRef} style={{ flex: 1, minHeight: 0 }}>
           <FlatList
             ref={listRef}
             inverted
+            onScroll={(e) => {
+              scrollY.current = e.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={32}
             data={data}
             keyExtractor={(item) => item.id}
             extraData={highlight}
@@ -651,7 +672,7 @@ function LiveBody({
               const held = highlight !== null && entryHolds(item, highlight.rowId);
               return (
                 <View style={{ borderRadius: 6, backgroundColor: held && item.kind !== "toolGroup" ? p.selected : "transparent" }}>
-                  <ChatRow entry={item} p={p} focus={held ? highlight : null} />
+                  <ChatRow entry={item} p={p} focus={held ? highlight : null} onFocusReady={held ? onFocusReady : undefined} />
                 </View>
               );
             }}
@@ -675,6 +696,7 @@ function LiveBody({
               ) : null
             }
           />
+          </View>
         )}
       {footer}
       {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}

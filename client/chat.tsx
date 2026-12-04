@@ -26,7 +26,7 @@ import { useOwnHost } from "./own-host";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
-import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
+import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import { ArchiveButton, ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
 import { DeleteButton, DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession, chatFamily } from "./delete-logic";
@@ -86,6 +86,15 @@ export function ChatSection({
   const workspaces = useWorkspaces({
     where: (w) => isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt,
   });
+  // Folded, the header stands in for its chats, as a folded project's header does: the most urgent
+  // of Paseo's own state for the chat workspaces, one query per state in a fixed order.
+  const urgentCounts = URGENT.map(
+    (level) =>
+      // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
+      useWorkspaces({
+        where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level,
+      }).length,
+  );
   const hosts = useHosts();
   const multipleHosts = hosts.length > 1;
   const filterHost = multipleHosts && hosts.some((host) => host.serverId === selectedHost) ? selectedHost : null;
@@ -171,6 +180,11 @@ export function ChatSection({
   const shownChats = expanded ? filteredChats : filteredChats.slice(0, limit);
   const hostsWithChats = new Set(filteredChats.map((chat) => chat.hostId));
   const count = filteredChats.length;
+  // Subagents run while their chat sits idle, so they count on their own, as in the tree.
+  const folded = mostUrgent(
+    URGENT[urgentCounts.findIndex((n) => n > 0)],
+    !open && chats.some((chat) => hasRunningSubagents(subagents?.(chat))) ? "running" : null,
+  );
 
   const selectLimit = async (visibleChats: number) => {
     if (settings.status !== "ready" || settings.saving) return;
@@ -211,6 +225,7 @@ export function ChatSection({
             {t("title")}
             {count > 0 ? ` ${count}` : ""}
           </Text>
+          {!open && folded !== "done" ? <StatusMark bucket={folded} p={p} /> : null}
         </Pressable>
         {open && multipleHosts ? (
           <Pressable

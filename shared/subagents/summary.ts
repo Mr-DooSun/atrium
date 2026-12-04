@@ -64,6 +64,10 @@ type Entry = {
   finishedAt?: number;
   /** Local time of the last provider or timeline news, ms; drives SUBAGENT_RUNNING_TTL_MS. */
   seenAt: number;
+  /** Store tick of the last provider news (see `SubagentStore.tick`). */
+  providerTick?: number;
+  /** Store tick of the timeline read that last set the status. */
+  timelineTick?: number;
 };
 
 type Parent = Map<string, Entry>;
@@ -150,6 +154,16 @@ function toolCallId(item: unknown): string | undefined {
 
 export class SubagentStore {
   private readonly parents = new Map<string, Parent>();
+  private clock = 0;
+
+  /**
+   * A point in the store's order of news. Take one right before issuing a timeline read and pass
+   * it to `seedTimeline`: the read then can't undo provider news, or a later read's result, that
+   * the store took in after that point.
+   */
+  tick(): number {
+    return ++this.clock;
+  }
 
   private parent(parentId: string): Parent {
     let parent = this.parents.get(parentId);
@@ -167,10 +181,13 @@ export class SubagentStore {
   /** Applies a provider descriptor. Returns the parent id it changed, if any. */
   upsertProvider(subagent: ProviderSubagent, now: number): string | undefined {
     const providerId = text(subagent.id);
-    const key = text(subagent.toolCallId) ?? providerId;
     const parentId = subagent.parentAgentId;
-    if (!key || !parentId || !isStatus(subagent.status)) return undefined;
     const parent = this.parents.get(parentId);
+    // A descriptor that drops its toolCallId again stays on the callId it had.
+    let known: string | undefined;
+    if (providerId && parent) for (const entry of parent.values()) if (entry.providerId === providerId) known = entry.key;
+    const key = text(subagent.toolCallId) ?? known ?? providerId;
+    if (!key || !parentId || !isStatus(subagent.status)) return undefined;
     // A descriptor first seen without its toolCallId was stored under its own id; move it over.
     let previous = parent?.get(key);
     if (parent && providerId && providerId !== key) {
@@ -219,6 +236,8 @@ export class SubagentStore {
       createdAt: time(subagent.createdAt) ?? previous?.createdAt ?? now,
       finishedAt,
       seenAt: now,
+      providerTick: this.tick(),
+      timelineTick: previous?.timelineTick,
     };
     this.parent(parentId).set(key, entry);
     return parentId;
@@ -234,7 +253,7 @@ export class SubagentStore {
     for (const entry of parent.values()) {
       if (entry.providerId !== subagentId && entry.key !== subagentId) continue;
       if (entry.status !== "running") return undefined;
-      Object.assign(entry, { source: "provider", status: "completed", finishedAt: now, stale: undefined, seenAt: now });
+      Object.assign(entry, { source: "provider", status: "completed", finishedAt: now, stale: undefined, seenAt: now, providerTick: this.tick() });
       return parentId;
     }
     return undefined;
@@ -264,10 +283,19 @@ export class SubagentStore {
    * status is a finish at the entry timestamp, and finishes older than the done line are not
    * brought back. Provider status wins over the timeline, except a stale `running` (see
    * `markStale`): the timeline's finish wins over it, and a stale one missing from the tail
-   * entirely is finished now. Returns whether anything changed.
+   * entirely is finished now. A read never changes a status the store learned after `readTick`
+   * (provider news, or a later read). Missing title or description fields are filled in either
+   * way. Returns whether anything changed.
    */
-  seedTimeline(parentId: string, provider: string | undefined, entries: readonly TimelineSeedEntry[], now: number): boolean {
+  seedTimeline(
+    parentId: string,
+    provider: string | undefined,
+    entries: readonly TimelineSeedEntry[],
+    now: number,
+    readTick: number = this.tick(),
+  ): boolean {
     let changed = false;
+    const current = (entry: Entry) => (entry.providerTick ?? 0) < readTick && (entry.timelineTick ?? 0) < readTick;
     const inTail = new Set<string>();
     for (const { item, timestamp } of entries) {
       const rawId = toolCallId(item);
@@ -293,12 +321,14 @@ export class SubagentStore {
           createdAt: at,
           finishedAt: call.status === "running" ? undefined : at,
           seenAt: now,
+          timelineTick: readTick,
         });
         changed = true;
         continue;
       }
+      changed = this.enrich(existing, provider, call) || changed;
       const timelineWins = existing.source === "timeline" || (existing.stale === true && call.status !== "running");
-      if (!timelineWins) continue;
+      if (!timelineWins || !current(existing)) continue;
       if (ancient) {
         parent!.delete(call.callId);
       } else {
@@ -309,19 +339,30 @@ export class SubagentStore {
           status: call.status,
           finishedAt: call.status === "running" ? undefined : keepTime ? existing.finishedAt : at,
           seenAt: now,
+          timelineTick: readTick,
         });
       }
       changed = true;
     }
     for (const entry of this.parents.get(parentId)?.values() ?? []) {
-      if (entry.stale && entry.status === "running" && !inTail.has(entry.key)) {
+      if (entry.stale && entry.status === "running" && !inTail.has(entry.key) && current(entry)) {
         // Out of the tail and unconfirmed since the stream came back: its finish was missed.
-        Object.assign(entry, { status: "completed", finishedAt: now, stale: undefined, source: "timeline", seenAt: now });
+        Object.assign(entry, { status: "completed", finishedAt: now, stale: undefined, source: "timeline", seenAt: now, timelineTick: readTick });
         changed = true;
       }
     }
     this.dropEmpty(parentId);
     return changed;
+  }
+
+  /** Fills a seeded entry's missing provider, title and description from a timeline read. */
+  private enrich(entry: Entry, provider: string | undefined, call: { title?: string; description?: string }): boolean {
+    const before = entry.label;
+    entry.provider ??= provider;
+    entry.title ??= call.title;
+    entry.description ??= call.description;
+    entry.label = subagentLabel(entry.provider, entry.title, entry.description) ?? entry.label;
+    return entry.label !== before;
   }
 
   /** The sidebar summary for one parent, or null when nothing is left to show. */
@@ -446,6 +487,20 @@ export class SubagentStore {
   providerOf(parentId: string): string | undefined {
     for (const entry of this.parents.get(parentId)?.values() ?? []) if (entry.provider) return entry.provider;
     return undefined;
+  }
+
+  /** Parents with a running subagent still unconfirmed since the stream came back. */
+  staleParentIds(): string[] {
+    const out: string[] = [];
+    for (const [parentId, parent] of this.parents) {
+      for (const entry of parent.values()) {
+        if (entry.stale && entry.status === "running") {
+          out.push(parentId);
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   /** Parents with at least one running subagent. */
