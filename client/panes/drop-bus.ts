@@ -241,8 +241,9 @@ export function useSessionDragPoint(): SessionDragPoint | null {
 const pending: SessionDragPayload[] = [];
 export function openInPanes(p: SessionDragPayload): void {
   // Recorded before the screen hears of it, so a pane that mounts later (or one already open
-  // whose agent is opened again) finds the row to bring into view.
-  if (p.focus) requestPaneFocus(p.agent.key, p.focus);
+  // whose agent is opened again) finds the row to bring into view. An open without a row is
+  // recorded too: the latest action wins, so it cancels a row asked for before.
+  requestPaneFocus(p.agent.key, p.focus ?? null);
   if (openListeners.size === 0) {
     pending.push(p);
     return;
@@ -264,7 +265,8 @@ export function onOpenInPanes(listener: (p: SessionDragPayload) => void): () => 
  */
 export interface PaneFocus {
   agentKey: string;
-  rowId: string;
+  /** null: a plain open, which only cancels any earlier row request (and pending scroll). */
+  rowId: string | null;
   /** When it was asked for (ms); a request older than PANE_FOCUS_TTL_MS is dropped unused. */
   at: number;
   /** Tells two requests for the same row apart, so clicking it again scrolls again. */
@@ -281,7 +283,7 @@ function notifyFocus() {
   for (const listener of [...focusListeners]) listener();
 }
 
-export function requestPaneFocus(agentKey: string, rowId: string, now = Date.now()): PaneFocus {
+export function requestPaneFocus(agentKey: string, rowId: string | null, now = Date.now()): PaneFocus {
   focusRequest = { agentKey, rowId, at: now, seq: ++focusSeq };
   notifyFocus();
   return focusRequest;

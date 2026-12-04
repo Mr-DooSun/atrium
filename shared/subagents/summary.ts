@@ -10,10 +10,16 @@ import {
   type SubagentSummary,
 } from "./rpc";
 
-/** Longest row label sent to clients. */
+/** Longest row label (and type) sent to clients. */
 export const SUBAGENT_LABEL_MAX = 120;
 /** Most failed rows drawn per parent; older ones fold into the done line early. */
 export const SUBAGENT_FAILED_VISIBLE = 20;
+/**
+ * A running subagent with no provider or timeline news for this long is taken as finished
+ * (completed, now). Claude and Codex report token use while a subagent works, so two quiet hours
+ * mean a lost finish; a later provider event brings the row back.
+ */
+export const SUBAGENT_RUNNING_TTL_MS = 2 * 60 * 60_000;
 
 export type SubagentStatus = "running" | "completed" | "failed" | "canceled";
 
@@ -35,13 +41,15 @@ export type ProviderSubagent = {
 export type TimelineSeedEntry = { item: unknown; timestamp?: string };
 
 type Entry = {
-  /** The tool callId: the provider's toolCallId, or its id when it has none. */
+  /** The tool callId: the provider's toolCallId, or its id until it has one. */
   key: string;
   /** The provider descriptor id, which differs from the callId for Codex. */
   providerId?: string;
   provider?: string;
   title?: string;
   description?: string;
+  /** The row text; every stored entry has one (label-less calls are never stored). */
+  label: string;
   status: SubagentStatus;
   /** Who set the status last: provider events win over the timeline. */
   source: "provider" | "timeline";
@@ -54,6 +62,8 @@ type Entry = {
   createdAt?: number;
   /** Finish time, ms; set whenever status is not running. */
   finishedAt?: number;
+  /** Local time of the last provider or timeline news, ms; drives SUBAGENT_RUNNING_TTL_MS. */
+  seenAt: number;
 };
 
 type Parent = Map<string, Entry>;
@@ -84,6 +94,8 @@ function clip(line: string): string {
 
 /** Codex's generic name for its wait and close calls, which carry no task. */
 const CODEX_GENERIC_TITLE = "Sub-agent";
+/** Tool names Claude's subagent launcher appears under. */
+const SUBAGENT_TOOL_NAMES = new Set(["Agent", "Task"]);
 
 /**
  * The row text: Claude shows `title · description`, Codex its title only (its description is an
@@ -98,18 +110,12 @@ export function subagentLabel(provider: string | undefined, title?: string, desc
   return parts.length ? clip(parts.join(" · ")) : undefined;
 }
 
-function label(entry: Entry): string | undefined {
-  return subagentLabel(entry.provider, entry.title, entry.description);
-}
-
-function iso(ms: number | undefined): string | undefined {
-  return ms === undefined ? undefined : new Date(ms).toISOString();
-}
-
 /**
  * Reads a timeline tool call as a subagent launch. Accepts `detail.type: "sub_agent"`, and the
- * transient first emission (`detail.type: "unknown"`) only when its input names the task. The
- * `name: "tool"` failed duplicate that follows a cancel has no input, so it is never read.
+ * transient first emission (`detail.type: "unknown"`) only when it is plainly a subagent launch:
+ * its input names a `subagent_type`, or the tool is `Agent`/`Task` with a description. Other
+ * tools (a shell call with a `description`) and the `name: "tool"` failed duplicate that follows
+ * a cancel are never read.
  */
 export function timelineSubagent(item: unknown): {
   callId: string;
@@ -129,10 +135,17 @@ export function timelineSubagent(item: unknown): {
     const input = record(detail.input);
     const title = text(input?.subagent_type);
     const description = text(input?.description);
-    if (!title && !description) return undefined;
+    const launcher = typeof row.name === "string" && SUBAGENT_TOOL_NAMES.has(row.name);
+    if (!title && !(launcher && description)) return undefined;
     return { callId, status: row.status, title, description };
   }
   return undefined;
+}
+
+/** The raw callId of any timeline tool call, subagent or not. */
+function toolCallId(item: unknown): string | undefined {
+  const row = record(item);
+  return row?.type === "tool_call" ? text(row.callId) : undefined;
 }
 
 export class SubagentStore {
@@ -147,39 +160,84 @@ export class SubagentStore {
     return parent;
   }
 
-  private setStatus(entry: Entry, status: SubagentStatus, finishedAt: number) {
-    if (status === "running") {
-      entry.finishedAt = undefined;
-    } else if (entry.status !== status || entry.finishedAt === undefined) {
-      entry.finishedAt = finishedAt;
-    }
-    entry.status = status;
+  private dropEmpty(parentId: string) {
+    if (this.parents.get(parentId)?.size === 0) this.parents.delete(parentId);
   }
 
   /** Applies a provider descriptor. Returns the parent id it changed, if any. */
   upsertProvider(subagent: ProviderSubagent, now: number): string | undefined {
-    const key = text(subagent.toolCallId) ?? text(subagent.id);
+    const providerId = text(subagent.id);
+    const key = text(subagent.toolCallId) ?? providerId;
     const parentId = subagent.parentAgentId;
     if (!key || !parentId || !isStatus(subagent.status)) return undefined;
+    const parent = this.parents.get(parentId);
+    // A descriptor first seen without its toolCallId was stored under its own id; move it over.
+    let previous = parent?.get(key);
+    if (parent && providerId && providerId !== key) {
+      const early = parent.get(providerId);
+      if (early) {
+        parent.delete(providerId);
+        previous = previous ? { ...early, ...previous, createdAt: early.createdAt ?? previous.createdAt } : early;
+      }
+    }
     if (subagent.parentSubagentId) {
       // Nested subagents are not shown in v1.
-      const parent = this.parents.get(parentId);
-      if (!parent?.delete(key)) return undefined;
-      if (parent.size === 0) this.parents.delete(parentId);
+      if (!parent || !(previous || parent.has(key))) return undefined;
+      parent.delete(key);
+      this.dropEmpty(parentId);
       return parentId;
     }
-    const parent = this.parent(parentId);
-    const entry: Entry = parent.get(key) ?? { key, status: subagent.status, source: "provider" };
-    entry.providerId = subagent.id;
-    entry.provider = subagent.provider || entry.provider;
-    entry.title = text(subagent.title) ?? entry.title;
-    entry.description = text(subagent.description) ?? entry.description;
-    entry.createdAt = time(subagent.createdAt) ?? entry.createdAt ?? now;
-    entry.source = "provider";
-    entry.stale = undefined;
-    this.setStatus(entry, subagent.status, time(subagent.updatedAt) ?? now);
-    parent.set(key, entry);
+    const provider = subagent.provider || previous?.provider;
+    const title = text(subagent.title) ?? previous?.title;
+    const description = text(subagent.description) ?? previous?.description;
+    const label = subagentLabel(provider, title, description);
+    if (!label) {
+      if (previous && parent) {
+        parent.delete(key);
+        this.dropEmpty(parentId);
+        return parentId;
+      }
+      return undefined;
+    }
+    const status = subagent.status;
+    let finishedAt: number | undefined;
+    if (status !== "running") {
+      // An unchanged provider finish keeps its time; a finish only the timeline knew (stamped
+      // with the launch time) or a new status takes the provider's.
+      const kept = previous?.source === "provider" && previous.status === status ? previous.finishedAt : undefined;
+      finishedAt = kept ?? time(subagent.updatedAt) ?? now;
+    }
+    const entry: Entry = {
+      key,
+      providerId,
+      provider,
+      title,
+      description,
+      label,
+      status,
+      source: "provider",
+      createdAt: time(subagent.createdAt) ?? previous?.createdAt ?? now,
+      finishedAt,
+      seenAt: now,
+    };
+    this.parent(parentId).set(key, entry);
     return parentId;
+  }
+
+  /**
+   * The provider dropped a subagent. A running one is treated as completed now, so its row can't
+   * stay stuck; a finished one keeps counting in the done line.
+   */
+  removeProvider(parentId: string, subagentId: string, now: number): string | undefined {
+    const parent = this.parents.get(parentId);
+    if (!parent) return undefined;
+    for (const entry of parent.values()) {
+      if (entry.providerId !== subagentId && entry.key !== subagentId) continue;
+      if (entry.status !== "running") return undefined;
+      Object.assign(entry, { source: "provider", status: "completed", finishedAt: now, stale: undefined, seenAt: now });
+      return parentId;
+    }
+    return undefined;
   }
 
   /**
@@ -202,54 +260,67 @@ export class SubagentStore {
   }
 
   /**
-   * The provider dropped a subagent. A running one is treated as completed now, so its row can't
-   * stay stuck; a finished one keeps counting in the done line.
-   */
-  removeProvider(parentId: string, subagentId: string, now: number): string | undefined {
-    const parent = this.parents.get(parentId);
-    if (!parent) return undefined;
-    for (const entry of parent.values()) {
-      if (entry.providerId !== subagentId && entry.key !== subagentId) continue;
-      if (entry.status !== "running") return undefined;
-      entry.source = "provider";
-      this.setStatus(entry, "completed", now);
-      return parentId;
-    }
-    return undefined;
-  }
-
-  /**
    * Seeds a parent from its timeline tail. An item runs only when the timeline says so; any other
-   * status is a finish at the entry timestamp. Provider status wins over the timeline, except a
-   * stale `running` (see `markStale`). Returns whether anything was read.
+   * status is a finish at the entry timestamp, and finishes older than the done line are not
+   * brought back. Provider status wins over the timeline, except a stale `running` (see
+   * `markStale`): the timeline's finish wins over it, and a stale one missing from the tail
+   * entirely is finished now. Returns whether anything changed.
    */
-  seedTimeline(
-    parentId: string,
-    provider: string | undefined,
-    entries: readonly TimelineSeedEntry[],
-    now: number,
-  ): boolean {
+  seedTimeline(parentId: string, provider: string | undefined, entries: readonly TimelineSeedEntry[], now: number): boolean {
     let changed = false;
+    const inTail = new Set<string>();
     for (const { item, timestamp } of entries) {
+      const rawId = toolCallId(item);
+      if (rawId) inTail.add(rawId);
       const call = timelineSubagent(item);
       if (!call) continue;
       const at = time(timestamp) ?? now;
-      const parent = this.parent(parentId);
-      const existing = parent.get(call.callId);
-      const entry: Entry = existing ?? { key: call.callId, status: call.status, source: "timeline", createdAt: at };
-      entry.provider ??= provider;
-      // The provider's label fields are the same task text; the timeline only fills gaps.
-      entry.title ??= call.title;
-      entry.description ??= call.description;
-      const timelineWins = entry.source === "timeline" || (entry.stale === true && call.status !== "running");
-      if (!existing || timelineWins) {
-        entry.source = "timeline";
-        entry.stale = undefined;
-        this.setStatus(entry, call.status, at);
+      const ancient = call.status !== "running" && now - at >= SUBAGENT_DONE_LINE_MS;
+      const parent = this.parents.get(parentId);
+      const existing = parent?.get(call.callId);
+      if (!existing) {
+        if (ancient) continue;
+        const label = subagentLabel(provider, call.title, call.description);
+        if (!label) continue;
+        this.parent(parentId).set(call.callId, {
+          key: call.callId,
+          provider,
+          title: call.title,
+          description: call.description,
+          label,
+          status: call.status,
+          source: "timeline",
+          createdAt: at,
+          finishedAt: call.status === "running" ? undefined : at,
+          seenAt: now,
+        });
+        changed = true;
+        continue;
       }
-      parent.set(call.callId, entry);
+      const timelineWins = existing.source === "timeline" || (existing.stale === true && call.status !== "running");
+      if (!timelineWins) continue;
+      if (ancient) {
+        parent!.delete(call.callId);
+      } else {
+        const keepTime = existing.status === call.status && existing.finishedAt !== undefined;
+        Object.assign(existing, {
+          source: "timeline",
+          stale: undefined,
+          status: call.status,
+          finishedAt: call.status === "running" ? undefined : keepTime ? existing.finishedAt : at,
+          seenAt: now,
+        });
+      }
       changed = true;
     }
+    for (const entry of this.parents.get(parentId)?.values() ?? []) {
+      if (entry.stale && entry.status === "running" && !inTail.has(entry.key)) {
+        // Out of the tail and unconfirmed since the stream came back: its finish was missed.
+        Object.assign(entry, { status: "completed", finishedAt: now, stale: undefined, source: "timeline", seenAt: now });
+        changed = true;
+      }
+    }
+    this.dropEmpty(parentId);
     return changed;
   }
 
@@ -257,61 +328,44 @@ export class SubagentStore {
   summarize(parentId: string, now: number): SubagentSummary | null {
     const parent = this.parents.get(parentId);
     if (!parent) return null;
-    const running: (SubagentRow & { sort: number })[] = [];
-    const failed: (SubagentRow & { sort: number })[] = [];
-    let completed = 0;
-    let foldedFailed = 0;
+    const running: Entry[] = [];
+    const failedRows: Entry[] = [];
+    const finished: Entry[] = [];
     // The done line, and every finish counted in it, lives until 30 min after the last finish.
     let lastFinish: number | undefined;
     for (const entry of parent.values()) {
-      if (entry.status !== "running" && label(entry)) lastFinish = Math.max(lastFinish ?? -Infinity, entry.finishedAt ?? now);
+      if (entry.status === "running") running.push(entry);
+      else {
+        finished.push(entry);
+        lastFinish = Math.max(lastFinish ?? -Infinity, entry.finishedAt ?? now);
+      }
     }
     const doneLive = lastFinish !== undefined && now - lastFinish < SUBAGENT_DONE_LINE_MS;
-    for (const entry of parent.values()) {
-      const text = label(entry);
-      if (!text) continue;
-      const base = { id: entry.key, label: text, ...(entry.title ? { type: entry.title } : {}) };
-      if (entry.status === "running") {
-        running.push({ ...base, status: "running", at: iso(entry.createdAt), sort: entry.createdAt ?? 0 });
-        continue;
-      }
-      if (!doneLive) continue;
-      const finishedAt = entry.finishedAt ?? now;
-      if (entry.status === "failed") {
-        if (now - finishedAt < SUBAGENT_FAILED_ROW_MS) {
-          failed.push({ ...base, status: "failed", at: iso(finishedAt), sort: finishedAt });
-        } else {
-          foldedFailed++;
-        }
-      } else {
-        completed++;
+    const newestFirst = (a: Entry, b: Entry) => (b.finishedAt ?? now) - (a.finishedAt ?? now) || compareKeys(a, b);
+    finished.sort(newestFirst);
+    const done: Entry[] = [];
+    if (doneLive) {
+      for (const entry of finished) {
+        const young = now - (entry.finishedAt ?? now) < SUBAGENT_FAILED_ROW_MS;
+        if (entry.status === "failed" && young && failedRows.length < SUBAGENT_FAILED_VISIBLE) failedRows.push(entry);
+        else done.push(entry);
       }
     }
-    const byTime = (a: { sort: number; id: string }, b: { sort: number; id: string }) =>
-      a.sort - b.sort || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    running.sort(byTime);
-    failed.sort(byTime);
-    // Newest failures stay rows; any beyond the cap fold into the done line early.
-    const overflow = Math.max(0, failed.length - SUBAGENT_FAILED_VISIBLE);
-    foldedFailed += overflow;
-    const failedRows = failed.slice(overflow);
-    const strip = ({ sort: _sort, at, ...row }: SubagentRow & { sort: number }): SubagentRow =>
-      at === undefined ? row : { ...row, at };
-    const done = completed + foldedFailed > 0 && doneLive && lastFinish !== undefined
-      ? {
-          completed: Math.min(completed, SUBAGENT_DONE_MAX),
-          failed: Math.min(foldedFailed, SUBAGENT_DONE_MAX),
-          lastAt: new Date(lastFinish).toISOString(),
-        }
-      : null;
-    if (running.length === 0 && failedRows.length === 0 && !done) return null;
+    // One cap for the whole done line: the newest finishes count.
+    const counted = done.slice(0, SUBAGENT_DONE_MAX);
+    const doneFailed = counted.filter((entry) => entry.status === "failed").length;
+    running.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || compareKeys(a, b));
+    failedRows.reverse();
+    if (running.length === 0 && failedRows.length === 0 && counted.length === 0) return null;
     return {
       parentId,
       // The oldest stay put while newer ones queue behind "외 N개 실행 중"; newest last.
-      running: running.slice(0, SUBAGENT_RUNNING_VISIBLE).map(strip),
+      running: running.slice(0, SUBAGENT_RUNNING_VISIBLE).map((entry) => row(entry, "running", entry.createdAt)),
       runningTotal: running.length,
-      failed: failedRows.map(strip),
-      done,
+      failed: failedRows.map((entry) => row(entry, "failed", entry.finishedAt)),
+      done: counted.length > 0 && lastFinish !== undefined
+        ? { completed: counted.length - doneFailed, failed: doneFailed, lastAt: new Date(lastFinish).toISOString() }
+        : null,
     };
   }
 
@@ -326,18 +380,24 @@ export class SubagentStore {
   }
 
   /**
-   * Drops finished entries whose done line has expired (30 min after the parent's last finish),
-   * trims finished entries to the count cap, and forgets empty parents. Returns the parent ids it
-   * touched.
+   * Finishes running entries quiet for SUBAGENT_RUNNING_TTL_MS, drops finished entries whose done
+   * line has expired (30 min after the parent's last finish), trims finished entries to what the
+   * summary can still show, and forgets empty parents. Returns the parent ids it touched.
    */
   expire(now: number): string[] {
     const touched: string[] = [];
     for (const [parentId, parent] of this.parents) {
+      let changed = false;
+      for (const entry of parent.values()) {
+        if (entry.status === "running" && now - entry.seenAt >= SUBAGENT_RUNNING_TTL_MS) {
+          Object.assign(entry, { status: "completed", finishedAt: now, stale: undefined, source: "timeline", seenAt: now });
+          changed = true;
+        }
+      }
       let lastFinish: number | undefined;
       for (const entry of parent.values()) {
         if (entry.status !== "running") lastFinish = Math.max(lastFinish ?? -Infinity, entry.finishedAt ?? now);
       }
-      let changed = false;
       if (lastFinish !== undefined && now - lastFinish >= SUBAGENT_DONE_LINE_MS) {
         for (const [key, entry] of parent) {
           if (entry.status !== "running") {
@@ -346,7 +406,7 @@ export class SubagentStore {
           }
         }
       } else {
-        changed = this.trim(parent) || changed;
+        changed = this.trim(parent, now) || changed;
       }
       if (parent.size === 0) this.parents.delete(parentId);
       if (changed) touched.push(parentId);
@@ -354,20 +414,22 @@ export class SubagentStore {
     return touched;
   }
 
-  /** Keeps the newest SUBAGENT_DONE_MAX completed and failed entries; the counts stop there anyway. */
-  private trim(parent: Parent): boolean {
-    const completed: Entry[] = [];
-    const failed: Entry[] = [];
-    for (const entry of parent.values()) {
-      if (entry.status === "failed") failed.push(entry);
-      else if (entry.status !== "running") completed.push(entry);
-    }
+  /** Keeps the visible failed rows and the newest SUBAGENT_DONE_MAX other finishes; the summary shows no more. */
+  private trim(parent: Parent, now: number): boolean {
+    const finished = [...parent.values()]
+      .filter((entry) => entry.status !== "running")
+      .sort((a, b) => (b.finishedAt ?? now) - (a.finishedAt ?? now) || compareKeys(a, b));
+    let rows = 0;
+    let counted = 0;
     let changed = false;
-    for (const list of [completed, failed]) {
-      if (list.length <= SUBAGENT_DONE_MAX) continue;
-      list.sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
-      for (const entry of list.slice(0, list.length - SUBAGENT_DONE_MAX)) parent.delete(entry.key);
-      changed = true;
+    for (const entry of finished) {
+      const young = now - (entry.finishedAt ?? now) < SUBAGENT_FAILED_ROW_MS;
+      if (entry.status === "failed" && young && rows < SUBAGENT_FAILED_VISIBLE) rows++;
+      else if (counted < SUBAGENT_DONE_MAX) counted++;
+      else {
+        parent.delete(entry.key);
+        changed = true;
+      }
     }
     return changed;
   }
@@ -380,7 +442,13 @@ export class SubagentStore {
     return [...this.parents.keys()];
   }
 
-  /** Parents with at least one running subagent, labelled or not. */
+  /** The provider of a parent's subagents, when one of them told. */
+  providerOf(parentId: string): string | undefined {
+    for (const entry of this.parents.get(parentId)?.values() ?? []) if (entry.provider) return entry.provider;
+    return undefined;
+  }
+
+  /** Parents with at least one running subagent. */
   runningParentIds(): string[] {
     const out: string[] = [];
     for (const [parentId, parent] of this.parents) {
@@ -397,6 +465,20 @@ export class SubagentStore {
   clear(): void {
     this.parents.clear();
   }
+}
+
+function compareKeys(a: Entry, b: Entry): number {
+  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+}
+
+function row(entry: Entry, status: SubagentRow["status"], at: number | undefined): SubagentRow {
+  return {
+    id: entry.key,
+    label: entry.label,
+    ...(entry.title ? { type: clip(entry.title) } : {}),
+    status,
+    ...(at !== undefined ? { at: new Date(at).toISOString() } : {}),
+  };
 }
 
 /** Deep equality for two summaries (plain JSON data). */

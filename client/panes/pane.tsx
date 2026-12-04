@@ -9,9 +9,10 @@ import { TITLE_LINE, type Palette } from "../look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
-import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, focusIndex, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
+import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, entryHolds, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
 import { clearPaneFocus, isPaneFocusStale, usePaneFocus } from "./drop-bus";
-import { ChatRow } from "./chat-rows";
+import { ChatRow, type RowFocus } from "./chat-rows";
+import { createFocusScroll } from "./focus-scroll";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
 import { paneGone, paneTitle, showHostRefused } from "./pane-state";
@@ -591,8 +592,12 @@ function LiveBody({
   // leaves the pane at the bottom as usual, without loading older pages to find it.
   const focus = usePaneFocus(agent.key);
   const listRef = useRef<NativeFlatList<DisplayEntry>>(null);
-  const [highlight, setHighlight] = useState<string | null>(null);
-  const scrollRetried = useRef(false);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  // A new object per request, so asking for the same row again restarts the tint's timer.
+  const [highlight, setHighlight] = useState<RowFocus | null>(null);
+  const scroller = useMemo(() => createFocusScroll(() => dataRef.current, () => listRef.current), []);
+  useEffect(() => () => scroller.cancel(), [scroller]);
   useEffect(() => {
     if (!focus) return;
     if (isPaneFocusStale(focus)) {
@@ -602,12 +607,14 @@ function LiveBody({
     // Still connecting: keep the request until the snapshot arrives.
     if (!timeline) return;
     clearPaneFocus(focus.seq);
-    const index = focusIndex(data, focus.rowId);
-    if (index < 0) return;
-    scrollRetried.current = false;
-    listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-    setHighlight(data[index].id);
-  }, [focus, timeline, data]);
+    // The latest action wins: a plain open, or a row that isn't loaded, ends an earlier scroll.
+    scroller.cancel();
+    if (focus.rowId === null || scroller.start(focus.seq, focus.rowId) < 0) {
+      setHighlight(null);
+      return;
+    }
+    setHighlight({ rowId: focus.rowId, seq: focus.seq });
+  }, [focus, timeline, scroller]);
   useEffect(() => {
     if (highlight === null) return;
     const timer = setTimeout(() => setHighlight(null), FOCUS_HIGHLIGHT_MS);
@@ -639,20 +646,17 @@ function LiveBody({
             data={data}
             keyExtractor={(item) => item.id}
             extraData={highlight}
-            renderItem={({ item }) => (
-              <View style={{ borderRadius: 6, backgroundColor: item.id === highlight ? p.selected : "transparent" }}>
-                <ChatRow entry={item} p={p} />
-              </View>
-            )}
-            // The row is loaded but not laid out yet (outside the rendered window): jump near it by
-            // the average row height, then aim again once those rows exist. Once, so it can't loop.
-            onScrollToIndexFailed={(info) => {
-              const list = listRef.current;
-              if (!list || scrollRetried.current) return;
-              scrollRetried.current = true;
-              list.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-              setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 60);
+            renderItem={({ item }) => {
+              // A tool group opens and tints the call itself; any other row is tinted whole.
+              const held = highlight !== null && entryHolds(item, highlight.rowId);
+              return (
+                <View style={{ borderRadius: 6, backgroundColor: held && item.kind !== "toolGroup" ? p.selected : "transparent" }}>
+                  <ChatRow entry={item} p={p} focus={held ? highlight : null} />
+                </View>
+              );
             }}
+            // Loaded but not laid out yet (outside the rendered window): jump near it, then aim again.
+            onScrollToIndexFailed={scroller.failed}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}

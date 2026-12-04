@@ -68,16 +68,14 @@ import { useCollapsed } from "./collapsed-store";
 import { displayedOrder, hiddenKeySet, isHiddenProject, reorderSection, sectionSaved, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
+import { SubagentRows } from "./subagent-rows";
 import {
   applySubagentEvent,
   descendantAgents,
-  doneLine,
   hasRunningSubagents,
   hasSubagentRows,
-  moreRunning,
   nodeAgentKey,
-  subagentChatRowId,
-  subagentRowText,
+  subagentGuideColumns,
   subagentsRunningUnder,
   summaryForAgent,
   type SubagentEvent,
@@ -742,6 +740,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [subagentMap, agentRefs, ownHost],
   );
   const subagentRunning = useCallback((agentKey: string) => hasRunningSubagents(subagentsOf(agentKey)), [subagentsOf]);
+  const chatSubagents = useCallback((agent: AgentRef) => summaryForAgent(subagentMap, agent, ownHost), [subagentMap, ownHost]);
 
   const p = useMemo(() => palette(view.theme.colors), [view.theme]);
   useSessionDragGhost(p, insideSidebar);
@@ -822,7 +821,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       {reordering ? null : <HiddenProjects hidden={order.hidden} p={p} />}
     </ScrollView>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} />
+    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
     </View>
   );
 }
@@ -1022,10 +1021,14 @@ function Node({
         <SubagentRows
           summary={subagents}
           parent={parentRef}
-          depth={depth}
-          continues={childContinues}
-          lineBelow={node.children.length > 0}
-          ctx={ctx}
+          placement={{
+            // One level in, like a child row.
+            indent: slotX(depth + 1),
+            guides: subagentGuideColumns(childContinues, node.children.length > 0).map(connectorX),
+            laneColor: laneThrough(node.key, lane, ctx),
+          }}
+          p={ctx.p}
+          guard={ctx.guard}
         />
       ) : null}
       {open
@@ -1283,6 +1286,18 @@ function CompactToggle({ node, open, ctx }: { node: TreeNode; open: boolean; ctx
       <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={ctx.p.muted} />
     </Pressable>
   );
+}
+
+/**
+ * The color of the row's checkout bar when it runs on to the row drawn after its subagent lines
+ * (the lane joins below), so the lines carry it and a joined run stays one unbroken bar.
+ */
+function laneThrough(nodeKey: string, lane: Lane | null, ctx: Ctx): string | null {
+  if (!lane?.joinBelow) return null;
+  const checkout = ctx.rowCheckout(nodeKey);
+  const badge = worktreeBadge(checkout, { includeDefault: true });
+  if (!checkout || !badge) return null;
+  return badge.tone === "linked" ? worktreeColor(ctx.p, checkout.worktreePath) : ctx.p.muted;
 }
 
 /** A row folds when it has rows under it: Paseo child sessions, or subagent rows. */
@@ -1745,183 +1760,6 @@ function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow
         ))}
       </Text>
     </View>
-  );
-}
-
-/** A subagent line: shorter than a session row, small and faded, so it reads as part of its parent. */
-const SUBAGENT_ROW = { minHeight: 24, paddingVertical: 4, line: 16, fontSize: 12, opacity: 0.6 } as const;
-
-/**
- * Under an open agent row: its running subagents, failures of the last minutes, a "more running"
- * line past the cap, and one folded line counting what finished. Each opens the parent in panes;
- * a running or failed one also asks the pane to bring its tool call into view.
- */
-function SubagentRows({
-  summary,
-  parent,
-  depth,
-  continues,
-  lineBelow,
-  ctx,
-}: {
-  summary: SubagentSummary;
-  parent: AgentRef;
-  /** The parent row's depth; the lines sit one level in. */
-  depth: number;
-  /** The parent's children's trail: which ancestor lines continue past these lines. */
-  continues: readonly boolean[];
-  /** The parent has child sessions below these lines, so its own line runs on through them. */
-  lineBelow: boolean;
-  ctx: Ctx;
-}) {
-  const { t } = useTranslation(sidebarText);
-  const name = useAgent(parent, (a) => a.title ?? a.provider) ?? "";
-  const open = (focus?: string) =>
-    ctx.guard(() => openInPanes({ kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}) }));
-  const more = moreRunning(summary);
-  const done = doneLine(summary);
-  const doneText = done
-    ? done.completed > 0
-      ? done.failed > 0
-        ? `${t("subagentDone", { n: done.completed })} · ${t("subagentDoneFailed", { n: done.failed })}`
-        : t("subagentDone", { n: done.completed })
-      : t("subagentFailedOnly", { n: done.failed })
-    : null;
-  const line = { depth, continues, lineBelow, ctx };
-  return (
-    <View>
-      {summary.running.map((row) => {
-        const text = subagentRowText(row);
-        return (
-          <SubagentLine
-            key={`running:${row.id}`}
-            kind="running"
-            text={text}
-            label={t("subagentRunningRow", { label: text, name })}
-            onPress={open(subagentChatRowId(row.id))}
-            {...line}
-          />
-        );
-      })}
-      {more > 0 ? (
-        <SubagentLine
-          kind="more"
-          text={t("subagentMoreRunning", { n: more })}
-          label={`${t("subagentMoreRunning", { n: more })} · ${t("subagentOpenParent", { name })}`}
-          onPress={open()}
-          {...line}
-        />
-      ) : null}
-      {summary.failed.map((row) => {
-        const text = subagentRowText(row);
-        return (
-          <SubagentLine
-            key={`failed:${row.id}`}
-            kind="failed"
-            text={text}
-            label={t("subagentFailedRow", { label: text, name })}
-            onPress={open(subagentChatRowId(row.id))}
-            {...line}
-          />
-        );
-      })}
-      {doneText ? (
-        <SubagentLine
-          kind="done"
-          text={doneText}
-          label={`${doneText} · ${t("subagentOpenParent", { name })}`}
-          onPress={open()}
-          {...line}
-        />
-      ) : null}
-    </View>
-  );
-}
-
-function SubagentLine({
-  kind,
-  text,
-  label,
-  onPress,
-  depth,
-  continues,
-  lineBelow,
-  ctx,
-}: {
-  kind: "running" | "failed" | "more" | "done";
-  text: string;
-  label: string;
-  onPress(): void;
-  depth: number;
-  continues: readonly boolean[];
-  lineBelow: boolean;
-  ctx: Ctx;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const { p } = ctx;
-  const failed = kind === "failed";
-  // Guide lines only, no elbow: the ancestors' that continue past here, and the parent's own when
-  // its child sessions follow, so the tree's lines don't break around these rows.
-  const x = (column: number) => connectorX(column) - 0.5;
-  const columns = lineBelow ? [...continues.map((on, i) => (on ? i : -1)), continues.length] : continues.map((on, i) => (on ? i : -1));
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      style={({ pressed }) => ({
-        minHeight: SUBAGENT_ROW.minHeight,
-        paddingVertical: SUBAGENT_ROW.paddingVertical,
-        paddingLeft: slotX(depth + 1),
-        paddingRight: 12,
-        borderRadius: 6,
-        marginBottom: ROW.gap,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent",
-      })}
-    >
-      {columns.map((column) =>
-        column >= 0 ? (
-          <View
-            key={column}
-            pointerEvents="none"
-            style={{ position: "absolute", left: x(column), top: -2, bottom: -2, width: 1, backgroundColor: p.guide }}
-          />
-        ) : null,
-      )}
-      <View style={{ width: 16, height: SUBAGENT_ROW.line, alignItems: "center", justifyContent: "center" }}>
-        {kind === "running" ? (
-          <StatusMark bucket="running" p={p} />
-        ) : failed ? (
-          <StatusMark bucket="failed" p={p} />
-        ) : kind === "done" ? (
-          <View style={{ opacity: SUBAGENT_ROW.opacity }}>
-            <Icon name="Check" size={12} color={p.muted} />
-          </View>
-        ) : null}
-      </View>
-      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, opacity: hovered ? 0.85 : SUBAGENT_ROW.opacity }}>
-        <Icon name="Bot" size={12} color={failed ? p.danger : p.muted} />
-        <Text
-          numberOfLines={1}
-          selectable={false}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: SUBAGENT_ROW.fontSize,
-            lineHeight: SUBAGENT_ROW.line,
-            color: failed ? p.danger : p.foreground,
-            textAlign: "left",
-          }}
-        >
-          {text}
-        </Text>
-      </View>
-    </Pressable>
   );
 }
 

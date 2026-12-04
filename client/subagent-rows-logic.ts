@@ -78,6 +78,17 @@ export function subagentChatRowId(callId: string): string {
   return `tool:${callId}`;
 }
 
+/**
+ * The tree-line columns drawn through a parent's subagent lines: every ancestor line that continues
+ * past them, plus the parent's own line when its child sessions follow (so it reaches the first).
+ * No elbow of their own. `continues` is the parent's children's trail.
+ */
+export function subagentGuideColumns(continues: readonly boolean[], childrenBelow: boolean): number[] {
+  const columns = continues.flatMap((on, column) => (on ? [column] : []));
+  if (childrenBelow) columns.push(continues.length);
+  return columns;
+}
+
 /** The agent a tree row stands for: an agent row, or a workspace drawn as its only agent. */
 export function nodeAgentKey(node: TreeNode): string | null {
   return node.kind === "agent" ? node.key : node.agentKey;

@@ -1,7 +1,7 @@
 // How a pane draws its chat rows: messages as bubbles and Markdown, tool calls as one line each
 // (what they ran or touched, and how it went), runs of tool calls as one line that opens, to-do
 // lists as checklists, reasoning folded away until asked for.
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
@@ -57,12 +57,29 @@ function StatusDot({ status, p }: { status: string | undefined; p: Palette }) {
   );
 }
 
+/** A row brought into view from outside (a subagent row in the sidebar); `seq` tells requests apart. */
+export interface RowFocus {
+  rowId: string;
+  seq: number;
+}
+
 /** One tool call on one line: icon, name, what it ran or touched, edit counts, state. */
-function ToolLine({ item, p, inGroup = false }: { item: ChatItem; p: Palette; inGroup?: boolean }) {
+function ToolLine({ item, p, inGroup = false, lit = false }: { item: ChatItem; p: Palette; inGroup?: boolean; lit?: boolean }) {
   const { t } = useTranslation(panesText);
   const summary = item.tool?.summary;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22, paddingLeft: inGroup ? 18 : 0 }}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 22,
+        paddingLeft: inGroup ? 18 : 0,
+        // Tinted while brought into view, so the call itself stands out, not only its group.
+        borderRadius: 4,
+        backgroundColor: lit ? p.selected : "transparent",
+      }}
+    >
       <Icon name={toolIcon(item)} size={13} color={p.muted} />
       <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 12, fontWeight: "600", flexShrink: 0, maxWidth: "45%" }}>
         {item.toolName || t("tool")}
@@ -82,9 +99,15 @@ function ToolLine({ item, p, inGroup = false }: { item: ChatItem; p: Palette; in
 }
 
 /** Several tool calls in a row: one line naming them, opening to list each; the latest shows. */
-function ToolGroupRow({ group, p }: { group: ToolGroup; p: Palette }) {
+function ToolGroupRow({ group, p, focus }: { group: ToolGroup; p: Palette; focus?: RowFocus | null }) {
   const { t } = useTranslation(panesText);
   const [open, setOpen] = useState(false);
+  // A call asked for from outside may be any of the group's, and folded only the last shows:
+  // open the group so that call is on screen.
+  const wanted = focus && group.items.some((item) => item.id === focus.rowId) ? focus : null;
+  useEffect(() => {
+    if (wanted) setOpen(true);
+  }, [wanted]);
   const { names, more } = groupToolNames(group.items);
   const status = groupStatus(group.items);
   const last = group.items[group.items.length - 1];
@@ -105,7 +128,9 @@ function ToolGroupRow({ group, p }: { group: ToolGroup; p: Palette }) {
         </Text>
         <StatusDot status={status} p={p} />
       </Pressable>
-      {open ? group.items.map((item) => <ToolLine key={item.id} item={item} p={p} inGroup />) : <ToolLine item={last} p={p} inGroup />}
+      {open || wanted
+        ? group.items.map((item) => <ToolLine key={item.id} item={item} p={p} inGroup lit={wanted?.rowId === item.id} />)
+        : <ToolLine item={last} p={p} inGroup />}
     </View>
   );
 }
@@ -165,9 +190,10 @@ function ReasoningRow({ text, p }: { text: string; p: Palette }) {
   );
 }
 
-export const ChatRow = memo(function ChatRow({ entry, p }: { entry: DisplayEntry; p: Palette }) {
+/** `focus`: set only on the entry holding the row brought into view, so other rows don't re-render. */
+export const ChatRow = memo(function ChatRow({ entry, p, focus = null }: { entry: DisplayEntry; p: Palette; focus?: RowFocus | null }) {
   const { t } = useTranslation(panesText);
-  if (entry.kind === "toolGroup") return <ToolGroupRow group={entry} p={p} />;
+  if (entry.kind === "toolGroup") return <ToolGroupRow group={entry} p={p} focus={focus} />;
   const item = entry;
   if (item.kind === "user" && item.senderName) {
     // An instruction another agent sent (agent_message): who sent it, over the text, on the left,

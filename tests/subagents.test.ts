@@ -9,6 +9,7 @@ import {
 } from "../shared/subagents/rpc.ts";
 import {
   SUBAGENT_LABEL_MAX,
+  SUBAGENT_RUNNING_TTL_MS,
   SubagentStore,
   sameSummary,
   subagentLabel,
@@ -245,17 +246,32 @@ test("expire drops dead state and forgets empty parents; running entries survive
   assert.deepEqual(store.parentIds(), []);
 });
 
-test("done counts stop at the cap, and expire trims finished entries to it", () => {
+test("S7: one cap of 50 across completed and failed, newest finishes counted; expire trims to it", () => {
   const store = new SubagentStore();
   const count = SUBAGENT_DONE_MAX + 10;
   for (let i = 0; i < count; i++) {
-    store.upsertProvider(provider(`toolu_c${i}`, { status: "completed", updatedAt: at(T0 + i) }), T0 + i);
-    store.upsertProvider(provider(`toolu_f${i}`, { status: "failed", updatedAt: at(T0 + i) }), T0 + i);
+    store.upsertProvider(provider(`toolu_c${i}`, { status: "completed", updatedAt: at(T0 + 2 * i) }), T0);
+    store.upsertProvider(provider(`toolu_f${i}`, { status: "failed", updatedAt: at(T0 + 2 * i + 1) }), T0);
   }
-  const now = T0 + SUBAGENT_FAILED_ROW_MS + count;
-  assert.deepEqual(summary(store, now)?.done, { completed: SUBAGENT_DONE_MAX, failed: SUBAGENT_DONE_MAX, lastAt: at(T0 + count - 1) });
+  const now = T0 + SUBAGENT_FAILED_ROW_MS + 2 * count;
+  const expected = { completed: SUBAGENT_DONE_MAX / 2, failed: SUBAGENT_DONE_MAX / 2, lastAt: at(T0 + 2 * count - 1) };
+  assert.deepEqual(summary(store, now)?.done, expected);
   assert.deepEqual(store.expire(now), ["parent"]);
-  assert.deepEqual(summary(store, now)?.done, { completed: SUBAGENT_DONE_MAX, failed: SUBAGENT_DONE_MAX, lastAt: at(T0 + count - 1) });
+  assert.deepEqual(summary(store, now)?.done, expected);
+  assert.deepEqual(store.expire(now), [], "nothing left to trim");
+});
+
+test("S7: visible failed rows sit outside the done cap and survive trimming", () => {
+  const store = new SubagentStore();
+  for (let i = 0; i < SUBAGENT_DONE_MAX + 5; i++) {
+    store.upsertProvider(provider(`toolu_c${i}`, { status: "completed", updatedAt: at(T0 + i) }), T0);
+  }
+  store.upsertProvider(provider("toolu_bad", { status: "failed", updatedAt: at(T0) }), T0);
+  const now = T0 + 1000;
+  store.expire(now);
+  const result = summary(store, now)!;
+  assert.deepEqual(result.failed.map((row) => row.id), ["toolu_bad"]);
+  assert.deepEqual(result.done, { completed: SUBAGENT_DONE_MAX, failed: 0, lastAt: at(T0 + SUBAGENT_DONE_MAX + 4) });
 });
 
 test("failed rows beyond 20 fold into the done line early, newest rows kept", () => {
@@ -285,4 +301,112 @@ test("sameSummary compares by value", () => {
   assert.ok(sameSummary(store.summarize("parent", T0), store.summarize("parent", T0)));
   assert.ok(sameSummary(null, undefined));
   assert.ok(!sameSummary(store.summarize("parent", T0), null));
+});
+
+test("M1: a stale running subagent missing from the reseeded tail is finished now", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_gone"), T0);
+  store.markStale();
+  // The stream was down while it finished, and 50 newer entries pushed it out of the tail.
+  const tail = Array.from({ length: 50 }, (_, i) => ({ item: { type: "assistant_message", text: `m${i}` }, timestamp: at(T0 + i) }));
+  const now = T0 + 3600_000;
+  assert.equal(store.seedTimeline("parent", "claude", tail, now), true);
+  assert.equal(summary(store, now)?.runningTotal, 0);
+  assert.deepEqual(summary(store, now)?.done, { completed: 1, failed: 0, lastAt: at(now) });
+  // And it ends with the done line.
+  store.expire(now + SUBAGENT_DONE_LINE_MS);
+  assert.deepEqual(store.parentIds(), []);
+});
+
+test("M1: a confirmed (non-stale) running subagent missing from the tail keeps running", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_live"), T0);
+  store.markStale();
+  store.upsertProvider(provider("toolu_live", { updatedAt: at(T0 + 1000) }), T0 + 1000);
+  store.seedTimeline("parent", "claude", [], T0 + 2000);
+  assert.equal(summary(store, T0 + 2000)?.runningTotal, 1);
+});
+
+test("M1: a running subagent with no news for the TTL is finished by expire; a later provider event revives it", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_quiet"), T0);
+  assert.deepEqual(store.expire(T0 + SUBAGENT_RUNNING_TTL_MS - 1), []);
+  assert.equal(summary(store, T0 + SUBAGENT_RUNNING_TTL_MS - 1)?.runningTotal, 1);
+  const late = T0 + SUBAGENT_RUNNING_TTL_MS;
+  assert.deepEqual(store.expire(late), ["parent"]);
+  assert.equal(summary(store, late)?.runningTotal, 0);
+  assert.equal(summary(store, late)?.done?.completed, 1);
+  store.upsertProvider(provider("toolu_quiet", { updatedAt: at(late + 1000) }), late + 1000);
+  assert.equal(summary(store, late + 1000)?.runningTotal, 1);
+  assert.equal(summary(store, late + 1000)?.done, null);
+});
+
+test("M3: an unknown tool call is a subagent only with subagent_type, or as Agent/Task with a description", () => {
+  const bash = {
+    type: "tool_call", callId: "toolu_sh", name: "Bash", status: "running",
+    detail: { type: "unknown", input: { command: "npm test", description: "Run tests" }, output: null },
+  };
+  assert.equal(timelineSubagent(bash), undefined);
+  assert.deepEqual(timelineSubagent({ ...bash, name: "Task" }), { callId: "toolu_sh", status: "running", title: undefined, description: "Run tests" });
+  assert.deepEqual(timelineSubagent({ ...bash, name: "Agent" })?.description, "Run tests");
+  assert.equal(timelineSubagent({ ...bash, name: "Agent", detail: { type: "unknown", input: { command: "ls" } } }), undefined);
+  const store = new SubagentStore();
+  store.seedTimeline("parent", "claude", [{ item: bash, timestamp: at(T0) }], T0);
+  assert.equal(summary(store, T0), null);
+});
+
+test("M4: a provider finish replaces the seeded finish time even when the status is the same", () => {
+  const store = new SubagentStore();
+  // Seeded as completed at launch, 29 minutes ago (background Claude call).
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_bg", "completed"), timestamp: at(T0) }], T0 + 29 * MIN);
+  const done = T0 + 29 * MIN;
+  store.upsertProvider(provider("toolu_bg", { status: "completed", updatedAt: at(done) }), done);
+  assert.deepEqual(summary(store, done + 5 * MIN)?.done, { completed: 1, failed: 0, lastAt: at(done) });
+  assert.ok(summary(store, done + SUBAGENT_DONE_LINE_MS - 1), "the line lives 30 min after the real finish");
+  // A repeated provider finish keeps its first time.
+  store.upsertProvider(provider("toolu_bg", { status: "completed", updatedAt: at(done + MIN) }), done + MIN);
+  assert.equal(summary(store, done + 2 * MIN)?.done?.lastAt, at(done));
+  // Same for failures: the row stays 10 minutes from the provider's failure.
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_bf", "failed"), timestamp: at(T0) }], done);
+  store.upsertProvider(provider("toolu_bf", { status: "failed", updatedAt: at(done) }), done);
+  assert.equal(summary(store, done + SUBAGENT_FAILED_ROW_MS - 1)?.failed.length, 1);
+});
+
+test("S1: seeding does not bring back finishes older than the done window", () => {
+  const store = new SubagentStore();
+  const now = T0 + 24 * 3600_000;
+  store.seedTimeline("parent", "claude", [
+    { item: subAgentItem("toolu_yesterday", "completed"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_now", "completed"), timestamp: at(now - 1000) },
+  ], now);
+  assert.deepEqual(summary(store, now)?.done, { completed: 1, failed: 0, lastAt: at(now - 1000) });
+});
+
+test("S2: label-less descriptors are never stored, so they can't evict visible finishes", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_real", { status: "completed", updatedAt: at(T0) }), T0);
+  for (let i = 0; i < SUBAGENT_DONE_MAX; i++) {
+    assert.equal(store.upsertProvider(provider(`toolu_blank${i}`, { status: "completed", title: null, description: null, updatedAt: at(T0 + 1 + i) }), T0), undefined);
+  }
+  store.expire(T0 + 1000);
+  assert.deepEqual(summary(store, T0 + 1000)?.done, { completed: 1, failed: 0, lastAt: at(T0) });
+});
+
+test("S5: a descriptor that gains its toolCallId moves its entry instead of adding a second", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("01uuid", { toolCallId: null, provider: "codex", title: "Sleep one" }), T0);
+  assert.deepEqual(summary(store, T0)?.running.map((row) => row.id), ["01uuid"]);
+  store.upsertProvider(provider("01uuid", { toolCallId: "call_9", provider: "codex", title: "Sleep one" }), T0 + 1000);
+  assert.deepEqual(summary(store, T0 + 1000)?.running.map((row) => row.id), ["call_9"]);
+  store.upsertProvider(provider("01uuid", { toolCallId: "call_9", provider: "codex", title: "Sleep one", status: "completed", updatedAt: at(T0 + 2000) }), T0 + 2000);
+  const result = summary(store, T0 + 2000)!;
+  assert.equal(result.runningTotal, 0);
+  assert.equal(result.done?.completed, 1);
+});
+
+test("N1: the type is clipped like the label", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_long", { title: "t".repeat(300) }), T0);
+  const type = summary(store, T0)!.running[0]!.type!;
+  assert.equal(type.length, SUBAGENT_LABEL_MAX);
 });

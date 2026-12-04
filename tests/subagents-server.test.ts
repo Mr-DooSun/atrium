@@ -7,18 +7,43 @@ const at = (ms: number) => new Date(ms).toISOString();
 const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Observer = { snapshot(value: unknown): void; update(message: unknown): void; error?(error: unknown): void };
+type AgentState = { provider: string; archivedAt?: string | null } | null;
+
+/** Counts shared by every fake paseo in a test: daemon streams and reads in flight. */
+function daemon() {
+  return { activeStreams: 0, peakStreams: 0, activeReads: 0, peakReads: 0 };
+}
 
 function fakePaseo(options: {
+  counters?: ReturnType<typeof daemon>;
   agents?: { id: string; provider: string; status: string; updatedAt: string; archivedAt?: string | null }[];
   tails?: Record<string, unknown[]>;
+  state?: Record<string, AgentState>;
+  releaseMs?: number;
+  readMs?: number;
+  listError?: Error;
 } = {}) {
+  const counters = options.counters ?? daemon();
   const streams: { observer?: Observer; released: boolean }[] = [];
   const refetched: string[] = [];
+  let listCalls = 0;
+  const reading = async <T>(work: () => T): Promise<T> => {
+    counters.activeReads += 1;
+    counters.peakReads = Math.max(counters.peakReads, counters.activeReads);
+    try {
+      if (options.readMs) await tick(options.readMs);
+      return work();
+    } finally {
+      counters.activeReads -= 1;
+    }
+  };
   const paseo = {
     observeEvents(events: string[]) {
       assert.deepEqual(events, ["agent.provider_subagents.update"]);
       const stream: { observer?: Observer; released: boolean } = { released: false };
       streams.push(stream);
+      counters.activeStreams += 1;
+      counters.peakStreams = Math.max(counters.peakStreams, counters.activeStreams);
       return {
         subscriptionId: null,
         ready: new Promise(() => {}),
@@ -27,30 +52,35 @@ function fakePaseo(options: {
           return () => {};
         },
         async release() {
+          if (options.releaseMs) await tick(options.releaseMs);
+          if (!stream.released) counters.activeStreams -= 1;
           stream.released = true;
         },
       };
     },
     agents: {
       async list() {
+        listCalls += 1;
+        if (options.listError) throw options.listError;
         return { entries: (options.agents ?? []).map((agent) => ({ agent })), pageInfo: { nextCursor: null } };
       },
       ref(id: string) {
         return {
-          async refresh() {
-            return { agent: { id, archivedAt: null } };
-          },
+          refresh: () => reading(() => {
+            const state = options.state?.[id] === undefined ? { provider: "claude" } : options.state[id];
+            return state ? { agent: { id, provider: state.provider, archivedAt: state.archivedAt ?? null } } : null;
+          }),
           timeline: {
-            async refetch() {
+            refetch: () => reading(() => {
               refetched.push(id);
               return { entries: (options.tails?.[id] ?? []).map((item, i) => ({ item, timestamp: at(T0 + i), seqStart: i })) };
-            },
+            }),
           },
         };
       },
     },
   };
-  return { paseo, streams, refetched };
+  return { paseo, streams, refetched, counters, listCalls: () => listCalls };
 }
 
 function subscriber(paseo: unknown) {
@@ -134,24 +164,34 @@ test("snapshot first, seed from recent agents, then coalesced per-parent updates
   }
 });
 
-test("the stream moves to another subscriber when its owner leaves and stops with the last one", async () => {
-  const first = fakePaseo();
-  const second = fakePaseo();
+test("M5: on owner handover the old stream is released before the new one starts (never two)", async () => {
+  const counters = daemon();
+  const first = fakePaseo({ counters, releaseMs: 30 });
+  const second = fakePaseo({ counters, releaseMs: 30 });
   const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
   const a = subscriber(first.paseo);
   const b = subscriber(second.paseo);
-  hub.subscribe(a.context);
-  hub.subscribe(b.context);
-  assert.equal(first.streams.length, 1);
-  assert.equal(second.streams.length, 0, "one stream per plugin server");
-  a.controller.abort();
-  assert.equal(first.streams[0]!.released, true);
-  assert.equal(second.streams.length, 1);
-  b.controller.abort();
-  assert.equal(second.streams[0]!.released, true);
-  await tick();
-  assert.equal(first.streams.length + second.streams.length, 2);
-  hub.stop();
+  try {
+    hub.subscribe(a.context);
+    hub.subscribe(b.context);
+    assert.equal(first.streams.length, 1);
+    assert.equal(second.streams.length, 0, "one stream per plugin server");
+    a.controller.abort();
+    assert.equal(second.streams.length, 0, "the replacement waits for the release");
+    await tick(60);
+    assert.equal(first.streams[0]!.released, true);
+    assert.equal(second.streams.length, 1);
+    assert.equal(counters.peakStreams, 1);
+    b.controller.abort();
+    await tick(60);
+    assert.equal(second.streams[0]!.released, true);
+    assert.equal(counters.activeStreams, 0);
+    assert.equal(first.streams.length + second.streams.length, 2, "nothing starts after the last subscriber left");
+  } finally {
+    a.controller.abort();
+    b.controller.abort();
+    hub.stop();
+  }
 });
 
 test("a failed stream is retried, and events from the released one are ignored", async () => {
@@ -162,9 +202,10 @@ test("a failed stream is retried, and events from the released one are ignored",
     hub.subscribe(a.context);
     const dead = fake.streams[0]!.observer!;
     dead.error?.(new Error("socket closed"));
-    assert.equal(fake.streams[0]!.released, true);
     await tick();
+    assert.equal(fake.streams[0]!.released, true);
     assert.equal(fake.streams.length, 2);
+    assert.equal(fake.counters.peakStreams, 1);
     dead.update(upsert("toolu_late", "running"));
     await tick();
     assert.equal(a.events.length, 1, "only the snapshot");
@@ -172,6 +213,102 @@ test("a failed stream is retried, and events from the released one are ignored",
     await tick();
     assert.equal(a.events.length, 2);
   } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("M2: the expiry tick forgets parents that were archived or deleted", async () => {
+  const state: Record<string, AgentState> = {};
+  const fake = fakePaseo({ state });
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, expireMs: 20, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    observer.update(upsert("toolu_a", "running"));
+    observer.update(upsert("toolu_b", "running", { parentAgentId: "p2" }));
+    await tick(10);
+    assert.equal(a.events.filter((event) => event.type === "update" && event.summary).length, 2);
+    state.p1 = { provider: "claude", archivedAt: at(T0) };
+    state.p2 = null;
+    await tick(80);
+    const cleared = a.events.filter((event) => event.type === "update" && event.summary === null).map((event) => event.parentId);
+    assert.deepEqual(cleared.sort(), ["p1", "p2"]);
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("M1 + S3: a reconnect reseeds running parents with the parent's provider and finishes what the tail lost", async () => {
+  const tails: Record<string, unknown[]> = {};
+  const fake = fakePaseo({ tails, state: { p1: { provider: "codex" } } });
+  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    await tick();
+    observer.update(upsert("call_lost", "running", { provider: "codex", title: "Lost one", description: "lost_one" }));
+    await tick();
+    // While the stream was down call_lost finished out of the tail and call_new started.
+    tails.p1 = [{
+      type: "tool_call", callId: "call_new", name: "Sub-agent", status: "running",
+      detail: { type: "sub_agent", subAgentType: "Count f1", description: "count_f1" },
+    }];
+    observer.snapshot({});
+    await tick(40);
+    const last = a.events.at(-1);
+    assert.equal(last.parentId, "p1");
+    assert.deepEqual(last.summary.running.map((row: { label: string }) => row.label), ["Count f1"]);
+    assert.equal(last.summary.done.completed, 1);
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("S4: at most four daemon reads at once, even across overlapping seeds", async () => {
+  const agents = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, provider: "claude", status: "running", updatedAt: at(T0) }));
+  const fake = fakePaseo({ agents, readMs: 15 });
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    await tick(5);
+    observer.snapshot({});
+    await tick(5);
+    observer.snapshot({});
+    await tick(150);
+    assert.ok(fake.refetched.length >= 12);
+    assert.ok(fake.counters.peakReads <= 4, `peak ${fake.counters.peakReads}`);
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("N3: stopping ends the pending seed retry instead of leaving it to fire", async () => {
+  const fake = fakePaseo({ listError: new Error("daemon busy") });
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [5000] });
+  const a = subscriber(fake.paseo);
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    hub.subscribe(a.context);
+    fake.streams[0]!.observer!.snapshot({});
+    await tick();
+    assert.equal(fake.listCalls(), 1);
+    a.controller.abort();
+    await tick();
+    assert.equal(fake.listCalls(), 1, "the cancelled wait does not list again");
+  } finally {
+    console.warn = warn;
     a.controller.abort();
     hub.stop();
   }

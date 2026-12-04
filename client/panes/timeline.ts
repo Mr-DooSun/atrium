@@ -339,7 +339,10 @@ export function demoteHeadings(markdown: string, by = 2): string {
  * folded into. -1 when it isn't loaded (older than the tail, or not in this timeline at all).
  */
 export function focusIndex(entries: readonly DisplayEntry[], rowId: string): number {
-  return entries.findIndex((entry) =>
-    entry.kind === "toolGroup" ? entry.items.some((item) => item.id === rowId) : entry.id === rowId,
-  );
+  return entries.findIndex((entry) => entryHolds(entry, rowId));
+}
+
+/** Whether a displayed entry is that chat row, or a tool group holding it. */
+export function entryHolds(entry: DisplayEntry, rowId: string): boolean {
+  return entry.kind === "toolGroup" ? entry.items.some((item) => item.id === rowId) : entry.id === rowId;
 }
