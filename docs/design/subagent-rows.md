@@ -1,0 +1,108 @@
+# 설계안: 사이드바에 내장 서브에이전트를 가벼운 줄로 표시
+
+근거 데이터: `docs/research/subagent-timeline-probe.md` (2026-12-05 실측)
+
+## 1. 조사에서 바뀐 전제
+
+- 이 환경의 Claude는 내장 `Agent`를 **백그라운드로** 띄운다. 그래서 타임라인의 `sub_agent` 항목은 띄우고 약 1초 만에 `completed`가 된다. 실제 작업은 그 뒤로 10~40초 더 돈다. **타임라인 status로는 "실행 중"을 보여 줄 수 없다.**
+- 정확한 생애주기는 Paseo의 **provider subagent 이벤트**에 있다. 플러그인은 `paseo.observeEvents(["agent.provider_subagents.update"])`로 받는다.
+  - 필드: `id == toolCallId ==` 타임라인 `callId`, `title`(종류), `description`, `status`(running, completed, failed, canceled), `createdAt`, `updatedAt`, `parentSubagentId`.
+  - Claude와 Codex가 둘 다 이 이벤트를 보낸다.
+- 부모 에이전트는 서브에이전트가 도는 동안에도 `idle`이 된다. 그래서 부모의 상태로 서브에이전트 실행 여부를 짐작할 수 없다.
+- `backgroundWork`는 셸과 모니터만 담는다. 서브에이전트 판단에는 쓰지 않는다.
+- `childSessionId`, `log`, `actions`는 늘 비어 있었다. 열어 볼 대상이 없다.
+
+## 2. 화면
+
+```
+▾ ● 리드 에이전트 이름                     main ·
+    ◌ general-purpose · 로그 파서 조사        ← 작게(12px), 흐리게(0.6), Bot 아이콘, 실행 중 고리
+    ◌ Explore · tree.ts 사용처 찾기
+    ✕ general-purpose · 빌드 확인            ← 실패, 빨간 점
+    ✓ 서브에이전트 3개 완료                   ← 접힌 한 줄(흐림, 펼치지 않음)
+  ├ ● Paseo 자식 세션 (지금 그대로)
+```
+
+- **Paseo 자식 세션과 구별하는 방법.** 서브에이전트 줄에는 다음이 모두 없다.
+  - 연결선 elbow, 셰브론, 워크트리 색 막대와 브랜치, 메뉴(채팅, 이름 바꾸기, 아카이브, 삭제), 드래그
+- **배치.** 부모 줄 바로 밑, Paseo 자식 세션들보다 위에 둔다. 들여쓰기는 자식 한 단계와 같다.
+- **문구.** Claude는 `title · description`, Codex는 `title`만 쓴다. Codex는 description에 `sleep_one` 같은 id를 넣기 때문이다.
+  - 둘 다 비면 그 항목은 뺀다. Codex의 대기나 종료 호출이 그렇게 온다.
+  - 길이는 120자로 자른다.
+- **누르면 부모를 패널에서 연다** (`openInPanes`, 이미 있는 경로).
+  - 이때 `focus: tool:<callId>`도 넘긴다. 패널은 그 줄이 이미 불러온 tail 안에 있으면 그 줄로 스크롤하고 잠깐 강조한다. 실행 중인 서브에이전트는 최근 호출이라 거의 늘 tail 안에 있다.
+  - tail 밖이면 더 불러오지 않고 맨 아래에서 연다.
+  - "완료" 줄을 누르면 부모 패널만 연다.
+- **부모를 접으면** 이 줄들도 숨는다.
+  - 접힌 부모, 또는 접힌 조상 밑에 실행 중인 서브에이전트가 있으면 그 줄의 urgent 표시를 `running`으로 올린다 (`useUrgentBelow`).
+  - 펼친 부모가 idle이면 부모 점은 그대로 둔다. 줄마다 고리가 보이기 때문이다.
+- **아카이브와 삭제 개수.** 서브에이전트는 트리 노드(`TreeNode`)가 아니라 부모에 붙는 부가 데이터로 다룬다. 그래서 `countDescendants`, `workspacesEmptiedBy`, `checkoutLanes`에 들어가지 않는다. 이 함수들은 코드를 고칠 필요가 없다.
+
+## 3. 완료 줄을 남기는 규칙 (제안)
+
+| 상태 | 표시 |
+| --- | --- |
+| running | 각각 한 줄. 부모마다 최대 6줄을 보이고, 넘치면 "외 N개 실행 중" 한 줄을 붙인다. |
+| failed | 각각 빨간 점 줄로 **10분** 보인다. 그 뒤에는 완료 줄로 접혀 "· 1개 실패"로 센다. |
+| completed, canceled | 바로 완료 줄로 접힌다. 취소는 완료 개수에 같이 센다. |
+| 완료 줄 | 마지막 서브에이전트가 끝나고 **30분** 뒤 사라진다. 그 사이 새 서브에이전트가 끝나면 30분을 다시 센다. |
+
+- 서버는 부모마다 끝난 항목을 개수로만 들고, 최대 50개까지 센다.
+- 부모가 아카이브되면 그 부모의 기록을 지운다.
+- 중첩 서브에이전트(`parentSubagentId`가 있는 것)는 v1에서 표시하지 않는다.
+
+## 4. 데이터 흐름
+
+```
+Paseo daemon
+  └─ observeEvents(["agent.provider_subagents.update"])   ← 플러그인 서버에 전역 구독 1개
+        kind:"upsert"   → SubagentStore(parentId → callId → {title, description, status, provider, at})
+        kind:"timeline" → 바로 버림 (서브에이전트 안쪽의 메시지)
+  └─ 시드(1회): agents.list → running이거나 30분 안에 갱신된 에이전트만
+                 timeline.refetch({direction:"tail", limit:50}) → sub_agent 항목 → store
+SubagentStore ─(순수 로직: shared/subagents/summary.ts)→ 부모별 요약
+  └─ subscription "sidebar.subagents" (shared/subagents/rpc.ts)
+        snapshot {byParent} → 이후 update {parentId, summary | null}
+        (status, 문구가 바뀔 때만 보낸다. 250ms로 묶어 보내고, 만료는 서버가 1분 타이머로 정리)
+client/nested-sidebar.tsx: useSubscription 1개 → Map<parentId, summary> → SubagentRows
+```
+
+- **시드가 필요한 이유.** 이벤트 스트림은 현재 상태를 주지 않고 구독 뒤의 변화만 준다. 그래서 플러그인이 시작되기 전부터 돌던 서브에이전트는 타임라인 tail에서 한 번 읽어 채운다.
+  - 시드한 항목은 타임라인이 `running`이라고 할 때만 실행 중으로 둔다. 나머지는 완료로 둔다.
+  - 이 때문에 플러그인이 재시작되는 순간 백그라운드로 돌던 서브에이전트는 완료로 보일 수 있다. 이건 알려진 한계다.
+  - 스트림이 다시 연결되면(snapshot 콜백) 지금 running으로 추적 중인 부모만 다시 시드한다.
+- **지속 구독.** 타임라인을 계속 구독하지 않는다. 그래서 "열린 채팅 패널의 구독을 같이 쓴다"는 조건은 공유할 구독이 없어 해당 사항이 없다. 목표의 부하 제한보다 더 가볍다.
+  - 단, 패널이 같은 에이전트를 이미 구독 중이어도 시드는 따로 한 번 읽는다.
+- **순수 로직은 `shared/subagents/`에 둔다.** upsert 병합, 문구 고르기, 보존 규칙과 만료, 요약이 들어가고 `tests/subagents.test.ts`로 검사한다. 사이드바 배치와 urgent 계산은 `client/subagent-rows-logic.ts`에 두고 `tests/client-subagent-rows.test.ts`로 검사한다.
+
+## 5. 부하 추정 (에이전트 30개, 그중 10개가 각각 서브에이전트 3개를 돌릴 때)
+
+| 항목 | 추정 |
+| --- | --- |
+| 데몬 → 플러그인 구독 | 전역 1개. 에이전트 수와 무관하다. |
+| upsert 이벤트 | 서브에이전트 하나에 2~5개(상태 변화, 토큰 subtitle 갱신). 30개면 실행 동안 100~150개. |
+| `kind:"timeline"` 이벤트 | **필터할 수 없어 플러그인 프로세스까지 온다.** 서브에이전트 내부 항목 수만큼이다. 피크에 대략 30~100개/초, 개당 1~3KB(로컬 WS)이고 파싱 뒤 바로 버린다. SDK에 부모나 kind 필터가 없어 줄일 방법이 없다. |
+| 시드 | 시작할 때와 재연결할 때만. `agents.list` 1회(200개씩 페이지) + 해당 에이전트 수(≤30) × tail 50 읽기 1회. 그 뒤로 타임라인 읽기는 0이다. |
+| 서버 → 클라이언트 | 처음에 snapshot 1회. 그 뒤 변화가 있는 부모만 250ms 묶음으로 보낸다. 부모 하나의 요약은 ≤ 7줄 × ~150B ≈ 1KB. 위 상황에서 초당 수 건, 수 KB 수준이다. |
+| 클라이언트 | 구독 1개. 렌더 비용은 부모별 Map 조회뿐이다. |
+
+## 6. 바뀌는 파일 (예정)
+
+- **shared:** `shared/subagents/rpc.ts`, `shared/subagents/summary.ts` (새 파일)
+- **server:** `server/subagents.ts` (새 파일), 등록 한 줄(`server/` 진입점)
+- **client:**
+  - `client/nested-sidebar.tsx`: SubagentRows, urgent 반영
+  - `client/subagent-rows-logic.ts` (새 파일)
+  - `client/sidebar-strings.ts`: 문구 5개 언어 이상
+  - `client/panes/drop-bus.ts`, `client/panes/pane.tsx`: `focus` 스크롤
+- **tests:** `tests/subagents.test.ts`, `tests/client-subagent-rows.test.ts`
+- **기타:** `CHANGELOG.md` Unreleased에 한 줄
+- **지금 상태 그대로 둔다:** `shared/tree.ts`, 삭제 기능 파일
+
+## 7. 알려진 한계
+
+- 플러그인이 재시작되는 순간 돌던 백그라운드 서브에이전트는 완료로 보인다.
+- Claude 서브에이전트의 `completed`는 "그 서브에이전트의 턴이 끝남"을 뜻한다. 서브에이전트가 다시 백그라운드로 띄운 셸까지 끝났다는 뜻은 아니다.
+- Codex는 문구가 `title`뿐이고 실측 표본이 적다.
+- 중첩 서브에이전트는 표시하지 않는다.
+- `kind:"timeline"` 트래픽은 SDK 한계라 줄일 수 없다.
