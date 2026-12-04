@@ -23,6 +23,10 @@ function fakePaseo(options: {
   releaseError?: Error;
   readMs?: number;
   listError?: Error;
+  /** Agent list pages to serve (the agents all come on the first). */
+  pages?: number;
+  /** A release that settles only when the test says so. */
+  releaseGate?: Promise<void>;
   /** Per-parent tail answers, one per read, each after its own delay. */
   tailQueue?: Record<string, { delayMs: number; items: unknown[] }[]>;
 } = {}) {
@@ -56,6 +60,7 @@ function fakePaseo(options: {
         },
         async release() {
           if (options.releaseMs) await tick(options.releaseMs);
+          if (options.releaseGate) await options.releaseGate;
           // A failed release ends the connection, and the daemon's stream with it.
           if (!stream.released) counters.activeStreams -= 1;
           stream.released = true;
@@ -64,10 +69,15 @@ function fakePaseo(options: {
       };
     },
     agents: {
-      list: () => reading(() => {
+      list: (request?: { page?: { cursor?: string } }) => reading(() => {
         listCalls += 1;
         if (options.listError) throw options.listError;
-        return { entries: (options.agents ?? []).map((agent) => ({ agent })), pageInfo: { nextCursor: null } };
+        const index = Number(request?.page?.cursor ?? 0);
+        const last = index + 1 >= (options.pages ?? 1);
+        return {
+          entries: index === 0 ? (options.agents ?? []).map((agent) => ({ agent })) : [],
+          pageInfo: { nextCursor: last ? null : String(index + 1) },
+        };
       }),
       ref(id: string) {
         return {
@@ -407,5 +417,99 @@ test("R2-M3: a snapshot storm gives one agent listing, and listing shares the re
   } finally {
     a.controller.abort();
     hub.stop();
+  }
+});
+
+test("R3-M1: a reconnect during a slow reseed still gets its own reseed", async () => {
+  const item = (status: string) => ({
+    type: "tool_call", callId: "toolu_fg", name: "Agent", status,
+    detail: { type: "sub_agent", subAgentType: "Explore", description: "foreground" },
+  });
+  const tailQueue: Record<string, { delayMs: number; items: unknown[] }[]> = {
+    p1: [
+      { delayMs: 1, items: [item("running")] }, // initial seed
+      { delayMs: 60, items: [item("running")] }, // first reconnect, slow and already out of date
+      { delayMs: 1, items: [item("completed")] }, // second reconnect
+    ],
+  };
+  const fake = fakePaseo({ tailQueue, agents: [{ id: "p1", provider: "claude", status: "running", updatedAt: at(T0) }] });
+  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    await tick(30);
+    assert.equal(a.events.at(-1).summary.runningTotal, 1);
+    observer.snapshot({});
+    await tick(10);
+    observer.snapshot({});
+    await tick(150);
+    assert.deepEqual(fake.refetched, ["p1", "p1", "p1"]);
+    assert.equal(a.events.at(-1).summary.runningTotal, 0);
+    assert.equal(a.events.at(-1).summary.done.completed, 1);
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("R3-S2: a superseded listing stops between pages", async () => {
+  const first = fakePaseo({ pages: 6, readMs: 20 });
+  const second = fakePaseo();
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(first.paseo);
+  const b = subscriber(second.paseo);
+  try {
+    hub.subscribe(a.context);
+    hub.subscribe(b.context);
+    first.streams[0]!.observer!.snapshot({});
+    await tick(5);
+    a.controller.abort(); // the owner leaves while page 1 is out
+    await tick(200);
+    assert.equal(first.listCalls(), 1, "no page after the stream was replaced");
+    assert.equal(second.streams.length, 1);
+  } finally {
+    a.controller.abort();
+    b.controller.abort();
+    hub.stop();
+  }
+});
+
+test("R3-S3: the replacement waits for the old release however long it takes (no timeout fallback)", async (t) => {
+  let open!: () => void;
+  const releaseGate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const counters = daemon();
+  const first = fakePaseo({ counters, releaseGate });
+  const second = fakePaseo({ counters });
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(first.paseo);
+  const b = subscriber(second.paseo);
+  try {
+    hub.subscribe(a.context);
+    hub.subscribe(b.context);
+    a.controller.abort();
+    // Ten minutes, far beyond the SDK's 60 s request timeout or any fallback.
+    for (let i = 0; i < 600; i++) {
+      t.mock.timers.tick(1000);
+      await settle();
+    }
+    assert.equal(second.streams.length, 0);
+    assert.equal(counters.peakStreams, 1);
+    open();
+    await settle();
+    assert.equal(second.streams.length, 1);
+    assert.equal(counters.peakStreams, 1);
+  } finally {
+    a.controller.abort();
+    b.controller.abort();
+    hub.stop();
+    t.mock.timers.reset();
   }
 });

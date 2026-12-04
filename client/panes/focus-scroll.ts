@@ -25,10 +25,12 @@ export interface FocusScroll {
   /** The list couldn't scroll to that index yet (FlatList's onScrollToIndexFailed). */
   failed(info: { index: number; averageItemLength: number }): void;
   /**
-   * The requested call inside an opened group has laid out: `align` brings it to the middle. Runs
+   * The requested call inside an opened group is on screen: `align` brings it to the middle. Runs
    * once things settle, and again after a retry scroll; ignored for any but the current request.
+   * Measuring is asynchronous, so `align` gets `current()`: check it again when the measures come
+   * back, and scroll only while it is still true (no newer request, plain open or cancel since).
    */
-  innerReady(seq: number, align: () => void): void;
+  innerReady(seq: number, align: (current: () => boolean) => void): void;
   /** Drops anything pending (a newer request, a plain open, unmount). */
   cancel(): void;
 }
@@ -48,7 +50,7 @@ export function createFocusScroll(
     rowId: string;
     retried: boolean;
     retry: unknown;
-    align?: () => void;
+    align?: (current: () => boolean) => void;
     aligning: unknown;
   }
   let pending: Request | null = null;
@@ -74,7 +76,7 @@ export function createFocusScroll(
     request.aligning = timers.set(() => {
       if (pending !== request) return;
       request.aligning = undefined;
-      request.align?.();
+      request.align?.(() => pending === request);
     }, FOCUS_ALIGN_MS);
   };
   return {

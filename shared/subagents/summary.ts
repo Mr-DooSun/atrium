@@ -58,6 +58,8 @@ type Entry = {
    * been missed, so the next timeline seed may finish it. A new provider event clears it.
    */
   stale?: boolean;
+  /** Store tick of the latest `markStale`; only a timeline read issued after it confirms the entry. */
+  staleTick?: number;
   /** Launch time, ms. */
   createdAt?: number;
   /** Finish time, ms; set whenever status is not running. */
@@ -266,11 +268,13 @@ export class SubagentStore {
    */
   markStale(): string[] {
     const out: string[] = [];
+    const staleTick = this.tick();
     for (const [parentId, parent] of this.parents) {
       let running = false;
       for (const entry of parent.values()) {
         if (entry.status !== "running") continue;
         entry.stale = true;
+        entry.staleTick = staleTick;
         running = true;
       }
       if (running) out.push(parentId);
@@ -295,7 +299,10 @@ export class SubagentStore {
     readTick: number = this.tick(),
   ): boolean {
     let changed = false;
-    const current = (entry: Entry) => (entry.providerTick ?? 0) < readTick && (entry.timelineTick ?? 0) < readTick;
+    // Later items of this same read apply in order (a call re-emitted running, then completed).
+    const current = (entry: Entry) => (entry.providerTick ?? 0) < readTick && (entry.timelineTick ?? 0) <= readTick;
+    // A read issued before the latest reconnect can't confirm what that reconnect put in doubt.
+    const confirms = (entry: Entry) => (entry.staleTick ?? 0) < readTick;
     const inTail = new Set<string>();
     for (const { item, timestamp } of entries) {
       const rawId = toolCallId(item);
@@ -335,7 +342,7 @@ export class SubagentStore {
         const keepTime = existing.status === call.status && existing.finishedAt !== undefined;
         Object.assign(existing, {
           source: "timeline",
-          stale: undefined,
+          stale: confirms(existing) ? undefined : existing.stale,
           status: call.status,
           finishedAt: call.status === "running" ? undefined : keepTime ? existing.finishedAt : at,
           seenAt: now,

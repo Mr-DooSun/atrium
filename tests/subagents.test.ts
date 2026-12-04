@@ -465,3 +465,40 @@ test("R2-S2: a later seed fills in a missing description", () => {
   store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_e", "running", { subAgentType: "Explore", description: "find parser" }), timestamp: at(T0) }], T0);
   assert.equal(summary(store, T0)?.running[0]?.label, "Explore · find parser");
 });
+
+test("R3-M1: a read issued before the latest reconnect can't clear that reconnect's doubt", () => {
+  const store = new SubagentStore();
+  // A foreground call the timeline says is running.
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_fg", "running"), timestamp: at(T0) }], T0);
+  store.markStale();
+  const slow = store.tick();
+  store.markStale(); // another reconnect while the slow read is out
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_fg", "running"), timestamp: at(T0) }], T0 + 1000, slow);
+  assert.deepEqual(store.staleParentIds(), ["parent"], "still worth reading again");
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_fg", "completed"), timestamp: at(T0 + 1500) }], T0 + 2000);
+  assert.equal(summary(store, T0 + 2000)?.runningTotal, 0);
+  assert.deepEqual(store.staleParentIds(), []);
+  // A read issued after the reconnect does confirm a still-running call.
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_fg2", "running"), timestamp: at(T0) }], T0);
+  store.markStale();
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_fg2", "running"), timestamp: at(T0) }], T0);
+  assert.deepEqual(store.staleParentIds(), []);
+});
+
+test("R3-M2: the same callId twice in one tail merges in order", () => {
+  const store = new SubagentStore();
+  store.seedTimeline("parent", "claude", [
+    { item: subAgentItem("toolu_twice", "running"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_twice", "completed"), timestamp: at(T0 + 1000) },
+  ], T0 + 2000);
+  const result = summary(store, T0 + 2000)!;
+  assert.equal(result.runningTotal, 0);
+  assert.deepEqual(result.done, { completed: 1, failed: 0, lastAt: at(T0 + 1000) });
+  // And on an existing timeline entry, within a later read.
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_again", "running"), timestamp: at(T0) }], T0);
+  store.seedTimeline("parent", "claude", [
+    { item: subAgentItem("toolu_again", "running"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_again", "failed"), timestamp: at(T0 + 1500) },
+  ], T0 + 2000);
+  assert.deepEqual(summary(store, T0 + 2000)?.failed.map((row) => row.id), ["toolu_again"]);
+});

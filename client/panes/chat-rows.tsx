@@ -73,17 +73,28 @@ function ToolLine({
   inGroup = false,
   lit = false,
   onLaidOut,
+  focusSeq,
 }: {
   item: ChatItem;
   p: Palette;
   inGroup?: boolean;
   lit?: boolean;
-  /** Told each time the line lays out (only the requested call inside a group passes it). */
+  /**
+   * Told when this line becomes the requested call (it may already be on screen, with no layout to
+   * come) and each time it lays out after. Only the requested call inside a group passes it.
+   */
   onLaidOut?: (row: View) => void;
+  /** The request it is the call for; a new one is told again even if nothing moved. */
+  focusSeq?: number;
 }) {
   const { t } = useTranslation(panesText);
   const summary = item.tool?.summary;
   const ref = useRef<View>(null);
+  const latest = useRef(onLaidOut);
+  latest.current = onLaidOut;
+  useEffect(() => {
+    if (focusSeq !== undefined && ref.current) latest.current?.(ref.current);
+  }, [focusSeq]);
   return (
     <View
       ref={ref}
@@ -158,6 +169,7 @@ function ToolGroupRow({ group, p, focus, onFocusReady }: { group: ToolGroup; p: 
                 inGroup
                 lit={lit}
                 onLaidOut={lit && wanted && onFocusReady ? (row) => onFocusReady(wanted.seq, row) : undefined}
+                focusSeq={lit && wanted && onFocusReady ? wanted.seq : undefined}
               />
             );
           })

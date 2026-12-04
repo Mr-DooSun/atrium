@@ -18,7 +18,7 @@ import {
 } from "../client/subagent-rows-logic.ts";
 import { entryHolds, focusIndex, groupTools, type DisplayEntry } from "../client/panes/timeline.ts";
 import { alignOffset, createFocusScroll, FOCUS_ALIGN_MS, FOCUS_RETRY_MS } from "../client/panes/focus-scroll.ts";
-import { createReact, findAll, loadClient, stubModule, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
@@ -414,4 +414,169 @@ test("a folded General header shows its chats' most urgent state, subagents incl
     loadGeneral({ indicators: ["running"], collapsed: false, running: true }).length,
     0,
   );
+});
+
+test("focus scroll: an alignment's async measures check the request when they come back (R3-M4)", () => {
+  const entries = groupTools([msg("m"), tool("tool:a"), tool("tool:b")]).reverse();
+  const timers = new Map<number, () => void>();
+  let next = 0;
+  const scroll = createFocusScroll(
+    () => entries,
+    () => ({ scrollToIndex: () => undefined, scrollToOffset: () => undefined }),
+    { set: (fn) => (timers.set(++next, fn), next), clear: (h) => timers.delete(h as number) },
+  );
+  const fire = () => {
+    const due = [...timers.values()];
+    timers.clear();
+    for (const fn of due) fn();
+  };
+  const guards: (() => boolean)[] = [];
+  scroll.start(1, "tool:a");
+  scroll.innerReady(1, (current) => guards.push(current));
+  fire();
+  assert.equal(guards.length, 1);
+  assert.equal(guards[0](), true, "still the request in flight");
+  scroll.start(2, "tool:b"); // a newer click while A's measures are out
+  assert.equal(guards[0](), false, "A's measures land after B started: no scroll");
+
+  scroll.innerReady(2, (current) => guards.push(current));
+  fire();
+  assert.equal(guards[1](), true);
+  scroll.cancel(); // a plain open
+  assert.equal(guards[1](), false);
+});
+
+/** The sandbox runtime plus effects that run when their deps change, after refs are attached. */
+function effectRuntime() {
+  const base = createReact();
+  const deps = new Map<number, readonly unknown[] | undefined>();
+  let pending: (() => void)[] = [];
+  let slot = 0;
+  const react = {
+    ...base.react,
+    useEffect(fn: () => void, list?: readonly unknown[]) {
+      base.react.useEffect();
+      const key = slot++;
+      const prev = deps.get(key);
+      if (!deps.has(key) || !list || !prev || list.some((value, i) => !Object.is(value, prev[i]))) pending.push(fn);
+      deps.set(key, list);
+    },
+  };
+  const flush = () => {
+    const due = pending;
+    pending = [];
+    for (const fn of due) fn();
+  };
+  return { react, mount: base.mount, startRender: () => (slot = 0), flush };
+}
+
+test("a call already on screen is measured again for a new request, with no layout event (R3-M3)", () => {
+  const runtime = effectRuntime();
+  const { ToolLine } = loadClient("client/panes/chat-rows.tsx", ["ToolLine"], {
+    react: runtime.react,
+    modules: {
+      "react-native": new Proxy({ Platform: { select: (o: { default: unknown }) => o.default } } as Record<string, unknown>, {
+        get: (target, key) => (key in target ? target[key as string] : typeof key === "string" ? key : undefined),
+      }),
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Markdown: "Markdown" },
+    },
+  });
+  const told: string[] = [];
+  const view = { name: "row" };
+  const props = (focusSeq: number | undefined) => ({
+    item: tool("tool:a"),
+    p: {},
+    inGroup: true,
+    lit: focusSeq !== undefined,
+    focusSeq,
+    onLaidOut: focusSeq === undefined ? undefined : (row: unknown) => told.push(`${focusSeq}:${(row as typeof view).name}`),
+  });
+  const render = (component: (p: unknown) => unknown) => (p: unknown) => {
+    runtime.startRender();
+    return component(p);
+  };
+  const line = runtime.mount(render(ToolLine as (p: unknown) => unknown), props(undefined));
+  // React attaches the ref before effects run.
+  const attach = () => (line.tree().props.ref.current = view);
+  attach();
+  runtime.flush();
+  assert.deepEqual(told, [], "not the requested call: nothing to measure");
+
+  line.update(props(1));
+  attach();
+  runtime.flush();
+  assert.deepEqual(told, ["1:row"], "became the requested call while already mounted");
+
+  line.update(props(1));
+  attach();
+  runtime.flush();
+  assert.deepEqual(told, ["1:row"], "a re-render for the same request doesn't measure again");
+
+  line.update(props(2));
+  attach();
+  runtime.flush();
+  assert.deepEqual(told, ["1:row", "2:row"], "the same call asked for again: measured again");
+
+  // Layout events still report (geometry that changes after, e.g. the group opening).
+  line.tree().props.onLayout();
+  assert.deepEqual(told, ["1:row", "2:row", "2:row"]);
+});
+
+test("a folded General header follows the host filter, like its count (R3-S1)", () => {
+  const { react, mount } = createReact();
+  const URGENT = ["needs_input", "failed", "running", "attention"];
+  const chats = [{ hostId: "a", id: "ca", key: "a:ca" }, { hostId: "b", id: "cb", key: "b:cb" }];
+  const workspaces = [
+    { key: "wa", ref: { hostId: "a" }, projectRootPath: "/chat", background: false, archivingAt: null, indicator: "failed" },
+    { key: "wb", ref: { hostId: "b" }, projectRootPath: "/chat", background: false, archivingAt: null, indicator: "done" },
+  ];
+  let collapsed = new Set<string>();
+  const { ChatSection } = loadClient("client/chat.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgents: (query: { groupBy?: unknown }) => (query.groupBy ? [] : chats),
+        useHosts: () => [{ serverId: "a", label: "a" }, { serverId: "b", label: "b" }],
+        useProjects: () => [],
+        useRpc: () => undefined,
+        useSettings: () => ({ status: "ready", values: chatSettings.schema.parse({}), revision: "r", save: async () => true }),
+        useTranslation: () => ({ t: (key: string) => key }),
+        useWorkspaces: (query: { where?: (w: unknown) => boolean }) => workspaces.filter((w) => query.where?.(w) ?? true),
+      },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }), useToast: () => ({}) },
+      "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
+      "../shared/chat/folder": { isChatFolder: () => true, CHAT_DIR_NAME: ".paseo-chat" },
+      "./collapsed-store": { useCollapsed: () => [collapsed, () => undefined] },
+      "./look": { ROW: { minHeight: 36, paddingVertical: 8 } },
+      "./marks": stubModule({ URGENT, mostUrgent: (...b: unknown[]) => URGENT.find((l) => b.includes(l)) ?? "done" }),
+      "./subagent-rows-logic": stubModule({
+        hasRunningSubagents: (s: { runningTotal: number } | null) => !!s && s.runningTotal > 0,
+        hasSubagentRows: () => false,
+      }),
+    },
+  });
+  // Host a: a failed chat. Host b: idle, but its chat's subagents run.
+  const subagents = (chat: { hostId: string }) =>
+    chat.hostId === "b" ? { parentId: "cb", running: [], runningTotal: 1, failed: [], done: null } : null;
+  const section = mount(ChatSection, { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
+  const marks = () => findAll(section.tree(), (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
+
+  // Pick host b in the filter while open (the filter button only shows then), then fold.
+  const radio = (label: string) => findAll(section.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === label)[0];
+  radio("b").props.onPress();
+  collapsed = new Set(["atrium:general"]);
+  section.update({ view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
+  assert.deepEqual(marks(), ["running"], "only host b: its running subagents, not host a's failure");
+
+  // Host a only: its failure, and host b's subagents no longer count.
+  radio("a").props.onPress();
+  assert.deepEqual(marks(), ["failed"]);
+
+  // All hosts: the most urgent of both.
+  radio("allHosts").props.onPress();
+  assert.deepEqual(marks(), ["failed"]);
+  workspaces[0].indicator = "done";
+  section.update({ view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
+  assert.deepEqual(marks(), ["running"]);
 });

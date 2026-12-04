@@ -86,18 +86,20 @@ export function ChatSection({
   const workspaces = useWorkspaces({
     where: (w) => isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt,
   });
+  const hosts = useHosts();
+  const multipleHosts = hosts.length > 1;
+  const filterHost = multipleHosts && hosts.some((host) => host.serverId === selectedHost) ? selectedHost : null;
   // Folded, the header stands in for its chats, as a folded project's header does: the most urgent
-  // of Paseo's own state for the chat workspaces, one query per state in a fixed order.
+  // of Paseo's own state for the chat workspaces, one query per state in a fixed order. Only the
+  // hosts the filter shows, so the mark and the count describe the same chats.
   const urgentCounts = URGENT.map(
     (level) =>
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
-        where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level,
+        where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level &&
+          (filterHost === null || w.ref.hostId === filterHost),
       }).length,
   );
-  const hosts = useHosts();
-  const multipleHosts = hosts.length > 1;
-  const filterHost = multipleHosts && hosts.some((host) => host.serverId === selectedHost) ? selectedHost : null;
   const hostLabel = (hostId: string) =>
     hosts.find((host) => host.serverId === hostId)?.label || hostId;
   const workspaceKeys = useMemo(() => new Set(workspaces.map((w) => w.key)), [workspaces]);
@@ -183,7 +185,7 @@ export function ChatSection({
   // Subagents run while their chat sits idle, so they count on their own, as in the tree.
   const folded = mostUrgent(
     URGENT[urgentCounts.findIndex((n) => n > 0)],
-    !open && chats.some((chat) => hasRunningSubagents(subagents?.(chat))) ? "running" : null,
+    !open && filteredChats.some((chat) => hasRunningSubagents(subagents?.(chat))) ? "running" : null,
   );
 
   const selectLimit = async (visibleChats: number) => {

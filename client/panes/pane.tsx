@@ -604,9 +604,11 @@ function LiveBody({
   const scrollY = useRef(0);
   const onFocusReady = useCallback<FocusReady>(
     (seq, row) =>
-      scroller.innerReady(seq, () =>
+      scroller.innerReady(seq, (current) =>
         row.measureInWindow((_x, y, _w, height) =>
           frameRef.current?.measureInWindow((_fx, fy, _fw, fheight) => {
+            // The measures come back later: a newer request or a plain open since then wins.
+            if (!current()) return;
             const offset = alignOffset({ y, height }, { y: fy, height: fheight }, scrollY.current);
             if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: true });
           }),

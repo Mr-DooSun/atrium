@@ -70,11 +70,18 @@ function limiter(limit: number) {
 }
 
 /** Non-archived agents that are running or changed within the done-line window. */
-async function recentAgents(paseo: Paseo, now: number, read: <T>(task: () => Promise<T>) => Promise<T>): Promise<SeedAgent[]> {
+/** Undefined when `live` turns false between pages: the seed was superseded. */
+async function recentAgents(
+  paseo: Paseo,
+  now: number,
+  read: <T>(task: () => Promise<T>) => Promise<T>,
+  live: () => boolean,
+): Promise<SeedAgent[] | undefined> {
   const out = new Map<string, SeedAgent>();
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
   do {
+    if (!live()) return undefined;
     const page = { limit: 200, cursor };
     const { entries, pageInfo } = await read(() => paseo.agents.list({
       filter: { includeArchived: false },
@@ -262,7 +269,8 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     let agents: SeedAgent[] | undefined;
     for (let attempt = 0; !agents; attempt++) {
       try {
-        agents = await recentAgents(paseo, now(), read);
+        agents = await recentAgents(paseo, now(), read, () => live(gen));
+        if (!agents) return;
       } catch (error) {
         if (!live(gen)) return;
         if (attempt === 0) console.warn("Subagent rows: listing agents failed, retrying", error);
