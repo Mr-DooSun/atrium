@@ -1,4 +1,4 @@
-Atrium is for people who run many agents at once in Paseo. Sub-agents nest under the agent that started them, and their chats can sit side by side on one screen. It also shows usage for your extra Claude and Codex accounts, and its `/mcp` and `/plugins` screens manage Claude Code, Codex and Antigravity.
+Atrium is for people who run many agents at once in Paseo. It adds an agent tree sidebar where agents started by other agents nest under their parent, and where the built-in subagents of Claude Code and Codex show as small rows under the agent that launched them while they run. The Panes screen opens many agent chats side by side in a split view. Atrium also shows usage limits for your extra Claude and Codex accounts, and its `/mcp` and `/plugins` screens manage MCP servers and plugins for Claude Code, Codex and Antigravity.
 
 ## Agent tree sidebar
 
@@ -11,6 +11,17 @@ Turn it on under Settings, Sidebar, Sidebar view, Atrium. Sub-agents show under 
 - Hide a project from the Atrium sidebar and bring it back from Hidden projects. Its workspaces, sessions and files remain available in Paseo. Archiving a session also archives its workspace when nothing else runs there. The sidebar then opens Paseo's New Workspace composer for the same project.
 - Delete a session for good from its row, or delete a project from Paseo from its header. Both ask first and say the delete can't be undone. Deleting a session removes it and its sub-sessions, with their conversation history, and leaves their files on disk. A workspace the delete leaves without a session is archived too, so it doesn't linger in Paseo's sidebar; an empty worktree goes with its folder unless it has uncommitted changes, in which case it stays. Deleting a project removes it from Paseo, archives its workspaces and sessions and stops their terminals; its folders stay on disk. Atrium refuses either delete while a session in it is running, refuses a project delete while one of its checkouts has uncommitted changes, and only deletes on the host its daemon runs on.
 - Chats that belong to no project live in a General section pinned at the bottom. General shows three recent chats by default. Use its gear to change the preview count or Show more to see the rest. Filter by host to narrow the list. A chat can be deleted for good from its row, the same way as a session in the tree. An empty host offers to start a chat; on a remote host its chat folder must already exist. Collapsed workspaces show how many sessions they hide. On web and desktop, folded rows and sections stay folded across reloads.
+
+## Built-in subagents
+
+Claude Code's Agent tool and Codex's subagents run inside the agent that started them, so Paseo does not show them as sessions of their own. Atrium lists them as small rows right under their parent in the agent tree, with the subagent's type and task description and a mark for running or failed. Several parallel subagents show as several rows, up to six per parent, and any beyond that count as "more running".
+
+- Finished subagents fold into one line that counts them (for example "3 subagents done"). A failed one stays visible for ten minutes first. The summary line disappears 30 minutes after the last subagent ends.
+- Select a row to open the parent agent in Panes, scrolled to that subagent's call when it is in the loaded part of the chat.
+- Collapsing the parent hides its rows. A collapsed parent still shows as running while one of its subagents runs.
+- These rows are read-only. They have no menu, drag or delete, and they do not count as sessions when you archive or delete.
+
+Limits: a subagent counts as done when its own turn ends, which can be before a command it started in the background finishes. Subagents that were running while Atrium restarted show as done. Nested subagents (a subagent that starts another) are not shown. For Codex only the subagent's label is shown, because Codex does not report a task description.
 
 ## Panes
 
@@ -55,6 +66,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 - Each additional Claude account's OAuth token goes to `https://api.anthropic.com/api/oauth/usage` to read its limits, at most once a minute per account. Redirects are refused, and the token is not logged, stored or returned to the app.
 - Panes reads timelines, parent links and open permission requests through the Paseo daemon. Answering a request in a pane sends your choice (the picked options or typed answer, or the selected action) to the agent through Paseo's agent API, the same answer Paseo's own chat sends. The `chat.send` RPC passes message text and the host and agent IDs to the daemon. It checks the target host, agent, workspace and project before sending the text through Paseo’s agent API. On the server, pane sends are text only and steer active turns.
+- The sidebar reads the built-in subagent events that the Paseo daemon sends for every agent: the parent agent, the subagent's type and description, and whether it is running, done, failed or canceled. The subagents' own messages in those events are discarded without being stored or sent to the app. When the sidebar starts watching, it also reads the last 50 timeline entries of agents that are running or were active in the last 30 minutes, to find subagents that began earlier. Nothing is written, and nothing leaves the daemon host.
 - General reads chat and workspace metadata across the app's configured Paseo hosts. Starting a chat uses that host's existing connection to open its chat project.
 - For a Claude-hosted connector, the daemon passes the Claude authorization link to the Paseo client. The client opens it on `claude.ai` only when you select the browser sign-in action.
 
