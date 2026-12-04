@@ -124,6 +124,11 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   let generation = 0;
   /** Whether a full seed finished since the store was last empty. */
   let seeded = false;
+  /**
+   * Parents whose tail read hasn't landed: it failed, or its stream was replaced first. The next
+   * reseed reads them again, and the expiry tick starts one while any are left.
+   */
+  const unread = new Map<string, SeedAgent>();
   let checkingParents = false;
   let seedRunning = false;
   let seedPending = false;
@@ -209,6 +214,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
       for (const parentId of published.keys()) dirty.add(parentId);
       for (const parentId of store.parentIds()) dirty.add(parentId);
       flush();
+      if (stream && unread.size > 0 && !seedRunning) void runSeeds();
       if (stream) {
         const { generation: gen, owner } = stream;
         void checkParents(gen, owner.paseo).catch((error) => console.warn("Subagent rows: parent check failed", error));
@@ -234,6 +240,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
    * archived one is forgotten, and its provider is taken from the refresh.
    */
   function seedParent(gen: number, paseo: Paseo, agent: SeedAgent, check: boolean): Promise<void> {
+    if (!unread.has(agent.id) || agent.provider) unread.set(agent.id, agent);
     return read(async () => {
       if (!live(gen)) return;
       try {
@@ -243,6 +250,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
           const snapshot = await ref.refresh();
           if (!live(gen)) return;
           if (!snapshot || snapshot.agent.archivedAt) {
+            unread.delete(agent.id);
             if (store.forgetParent(agent.id)) markDirty(agent.id);
             return;
           }
@@ -252,18 +260,23 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
         const page = await ref.timeline.refetch({ direction: "tail", limit: SEED_TAIL, projection: "projected" });
         if (!live(gen)) return;
         const entries: TimelineSeedEntry[] = page.entries;
+        unread.delete(agent.id);
         if (store.seedTimeline(agent.id, provider ?? store.providerOf(agent.id), entries, now(), readTick)) markDirty(agent.id);
       } catch {
-        // One unreadable tail must not stop the rest; its next provider event fills it in.
+        // One unreadable tail must not stop the rest; it stays in `unread` for the next reseed.
       }
     });
   }
 
-  /** One seed: a full one until one finished, else the parents with unconfirmed running subagents. */
+  /**
+   * One seed: a full one until one finished, else the parents with unconfirmed running subagents
+   * plus those whose earlier read never landed.
+   */
   async function seed(gen: number, paseo: Paseo) {
-    const running = store.staleParentIds();
+    const again = new Map<string, SeedAgent>(store.staleParentIds().map((id) => [id, { id }]));
+    for (const [id, agent] of unread) again.set(id, agent);
     if (seeded) {
-      await Promise.all(running.map((id) => seedParent(gen, paseo, { id }, true)));
+      await Promise.all([...again.values()].map((agent) => seedParent(gen, paseo, agent, true)));
       return;
     }
     let agents: SeedAgent[] | undefined;
@@ -278,10 +291,10 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
       }
       if (!live(gen)) return;
     }
-    // Parents tracked from before (a stream handed over mid-seed) are read again too.
+    // Parents tracked from before (a stream handed over mid-seed), or left unread, are read too.
     const ids = new Set(agents.map((agent) => agent.id));
     const work = agents.map((agent) => seedParent(gen, paseo, agent, false));
-    for (const id of running) if (!ids.has(id)) work.push(seedParent(gen, paseo, { id }, true));
+    for (const agent of again.values()) if (!ids.has(agent.id)) work.push(seedParent(gen, paseo, agent, true));
     await Promise.all(work);
     if (live(gen)) seeded = true;
   }
@@ -397,6 +410,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     published.clear();
     dirty.clear();
     seeded = false;
+    unread.clear();
   }
 
   function leave(subscriber: Subscriber) {

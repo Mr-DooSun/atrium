@@ -28,7 +28,7 @@ function fakePaseo(options: {
   /** A release that settles only when the test says so. */
   releaseGate?: Promise<void>;
   /** Per-parent tail answers, one per read, each after its own delay. */
-  tailQueue?: Record<string, { delayMs: number; items: unknown[] }[]>;
+  tailQueue?: Record<string, { delayMs: number; items: unknown[]; error?: Error }[]>;
 } = {}) {
   const counters = options.counters ?? daemon();
   const streams: { observer?: Observer; released: boolean }[] = [];
@@ -91,6 +91,7 @@ function fakePaseo(options: {
               if (queued) await tick(queued.delayMs);
               return reading(() => {
                 refetched.push(id);
+                if (queued?.error) throw queued.error;
                 const items = queued?.items ?? options.tails?.[id] ?? [];
                 return { entries: items.map((item, i) => ({ item, timestamp: at(T0 + i), seqStart: i })) };
               });
@@ -511,5 +512,56 @@ test("R3-S3: the replacement waits for the old release however long it takes (no
     b.controller.abort();
     hub.stop();
     t.mock.timers.reset();
+  }
+});
+
+const seedItem = {
+  type: "tool_call", callId: "toolu_s", name: "Agent", status: "completed",
+  detail: { type: "sub_agent", subAgentType: "Explore", description: "seeded" },
+};
+
+test("R4: a parent whose initial tail read failed is read again on the next reconnect", async () => {
+  const fake = fakePaseo({
+    agents: [{ id: "p1", provider: "claude", status: "idle", updatedAt: at(T0) }],
+    tailQueue: { p1: [{ delayMs: 1, items: [], error: new Error("connection dropped") }, { delayMs: 1, items: [seedItem] }] },
+  });
+  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, expireMs: 3_600_000, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    await tick(30);
+    assert.deepEqual(fake.refetched, ["p1"]);
+    assert.equal(a.events.length, 1, "nothing seeded yet");
+    observer.snapshot({}); // the connection came back
+    await tick(30);
+    assert.deepEqual(fake.refetched, ["p1", "p1"]);
+    assert.deepEqual(a.events.at(-1).summary.done, { completed: 1, failed: 0, lastAt: at(T0) });
+    observer.snapshot({});
+    await tick(30);
+    assert.deepEqual(fake.refetched, ["p1", "p1"], "a parent read once is not read again");
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+test("R4: without a reconnect, the expiry tick retries a failed tail read", async () => {
+  const fake = fakePaseo({
+    agents: [{ id: "p1", provider: "claude", status: "idle", updatedAt: at(T0) }],
+    tailQueue: { p1: [{ delayMs: 1, items: [], error: new Error("daemon busy") }, { delayMs: 1, items: [seedItem] }] },
+  });
+  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, expireMs: 40, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    fake.streams[0]!.observer!.snapshot({});
+    await tick(120);
+    assert.deepEqual(fake.refetched, ["p1", "p1"]);
+    assert.equal(a.events.at(-1).summary.done.completed, 1);
+  } finally {
+    a.controller.abort();
+    hub.stop();
   }
 });
