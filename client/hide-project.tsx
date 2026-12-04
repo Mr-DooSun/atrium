@@ -13,6 +13,7 @@ import { hideProject, unhideProject, type HiddenProject } from "../shared/projec
 import { ArchiveModal, type ArchiveState } from "./archive";
 import { ROW, type Palette } from "./look";
 import { PROJECT_ORDER_KEY, type Saved } from "./project-order";
+import { ProjectTile } from "./project-tile";
 import { sidebarText } from "./sidebar-strings";
 
 export interface HideProjectState extends ArchiveState {
@@ -158,10 +159,13 @@ function HiddenProjectRow({ entry, host, p }: { entry: HiddenProject; host: stri
   const applyHidden = useApplyHidden();
   const [pending, setPending] = useState(false);
   // The name, when the project is still on that host; it may have been removed in Paseo since.
-  const name = useProjects({
+  // The same group's ref feeds the tile, so the row needs no second query.
+  const group = useProjects({
     where: (pr) => pr.ref.hostId === entry.hostId && pr.ref.id === entry.projectId,
     groupBy: (pr) => pr.displayName,
-  })[0]?.key;
+  })[0];
+  const name = group?.key;
+  const ref = group?.items[0];
   const show = () => {
     if (pending) return;
     setPending(true);
@@ -172,6 +176,10 @@ function HiddenProjectRow({ entry, host, p }: { entry: HiddenProject; host: stri
   };
   return (
     <View style={{ minHeight: ROW.minHeight, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 30, paddingRight: 4 }}>
+      {/* Panes of a hidden project still show its tile, so the list shows it too and a pane can be
+          traced back here. A project gone from its host has no root folder and so no color; the
+          spacer keeps its name in line with the others. */}
+      {ref ? <ProjectTile project={ref} p={p} size={16} faded /> : <View style={{ width: 16, height: 16 }} />}
       <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 13, textAlign: "left" }}>
         {typeof name === "string" && name ? name : t("hiddenMissing", { id: entry.projectId })}
       </Text>

@@ -7,6 +7,7 @@ import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/
 import { panesText } from "../chat-strings";
 import { TITLE_LINE, type Palette } from "../look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
+import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
 import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
 import { ChatRow } from "./chat-rows";
@@ -212,7 +213,7 @@ export const Pane = memo(function Pane({
             <Text numberOfLines={1} style={{ color: gone ? p.muted : p.foreground, fontSize: 14, lineHeight: TITLE_LINE, fontWeight: "600", textAlign: "left" }}>
               {title}
             </Text>
-            {info ? <PlaceLine agent={agent} p={p} /> : null}
+            {info ? <PlaceLine agent={agent} p={p} gone={gone !== null} /> : null}
             {link.parent ? <ParentLine parent={link.parent} p={p} /> : null}
           </Pressable>
           {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
@@ -409,22 +410,34 @@ function ResizeHandle({
 /**
  * Project and workspace under the title, as the sidebar names them, so a pane (titled after its
  * agent) can be matched to its sidebar row (titled after its workspace). Only mounted while the
- * agent is in the snapshot.
+ * agent is in the snapshot, so a gone pane whose agent has left the snapshot shows no tile at all.
  */
-function PlaceLine({ agent, p }: { agent: AgentRef; p: Palette }) {
+function PlaceLine({ agent, p, gone }: { agent: AgentRef; p: Palette; gone: boolean }) {
   const workspace = useAgent(agent, (a) => a.workspace);
-  return workspace ? <WorkspacePlace workspace={workspace} p={p} /> : null;
+  return workspace ? <WorkspacePlace workspace={workspace} p={p} gone={gone} /> : null;
 }
 
-function WorkspacePlace({ workspace, p }: { workspace: WorkspaceRef; p: Palette }) {
+function WorkspacePlace({ workspace, p, gone }: { workspace: WorkspaceRef; p: Palette; gone: boolean }) {
   const place = useWorkspace(workspace, (w) => ({ project: w.projectDisplayName, name: w.title ?? w.name }), shallowEqual);
+  // The tile resolves its color through the project ref, not w.projectRootPath, so it hashes the
+  // exact same input as the sidebar header (which keys on the project snapshot). Comparing by key
+  // keeps a fresh but equal ref from re-rendering the line.
+  const project = useWorkspace(workspace, (w) => w.project, (a, b) => a?.key === b?.key);
   if (!place) return null;
   const parts = [place.project, place.name].filter((part, i, all) => part && all.indexOf(part) === i);
-  if (parts.length === 0) return null;
+  if (parts.length === 0 && !project) return null;
+  // A row so the tile sits before the text. The tile never shrinks, so on a narrow (compact)
+  // pane the text truncates first and the color that matches the sidebar stays visible. The
+  // tile shows even when dedup drops the project name, because it alone still names the project.
   return (
-    <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, textAlign: "left" }}>
-      {parts.join(" · ")}
-    </Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}>
+      {project ? <ProjectTile project={project} p={p} size={14} faded={gone} /> : null}
+      {parts.length > 0 ? (
+        <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 11, textAlign: "left" }}>
+          {parts.join(" · ")}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 

@@ -14,7 +14,8 @@ describe("useHideProject and the hidden list", () => {
   let invalidated: unknown[];
   let hideImpl: (input: Any) => Promise<Any>;
   let unhideImpl: (input: Any) => Promise<Any>;
-  let projects: { key: string }[];
+  // Shaped like useProjects with groupBy: one group per display name, holding the matching refs.
+  let projects: { key: string; items: Any[] }[];
   let hosts: { serverId: string; label: string }[];
   let toasts: string[];
 
@@ -47,6 +48,7 @@ describe("useHideProject and the hidden list", () => {
         "@getpaseo/plugin/client/ui": { useToast: () => ({ error: (message: string) => toasts.push(message) }), Icon: "Icon", Modal: "Modal" },
         "../shared/project-rpc": projectRpc,
         "./project-order": { PROJECT_ORDER_KEY: ORDER_KEY },
+        "./project-tile": { ProjectTile: "ProjectTile" },
         "./archive": { ArchiveModal: "ArchiveModal" },
         "./look": { ROW: { minHeight: 1, paddingVertical: 1 } },
         "./sidebar-strings": { sidebarText: {} },
@@ -147,10 +149,20 @@ describe("useHideProject and the hidden list", () => {
     const row = (e: Any) => mod.HiddenProjectRow({ entry: e, host: null, p: {} });
     const missing = mount(row, { hostId: "srv_a", projectId: "gone-1" });
     assert.match(textOf(missing.tree()), /hiddenMissing:\{"id":"gone-1"\}/);
-    projects = [{ key: "My Project" }];
+    // A missing project has no root folder to color by: a 16 px spacer keeps its name aligned instead.
+    assert.equal(findAll(missing.tree(), (el) => typeName(el) === "ProjectTile").length, 0);
+    assert.equal(findAll(missing.tree(), (el) => typeName(el) === "View" && el.props.style?.width === 16 && el.props.style?.height === 16).length, 1);
+    const projectRef = ref("srv_a");
+    projects = [{ key: "My Project", items: [projectRef] }];
     const known = mount(row, { hostId: "srv_a", projectId: "p1" });
     assert.match(textOf(known.tree()), /My Project/);
     assert.doesNotMatch(textOf(known.tree()), /hiddenMissing/);
+    // A known project shows its tile, faded like the rest of the row, for the group's own ref.
+    const tiles = findAll(known.tree(), (el) => typeName(el) === "ProjectTile");
+    assert.equal(tiles.length, 1);
+    assert.equal(tiles[0].props.project, projectRef);
+    assert.equal(tiles[0].props.size, 16);
+    assert.equal(tiles[0].props.faded, true);
   });
 
   test("show again unhides that host's project and refreshes the order query; failure toasts", async () => {
