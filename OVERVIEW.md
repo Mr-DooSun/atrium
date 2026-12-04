@@ -14,14 +14,15 @@ Turn it on under Settings, Sidebar, Sidebar view, Atrium. Sub-agents show under 
 
 ## Built-in subagents
 
-Claude Code's Agent tool and Codex's subagents run inside the agent that started them, so Paseo does not show them as sessions of their own. Atrium lists them as small rows right under their parent in the agent tree, with the subagent's type and task description and a mark for running or failed. Several parallel subagents show as several rows, up to six per parent, and any beyond that count as "more running".
+Claude Code's Agent tool and Codex's subagents run inside the agent that started them, so Paseo does not show them as sessions of their own. Atrium lists them as small rows right under their parent, both in the agent tree and under chats in General, with the subagent's type and task and a mark for running or failed. Several parallel subagents show as several rows, up to six per parent, and any beyond that count as "more running".
 
-- Finished subagents fold into one line that counts them (for example "3 subagents done"). A failed one stays visible for ten minutes first. The summary line disappears 30 minutes after the last subagent ends.
+- Finished subagents fold into one line that counts them (for example "3 subagents done"). A failed one stays visible as its own row for ten minutes first, up to 20 per parent. The summary line disappears 30 minutes after the parent's last subagent ends.
 - Select a row to open the parent agent in Panes, scrolled to that subagent's call when it is in the loaded part of the chat.
-- Collapsing the parent hides its rows. A collapsed parent still shows as running while one of its subagents runs.
+- Collapsing the parent hides its rows. A collapsed parent, project or General section still shows as running while one of its subagents runs.
 - These rows are read-only. They have no menu, drag or delete, and they do not count as sessions when you archive or delete.
+- Rows cover agents on the host the plugin runs on.
 
-Limits: a subagent counts as done when its own turn ends, which can be before a command it started in the background finishes. Subagents that were running while Atrium restarted show as done. Nested subagents (a subagent that starts another) are not shown. For Codex only the subagent's label is shown, because Codex does not report a task description.
+Limits: a subagent counts as done when its own turn ends, which can be before a command it started in the background finishes. A subagent with no news for two hours is shown as done; this is a guess for a missed finish, and the row comes back if the subagent reports again. After Atrium restarts, background Claude subagents that were running show as done, and subagents older than the parent's last 50 timeline entries are not found. Nested subagents (a subagent that starts another) are not shown. For Codex only the subagent's title is shown, because the description Codex reports is an identifier.
 
 ## Panes
 
@@ -66,7 +67,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 - Each additional Claude account's OAuth token goes to `https://api.anthropic.com/api/oauth/usage` to read its limits, at most once a minute per account. Redirects are refused, and the token is not logged, stored or returned to the app.
 - Panes reads timelines, parent links and open permission requests through the Paseo daemon. Answering a request in a pane sends your choice (the picked options or typed answer, or the selected action) to the agent through Paseo's agent API, the same answer Paseo's own chat sends. The `chat.send` RPC passes message text and the host and agent IDs to the daemon. It checks the target host, agent, workspace and project before sending the text through Paseo’s agent API. On the server, pane sends are text only and steer active turns.
-- The sidebar reads the built-in subagent events that the Paseo daemon sends for every agent: the parent agent, the subagent's type and description, and whether it is running, done, failed or canceled. The subagents' own messages in those events are discarded without being stored or sent to the app. When the sidebar starts watching, it also reads the last 50 timeline entries of agents that are running or were active in the last 30 minutes, to find subagents that began earlier. Nothing is written, and nothing leaves the daemon host.
+- While an app has the sidebar open, the plugin keeps one daemon event subscription for built-in subagents. It carries every agent's subagents: their IDs, parent agent, provider, type, description, status, times and token use, and the subagents' own messages. The messages are discarded on arrival. When the subscription starts, Atrium lists the host's agents and reads the last 50 timeline entries of each agent that is running or was active in the last 30 minutes; when it reconnects, it does the same for parents with a running subagent. Every 60 seconds it refreshes each parent it still tracks, to forget archived or deleted ones. At most four of these reads run at once. The result is kept in memory only and sent to the connected Paseo app, which may run on another device: per parent, up to six running and 20 failed rows (call ID, type, task text of at most 120 characters, status, time) and the done counts. Nothing is written to disk or sent anywhere else.
 - General reads chat and workspace metadata across the app's configured Paseo hosts. Starting a chat uses that host's existing connection to open its chat project.
 - For a Claude-hosted connector, the daemon passes the Claude authorization link to the Paseo client. The client opens it on `claude.ai` only when you select the browser sign-in action.
 
