@@ -28,6 +28,8 @@ import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "./marks";
 import { ArchiveButton, ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
+import { DeleteButton, DeleteSessionModal, useDelete } from "./delete";
+import { canDeleteSession, chatFamily } from "./delete-logic";
 import { PanesButton, SessionMenu } from "./project-order";
 import { openInPanes } from "./panes/drop-bus";
 import { useCollapsed } from "./collapsed-store";
@@ -93,6 +95,23 @@ export function ChatSection({
     () => new Set(byWorkspace.filter((g) => g.items.length > 1).map((g) => String(g.key))),
     [byWorkspace],
   );
+  // What deleting a chat takes with it: its sub-sessions, and its workspace if nothing else is in it.
+  const byParent = useAgents({
+    where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !!a.parentAgent,
+    groupBy: (a) => a.parentAgent?.key ?? "",
+  });
+  const activeKeys = useAgents({
+    where: (a) => workspaceKeys.has(a.workspace.key) && isAgentTurnActive(a.status),
+  });
+  const family = useMemo(() => {
+    const children = new Map(byParent.map((g) => [String(g.key), g.items.map((ref) => ref.key)]));
+    const inWorkspace = new Map(byWorkspace.map((g) => [String(g.key), g.items.map((ref) => ref.key)]));
+    const active = new Set(activeKeys.map((ref) => ref.key));
+    return (root: AgentRef, workspaceKey: string): ChatFamily => {
+      const { descendants, emptiesWorkspace } = chatFamily(root.key, children, inWorkspace.get(workspaceKey) ?? [root.key]);
+      return { descendants: descendants.length, activeBelow: descendants.some((key) => active.has(key)), emptiesWorkspace };
+    };
+  }, [byParent, byWorkspace, activeKeys]);
   // One conversation per root agent; sub-agents it starts open from its own tabs.
   const chats = useAgents({
     where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !a.parentAgent,
@@ -299,7 +318,7 @@ export function ChatSection({
                     </View>
                   ) : null}
                   {shown.map((ref) => (
-                    <ChatRow key={ref.key} reference={ref} sharedWorkspaces={sharedWorkspaces} view={view} p={p} />
+                    <ChatRow key={ref.key} reference={ref} sharedWorkspaces={sharedWorkspaces} family={family} view={view} p={p} />
                   ))}
                   {shown.length === 0 ? (
                     <Pressable
@@ -362,14 +381,22 @@ export function ChatSection({
   );
 }
 
+interface ChatFamily {
+  descendants: number;
+  activeBelow: boolean;
+  emptiesWorkspace: boolean;
+}
+
 function ChatRow({
   reference,
   sharedWorkspaces,
+  family,
   view,
   p,
 }: {
   reference: AgentRef;
   sharedWorkspaces: ReadonlySet<string>;
+  family: (root: AgentRef, workspaceKey: string) => ChatFamily;
   view: PluginSidebarViewProps;
   p: Palette;
 }) {
@@ -399,10 +426,24 @@ function ChatRow({
   );
   const project = useWorkspace(agent?.workspace ?? reference.key, (w) => w.project);
   const archive = useArchive(target, project, view.navigation.openProject);
+  const ownHost = useOwnHost();
+  const deleteTarget = useMemo(
+    () => ({ kind: "session" as const, agentId: reference.id, hostId: reference.hostId }),
+    [reference],
+  );
+  const del = useDelete(deleteTarget, project, view.navigation.openProject);
   if (!agent) return null;
   const active = view.active.agent?.key === reference.key;
   const bucket = agentBucket(agent);
   const canArchive = !isAgentTurnActive(agent.status);
+  const below = family(reference, agent.workspace.key);
+  const canDelete = canDeleteSession({
+    hasAgent: true,
+    running: isAgentTurnActive(agent.status),
+    hasActiveDescendants: below.activeBelow,
+    ownHost,
+    hostId: reference.hostId,
+  });
   const openPanes = () => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label });
   return (
     <>
@@ -413,11 +454,20 @@ function ChatRow({
         onClose={() => setMenuOpen(false)}
         onOpenInPanes={openPanes}
         onArchive={canArchive ? archive.begin : undefined}
+        onDelete={canDelete ? del.begin : undefined}
         p={p}
       />
       {target ? (
         <ArchiveModal state={archive} title={agent.label} target={target} descendants={0} danger={false} p={p} />
       ) : null}
+      {/* The chat folder is never a worktree; the server archives the workspace the delete empties. */}
+      <DeleteSessionModal
+        title={agent.label}
+        descendants={below.descendants}
+        emptied={{ workspaces: below.emptiesWorkspace ? 1 : 0, worktrees: 0 }}
+        state={del}
+        p={p}
+      />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={tSidebar("openRow", { name: agent.label })}
@@ -454,10 +504,11 @@ function ChatRow({
         >
           {agent.label}
         </Text>
-        {hovered && !archive.confirming ? (
+        {hovered && !archive.confirming && !del.confirming ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <PanesButton onPress={openPanes} p={p} />
             {canArchive ? <ArchiveButton onPress={archive.begin} p={p} /> : null}
+            {canDelete ? <DeleteButton onPress={del.begin} p={p} /> : null}
           </View>
         ) : (
           <StatusMark bucket={bucket} p={p} />

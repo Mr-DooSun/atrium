@@ -58,6 +58,20 @@ describe("delete-logic", () => {
   test("sessionDeleteWarning adds the nested line only with descendants", () => {
     assert.deepEqual(logic.sessionDeleteWarning(0), [{ key: "deleteSessionBody" }]);
     assert.deepEqual(logic.sessionDeleteWarning(3), [{ key: "deleteSessionBody" }, { key: "deleteSessionDescendants", n: 3 }]);
+    assert.deepEqual(logic.sessionDeleteWarning(0, { workspaces: 2, worktrees: 1 }), [
+      { key: "deleteSessionBody" },
+      { key: "deleteSessionWorkspace", n: 2 },
+      { key: "deleteSessionWorktree", n: 1 },
+    ]);
+  });
+  test("chatFamily walks every level and tells whether the workspace empties", () => {
+    const children = new Map([["root", ["a", "b"]], ["a", ["c"]], ["other", ["d"]]]);
+    assert.deepEqual(logic.chatFamily("root", children, ["root", "a", "b", "c"]), {
+      descendants: ["a", "b", "c"],
+      emptiesWorkspace: true,
+    });
+    assert.deepEqual(logic.chatFamily("root", children, ["root", "a", "b", "c", "other"]).emptiesWorkspace, false);
+    assert.deepEqual(logic.chatFamily("lone", children, ["lone"]), { descendants: [], emptiesWorkspace: true });
   });
 });
 

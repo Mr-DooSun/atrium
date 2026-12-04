@@ -58,7 +58,9 @@ export function useDelete(
       if (result.ok) {
         refresh();
         setConfirming(false);
-        toast.show(t(target.kind === "session" ? "deleteSessionDone" : "deleteWorkspaceDone"));
+        const kept = target.kind === "session" ? (result.keptWorkspaces ?? 0) : 0;
+        if (kept > 0) toast.show(t("deleteSessionKept", { n: kept }));
+        else toast.show(t(target.kind === "session" ? "deleteSessionDone" : "deleteWorkspaceDone"));
         if (target.kind === "session" && project) openProject(project);
       } else {
         if (deleteMayBePartial(result.code)) refresh();
@@ -115,16 +117,19 @@ export function DeleteButton({ onPress, p }: { onPress(): void; p: Palette }) {
 export function DeleteSessionModal({
   title,
   descendants,
+  emptied,
   state,
   p,
 }: {
   title: string;
   descendants: number;
+  /** Workspaces the delete leaves with no session (archived with it), and how many are worktrees. */
+  emptied?: { workspaces: number; worktrees: number };
   state: DeleteState;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const warning = sessionDeleteWarning(descendants)
+  const warning = sessionDeleteWarning(descendants, emptied)
     .map((line) => t(line.key, line.n === undefined ? undefined : { n: line.n }))
     .join("\n");
   return (

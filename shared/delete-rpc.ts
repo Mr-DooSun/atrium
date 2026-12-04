@@ -15,7 +15,9 @@ export type DeleteErrorCode = z.infer<typeof deleteErrorCodeSchema>;
  * project.delete. Project removal uses Paseo's own semantics (archives workspace contents).
  */
 export const deleteOutputSchema = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), deleted: z.array(deleteIdSchema) }),
+  // keptWorkspaces (session delete): emptied workspaces left in place, e.g. a worktree with
+  // uncommitted changes. Each other workspace the deleted sessions left empty was archived.
+  z.object({ ok: z.literal(true), deleted: z.array(deleteIdSchema), keptWorkspaces: z.number().int().min(0).optional() }),
   z.object({ ok: z.literal(false), code: deleteErrorCodeSchema, detail: z.string() }),
 ]);
 export type DeleteOutput = z.infer<typeof deleteOutputSchema>;

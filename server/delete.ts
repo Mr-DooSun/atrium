@@ -16,6 +16,7 @@ export type DeleteAgentRecord = {
   labels?: Record<string, string>;
   parentAgentId?: string | null;
   workspaceId?: string | null;
+  archivedAt?: string | null;
 };
 
 class DeleteRefusal extends Error {
@@ -93,7 +94,8 @@ async function listAgents(paseo: Paseo): Promise<DeleteAgentRecord[]> {
   return [...agents.values()];
 }
 
-async function listProjectWorkspaces(paseo: Paseo, projectId: string) {
+/** Active workspaces: every one, or one project's (exact ID) when given. */
+async function listWorkspaces(paseo: Paseo, projectId?: string) {
   // CLI workspace ls only returns the project display name, which need not be unique.
   // The SDK's exact project ID matches the daemon's project removal scope.
   const cursors = new Set<string>();
@@ -102,12 +104,12 @@ async function listProjectWorkspaces(paseo: Paseo, projectId: string) {
   const ids = new Set<string>();
   do {
     const page = await paseo.workspaces.list({
-      filter: { projectId, includeBackground: true, includeInternal: true },
+      filter: { ...(projectId ? { projectId } : {}), includeBackground: true, includeInternal: true },
       includeBackground: true,
       page: { limit: 200, cursor },
     });
     for (const workspace of page.entries) {
-      if (workspace.projectId !== projectId) refuse("cli-failed", "Paseo returned an unrelated workspace.");
+      if (projectId && workspace.projectId !== projectId) refuse("cli-failed", "Paseo returned an unrelated workspace.");
       if (!deleteIdSchema.safeParse(workspace.id).success || ids.has(workspace.id)) {
         refuse("cli-failed", "Paseo returned an invalid or repeated workspace.");
       }
@@ -151,7 +153,7 @@ let deleting = false;
 async function guardedDelete(
   hostId: string,
   context: PluginHandlerContext | undefined,
-  action: (paseo: Paseo) => Promise<string[]>,
+  action: (paseo: Paseo) => Promise<string[] | { deleted: string[]; keptWorkspaces: number }>,
 ): Promise<DeleteOutput> {
   try {
     if (await ownHostId(context?.paseo) !== hostId || !context?.paseo) {
@@ -160,8 +162,8 @@ async function guardedDelete(
     if (deleting) refuse("in-flight", "Another delete is already in progress.");
     deleting = true;
     try {
-      const deleted = await action(context.paseo);
-      return { ok: true, deleted };
+      const done = await action(context.paseo);
+      return Array.isArray(done) ? { ok: true, deleted: done } : { ok: true, ...done };
     } finally {
       deleting = false;
     }
@@ -204,10 +206,56 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
       deleted.push(target.id);
     }
     // Some daemon versions acknowledge agent_deleted even if persistence failed.
-    const remaining = new Set((await listAgents(paseo)).map((agent) => agent.id));
+    const after = await listAgents(paseo);
+    const remaining = new Set(after.map((agent) => agent.id));
     if (deleted.some((id) => remaining.has(id))) refuse("cli-failed", "A deleted session is still present.");
-    return deleted;
+    // The delete is done: from here nothing may turn it into an error (or invite a retry).
+    const keptWorkspaces = await archiveEmptiedWorkspaces(paseo, targets, after);
+    return { deleted, keptWorkspaces };
   });
+}
+
+/**
+ * Paseo's agent delete leaves the workspace the session ran in, which then stays in Paseo's own
+ * sidebar as an empty row. Archive each workspace the deleted sessions leave with no active
+ * session, as Atrium's archive does. A worktree's folder goes with its archive, so one with
+ * uncommitted changes (or that can't be checked) is kept. Returns how many emptied workspaces
+ * stay, whether kept or failing to archive.
+ */
+export async function archiveEmptiedWorkspaces(
+  paseo: Paseo,
+  deleted: readonly DeleteAgentRecord[],
+  remaining: readonly DeleteAgentRecord[],
+): Promise<number> {
+  try {
+    const candidates = new Set(deleted.map((agent) => agent.workspaceId).filter((id): id is string => !!id));
+    if (!candidates.size) return 0;
+    for (const agent of remaining) {
+      if (agent.workspaceId && !agent.archivedAt) candidates.delete(agent.workspaceId);
+    }
+    if (!candidates.size) return 0;
+    const workspaces = (await listWorkspaces(paseo)).filter((workspace) => candidates.has(workspace.id));
+    let kept = 0;
+    for (const workspace of workspaces) {
+      if (workspace.status === "running" || workspace.status === "needs_input" || workspace.archivingAt) {
+        kept += 1;
+        continue;
+      }
+      if (workspace.workspaceKind === "worktree") {
+        const state = workspace.workspaceDirectory ? await checkWorktreeDirty(workspace.workspaceDirectory) : "unknown";
+        if (state !== "clean") {
+          kept += 1;
+          continue;
+        }
+      }
+      const result = await paseo.workspaces.archive(workspace.id).catch(() => ({ error: "failed" }));
+      if (result.error) kept += 1;
+    }
+    return kept;
+  } catch (error) {
+    console.warn("Atrium: could not archive workspaces emptied by a delete.", error);
+    return 1;
+  }
 }
 
 export async function handleProjectDelete(input: z.infer<typeof projectDeleteInputSchema>, context?: PluginHandlerContext): Promise<DeleteOutput> {
@@ -216,7 +264,7 @@ export async function handleProjectDelete(input: z.infer<typeof projectDeleteInp
     const cli = await cliRunner();
     const project = (await cli(cliProjectSchema, "project", "ls")).find((entry) => entry.projectId === projectId);
     if (!project) refuse("not-found", "Project not found.");
-    const workspaces = await listProjectWorkspaces(paseo, projectId);
+    const workspaces = await listWorkspaces(paseo, projectId);
     const ids = new Set(workspaces.map((workspace) => workspace.id));
     const checkProjectAgents = async () => checkAgents((await listAgents(paseo)).filter((agent) => agent.workspaceId && ids.has(agent.workspaceId)));
     await checkProjectAgents();
@@ -235,7 +283,7 @@ export async function handleProjectDelete(input: z.infer<typeof projectDeleteInp
       if (state === "unknown") refuse("cli-failed", "A workspace could not be checked for changes.");
     }
     // Reject a changed workspace set and check for running agents again just before deletion.
-    const latest = await listProjectWorkspaces(paseo, projectId);
+    const latest = await listWorkspaces(paseo, projectId);
     if (latest.length !== ids.size || latest.some((workspace) => !ids.has(workspace.id) ||
         workspace.workspaceDirectory !== workspaces.find((previous) => previous.id === workspace.id)?.workspaceDirectory)) {
       refuse("cli-failed", "The project workspace set changed during deletion.");
