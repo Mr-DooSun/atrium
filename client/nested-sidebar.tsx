@@ -35,6 +35,7 @@ import { RenameButton, RenameModal, renameFallback, useRename } from "./rename";
 import { DeleteButton, DeleteSessionModal, DeleteWorkspaceModal, useDelete } from "./delete";
 import { canDeleteProject, canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
+import { ProjectTile } from "./project-tile";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import { MoveButton, PanesButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
@@ -1692,8 +1693,8 @@ function DiffStat({ workspaceKey, ctx }: { workspaceKey: string; ctx: Ctx }) {
   );
 }
 
-/** Project header: a chevron where Paseo draws the project tile, then the muted name. The
- *  project's connector line starts under the chevron. */
+/** Project header: a chevron where Paseo draws the project tile, then the project's colored tile
+ *  and the muted name. The project's connector line starts under the chevron. */
 function ProjectRow({
   reference,
   open,
@@ -1782,6 +1783,10 @@ function ProjectRow({
             color={hovered ? p.foreground : p.muted}
           />
         </View>
+        {/* The project's color, matched by the tile on each of its panes. It stays in reorder mode so
+            the projects being moved are still recognizable, and it sits in the depth-0 status
+            column, so the name lines up with the session titles below. */}
+        <ProjectTile project={reference} p={p} size={16} />
         {/* Not selectable, so dragging the header never selects its name. */}
         <Text
           numberOfLines={1}

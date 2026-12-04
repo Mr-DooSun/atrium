@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Each project has its own color, shown as a small tile with the project's first letter. It sits between the chevron and the name in the sidebar's project header and before the project name on each of the project's panes, so a pane can be matched to its project at a glance. The colors are muted so they don't read as family, worktree or status colors, which keep their meaning; the tile never colors a pane's border. Hidden projects show the tile faded, and so do panes of archived or removed sessions while the pane still knows their project. The color comes from the project's host and folder, so the same folder on two hosts is two projects, and two projects can share a color; their letters usually still tell them apart. Choosing a project's color is not available yet.
+
 ## [0.11.0] - 2026-12-03
 
 ### Added

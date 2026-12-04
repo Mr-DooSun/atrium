@@ -1,4 +1,5 @@
 import type { PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { projectOrderKey } from "../shared/project-order";
 import type { WorktreeInfo } from "../shared/project-rpc";
 
 // Geometry and colors taken from Paseo's own sidebar (packages/app, sidebar-workspace-list,
@@ -93,6 +94,8 @@ export interface Palette {
   success: string;
   /** Colors a git worktree is told apart by; see `worktreeColor`. */
   worktrees: readonly string[];
+  /** Project colors keep the same hue at each slot in both themes; see projectColor. */
+  projects: readonly string[];
 }
 
 const DOT = {
@@ -106,11 +109,35 @@ const WORKTREE = {
   light: ["#3b6fd4", "#8c4fd0", "#a8741a", "#1b8f7e", "#d03a5b", "#4f8a1c", "#cc5a14", "#1c82b0"],
 } as const;
 
+/** Dusty, low-chroma hues keep projects distinct from family, worktree and status colors. */
+const PROJECT_COLORS = {
+  dark: ["#ecb2be", "#c9987d", "#d6c390", "#96ae7f", "#9accaa", "#71afc3", "#aec4f3", "#b997c0"],
+  light: ["#764450", "#8d6046", "#645323", "#5e7448", "#336144", "#377588", "#42547c", "#7e5f85"],
+} as const;
+
+/** Shared FNV-1a keeps existing worktree slots unchanged. */
+function hash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
 /** The same worktree always gets the same color: a hash of its path picks from the palette. */
 export function worktreeColor(p: Palette, worktreePath: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < worktreePath.length; i++) h = Math.imul(h ^ worktreePath.charCodeAt(i), 16777619);
-  return p.worktrees[(h >>> 0) % p.worktrees.length];
+  return p.worktrees[hash(worktreePath) % p.worktrees.length];
+}
+
+/** Valid overrides preserve the user's slot across themes; otherwise hash the host and root. */
+export function projectColorIndex(p: Palette, hostId: string, rootPath: string, override?: number | null): number {
+  if (typeof override === "number" && Number.isInteger(override) && override >= 0 && override < p.projects.length) {
+    return override;
+  }
+  return hash(projectOrderKey(hostId, rootPath)) % p.projects.length;
+}
+
+/** The project color uses the current theme's value for its stable slot. */
+export function projectColor(p: Palette, hostId: string, rootPath: string, override?: number | null): string {
+  return p.projects[projectColorIndex(p, hostId, rootPath, override)];
 }
 
 export function palette(c: Colors): Palette {
@@ -130,6 +157,7 @@ export function palette(c: Colors): Palette {
     danger: dot.danger,
     success: dot.success,
     worktrees: dark ? WORKTREE.dark : WORKTREE.light,
+    projects: dark ? PROJECT_COLORS.dark : PROJECT_COLORS.light,
   };
 }
 
