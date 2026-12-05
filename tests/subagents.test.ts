@@ -9,6 +9,7 @@ import {
 } from "../shared/subagents/rpc.ts";
 import {
   SUBAGENT_LABEL_MAX,
+  SUBAGENT_PROVIDER_QUIET_MS,
   SUBAGENT_RUNNING_TTL_MS,
   SubagentStore,
   sameSummary,
@@ -176,7 +177,7 @@ test("seeded timeline items run only when the timeline says running; others fini
   assert.deepEqual(result.done, { completed: 1, failed: 0, lastAt: at(T0 + 2000) });
 });
 
-test("a stale provider running is finished by the next seed; a fresh provider event clears staleness", () => {
+test("a stale provider running the provider went quiet on is finished by the next seed; a fresh provider event clears staleness", () => {
   const store = new SubagentStore();
   store.upsertProvider(provider("toolu_s"), T0);
   store.upsertProvider(provider("toolu_k"), T0);
@@ -186,8 +187,8 @@ test("a stale provider running is finished by the next seed; a fresh provider ev
   store.seedTimeline("parent", "claude", [
     { item: subAgentItem("toolu_s", "completed"), timestamp: at(T0 + 500) },
     { item: subAgentItem("toolu_k", "completed"), timestamp: at(T0 + 500) },
-  ], T0 + 2000);
-  const result = summary(store, T0 + 2000)!;
+  ], T0 + SUBAGENT_PROVIDER_QUIET_MS + 2000);
+  const result = summary(store, T0 + SUBAGENT_PROVIDER_QUIET_MS + 2000)!;
   assert.deepEqual(result.running.map((row) => row.id), ["toolu_k"]);
   assert.equal(result.done?.completed, 1);
 });
@@ -418,10 +419,11 @@ test("R2-M1: a timeline read issued before a later read can't undo it", () => {
   const older = store.tick();
   const newer = store.tick();
   // The newer read lands first and finishes it; the older one, landing after, says running.
-  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_a", "completed"), timestamp: at(T0 + 1000) }], T0 + 2000, newer);
-  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_a", "running"), timestamp: at(T0) }], T0 + 2000, older);
-  assert.equal(summary(store, T0 + 2000)?.runningTotal, 0);
-  assert.equal(summary(store, T0 + 2000)?.done?.completed, 1);
+  const later = T0 + SUBAGENT_PROVIDER_QUIET_MS + 2000;
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_a", "completed"), timestamp: at(T0 + 1000) }], later, newer);
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_a", "running"), timestamp: at(T0) }], later, older);
+  assert.equal(summary(store, later)?.runningTotal, 0);
+  assert.equal(summary(store, later)?.done?.completed, 1);
 });
 
 test("R2-M1: a timeline read issued before provider news can't undo the news", () => {
@@ -501,4 +503,39 @@ test("R3-M2: the same callId twice in one tail merges in order", () => {
     { item: subAgentItem("toolu_again", "failed"), timestamp: at(T0 + 1500) },
   ], T0 + 2000);
   assert.deepEqual(summary(store, T0 + 2000)?.failed.map((row) => row.id), ["toolu_again"]);
+});
+
+test("QA rule 2: a timeline finish can't end a subagent the provider reported running until the provider went quiet", () => {
+  const store = new SubagentStore();
+  // Three background subagents the provider reports running; the timeline already says completed.
+  for (const id of ["toolu_1", "toolu_2", "toolu_3"]) store.upsertProvider(provider(id), T0);
+  store.markStale(); // the stream came back (an app reload)
+  const tail = ["toolu_1", "toolu_2"].map((id) => ({ item: subAgentItem(id, "completed"), timestamp: at(T0) }));
+  // toolu_3 is not in the tail at all.
+  const soon = T0 + SUBAGENT_PROVIDER_QUIET_MS - 1;
+  store.seedTimeline("parent", "claude", tail, soon);
+  assert.equal(summary(store, soon)?.runningTotal, 3);
+  assert.deepEqual(store.quietStaleParentIds(soon), []);
+  // Ten quiet minutes later the same read settles them.
+  const quiet = T0 + SUBAGENT_PROVIDER_QUIET_MS;
+  assert.deepEqual(store.quietStaleParentIds(quiet), ["parent"]);
+  store.seedTimeline("parent", "claude", tail, quiet);
+  assert.equal(summary(store, quiet)?.runningTotal, 0);
+  assert.equal(summary(store, quiet)?.done?.completed, 3);
+});
+
+test("QA rule 2: provider news during the quiet window keeps it running; a timeline running confirms it", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_tok"), T0);
+  store.upsertProvider(provider("toolu_fg"), T0);
+  store.markStale();
+  store.upsertProvider(provider("toolu_tok", { updatedAt: at(T0 + 5 * MIN) }), T0 + 5 * MIN); // token update
+  store.seedTimeline("parent", "claude", [
+    { item: subAgentItem("toolu_tok", "completed"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_fg", "running"), timestamp: at(T0) },
+  ], T0 + 6 * MIN);
+  assert.deepEqual(store.staleParentIds(), [], "both confirmed: one by the provider, one by the timeline");
+  const late = T0 + 13 * MIN;
+  store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_tok", "completed"), timestamp: at(T0) }], late);
+  assert.equal(summary(store, late)?.runningTotal, 2, "not stale, so the timeline can't finish them");
 });

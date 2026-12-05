@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSubagentHub } from "../server/subagents.ts";
+import { SUBAGENT_PROVIDER_QUIET_MS } from "../shared/subagents/summary.ts";
 
 const T0 = Date.parse("2026-12-05T10:00:00.000Z");
 const at = (ms: number) => new Date(ms).toISOString();
@@ -266,7 +267,8 @@ test("M2: the expiry tick forgets parents that were archived or deleted", async 
 test("M1 + S3: a reconnect reseeds running parents with the parent's provider and finishes what the tail lost", async () => {
   const tails: Record<string, unknown[]> = {};
   const fake = fakePaseo({ tails, state: { p1: { provider: "codex" } } });
-  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, retryDelays: [1] });
+  let clock = T0 + 1000;
+  const hub = createSubagentHub({ now: () => clock, flushMs: 5, retryDelays: [1], expireMs: 3_600_000 });
   const a = subscriber(fake.paseo);
   try {
     hub.subscribe(a.context);
@@ -280,6 +282,7 @@ test("M1 + S3: a reconnect reseeds running parents with the parent's provider an
       type: "tool_call", callId: "call_new", name: "Sub-agent", status: "running",
       detail: { type: "sub_agent", subAgentType: "Count f1", description: "count_f1" },
     }];
+    clock += SUBAGENT_PROVIDER_QUIET_MS; // and the provider has said nothing since
     observer.snapshot({});
     await tick(40);
     const last = a.events.at(-1);
@@ -331,8 +334,10 @@ test("N3: stopping clears the pending seed retry timer", async () => {
     assert.equal(timers(), before + 2);
     a.controller.abort();
     await tick();
-    assert.equal(timers(), before, "no timer is left behind, the retry wait included");
+    assert.equal(timers(), before + 1, "only the grace timer is left; the retry wait is gone");
     assert.equal(fake.listCalls(), 1);
+    hub.stop();
+    assert.equal(timers(), before);
   } finally {
     console.warn = warn;
     a.controller.abort();
@@ -343,7 +348,8 @@ test("N3: stopping clears the pending seed retry timer", async () => {
 test("R2-M1: seeds run one at a time, so an older tail read can't land after a newer one", async () => {
   const tailQueue: Record<string, { delayMs: number; items: unknown[] }[]> = {};
   const fake = fakePaseo({ tailQueue });
-  const hub = createSubagentHub({ now: () => T0 + 1000, flushMs: 5, retryDelays: [1] });
+  let clock = T0 + 1000;
+  const hub = createSubagentHub({ now: () => clock, flushMs: 5, retryDelays: [1], expireMs: 3_600_000 });
   const a = subscriber(fake.paseo);
   try {
     hub.subscribe(a.context);
@@ -352,6 +358,7 @@ test("R2-M1: seeds run one at a time, so an older tail read can't land after a n
     await tick();
     observer.update(upsert("toolu_a", "running"));
     await tick();
+    clock += SUBAGENT_PROVIDER_QUIET_MS;
     const item = (status: string) => ({
       type: "tool_call", callId: "toolu_a", name: "Agent", status,
       detail: { type: "sub_agent", subAgentType: "Explore", description: "task toolu_a" },
@@ -559,6 +566,96 @@ test("R4: without a reconnect, the expiry tick retries a failed tail read", asyn
     fake.streams[0]!.observer!.snapshot({});
     await tick(120);
     assert.deepEqual(fake.refetched, ["p1", "p1"]);
+    assert.equal(a.events.at(-1).summary.done.completed, 1);
+  } finally {
+    a.controller.abort();
+    hub.stop();
+  }
+});
+
+const backgroundTail = (ids: string[]) => ids.map((id) => ({
+  type: "tool_call", callId: id, name: "Agent", status: "completed",
+  detail: { type: "sub_agent", subAgentType: "general-purpose", description: `sleep ${id}` },
+}));
+
+test("QA reload: a new subscriber within the grace period keeps background subagents running", async () => {
+  const ids = ["toolu_1", "toolu_2", "toolu_3"];
+  const fake = fakePaseo({
+    agents: [{ id: "p1", provider: "claude", status: "idle", updatedAt: at(T0) }],
+    tails: { p1: backgroundTail(ids) }, // the timeline says completed a second after launch
+  });
+  let clock = T0 + 1000;
+  const hub = createSubagentHub({ now: () => clock, flushMs: 5, retryDelays: [1], graceMs: 3_600_000 });
+  const a = subscriber(fake.paseo);
+  const b = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    fake.streams[0]!.observer!.snapshot({});
+    await tick();
+    for (const id of ids) fake.streams[0]!.observer!.update(upsert(id, "running", { description: `sleep ${id}` }));
+    await tick();
+    assert.equal(a.events.at(-1).summary.runningTotal, 3);
+    a.controller.abort(); // the web UI reloads: the only subscriber leaves
+    await tick();
+    assert.equal(fake.streams[0]!.released, true, "the stream does not outlive its subscriber");
+    clock += 30_000;
+    hub.subscribe(b.context);
+    assert.equal(b.events[0].type, "snapshot");
+    assert.equal(b.events[0].summaries[0].runningTotal, 3, "the kept store answers the snapshot");
+    assert.equal(fake.streams.length, 2);
+    fake.streams[1]!.observer!.snapshot({});
+    await tick(40);
+    assert.ok(fake.refetched.length >= 2, "the new stream reseeds");
+    const updates = b.events.filter((event) => event.type === "update");
+    assert.equal(updates.length, 0, "the reseed's completed timeline changes nothing");
+  } finally {
+    a.controller.abort();
+    b.controller.abort();
+    hub.stop();
+  }
+});
+
+test("QA reload: after the grace period the store is cleared and the next subscriber starts cold", async () => {
+  const fake = fakePaseo();
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1], graceMs: 30 });
+  const a = subscriber(fake.paseo);
+  const b = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    fake.streams[0]!.observer!.snapshot({});
+    fake.streams[0]!.observer!.update(upsert("toolu_x", "running"));
+    await tick();
+    a.controller.abort();
+    await tick(60);
+    hub.subscribe(b.context);
+    assert.deepEqual(b.events[0], { type: "snapshot", summaries: [] });
+  } finally {
+    a.controller.abort();
+    b.controller.abort();
+    hub.stop();
+  }
+});
+
+test("QA rule 2: the expiry tick reseeds once the provider has been quiet, and the timeline then settles it", async () => {
+  const fake = fakePaseo({ tails: { p1: backgroundTail(["toolu_q"]) } });
+  let clock = T0 + 1000;
+  const hub = createSubagentHub({ now: () => clock, flushMs: 5, expireMs: 30, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  try {
+    hub.subscribe(a.context);
+    const observer = fake.streams[0]!.observer!;
+    observer.snapshot({});
+    await tick();
+    observer.update(upsert("toolu_q", "running", { description: "sleep toolu_q" }));
+    await tick();
+    observer.snapshot({}); // a reconnect: toolu_q is now in doubt
+    await tick(20);
+    assert.equal(a.events.at(-1).summary.runningTotal, 1, "too soon to believe the timeline");
+    const reads = fake.refetched.length;
+    clock += SUBAGENT_PROVIDER_QUIET_MS;
+    await tick(80);
+    assert.ok(fake.refetched.length > reads, "the tick read the tail again");
+    assert.equal(a.events.at(-1).summary.runningTotal, 0);
     assert.equal(a.events.at(-1).summary.done.completed, 1);
   } finally {
     a.controller.abort();

@@ -20,6 +20,14 @@ export const SUBAGENT_FAILED_VISIBLE = 20;
  * mean a lost finish; a later provider event brings the row back.
  */
 export const SUBAGENT_RUNNING_TTL_MS = 2 * 60 * 60_000;
+/**
+ * How long the provider must have been silent on a subagent it last reported running before a
+ * timeline read may finish it. The timeline marks a background Claude subagent `completed` about
+ * a second after launch, so its finish is no evidence while the provider still had news lately.
+ * Providers send news on status and token changes, not as a heartbeat: a subagent waiting on a
+ * long command is quiet that long, so this is a judgment, not proof.
+ */
+export const SUBAGENT_PROVIDER_QUIET_MS = 10 * 60_000;
 
 export type SubagentStatus = "running" | "completed" | "failed" | "canceled";
 
@@ -68,6 +76,8 @@ type Entry = {
   seenAt: number;
   /** Store tick of the last provider news (see `SubagentStore.tick`). */
   providerTick?: number;
+  /** Local time of the last provider news, ms; see SUBAGENT_PROVIDER_QUIET_MS. */
+  providerAt?: number;
   /** Store tick of the timeline read that last set the status. */
   timelineTick?: number;
 };
@@ -239,6 +249,7 @@ export class SubagentStore {
       finishedAt,
       seenAt: now,
       providerTick: this.tick(),
+      providerAt: now,
       timelineTick: previous?.timelineTick,
     };
     this.parent(parentId).set(key, entry);
@@ -255,7 +266,7 @@ export class SubagentStore {
     for (const entry of parent.values()) {
       if (entry.providerId !== subagentId && entry.key !== subagentId) continue;
       if (entry.status !== "running") return undefined;
-      Object.assign(entry, { source: "provider", status: "completed", finishedAt: now, stale: undefined, seenAt: now, providerTick: this.tick() });
+      Object.assign(entry, { source: "provider", status: "completed", finishedAt: now, stale: undefined, seenAt: now, providerTick: this.tick(), providerAt: now });
       return parentId;
     }
     return undefined;
@@ -286,8 +297,9 @@ export class SubagentStore {
    * Seeds a parent from its timeline tail. An item runs only when the timeline says so; any other
    * status is a finish at the entry timestamp, and finishes older than the done line are not
    * brought back. Provider status wins over the timeline, except a stale `running` (see
-   * `markStale`): the timeline's finish wins over it, and a stale one missing from the tail
-   * entirely is finished now. A read never changes a status the store learned after `readTick`
+   * `markStale`) the provider has been quiet on for SUBAGENT_PROVIDER_QUIET_MS: the timeline's
+   * finish wins over it, and one missing from the tail entirely is finished now. A timeline
+   * `running` read after the stale mark confirms the entry. A read never changes a status the store learned after `readTick`
    * (provider news, or a later read). Missing title or description fields are filled in either
    * way. Returns whether anything changed.
    */
@@ -303,6 +315,9 @@ export class SubagentStore {
     const current = (entry: Entry) => (entry.providerTick ?? 0) < readTick && (entry.timelineTick ?? 0) <= readTick;
     // A read issued before the latest reconnect can't confirm what that reconnect put in doubt.
     const confirms = (entry: Entry) => (entry.staleTick ?? 0) < readTick;
+    // A provider `running` gives way to the timeline only after the provider went quiet on it.
+    const finishable = (entry: Entry) =>
+      entry.source !== "provider" || now - (entry.providerAt ?? -Infinity) >= SUBAGENT_PROVIDER_QUIET_MS;
     const inTail = new Set<string>();
     for (const { item, timestamp } of entries) {
       const rawId = toolCallId(item);
@@ -334,7 +349,11 @@ export class SubagentStore {
         continue;
       }
       changed = this.enrich(existing, provider, call) || changed;
-      const timelineWins = existing.source === "timeline" || (existing.stale === true && call.status !== "running");
+      if (call.status === "running" && existing.stale && existing.status === "running" && confirms(existing) && current(existing)) {
+        existing.stale = undefined;
+      }
+      const timelineWins = existing.source === "timeline"
+        || (existing.stale === true && call.status !== "running" && finishable(existing));
       if (!timelineWins || !current(existing)) continue;
       if (ancient) {
         parent!.delete(call.callId);
@@ -352,7 +371,7 @@ export class SubagentStore {
       changed = true;
     }
     for (const entry of this.parents.get(parentId)?.values() ?? []) {
-      if (entry.stale && entry.status === "running" && !inTail.has(entry.key) && current(entry)) {
+      if (entry.stale && entry.status === "running" && !inTail.has(entry.key) && current(entry) && finishable(entry)) {
         // Out of the tail and unconfirmed since the stream came back: its finish was missed.
         Object.assign(entry, { status: "completed", finishedAt: now, stale: undefined, source: "timeline", seenAt: now, timelineTick: readTick });
         changed = true;
@@ -497,6 +516,23 @@ export class SubagentStore {
   }
 
   /** Parents with a running subagent still unconfirmed since the stream came back. */
+  /**
+   * Parents with a stale running subagent the provider has now been quiet on long enough for a
+   * timeline read to settle it.
+   */
+  quietStaleParentIds(now: number): string[] {
+    const out: string[] = [];
+    for (const [parentId, parent] of this.parents) {
+      for (const entry of parent.values()) {
+        if (!entry.stale || entry.status !== "running" || entry.source !== "provider") continue;
+        if (now - (entry.providerAt ?? -Infinity) < SUBAGENT_PROVIDER_QUIET_MS) continue;
+        out.push(parentId);
+        break;
+      }
+    }
+    return out;
+  }
+
   staleParentIds(): string[] {
     const out: string[] = [];
     for (const [parentId, parent] of this.parents) {

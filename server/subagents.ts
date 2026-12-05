@@ -13,9 +13,13 @@
 // Seeding: one seed run at a time. A snapshot during a run asks for one more run after it, however
 // many arrive; a run for a stream that was replaced stops writing. Every daemon read (agent list
 // pages, timeline tails, parent refreshes) goes through one 4-at-a-time limit. When the last subscriber leaves the stream stops and the store is
-// dropped: nobody would see the rows, and the stream also carries every subagent's inner timeline
-// items (`kind: "timeline"`, the bulk of its traffic), which is not worth receiving for no one.
-// The next subscriber seeds from scratch.
+// kept for a grace period (GRACE_MS). The stream can't stay: the SDK gives a plugin server no
+// `paseo` of its own (PluginServerContext has none, and hook contexts last one event), and it also
+// carries every subagent's inner timeline items (`kind: "timeline"`, the bulk of its traffic).
+// A subscriber back within the grace period (an app reload) finds the store as it was and gets a
+// new stream treated as a reconnect: running subagents are marked stale and reseeded, and the
+// provider's `running` stands against the timeline (see SUBAGENT_PROVIDER_QUIET_MS). After the
+// grace period the store is cleared and the next subscriber starts cold.
 //
 // Archived or deleted parents: each expiry tick refreshes the parents the store still tracks and
 // forgets the gone ones. Those are only parents with a running subagent or a done line from the
@@ -42,6 +46,8 @@ const READ_CONCURRENCY = 4;
 /** Timeline entries read per parent while seeding. */
 const SEED_TAIL = 50;
 const retryDelays = [1000, 2000, 5000, 10_000, 30_000];
+/** How long the store outlives the last subscriber. */
+const GRACE_MS = 10 * 60_000;
 
 type Subscriber = { paseo: Paseo; emit(event: SubagentEvent): void };
 type SeedAgent = { id: string; provider?: string };
@@ -51,6 +57,7 @@ export type SubagentHubOptions = {
   flushMs?: number;
   expireMs?: number;
   retryDelays?: readonly number[];
+  graceMs?: number;
 };
 
 /** Runs at most `limit` tasks at once; the rest wait in order. */
@@ -106,6 +113,8 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   const flushMs = options.flushMs ?? FLUSH_MS;
   const expireMs = options.expireMs ?? EXPIRE_MS;
   const delays = options.retryDelays ?? retryDelays;
+  const graceMs = options.graceMs ?? GRACE_MS;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
 
   const store = new SubagentStore();
   const read = limiter(READ_CONCURRENCY);
@@ -214,7 +223,8 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
       for (const parentId of published.keys()) dirty.add(parentId);
       for (const parentId of store.parentIds()) dirty.add(parentId);
       flush();
-      if (stream && unread.size > 0 && !seedRunning) void runSeeds();
+      // Reads left unread, or stale subagents the provider has now been quiet on, get a reseed.
+      if (stream && !seedRunning && (unread.size > 0 || store.quietStaleParentIds(now()).length > 0)) void runSeeds();
       if (stream) {
         const { generation: gen, owner } = stream;
         void checkParents(gen, owner.paseo).catch((error) => console.warn("Subagent rows: parent check failed", error));
@@ -400,6 +410,8 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
 
   function stopAll() {
     releaseStream();
+    clearTimeout(graceTimer);
+    graceTimer = undefined;
     clearTimeout(flushTimer);
     clearTimeout(retryTimer);
     clearInterval(expireTimer);
@@ -413,10 +425,25 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     unread.clear();
   }
 
+  /** No subscriber left: drop the stream and timers, keep the store for GRACE_MS. */
+  function pause() {
+    releaseStream();
+    clearTimeout(flushTimer);
+    clearTimeout(retryTimer);
+    clearInterval(expireTimer);
+    flushTimer = retryTimer = expireTimer = undefined;
+    retryAttempt = 0;
+    seedPending = false;
+    // Parents that started subagents during the gap are only found by a full seed.
+    seeded = false;
+    clearTimeout(graceTimer);
+    graceTimer = setTimeout(stopAll, graceMs);
+  }
+
   function leave(subscriber: Subscriber) {
     if (!subscribers.delete(subscriber)) return;
     if (subscribers.size === 0) {
-      stopAll();
+      pause();
       return;
     }
     if (stream?.owner === subscriber) {
@@ -434,8 +461,16 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
         if (!signal.aborted) void push(event).catch(() => {});
       },
     };
+    if (subscribers.size === 0) {
+      // Back within the grace period: bring the kept view up to the present.
+      clearTimeout(graceTimer);
+      graceTimer = undefined;
+      store.expire(now());
+      for (const parentId of published.keys()) dirty.add(parentId);
+      for (const parentId of store.parentIds()) dirty.add(parentId);
+    }
     // Bring the others up to date first, so the newcomer starts from the same view.
-    if (subscribers.size > 0) flush();
+    flush();
     subscribers.add(subscriber);
     subscriber.emit({ type: "snapshot", summaries: [...published.values()].map(({ summary }) => summary) });
     signal.addEventListener("abort", () => leave(subscriber), { once: true });
