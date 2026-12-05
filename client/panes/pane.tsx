@@ -1,6 +1,6 @@
 // One chat column: header (provider, title, status, actions) over the agent's timeline.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
+import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View, type FlatList as NativeFlatList, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import { useAgent, useHosts, useRpc, useSubscription, useTranslation, useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { FlatList, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/chat/rpc";
@@ -9,8 +9,10 @@ import { TITLE_LINE, type Palette } from "../look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
-import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
-import { ChatRow } from "./chat-rows";
+import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, entryHolds, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
+import { clearPaneFocus, isPaneFocusStale, usePaneFocus } from "./drop-bus";
+import { ChatRow, type FocusReady, type RowFocus } from "./chat-rows";
+import { alignOffset, createFocusScroll } from "./focus-scroll";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
 import { paneGone, paneTitle, showHostRefused } from "./pane-state";
@@ -81,6 +83,8 @@ export const PANE_BAND = 24;
 const NO_REQUESTS: readonly PermissionRequest[] = [];
 /** Rows per snapshot and per older page. */
 export const TAIL = 100;
+/** How long a row brought into view stays tinted. */
+const FOCUS_HIGHLIGHT_MS = 1600;
 
 /** Why another host's chat shows nothing here, naming the host as the sidebar does (its label). */
 function OtherHostNotice({ hostId, p }: { hostId: string; p: Palette }) {
@@ -583,6 +587,58 @@ function LiveBody({
   // Runs of tool calls fold into one line each (groupTools).
   const data = useMemo(() => (timeline ? groupTools(displayItems(timeline.items)).reverse() : []), [timeline]);
 
+  // A row asked for from outside (a subagent row in the sidebar): once the rows are in, scroll to
+  // it and tint it briefly. Only rows already loaded count; one that isn't (older than the tail)
+  // leaves the pane at the bottom as usual, without loading older pages to find it.
+  const focus = usePaneFocus(agent.key);
+  const listRef = useRef<NativeFlatList<DisplayEntry>>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  // A new object per request, so asking for the same row again restarts the tint's timer.
+  const [highlight, setHighlight] = useState<RowFocus | null>(null);
+  const scroller = useMemo(() => createFocusScroll(() => dataRef.current, () => listRef.current), []);
+  useEffect(() => () => scroller.cancel(), [scroller]);
+  // For a call inside a tool group: where the list is on screen and how far it is scrolled, so the
+  // opened group's call can be brought to the middle once it has laid out (not only the group's edge).
+  const frameRef = useRef<View>(null);
+  const scrollY = useRef(0);
+  const onFocusReady = useCallback<FocusReady>(
+    (seq, row) =>
+      scroller.innerReady(seq, (current) =>
+        row.measureInWindow((_x, y, _w, height) =>
+          frameRef.current?.measureInWindow((_fx, fy, _fw, fheight) => {
+            // The measures come back later: a newer request or a plain open since then wins.
+            if (!current()) return;
+            const offset = alignOffset({ y, height }, { y: fy, height: fheight }, scrollY.current);
+            if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: true });
+          }),
+        ),
+      ),
+    [scroller],
+  );
+  useEffect(() => {
+    if (!focus) return;
+    if (isPaneFocusStale(focus)) {
+      clearPaneFocus(focus.seq);
+      return;
+    }
+    // Still connecting: keep the request until the snapshot arrives.
+    if (!timeline) return;
+    clearPaneFocus(focus.seq);
+    // The latest action wins: a plain open, or a row that isn't loaded, ends an earlier scroll.
+    scroller.cancel();
+    if (focus.rowId === null || scroller.start(focus.seq, focus.rowId) < 0) {
+      setHighlight(null);
+      return;
+    }
+    setHighlight({ rowId: focus.rowId, seq: focus.seq });
+  }, [focus, timeline, scroller]);
+  useEffect(() => {
+    if (highlight === null) return;
+    const timer = setTimeout(() => setHighlight(null), FOCUS_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+
   return (
     <>
         {banner ? (
@@ -602,11 +658,28 @@ function LiveBody({
             <Text style={{ color: p.muted, fontSize: 12 }}>{t("noMessages")}</Text>
           </View>
         ) : (
+          <View ref={frameRef} style={{ flex: 1, minHeight: 0 }}>
           <FlatList
+            ref={listRef}
             inverted
+            onScroll={(e) => {
+              scrollY.current = e.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={32}
             data={data}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <ChatRow entry={item} p={p} />}
+            extraData={highlight}
+            renderItem={({ item }) => {
+              // A tool group opens and tints the call itself; any other row is tinted whole.
+              const held = highlight !== null && entryHolds(item, highlight.rowId);
+              return (
+                <View style={{ borderRadius: 6, backgroundColor: held && item.kind !== "toolGroup" ? p.selected : "transparent" }}>
+                  <ChatRow entry={item} p={p} focus={held ? highlight : null} onFocusReady={held ? onFocusReady : undefined} />
+                </View>
+              );
+            }}
+            // Loaded but not laid out yet (outside the rendered window): jump near it, then aim again.
+            onScrollToIndexFailed={scroller.failed}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}
@@ -625,6 +698,7 @@ function LiveBody({
               ) : null
             }
           />
+          </View>
         )}
       {footer}
       {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}

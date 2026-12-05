@@ -2,7 +2,7 @@
   "name": "atrium",
   "version": "0.12.0",
   "private": true,
-  "description": "Run many Paseo agents without losing track: sub-agents nest under their parent and chats open side by side.",
+  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, split-view panes, worktree badges, usage limits and an MCP manager.",
   "license": "MIT",
   "repository": {
     "type": "git",

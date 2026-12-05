@@ -9,6 +9,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Built-in Claude Code and Codex subagents show as small dimmed rows under the agent that started them, with a running or failed mark; finished ones fold into one "Subagents done: N" line, and selecting a row opens the parent in Panes at that call.
 - Delete a chat for good from its row in General, as in the tree: the trash button on hover, or Delete session in the long-press menu on touch. It takes the chat's sub-sessions and archives the chat's workspace when nothing else is left in it.
 
 ### Fixed

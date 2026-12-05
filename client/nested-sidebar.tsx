@@ -7,6 +7,7 @@ import {
   useProject,
   useProjects,
   useRpc,
+  useSubscription,
   useTranslation,
   useWorkspace,
   useWorkspaces,
@@ -66,6 +67,20 @@ import { useWorktrees } from "./worktrees";
 import { useCollapsed } from "./collapsed-store";
 import { displayedOrder, hiddenKeySet, isHiddenProject, reorderSection, sectionSaved, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
+import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
+import { SubagentRows } from "./subagent-rows";
+import {
+  applySubagentEvent,
+  descendantAgents,
+  hasRunningSubagents,
+  hasSubagentRows,
+  nodeAgentKey,
+  subagentGuideColumns,
+  subagentsRunningUnder,
+  summaryForAgent,
+  type SubagentEvent,
+  type SubagentMap,
+} from "./subagent-rows-logic";
 
 const ROOT = "__root__";
 
@@ -161,6 +176,10 @@ interface Ctx {
   paneDrag: DragTarget | null;
   /** A session row says which session it stands for, so dragging it out can carry it. */
   setPayload(key: string, payload: SessionDragPayload | null): void;
+  /** The subagents of an agent (by its sidebar key) on the plugin's own host; null when none show. */
+  subagents(agentKey: string): SubagentSummary | null;
+  /** Whether that agent has subagents running right now. */
+  subagentRunning(agentKey: string): boolean;
 }
 
 /** Group keys → member keys, plus a key → ref lookup. */
@@ -711,6 +730,18 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, [blocks, rowCheckouts]);
   const branchesBelowOf = useCallback((nodeKey: string) => summaries.get(nodeKey) ?? null, [summaries]);
 
+  // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
+  const ownHost = useOwnHost();
+  const [subagentMap, setSubagentMap] = useState<SubagentMap>(() => new Map());
+  const onSubagentEvent = useCallback((event: SubagentEvent) => setSubagentMap((prev) => applySubagentEvent(prev, event)), []);
+  const clearSubagents = useCallback(() => setSubagentMap(new Map()), []);
+  const subagentsOf = useCallback(
+    (agentKey: string) => summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost),
+    [subagentMap, agentRefs, ownHost],
+  );
+  const subagentRunning = useCallback((agentKey: string) => hasRunningSubagents(subagentsOf(agentKey)), [subagentsOf]);
+  const chatSubagents = useCallback((agent: AgentRef) => summaryForAgent(subagentMap, agent, ownHost), [subagentMap, ownHost]);
+
   const p = useMemo(() => palette(view.theme.colors), [view.theme]);
   useSessionDragGhost(p, insideSidebar);
   const ctx: Ctx = {
@@ -743,10 +774,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     rootGroup,
     paneDrag,
     setPayload,
+    subagents: subagentsOf,
+    subagentRunning,
   };
 
   return (
     <View style={{ flex: 1 }}>
+    {ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
     <View ref={frameRef} style={{ flex: 1 }} {...listResponder}>
     <ScrollView
       ref={scrollRef}
@@ -787,9 +821,38 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       {reordering ? null : <HiddenProjects hidden={order.hidden} p={p} />}
     </ScrollView>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} />
+    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
     </View>
   );
+}
+
+const NO_INPUT = {};
+/** How long the sidebar waits before subscribing again after the subagent stream ended. */
+const SUBAGENT_RETRY_MS = 10_000;
+
+/**
+ * The `sidebar.subagents` stream. It reaches the plugin's own daemon only, so it is mounted only
+ * once that host is known. When it ends (plugin reload, daemon restart) the rows go away rather
+ * than show a "running" that no longer updates, and it subscribes again a little later.
+ */
+function SubagentFeed({ onEvent, onLost }: { onEvent(event: SubagentEvent): void; onLost(): void }) {
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return <SubagentStream key={attempt} onEvent={onEvent} onLost={onLost} retry={retry} />;
+}
+
+function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEvent): void; onLost(): void; retry(): void }) {
+  const live = useSubscription(sidebarSubagents, NO_INPUT, onEvent);
+  const lost = live.status === "error" || live.status === "closed";
+  const error = live.status === "error" ? live.error : null;
+  useEffect(() => {
+    if (!lost) return;
+    if (error) console.warn("[atrium] sidebar subagents: live updates stopped", error);
+    onLost();
+    const timer = setTimeout(retry, SUBAGENT_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [lost, error, onLost, retry]);
+  return null;
 }
 
 /** The head of one host's section, shown when more than one host is configured. */
@@ -838,6 +901,7 @@ function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: 
       descendantAgents(node, hiddenAgents);
     }
   }
+  const subagentsRunning = [...hiddenAgents].some(ctx.subagentRunning);
   let hasPendingPermission = false;
   for (const key of hiddenAgents) {
     const agent = ctx.agentRefs.get(key);
@@ -855,6 +919,7 @@ function ProjectBlock({ project, ctx }: { project: { projectKey: string; roots: 
           open={open}
           hiddenSessions={hiddenAgents.size}
           hasPendingPermission={hasPendingPermission}
+          subagentsRunning={subagentsRunning}
           ctx={ctx}
         />
       </DragTargetContext.Provider>
@@ -935,6 +1000,9 @@ function Node({
   const here = node.kind === "workspace" ? node.key : (ctx.agentWorkspace.get(node.key) ?? place);
   const childContinues = [...trail.continues, !trail.last];
   const target = useMemo(() => ({ group, key: node.key }), [group, node.key]);
+  const agentKey = nodeAgentKey(node);
+  const parentRef = agentKey ? ctx.agentRefs.get(agentKey) : undefined;
+  const subagents = agentKey ? ctx.subagents(agentKey) : null;
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={slotX(depth) - 6} ctx={ctx}>
@@ -947,6 +1015,22 @@ function Node({
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>
+      {/* The agent's own subagents first, then its Paseo child sessions. Not tree nodes: no drag,
+          menu or fold of their own, and nothing counts them as sessions. */}
+      {open && parentRef && subagents && hasSubagentRows(subagents) ? (
+        <SubagentRows
+          summary={subagents}
+          parent={parentRef}
+          placement={{
+            // One level in, like a child row.
+            indent: slotX(depth + 1),
+            guides: subagentGuideColumns(childContinues, node.children.length > 0).map(connectorX),
+            laneColor: laneThrough(node.key, lane, ctx),
+          }}
+          p={ctx.p}
+          guard={ctx.guard}
+        />
+      ) : null}
       {open
         ? node.children.map((child, i) => (
             <Node
@@ -1171,7 +1255,7 @@ function Leading({
   ctx: Ctx;
 }) {
   const { t } = useTranslation(sidebarText);
-  if (!ctx.compact && node.children.length > 0 && (hovered || !open)) {
+  if (!ctx.compact && foldable(node, ctx) && (hovered || !open)) {
     return (
       <Pressable
         accessibilityRole="button"
@@ -1190,7 +1274,7 @@ function Leading({
 /** Compact layouts have no hover, so rows with children keep a trailing toggle. */
 function CompactToggle({ node, open, ctx }: { node: TreeNode; open: boolean; ctx: Ctx }) {
   const { t } = useTranslation(sidebarText);
-  if (!ctx.compact || node.children.length === 0) return null;
+  if (!ctx.compact || !foldable(node, ctx)) return null;
   return (
     <Pressable
       accessibilityRole="button"
@@ -1204,14 +1288,23 @@ function CompactToggle({ node, open, ctx }: { node: TreeNode; open: boolean; ctx
   );
 }
 
-/** Agent keys under a node, for the "n running" note. */
-function descendantAgents(node: TreeNode, out = new Set<string>()): Set<string> {
-  for (const child of node.children) {
-    if (child.kind === "agent") out.add(child.key);
-    else if (child.agentKey) out.add(child.agentKey);
-    descendantAgents(child, out);
-  }
-  return out;
+/**
+ * The color of the row's checkout bar when it runs on to the row drawn after its subagent lines
+ * (the lane joins below), so the lines carry it and a joined run stays one unbroken bar.
+ */
+function laneThrough(nodeKey: string, lane: Lane | null, ctx: Ctx): string | null {
+  if (!lane?.joinBelow) return null;
+  const checkout = ctx.rowCheckout(nodeKey);
+  const badge = worktreeBadge(checkout, { includeDefault: true });
+  if (!checkout || !badge) return null;
+  return badge.tone === "linked" ? worktreeColor(ctx.p, checkout.worktreePath) : ctx.p.muted;
+}
+
+/** A row folds when it has rows under it: Paseo child sessions, or subagent rows. */
+function foldable(node: TreeNode, ctx: Ctx): boolean {
+  if (node.children.length > 0) return true;
+  const agentKey = nodeAgentKey(node);
+  return agentKey !== null && hasSubagentRows(ctx.subagents(agentKey));
 }
 
 function countDescendants(node: TreeNode): number {
@@ -1237,7 +1330,10 @@ function useUrgentBelow(node: TreeNode, folded: boolean, ctx: Ctx): Bucket {
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useAgents({ where: (a) => keys.has(a.ref.key) && !a.background && agentBucket(a, ctx.hasPendingPermission(a.ref)) === level }).length,
   );
-  return URGENT[counts.findIndex((n) => n > 0)] ?? "done";
+  const bucket = URGENT[counts.findIndex((n) => n > 0)] ?? "done";
+  // Subagents run while their parent sits idle, so they count on their own: the row's own (folded
+  // away with it) and those of every agent it hides.
+  return subagentsRunningUnder(node, folded, ctx.subagentRunning) ? mostUrgent(bucket, "running") : bucket;
 }
 
 /** The same for a folded project: Paseo's own state of each of its workspaces. */
@@ -1713,12 +1809,15 @@ function ProjectRow({
   open,
   hiddenSessions,
   hasPendingPermission,
+  subagentsRunning,
   ctx,
 }: {
   reference: ProjectRef;
   open: boolean;
   hiddenSessions: number;
   hasPendingPermission: boolean;
+  /** A folded project hides an agent whose subagents are running. */
+  subagentsRunning: boolean;
   ctx: Ctx;
 }) {
   const { t } = useTranslation(sidebarText);
@@ -1741,7 +1840,7 @@ function ProjectRow({
   const dragSource = useDragSource(dragTarget, ctx);
   // Folded, the header stands in for its rows: it shows the most urgent state among them.
   const workspaceUrgency = useUrgentInProject(reference, !open);
-  const urgent = hasPendingPermission ? "needs_input" : workspaceUrgency;
+  const urgent = hasPendingPermission ? "needs_input" : mostUrgent(workspaceUrgency, subagentsRunning ? "running" : null);
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeKey = ctx.view.active.workspace?.key ?? null;
   const holdsActive = useWorkspaces({

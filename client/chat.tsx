@@ -26,13 +26,16 @@ import { useOwnHost } from "./own-host";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
-import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "./marks";
+import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import { ArchiveButton, ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
 import { DeleteButton, DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession, chatFamily } from "./delete-logic";
 import { PanesButton, SessionMenu } from "./project-order";
 import { openInPanes } from "./panes/drop-bus";
 import { useCollapsed } from "./collapsed-store";
+import type { SubagentSummary } from "../shared/subagents/rpc";
+import { SubagentRows } from "./subagent-rows";
+import { hasRunningSubagents, hasSubagentRows } from "./subagent-rows-logic";
 
 /** The General section's key in the folded set; never a ref key. */
 const GENERAL_KEY = "atrium:general";
@@ -54,10 +57,13 @@ export function ChatSection({
   view,
   p,
   chatDir,
+  subagents,
 }: {
   view: PluginSidebarViewProps;
   p: Palette;
   chatDir: string | null;
+  /** A chat's subagents (own host only), from the sidebar's one stream; null when none show. */
+  subagents?: (agent: AgentRef) => SubagentSummary | null;
 }) {
   const toast = useToast();
   const { t } = useTranslation(chatText);
@@ -83,6 +89,17 @@ export function ChatSection({
   const hosts = useHosts();
   const multipleHosts = hosts.length > 1;
   const filterHost = multipleHosts && hosts.some((host) => host.serverId === selectedHost) ? selectedHost : null;
+  // Folded, the header stands in for its chats, as a folded project's header does: the most urgent
+  // of Paseo's own state for the chat workspaces, one query per state in a fixed order. Only the
+  // hosts the filter shows, so the mark and the count describe the same chats.
+  const urgentCounts = URGENT.map(
+    (level) =>
+      // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
+      useWorkspaces({
+        where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level &&
+          (filterHost === null || w.ref.hostId === filterHost),
+      }).length,
+  );
   const hostLabel = (hostId: string) =>
     hosts.find((host) => host.serverId === hostId)?.label || hostId;
   const workspaceKeys = useMemo(() => new Set(workspaces.map((w) => w.key)), [workspaces]);
@@ -165,6 +182,11 @@ export function ChatSection({
   const shownChats = expanded ? filteredChats : filteredChats.slice(0, limit);
   const hostsWithChats = new Set(filteredChats.map((chat) => chat.hostId));
   const count = filteredChats.length;
+  // Subagents run while their chat sits idle, so they count on their own, as in the tree.
+  const folded = mostUrgent(
+    URGENT[urgentCounts.findIndex((n) => n > 0)],
+    !open && filteredChats.some((chat) => hasRunningSubagents(subagents?.(chat))) ? "running" : null,
+  );
 
   const selectLimit = async (visibleChats: number) => {
     if (settings.status !== "ready" || settings.saving) return;
@@ -205,6 +227,7 @@ export function ChatSection({
             {t("title")}
             {count > 0 ? ` ${count}` : ""}
           </Text>
+          {!open && folded !== "done" ? <StatusMark bucket={folded} p={p} /> : null}
         </Pressable>
         {open && multipleHosts ? (
           <Pressable
@@ -318,7 +341,17 @@ export function ChatSection({
                     </View>
                   ) : null}
                   {shown.map((ref) => (
-                    <ChatRow key={ref.key} reference={ref} sharedWorkspaces={sharedWorkspaces} family={family} view={view} p={p} />
+                    <ChatRow
+                      key={ref.key}
+                      reference={ref}
+                      sharedWorkspaces={sharedWorkspaces}
+                      family={family}
+                      subagents={subagents?.(ref) ?? null}
+                      folded={collapsed.has(ref.key)}
+                      onToggle={() => toggleCollapsed(ref.key)}
+                      view={view}
+                      p={p}
+                    />
                   ))}
                   {shown.length === 0 ? (
                     <Pressable
@@ -391,12 +424,19 @@ function ChatRow({
   reference,
   sharedWorkspaces,
   family,
+  subagents,
+  folded,
+  onToggle,
   view,
   p,
 }: {
   reference: AgentRef;
   sharedWorkspaces: ReadonlySet<string>;
   family: (root: AgentRef, workspaceKey: string) => ChatFamily;
+  subagents: SubagentSummary | null;
+  /** The chat's subagent lines are folded away (same folded set as the tree's rows). */
+  folded: boolean;
+  onToggle(): void;
   view: PluginSidebarViewProps;
   p: Palette;
 }) {
@@ -434,7 +474,10 @@ function ChatRow({
   const del = useDelete(deleteTarget, project, view.navigation.openProject);
   if (!agent) return null;
   const active = view.active.agent?.key === reference.key;
-  const bucket = agentBucket(agent);
+  // Like a tree row: a chat with subagent lines folds them, and folded it shows their running state.
+  const foldable = hasSubagentRows(subagents);
+  const bucket = mostUrgent(agentBucket(agent), folded && hasRunningSubagents(subagents) ? "running" : null);
+  const toggleLabel = tSidebar(folded ? "expand" : "collapse");
   const canArchive = !isAgentTurnActive(agent.status);
   const below = family(reference, agent.workspace.key);
   const canDelete = canDeleteSession({
@@ -489,7 +532,19 @@ function ChatRow({
           backgroundColor: active ? p.selected : pressed ? p.pressed : hovered ? p.hover : "transparent",
         })}
       >
-        <ProviderMark provider={agent.provider} p={p} />
+        {foldable && !view.layout.compact && (hovered || folded) ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={toggleLabel}
+            hitSlop={6}
+            onPress={onToggle}
+            style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name={folded ? "ChevronRight" : "ChevronDown"} size={14} color={p.muted} />
+          </Pressable>
+        ) : (
+          <ProviderMark provider={agent.provider} p={p} />
+        )}
         <Text
           numberOfLines={1}
           style={{
@@ -513,7 +568,23 @@ function ChatRow({
         ) : (
           <StatusMark bucket={bucket} p={p} />
         )}
+        {/* Compact layouts have no hover, so a foldable chat keeps a trailing toggle. */}
+        {foldable && view.layout.compact ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={toggleLabel}
+            hitSlop={8}
+            onPress={onToggle}
+            style={{ height: TITLE_LINE, justifyContent: "center" }}
+          >
+            <Icon name={folded ? "ChevronRight" : "ChevronDown"} size={14} color={p.muted} />
+          </Pressable>
+        ) : null}
       </Pressable>
+      {foldable && !folded && subagents ? (
+        // One level in from the chat's provider mark (at 30); General draws no tree lines or lanes.
+        <SubagentRows summary={subagents} parent={reference} placement={{ indent: 30 + 24, guides: [], laneColor: null }} p={p} />
+      ) : null}
     </>
   );
 }

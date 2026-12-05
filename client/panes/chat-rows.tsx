@@ -1,7 +1,7 @@
 // How a pane draws its chat rows: messages as bubbles and Markdown, tool calls as one line each
 // (what they ran or touched, and how it went), runs of tool calls as one line that opens, to-do
 // lists as checklists, reasoning folded away until asked for.
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
@@ -57,12 +57,59 @@ function StatusDot({ status, p }: { status: string | undefined; p: Palette }) {
   );
 }
 
+/** A row brought into view from outside (a subagent row in the sidebar); `seq` tells requests apart. */
+export interface RowFocus {
+  rowId: string;
+  seq: number;
+}
+
+/** The requested call inside a group has laid out; the pane measures `row` to bring it into view. */
+export type FocusReady = (seq: number, row: View) => void;
+
 /** One tool call on one line: icon, name, what it ran or touched, edit counts, state. */
-function ToolLine({ item, p, inGroup = false }: { item: ChatItem; p: Palette; inGroup?: boolean }) {
+function ToolLine({
+  item,
+  p,
+  inGroup = false,
+  lit = false,
+  onLaidOut,
+  focusSeq,
+}: {
+  item: ChatItem;
+  p: Palette;
+  inGroup?: boolean;
+  lit?: boolean;
+  /**
+   * Told when this line becomes the requested call (it may already be on screen, with no layout to
+   * come) and each time it lays out after. Only the requested call inside a group passes it.
+   */
+  onLaidOut?: (row: View) => void;
+  /** The request it is the call for; a new one is told again even if nothing moved. */
+  focusSeq?: number;
+}) {
   const { t } = useTranslation(panesText);
   const summary = item.tool?.summary;
+  const ref = useRef<View>(null);
+  const latest = useRef(onLaidOut);
+  latest.current = onLaidOut;
+  useEffect(() => {
+    if (focusSeq !== undefined && ref.current) latest.current?.(ref.current);
+  }, [focusSeq]);
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22, paddingLeft: inGroup ? 18 : 0 }}>
+    <View
+      ref={ref}
+      onLayout={onLaidOut ? () => ref.current && onLaidOut(ref.current) : undefined}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 22,
+        paddingLeft: inGroup ? 18 : 0,
+        // Tinted while brought into view, so the call itself stands out, not only its group.
+        borderRadius: 4,
+        backgroundColor: lit ? p.selected : "transparent",
+      }}
+    >
       <Icon name={toolIcon(item)} size={13} color={p.muted} />
       <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 12, fontWeight: "600", flexShrink: 0, maxWidth: "45%" }}>
         {item.toolName || t("tool")}
@@ -82,9 +129,15 @@ function ToolLine({ item, p, inGroup = false }: { item: ChatItem; p: Palette; in
 }
 
 /** Several tool calls in a row: one line naming them, opening to list each; the latest shows. */
-function ToolGroupRow({ group, p }: { group: ToolGroup; p: Palette }) {
+function ToolGroupRow({ group, p, focus, onFocusReady }: { group: ToolGroup; p: Palette; focus?: RowFocus | null; onFocusReady?: FocusReady }) {
   const { t } = useTranslation(panesText);
   const [open, setOpen] = useState(false);
+  // A call asked for from outside may be any of the group's, and folded only the last shows:
+  // open the group so that call is on screen.
+  const wanted = focus && group.items.some((item) => item.id === focus.rowId) ? focus : null;
+  useEffect(() => {
+    if (wanted) setOpen(true);
+  }, [wanted]);
   const { names, more } = groupToolNames(group.items);
   const status = groupStatus(group.items);
   const last = group.items[group.items.length - 1];
@@ -105,7 +158,22 @@ function ToolGroupRow({ group, p }: { group: ToolGroup; p: Palette }) {
         </Text>
         <StatusDot status={status} p={p} />
       </Pressable>
-      {open ? group.items.map((item) => <ToolLine key={item.id} item={item} p={p} inGroup />) : <ToolLine item={last} p={p} inGroup />}
+      {open || wanted
+        ? group.items.map((item) => {
+            const lit = wanted?.rowId === item.id;
+            return (
+              <ToolLine
+                key={item.id}
+                item={item}
+                p={p}
+                inGroup
+                lit={lit}
+                onLaidOut={lit && wanted && onFocusReady ? (row) => onFocusReady(wanted.seq, row) : undefined}
+                focusSeq={lit && wanted && onFocusReady ? wanted.seq : undefined}
+              />
+            );
+          })
+        : <ToolLine item={last} p={p} inGroup />}
     </View>
   );
 }
@@ -165,9 +233,20 @@ function ReasoningRow({ text, p }: { text: string; p: Palette }) {
   );
 }
 
-export const ChatRow = memo(function ChatRow({ entry, p }: { entry: DisplayEntry; p: Palette }) {
+/** `focus`: set only on the entry holding the row brought into view, so other rows don't re-render. */
+export const ChatRow = memo(function ChatRow({
+  entry,
+  p,
+  focus = null,
+  onFocusReady,
+}: {
+  entry: DisplayEntry;
+  p: Palette;
+  focus?: RowFocus | null;
+  onFocusReady?: FocusReady;
+}) {
   const { t } = useTranslation(panesText);
-  if (entry.kind === "toolGroup") return <ToolGroupRow group={entry} p={p} />;
+  if (entry.kind === "toolGroup") return <ToolGroupRow group={entry} p={p} focus={focus} onFocusReady={onFocusReady} />;
   const item = entry;
   if (item.kind === "user" && item.senderName) {
     // An instruction another agent sent (agent_message): who sent it, over the text, on the left,

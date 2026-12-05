@@ -186,6 +186,8 @@ git clone --bare --branch "$REF" . "$BARE_DIR/atrium.git"
 PASEO_HOME="$DIR" "$PASEO" plugin install "git:file://$BARE_DIR/atrium.git" --ref "$REF" --id atrium-test --host "127.0.0.1:$PORT" </dev/null
 ```
 
+- 체크아웃이 blobless 부분 클론(`git config remote.origin.partialclonefilter`가 `blob:none`)이면 로컬 bare clone에 blob이 빠져 설치가 "possible repository corruption"으로 실패한다. 이때는 브랜치를 푸시한 뒤 새 임시 폴더에 원격에서 받는다: `BARE_DIR=$(mktemp -d /private/tmp/atrium-bare.XXXXXX) && git clone --bare --branch "$REF" https://github.com/Mr-DooSun/atrium.git "$BARE_DIR/atrium.git"`.
+
 ## 5. 문서
 
 - 새 기능이 실행하는 명령, 외부 통신, 읽거나 쓰는 파일을 바꾸면 같은 PR에서 `OVERVIEW.md`의 기능 설명과 Data access를 갱신한다. 심사에서 코드와 대조한다.

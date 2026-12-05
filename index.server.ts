@@ -5,6 +5,7 @@ import { registerProjectOrder } from "./server/project-order";
 import { registerToolbox } from "./server/toolbox";
 import { registerPaneLayout } from "./server/pane-layout";
 import { registerUsage } from "./server/usage";
+import { registerSubagents } from "./server/subagents";
 
 export default function contribute(server: PluginServerContext) {
   registerToolbox(server);
@@ -13,5 +14,8 @@ export default function contribute(server: PluginServerContext) {
   registerProjectOrder(server);
   registerUsage(server);
   registerPaneLayout(server);
-  return () => {};
+  const stopSubagents = registerSubagents(server);
+  return () => {
+    stopSubagents();
+  };
 }
