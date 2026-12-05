@@ -539,3 +539,35 @@ test("QA rule 2: provider news during the quiet window keeps it running; a timel
   store.seedTimeline("parent", "claude", [{ item: subAgentItem("toolu_tok", "completed"), timestamp: at(T0) }], late);
   assert.equal(summary(store, late)?.runningTotal, 2, "not stale, so the timeline can't finish them");
 });
+
+test("R5: running then completed for the same call in one read completes a quiet stale entry", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_rc"), T0);
+  store.markStale();
+  const quiet = T0 + SUBAGENT_PROVIDER_QUIET_MS;
+  store.seedTimeline("parent", "claude", [
+    { item: subAgentItem("toolu_rc", "running"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_rc", "completed"), timestamp: at(T0 + 1000) },
+  ], quiet);
+  const result = summary(store, quiet)!;
+  assert.equal(result.runningTotal, 0);
+  assert.equal(result.done?.completed, 1);
+  assert.deepEqual(store.staleParentIds(), []);
+});
+
+test("R5: a read that ends on running confirms the entry, and a not-yet-quiet one stays eligible for the quiet reseed", () => {
+  const store = new SubagentStore();
+  store.upsertProvider(provider("toolu_ok"), T0);
+  store.upsertProvider(provider("toolu_wait"), T0);
+  store.markStale();
+  store.seedTimeline("parent", "claude", [
+    { item: subAgentItem("toolu_ok", "completed"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_ok", "running"), timestamp: at(T0 + 500) },
+    { item: subAgentItem("toolu_wait", "running"), timestamp: at(T0) },
+    { item: subAgentItem("toolu_wait", "completed"), timestamp: at(T0 + 500) },
+  ], T0 + MIN);
+  // toolu_ok is confirmed; toolu_wait's last word is a finish the quiet rule holds back for now.
+  assert.equal(summary(store, T0 + MIN)?.runningTotal, 2);
+  assert.deepEqual(store.staleParentIds(), ["parent"]);
+  assert.deepEqual(store.quietStaleParentIds(T0 + SUBAGENT_PROVIDER_QUIET_MS), ["parent"]);
+});

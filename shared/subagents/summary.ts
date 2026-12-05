@@ -319,6 +319,8 @@ export class SubagentStore {
     const finishable = (entry: Entry) =>
       entry.source !== "provider" || now - (entry.providerAt ?? -Infinity) >= SUBAGENT_PROVIDER_QUIET_MS;
     const inTail = new Set<string>();
+    /** The last status this read gives each call; items apply in order, doubts clear at the end. */
+    const lastStatus = new Map<string, SubagentStatus>();
     for (const { item, timestamp } of entries) {
       const rawId = toolCallId(item);
       if (rawId) inTail.add(rawId);
@@ -349,9 +351,7 @@ export class SubagentStore {
         continue;
       }
       changed = this.enrich(existing, provider, call) || changed;
-      if (call.status === "running" && existing.stale && existing.status === "running" && confirms(existing) && current(existing)) {
-        existing.stale = undefined;
-      }
+      lastStatus.set(call.callId, call.status);
       const timelineWins = existing.source === "timeline"
         || (existing.stale === true && call.status !== "running" && finishable(existing));
       if (!timelineWins || !current(existing)) continue;
@@ -361,7 +361,8 @@ export class SubagentStore {
         const keepTime = existing.status === call.status && existing.finishedAt !== undefined;
         Object.assign(existing, {
           source: "timeline",
-          stale: confirms(existing) ? undefined : existing.stale,
+          // A confirming `running` clears the doubt only once the whole read is applied (below).
+          stale: call.status === "running" ? existing.stale : undefined,
           status: call.status,
           finishedAt: call.status === "running" ? undefined : keepTime ? existing.finishedAt : at,
           seenAt: now,
@@ -371,6 +372,11 @@ export class SubagentStore {
       changed = true;
     }
     for (const entry of this.parents.get(parentId)?.values() ?? []) {
+      // The read's last word on a call is `running`, issued after the doubt: confirmed.
+      if (entry.stale && entry.status === "running" && lastStatus.get(entry.key) === "running" && confirms(entry) && current(entry)) {
+        entry.stale = undefined;
+        continue;
+      }
       if (entry.stale && entry.status === "running" && !inTail.has(entry.key) && current(entry) && finishable(entry)) {
         // Out of the tail and unconfirmed since the stream came back: its finish was missed.
         Object.assign(entry, { status: "completed", finishedAt: now, stale: undefined, source: "timeline", seenAt: now, timelineTick: readTick });

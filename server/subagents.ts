@@ -409,6 +409,8 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   }
 
   function stopAll() {
+    // Subscribers still attached are dropped too, so their later aborts can't start a grace timer.
+    subscribers.clear();
     releaseStream();
     clearTimeout(graceTimer);
     graceTimer = undefined;

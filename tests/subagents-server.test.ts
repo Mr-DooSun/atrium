@@ -662,3 +662,19 @@ test("QA rule 2: the expiry tick reseeds once the provider has been quiet, and t
     hub.stop();
   }
 });
+
+test("R5: hub.stop() before the subscriber's abort leaves no grace timer behind", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const fake = fakePaseo();
+  const hub = createSubagentHub({ now: () => T0, flushMs: 5, retryDelays: [1] });
+  const a = subscriber(fake.paseo);
+  const before = timers();
+  hub.subscribe(a.context);
+  fake.streams[0]!.observer!.snapshot({});
+  await tick();
+  hub.stop();
+  a.controller.abort();
+  await tick();
+  assert.equal(timers(), before);
+  assert.equal(fake.streams.length, 1, "nothing restarts");
+});
