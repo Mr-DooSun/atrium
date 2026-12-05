@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-05
+
 ### Added
 
 - Built-in Claude Code and Codex subagents show as small dimmed rows under the agent that started them, with a running or failed mark; finished ones fold into one "Subagents done: N" line, and selecting a row opens the parent in Panes at that call.
@@ -224,7 +226,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.13.0
 [0.12.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.10.0
