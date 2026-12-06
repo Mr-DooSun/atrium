@@ -27,9 +27,16 @@
     "assets/"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.ts",
-    "typecheck:tests": "tsc -p tsconfig.tests.json --noEmit"
+    "typecheck": "npm run typecheck:atrium && npm run typecheck:toolbox",
+    "typecheck:atrium": "tsc --noEmit",
+    "typecheck:toolbox": "tsc -p plugins/atrium-toolbox/tsconfig.json --noEmit",
+    "test": "npm run test:atrium && npm run test:toolbox",
+    "test:atrium": "node --import tsx --test tests/*.test.ts",
+    "test:toolbox": "ATRIUM_PLUGIN=atrium-toolbox node --import tsx --test tests/runtime-imports.test.ts tests/common-files.test.ts",
+    "typecheck:tests": "npm run typecheck:tests:atrium && npm run typecheck:tests:toolbox",
+    "typecheck:tests:atrium": "tsc -p tsconfig.tests.json --noEmit",
+    "typecheck:tests:toolbox": "tsc -p plugins/atrium-toolbox/tsconfig.tests.json --noEmit",
+    "sync:common": "node --import tsx scripts/sync-common.ts"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.16.1",

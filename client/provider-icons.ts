@@ -1,3 +1,6 @@
+// Common file (scripts/plugins.ts). The original is client/provider-icons.ts at the repository root, and every
+// plugin under plugins/ keeps a byte-for-byte copy at the same path. Edit the original there, then
+// run `npm run sync:common`. Import only host modules, Node built-ins and other common files here.
 // Provider marks copied from Paseo's own app (packages/app/src/components/icons) so agent rows
 // carry the same glyphs as the tabs. Inline SVG, tinted through currentColor.
 

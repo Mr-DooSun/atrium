@@ -7,7 +7,7 @@ import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { addMcp, listMcp, loginMcp, previewMcpAdd, removeMcp } from "../../shared/toolbox/rpc";
 import { MCP_SCOPES, type McpAddInput, type McpServer, type Profile, type ProviderKind } from "../../shared/toolbox/types";
-import { palette } from "../look";
+import { palette } from "../theme";
 import { useActionFlow, type ActionFlow, type ActionTarget } from "./action-flow";
 import { keys, useProfiles } from "./queries";
 import { ToolboxTextProvider, useToolboxStrings, useToolboxText, type Strings } from "./strings";

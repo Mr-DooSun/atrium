@@ -5,7 +5,7 @@ import { ActivityIndicator, Image, Pressable, Text, View, type ViewStyle } from 
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { MCP_SCOPES, type AuthState, type Ecosystem, type McpServer, type Profile, type ProviderKind } from "../../shared/toolbox/types";
-import { ROW, type Palette } from "../look";
+import { ROW, type Palette } from "../theme";
 import { providerMark } from "../provider-icons";
 import { avatarColor, initials, type PluginPicture } from "./store-logic";
 import { useToolboxText, type Strings } from "./strings";
