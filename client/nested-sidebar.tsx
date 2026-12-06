@@ -7,6 +7,7 @@ import {
   useProject,
   useProjects,
   useRpc,
+  useSettings,
   useSubscription,
   useTranslation,
   useWorkspace,
@@ -16,7 +17,7 @@ import {
   type ProjectRef,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo } from "../shared/project-rpc";
@@ -81,7 +82,9 @@ import {
 import { GroupButton, GroupMenu, GroupPicker, type GroupPick } from "./session-groups";
 import { usePendingPermissions } from "./pending-permissions";
 import { useWorktrees } from "./worktrees";
-import { useCollapsed } from "./collapsed-store";
+import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./collapsed-store";
+import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
+import { sidebarSettings } from "../shared/sidebar/settings";
 import { displayedOrder, hiddenKeySet, isHiddenProject, reorderSection, sectionSaved, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
@@ -738,21 +741,97 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [],
   );
 
+  // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
+  const ownHost = useOwnHost();
+  const [subagentMap, setSubagentMap] = useState<SubagentMap>(() => new Map());
+  const onSubagentEvent = useCallback((event: SubagentEvent) => setSubagentMap((prev) => applySubagentEvent(prev, event)), []);
+  const clearSubagents = useCallback(() => setSubagentMap(new Map()), []);
+  const subagentsOf = useCallback(
+    (agentKey: string) => summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost),
+    [subagentMap, agentRefs, ownHost],
+  );
+  const subagentRunning = useCallback((agentKey: string) => hasRunningSubagents(subagentsOf(agentKey)), [subagentsOf]);
+  const chatSubagents = useCallback((agent: AgentRef) => summaryForAgent(subagentMap, agent, ownHost), [subagentMap, ownHost]);
+
   // Kept across reloads (web, Electron), like the project and session order.
-  const [collapsed, toggle] = useCollapsed();
+  const [collapsed, toggleCollapsed] = useCollapsed();
+  const expanded = useExpanded();
+  const sidebarPrefs = useSettings(sidebarSettings);
+  const foldByDefault = sidebarPrefs.status === "ready" && sidebarPrefs.values.collapseParentsByDefault;
+  // Until the setting is known, remember opens: one made while it loads must not be lost if it's on.
+  const remember = sidebarPrefs.status !== "ready" || foldByDefault;
+  const hasSubagents = useCallback(
+    (node: TreeNode) => {
+      const agentKey = nodeAgentKey(node);
+      return agentKey !== null && hasSubagentRows(subagentsOf(agentKey));
+    },
+    [subagentsOf],
+  );
+  // Every tree drawn: the projects' and the session groups'.
+  const allRoots = useMemo(
+    () => [...treeBlocks.flatMap((b) => b.roots), ...groupLists.flatMap((g) => g.nodes.map((n) => n.node))],
+    [treeBlocks, groupLists],
+  );
+  // Rows that fold (child sessions or subagent rows), at any depth.
+  const parentRows = useMemo(() => parentRowKeys(allRoots, hasSubagents), [allRoots, hasSubagents]);
+  const parentRowSet = useMemo(() => new Set(parentRows), [parentRows]);
+  // What the tree draws: saved folds, plus untouched parent rows when the setting folds them.
+  const shown = useMemo(
+    () => effectiveCollapsed(collapsed, expanded, parentRows, foldByDefault),
+    [collapsed, expanded, parentRows, foldByDefault],
+  );
+  // Tree rows remember an explicit open too, so the default fold leaves them alone. Projects,
+  // groups and General keep the plain toggle.
+  // With the setting off an open is not remembered, so turning it on later still folds the row.
+  const toggle = useCallback(
+    (key: string) =>
+      parentRowSet.has(key) ? setRowCollapsed(key, !shown.has(key), { remember }) : toggleCollapsed(key),
+    [parentRowSet, shown, remember, toggleCollapsed],
+  );
+  // Collapse all / Expand all and its label cover what is visible: rows inside a folded project or
+  // group are left as they are.
+  const openRoots = useMemo(
+    () => [
+      ...treeBlocks.filter((b) => !shown.has(b.projectKey)).flatMap((b) => b.roots),
+      ...groupLists.filter((g) => !shown.has(sessionGroupKey(g.group.id))).flatMap((g) => g.nodes.map((n) => n.node)),
+    ],
+    [treeBlocks, groupLists, shown],
+  );
+  const bulkRows = useMemo(() => parentRowKeys(openRoots, hasSubagents), [openRoots, hasSubagents]);
+  const anyOpen = useMemo(() => openParentRows(openRoots, hasSubagents, shown).length > 0, [openRoots, hasSubagents, shown]);
+
+  // A session opened under folded rows (say a child just spawned into a pane) would be invisible,
+  // so its parent rows open once when it becomes active. Only once per active session: folding
+  // its parent again afterwards sticks. Waits for the setting, which can fold rows when it loads.
+  const activeKey = view.active.agent?.key ?? view.active.workspace?.key ?? null;
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeKey === null) {
+      // Leaving no session active lets the same one reveal again when it comes back.
+      revealed.current = null;
+      return;
+    }
+    if (revealed.current === activeKey || sidebarPrefs.status === "loading") return;
+    const ancestors = ancestorRows(allRoots, activeKey);
+    const inTree = ancestors.length > 0 || allRoots.some((n) => n.key === activeKey || nodeAgentKey(n) === activeKey);
+    if (!inTree) return;
+    revealed.current = activeKey;
+    const folded = ancestors.filter((key) => shown.has(key));
+    if (folded.length) setRowsCollapsed(folded, false, { remember });
+  }, [activeKey, allRoots, shown, remember, sidebarPrefs.status]);
 
   const lanes = useMemo(() => {
     const all = new Map<string, Lane>();
     for (const block of treeBlocks) {
-      if (collapsed.has(block.projectKey)) continue;
-      for (const [key, lane] of checkoutLanes(block.roots, collapsed, rowWorktree)) all.set(key, lane);
+      if (shown.has(block.projectKey)) continue;
+      for (const [key, lane] of checkoutLanes(block.roots, shown, rowWorktree)) all.set(key, lane);
     }
     for (const { group, nodes } of groupLists) {
-      if (collapsed.has(sessionGroupKey(group.id))) continue;
-      for (const [key, lane] of checkoutLanes(nodes.map((n) => n.node), collapsed, rowWorktree)) all.set(key, lane);
+      if (shown.has(sessionGroupKey(group.id))) continue;
+      for (const [key, lane] of checkoutLanes(nodes.map((n) => n.node), shown, rowWorktree)) all.set(key, lane);
     }
     return all;
-  }, [treeBlocks, groupLists, collapsed, rowWorktree]);
+  }, [treeBlocks, groupLists, shown, rowWorktree]);
   const lane = useCallback((nodeKey: string) => lanes.get(nodeKey) ?? null, [lanes]);
   const summaries = useMemo(() => {
     const byKey = new Map<string, { label: string; worktreePath: string | null }>();
@@ -771,18 +850,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, [treeBlocks, groupLists, rowCheckouts]);
   const branchesBelowOf = useCallback((nodeKey: string) => summaries.get(nodeKey) ?? null, [summaries]);
 
-  // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
-  const ownHost = useOwnHost();
-  const [subagentMap, setSubagentMap] = useState<SubagentMap>(() => new Map());
-  const onSubagentEvent = useCallback((event: SubagentEvent) => setSubagentMap((prev) => applySubagentEvent(prev, event)), []);
-  const clearSubagents = useCallback(() => setSubagentMap(new Map()), []);
-  const subagentsOf = useCallback(
-    (agentKey: string) => summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost),
-    [subagentMap, agentRefs, ownHost],
-  );
-  const subagentRunning = useCallback((agentKey: string) => hasRunningSubagents(subagentsOf(agentKey)), [subagentsOf]);
-  const chatSubagents = useCallback((agent: AgentRef) => summaryForAgent(subagentMap, agent, ownHost), [subagentMap, ownHost]);
-
   const p = useMemo(() => palette(view.theme.colors), [view.theme]);
   useSessionDragGhost(p, insideSidebar);
   const ctx: Ctx = {
@@ -799,7 +866,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     agentRefs,
     agentWorkspace,
     hasPendingPermission,
-    collapsed,
+    collapsed: shown,
     toggle,
     reordering,
     startReorder: () => setReordering(true),
@@ -824,7 +891,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   return (
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
-    {devLabel ? (
+    {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
+    {devLabel && reordering ? (
       <Text
         accessibilityRole="header"
         style={{ color: p.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 12, paddingVertical: 6 }}
@@ -858,7 +926,20 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           onReset={() => order.save([])}
           onDone={() => setReordering(false)}
         />
-      ) : null}
+      ) : (
+        <FoldBar
+          p={p}
+          label={devLabel}
+          hasRows={bulkRows.length > 0}
+          anyOpen={anyOpen}
+          onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}
+          foldByDefault={foldByDefault}
+          canSetDefault={sidebarPrefs.status === "ready" && !sidebarPrefs.saving}
+          onSetDefault={(next) => {
+            if (sidebarPrefs.status === "ready") void sidebarPrefs.save({ collapseParentsByDefault: next }, sidebarPrefs.revision);
+          }}
+        />
+      )}
       {reordering
         ? null
         : groupLists.map(({ group, nodes }, i) => (
@@ -931,6 +1012,113 @@ function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEve
   return null;
 }
 
+/**
+ * Above the tree, in the reorder bar's place: fold or open every row with child sessions or
+ * subagents at once, and the device setting that starts such rows folded.
+ */
+function FoldBar({
+  label: devText,
+  hasRows,
+  anyOpen,
+  onFoldAll,
+  foldByDefault,
+  canSetDefault,
+  onSetDefault,
+  p,
+}: {
+  /** The dev build's name, left of the buttons; absent in production. */
+  label?: string;
+  /** False when no visible row has children or subagents: only the menu shows, at the same height. */
+  hasRows: boolean;
+  /** Some visible parent row is open, so the button folds; otherwise it opens them all. */
+  anyOpen: boolean;
+  onFoldAll(): void;
+  foldByDefault: boolean;
+  /** False while the setting loads or saves. */
+  canSetDefault: boolean;
+  onSetDefault(next: boolean): void;
+  p: Palette;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const [menu, setMenu] = useState(false);
+  const label = anyOpen ? t("collapseAll") : t("expandAll");
+  const quiet = ({ pressed }: { pressed: boolean }) => ({
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 6,
+    height: 24,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    backgroundColor: pressed ? p.pressed : "transparent",
+  });
+  return (
+    <View
+      style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, height: 24, paddingRight: 4, marginBottom: 2 }}
+    >
+      {devText ? (
+        <Text
+          accessibilityRole="header"
+          numberOfLines={1}
+          style={{ flex: 1, flexShrink: 1, color: p.muted, fontSize: 12, fontWeight: "600", paddingLeft: 4 }}
+        >
+          {devText}
+        </Text>
+      ) : null}
+      {hasRows ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={4} onPress={onFoldAll} style={quiet}>
+          <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={13} color={p.muted} />
+          <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12 }}>{label}</Text>
+        </Pressable>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("listOptions")}
+        accessibilityState={{ expanded: menu }}
+        hitSlop={4}
+        onPress={() => setMenu(true)}
+        style={(state) => ({ ...quiet(state), width: 24, paddingHorizontal: 0, justifyContent: "center" as const })}
+      >
+        <Icon name="Ellipsis" size={14} color={p.muted} />
+      </Pressable>
+      <Modal
+        title={t("listOptions")}
+        icon={<Icon name="ListTree" size={16} color={p.foreground} />}
+        open={menu}
+        onOpenChange={(next) => {
+          if (!next) setMenu(false);
+        }}
+      >
+        <Modal.Content>
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityLabel={t("collapseParentsByDefault")}
+            accessibilityState={{ checked: foldByDefault, disabled: !canSetDefault }}
+            disabled={!canSetDefault}
+            onPress={() => {
+              setMenu(false);
+              onSetDefault(!foldByDefault);
+            }}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+              paddingHorizontal: 10,
+              paddingVertical: 10,
+              borderRadius: 8,
+              backgroundColor: pressed ? p.pressed : "transparent",
+              opacity: canSetDefault ? 1 : 0.4,
+            })}
+          >
+            <Icon name="ChevronsDownUp" size={16} color={p.foreground} />
+            <Text numberOfLines={2} style={{ flex: 1, color: p.foreground, fontSize: 14 }}>{t("collapseParentsByDefault")}</Text>
+            {foldByDefault ? <Icon name="Check" size={16} color={p.foreground} /> : null}
+          </Pressable>
+        </Modal.Content>
+      </Modal>
+    </View>
+  );
+}
+
 /** The head of one host's section, shown when more than one host is configured. */
 function HostHeader({ hostId, first, ctx }: { hostId: string; first: boolean; ctx: Ctx }) {
   const status = useHosts().find((h) => h.serverId === hostId)?.status;
@@ -999,7 +1187,8 @@ function ProjectBlock({
         <ProjectRow
           reference={ref}
           open={open}
-          hiddenSessions={hiddenAgents.size}
+          // Top-level sessions only: sub-sessions are counted on their parent row.
+          hiddenSessions={!open && !ctx.reordering ? topLevelSessions(project.roots) : 0}
           hasPendingPermission={hasPendingPermission}
           subagentsRunning={subagentsRunning}
           ctx={ctx}
@@ -1075,7 +1264,8 @@ function GroupBlock({
     [foldKey, nodes],
   );
   const urgent = useUrgentBelow(all, !open, ctx);
-  const hidden = open ? 0 : descendantAgents(all).size;
+  // Counted like a folded project: top-level sessions, as sub-sessions show on their parent row.
+  const hidden = open ? 0 : topLevelSessions(all.children);
   const empty = nodes.length === 0;
   return (
     <View style={{ paddingBottom: open ? PROJECT.blockGap : 2 }}>
