@@ -104,20 +104,27 @@ atrium/                       Atrium은 저장소 루트에 그대로 둔다
 
 0단계 결과로 고침: Atrium은 루트에 그대로 두고 옮기지 않는다.
 
-- [ ] 공통 코드를 정리한다: `client/look.ts`에서 Toolbox가 쓰는 부분(`palette`, `Palette`, `ROW`,
+- [x] 공통 코드를 정리한다: `client/look.ts`에서 Toolbox가 쓰는 부분(`palette`, `Palette`, `ROW`,
       `providerMark`)을 공통 파일로 떼고 import를 고친다. 공통 목록: `server/core/{exec,cwd}.ts`,
       `client/provider-icons.ts`, 위 공통 테마 파일(목록은 한 곳에 적는다).
-- [ ] `plugins/atrium-toolbox/` 빈 뼈대와 공통 파일 복사 스크립트·복사본 검사 테스트를 만든다.
+- [x] `plugins/atrium-toolbox/` 빈 뼈대와 공통 파일 복사 스크립트·복사본 검사 테스트를 만든다.
       Atrium 쪽 `tsconfig*`, 테스트 glob, `runtime-imports`, `tests/helpers/client-sandbox.ts`,
       `listing` 테스트가 `plugins/`를 섞어 읽지 않고 플러그인 루트를 받아 돌게 한다.
-- [ ] `package.json` 스크립트를 플러그인별·전체로 돌 수 있게 한다
+- [x] `package.json` 스크립트를 플러그인별·전체로 돌 수 있게 한다
       (`typecheck`, `test`, `typecheck:tests`).
-- [ ] 마켓플레이스 패키지 내용이 그대로인지 확인한다(`files`, 루트 manifest). git 설치는 저장소
+- [x] 마켓플레이스 패키지 내용이 그대로인지 확인한다(`files`, 루트 manifest). git 설치는 저장소
       전체를 받으므로 `plugins/atrium-toolbox/`가 Atrium 번들에 섞이지 않는지 확인한다.
-- [ ] 개발판(`atrium-dev`, `../atrium-live`)이 그대로 설치·실행되는지 확인한다.
+- [x] 개발판(`atrium-dev`, `../atrium-live`)이 그대로 설치·실행되는지 확인한다.
 
 완료 조건: 전체 typecheck와 테스트 통과, 개발판에서 사이드바·패널·`/mcp`·`/plugins`·사용량이
 전과 똑같이 동작.
+
+1단계 결과(PR #57): 공통 목록은 `scripts/plugins.ts`, 복사는 `npm run sync:common`(`-- --check`), 검사는
+`tests/common-files.test.ts`(복사본이 같은지, 공통 파일이 공통 밖을 import하지 않는지, 목록에 없는 옛 복사본).
+`providerMark`는 원래 `client/provider-icons.ts`에 있어서 `look.ts`에서 뗀 것은 `palette`·`Palette`·`ROW`·`isDark`.
+테스트는 `ATRIUM_PLUGIN`으로 플러그인 루트를 고른다(`tests/helpers/plugin-root.ts`). 개발판 확인은 실사용 데몬 대신
+격리 데몬(0.19.2)에서 main과 나란히 설치해 비교했다(RPC 30개·사용량 출력 같음, 사이드바·패널·`/mcp`·`/plugins` 열림).
+`tests/exec.test.ts` 1건은 이 컴퓨터의 `/usr/local/bin` 권한 때문에 main에서도 EACCES로 실패한다(환경 문제).
 
 이 단계는 파일을 대부분 옮기므로 **다른 코드 작업과 동시에 하지 않는다.**
 
@@ -190,4 +197,5 @@ atrium/                       Atrium은 저장소 루트에 그대로 둔다
 | 2026-12-07 | 사용량은 (a): `claude-profiles`·`codex-profiles`와 계정 키·window ID를 그대로 Toolbox로. Atrium에서 사용량을 뺀 판을 먼저 내고 Toolbox를 낸다. 안내: Atrium을 먼저 업데이트한 뒤 Toolbox 설치 | 사용량 카드 순서·숨김·사이드바 고정은 플러그인 id가 아니라 `sourceId:account.key`(report ID)에 묶임(paseo app `usage/preferences.ts`, server `usage-sources/index.ts:213`). 같은 ID 중복은 데몬이 거부하므로 중복 카드도 생기지 않음. (b)는 이 설정을 모두 잃음 |
 | 2026-12-07 | Toolbox id `atrium-toolbox`, 이름 Atrium Toolbox, 마켓플레이스 id `mr-doosun/atrium-toolbox`, 개발판 `atrium-toolbox-dev` | getpaseo/plugins에 겹치는 등록 없음, id 규칙 충족 |
 | 2026-12-07 | 코드 나누기 표 수정: `server/core/cwd.ts` 공통, `host-id`·`paseo-bin` Atrium, `client/look.ts`는 공통 테마 부분만 떼어 냄. 테스트: `command-display` Toolbox, `client-contributions` 공통 | 0단계 import 조사(121파일, 순환 의존 없음) |
+| 2026-12-07 | 1단계: 공통 파일 원본은 Atrium, 목록 `scripts/plugins.ts`, 복사본 검사 테스트로 강제. 루트 `tsconfig*`는 `plugins/` 제외, 스크립트는 `:atrium`·`:toolbox`와 전체 | PR #57, 컴파일러 import 경계 |
 | 2026-12-07 | 옮김 안내는 같은 이름 슬래시 명령을 쓰지 않음. 한두 판 동안 Atrium 사이드바에 한 번 보이는 "Atrium Toolbox로 옮겼어요" 알림(8개 언어) + CHANGELOG·OVERVIEW | 같은 이름 플러그인 명령은 먼저 등록된 것만 남아 Toolbox `/mcp`를 가릴 수 있음 |
