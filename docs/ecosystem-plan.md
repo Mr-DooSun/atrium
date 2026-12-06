@@ -130,29 +130,39 @@ atrium/                       Atrium은 저장소 루트에 그대로 둔다
 
 ### 2. Toolbox 분리
 
-- [ ] 위 "코드 나누기 기준"대로 `plugins/atrium-toolbox/`로 옮긴다.
-- [ ] 새 `index.client.tsx`(`registerToolbox`), `index.server.ts`(`registerToolbox`, `registerUsage`).
-- [ ] 새 `paseo-plugin.json`: 이름, 소개글(검색어: MCP, plugins, marketplace, usage limits,
+- [x] 위 "코드 나누기 기준"대로 `plugins/atrium-toolbox/`로 옮긴다.
+- [x] 새 `index.client.tsx`(`registerToolbox`), `index.server.ts`(`registerToolbox`, `registerUsage`).
+- [x] 새 `paseo-plugin.json`: 이름, 소개글(검색어: MCP, plugins, marketplace, usage limits,
       Claude Code, Codex, Antigravity, multi-account), 8개 언어 번역, 아이콘, 스크린샷
       (`listing-03-plugins`, `listing-04-install-review`, `listing-05-usage` 옮김), README, OVERVIEW.
-- [ ] Atrium에서 toolbox·usage 등록을 빼고, 소개글·스크린샷·README·OVERVIEW에서 해당 내용을 뺀다.
-- [ ] 옮김 안내: 한두 판 동안 Atrium이 "Atrium Toolbox로 옮겼어요"를 알린다(8개 언어). 안내를 언제
+- [x] Atrium에서 toolbox·usage 등록을 빼고, 소개글·스크린샷·README·OVERVIEW에서 해당 내용을 뺀다.
+- [x] 옮김 안내: 한두 판 동안 Atrium이 "Atrium Toolbox로 옮겼어요"를 알린다(8개 언어). 안내를 언제
       지울지 CHANGELOG에 적는다. 0단계: Paseo는 같은 이름의 플러그인 슬래시 명령이 여럿이면 먼저
       등록된 것만 남기므로(`client-slash-commands/model.ts`) Atrium이 `/mcp`·`/plugins`를 계속 등록하면
       Toolbox 명령을 가릴 수 있다. 그래서 같은 이름 명령은 쓰지 않고 사이드바 알림으로 한다(결정 기록).
-- [ ] 사용량 ID는 0단계 결정대로.
-- [ ] `listing` 테스트가 두 플러그인 모두에 대해 돈다.
+- [x] 사용량 ID는 0단계 결정대로.
+- [x] `listing` 테스트가 두 플러그인 모두에 대해 돈다.
 
 완료 조건: 두 플러그인을 각각 혼자 켜도, 같이 켜도 모두 정상. 같이 켰을 때 사용량 중복 등록 없음.
 
+2단계 결과(PR #59 코드, #60 소개글): 옮긴 Toolbox 파일은 내용 변경 없는 이름 바꾸기(사용량 ID·계정 키 그대로). Atrium은 서버 RPC 30개→16개, 슬래시 명령 없음.
+Toolbox 문서(`toolbox-plan.md`, `antigravity.md`, `usage-monitor.md`)는 `plugins/atrium-toolbox/docs/`로 옮김. 서버 진입점 등록 테스트가 Atrium의 사용량 소스 0개,
+Toolbox의 `claude-profiles`·`codex-profiles`를 고정한다. 격리 데몬(0.19.2): Atrium만·Toolbox만·둘 다 정상, 중복 등록 없음.
+옛 Atrium(0.15 이하)과 Toolbox를 같이 켜면 데몬이 나중 것을 거부한다(`Duplicate usage source`, 설치 되돌림). 중복 검사는 `contribute` 뒤 데몬에서 일어나
+Toolbox 코드로 막을 수 없으므로 "Atrium 먼저 업데이트" 안내로 둔다(결정 기록).
+
 ### 3. 릴리스 체계를 플러그인별로
 
-- [ ] 플러그인별 버전, CHANGELOG(`plugins/*/CHANGELOG.md`), 태그 규칙
+- [x] 플러그인별 버전, CHANGELOG(`plugins/*/CHANGELOG.md`), 태그 규칙
       (예: `atrium-v0.16.0`, `atrium-toolbox-v0.1.0`)을 정한다.
-- [ ] 개발판 id(`atrium-toolbox-dev`)와 worktree 위치를 정한다.
-- [ ] `RELEASING.md`를 고친다(역할 표, 실사용 데몬의 운영판·개발판 표, 출시 순서).
+- [x] 개발판 id(`atrium-toolbox-dev`)와 worktree 위치를 정한다.
+- [x] `RELEASING.md`를 고친다(역할 표, 실사용 데몬의 운영판·개발판 표, 출시 순서).
 
 완료 조건: RELEASING.md만 보고 두 플러그인을 각각 낼 수 있다.
+
+3단계 결과(PR #61): Atrium CHANGELOG는 루트 `CHANGELOG.md`, Toolbox는 `plugins/atrium-toolbox/CHANGELOG.md`. 태그는 Atrium `vX.Y.Z`(기존 이력 유지),
+Toolbox `atrium-toolbox-vX.Y.Z`. 개발판 `atrium-toolbox-dev`는 `../atrium-toolbox-live`의 `plugins/atrium-toolbox`. 첫 분리 출시는 Atrium 먼저,
+마켓플레이스 Atrium이 0.16.0 이상을 가리킨 뒤 Toolbox. 그 뒤로는 서로 독립.
 
 ### 4. 출시 (사용자 승인 후에만)
 
@@ -164,16 +174,19 @@ atrium/                       Atrium은 저장소 루트에 그대로 둔다
 
 `docs/agent-team-plan.md`를 쓴다.
 
-- [ ] 지금 쓰는 agent team 플러그인과 Atrium 사이드바가 어디서 잘 안 맞는지 실제 사례로 정리.
-- [ ] 팀 정보(팀 이름, 팀원, 역할, 부모, 상태)를 Paseo 에이전트 데이터(라벨, 메타데이터,
+- [x] 지금 쓰는 agent team 플러그인과 Atrium 사이드바가 어디서 잘 안 맞는지 실제 사례로 정리.
+- [x] 팀 정보(팀 이름, 팀원, 역할, 부모, 상태)를 Paseo 에이전트 데이터(라벨, 메타데이터,
       부모 관계)만으로 나타낼 수 있는지 조사. 서브에이전트 줄(`server/subagents.ts`,
       `shared/subagents/*`)이 데이터를 읽는 방식을 참고한다.
-- [ ] 결론: 사이드바가 "읽기만" 하면 되면 나중에 `atrium-agent-team`으로 뗄 수 있다.
+- [x] 결론: 사이드바가 "읽기만" 하면 되면 나중에 `atrium-agent-team`으로 뗄 수 있다.
       실시간 상태나 줄에서 팀 동작 호출이 필요하면 Atrium 안에 둔다.
-- [ ] Atrium 안 모듈 구조 초안: `client/team/`, `server/team/`, `shared/team/`, `registerTeam`.
-- [ ] 화면 초안: 사이드바 줄, 패널 연계, 그룹과의 관계.
+- [x] Atrium 안 모듈 구조 초안: `client/team/`, `server/team/`, `shared/team/`, `registerTeam`.
+- [x] 화면 초안: 사이드바 줄, 패널 연계, 그룹과의 관계.
 
 완료 조건: 사용자가 설계를 확인하고 5b 구현 계획을 따로 세울 수 있다.
+
+5a 결과(PR #58, `docs/agent-team-plan.md`, 사용자 확인): 팀 보기는 읽기만 하지만 Atrium 안 모듈(`team`)로 둔다. 다른 플러그인이 Atrium 트리에
+줄을 넣을 방법이 SDK에 없고, 따로 떼면 남는 별도 화면은 지금 쓰는 팀 플러그인에 이미 있다. 5b는 문서의 질문 11개로 따로 계획한다.
 
 ## 지켜야 할 것
 
@@ -181,7 +194,7 @@ atrium/                       Atrium은 저장소 루트에 그대로 둔다
   PR은 squash 머지, 머지 전 rebase.
 - 실사용 Paseo 데몬에서 운영판과 개발판은 한 번에 하나만 켠다.
 - 실제 사용자 설정(`~/.claude*`, `~/.codex`, `~/.paseo`)은 읽기만 한다. 설치·삭제 시험은
-  임시 홈에서 한다(`docs/toolbox-plan.md`의 안전 규칙).
+  임시 홈에서 한다(`plugins/atrium-toolbox/docs/toolbox-plan.md`의 안전 규칙).
 - 출시(머지 이후 버전·태그·등록)는 사용자 승인 후에만.
 
 ## 결정 기록
@@ -199,3 +212,7 @@ atrium/                       Atrium은 저장소 루트에 그대로 둔다
 | 2026-12-07 | 코드 나누기 표 수정: `server/core/cwd.ts` 공통, `host-id`·`paseo-bin` Atrium, `client/look.ts`는 공통 테마 부분만 떼어 냄. 테스트: `command-display` Toolbox, `client-contributions` 공통 | 0단계 import 조사(121파일, 순환 의존 없음) |
 | 2026-12-07 | 1단계: 공통 파일 원본은 Atrium, 목록 `scripts/plugins.ts`, 복사본 검사 테스트로 강제. 루트 `tsconfig*`는 `plugins/` 제외, 스크립트는 `:atrium`·`:toolbox`와 전체 | PR #57, 컴파일러 import 경계 |
 | 2026-12-07 | 옮김 안내는 같은 이름 슬래시 명령을 쓰지 않음. 한두 판 동안 Atrium 사이드바에 한 번 보이는 "Atrium Toolbox로 옮겼어요" 알림(8개 언어) + CHANGELOG·OVERVIEW | 같은 이름 플러그인 명령은 먼저 등록된 것만 남아 Toolbox `/mcp`를 가릴 수 있음 |
+| 2026-12-07 | 옛 Atrium과 Toolbox 동시 켜기는 막지 않고 "Atrium 먼저 업데이트" 안내 | 사용량 소스 중복 검사는 데몬이 `contribute` 뒤 `publishUsageSources`에서 던져 Toolbox 코드(try/catch)로 피할 수 없음(격리 데몬 확인, PR #59). 데몬 내부 파일을 읽는 우회는 판마다 깨질 수 있어 쓰지 않음 |
+| 2026-12-07 | 태그: Atrium `vX.Y.Z` 유지, Toolbox `atrium-toolbox-vX.Y.Z`(GitHub Release는 `--latest=false`) | getpaseo/plugins는 태그 형식을 제한하지 않고 태그-커밋 일치만 심사, 업데이트는 commit·pluginPath로 판단. 제출 URL ref에 `/` 금지(PR #61) |
+| 2026-12-07 | Atrium CHANGELOG는 루트에 둠(`plugins/*/CHANGELOG.md` 대신) | Atrium이 루트에 남음 |
+| 2026-12-07 | 에이전트 팀은 읽기만 하는 Atrium 안 모듈(`team`), `atrium-agent-team`으로 떼지 않음 | SDK에 다른 플러그인이 Atrium 트리에 줄을 넣는 통로가 없음. 별도 화면은 팀 플러그인에 이미 있음(PR #58) |
