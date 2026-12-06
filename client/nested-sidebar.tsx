@@ -891,7 +891,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   return (
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
-    {devLabel ? (
+    {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
+    {devLabel && reordering ? (
       <Text
         accessibilityRole="header"
         style={{ color: p.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 12, paddingVertical: 6 }}
@@ -928,6 +929,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       ) : (
         <FoldBar
           p={p}
+          label={devLabel}
           hasRows={bulkRows.length > 0}
           anyOpen={anyOpen}
           onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}
@@ -1015,6 +1017,7 @@ function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEve
  * subagents at once, and the device setting that starts such rows folded.
  */
 function FoldBar({
+  label: devText,
   hasRows,
   anyOpen,
   onFoldAll,
@@ -1023,6 +1026,8 @@ function FoldBar({
   onSetDefault,
   p,
 }: {
+  /** The dev build's name, left of the buttons; absent in production. */
+  label?: string;
   /** False when no visible row has children or subagents: only the menu shows, at the same height. */
   hasRows: boolean;
   /** Some visible parent row is open, so the button folds; otherwise it opens them all. */
@@ -1050,6 +1055,15 @@ function FoldBar({
     <View
       style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, height: 24, paddingRight: 4, marginBottom: 2 }}
     >
+      {devText ? (
+        <Text
+          accessibilityRole="header"
+          numberOfLines={1}
+          style={{ flex: 1, flexShrink: 1, color: p.muted, fontSize: 12, fontWeight: "600", paddingLeft: 4 }}
+        >
+          {devText}
+        </Text>
+      ) : null}
       {hasRows ? (
         <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={4} onPress={onFoldAll} style={quiet}>
           <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={13} color={p.muted} />
