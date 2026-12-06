@@ -18,6 +18,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, worktreeBadge, worktreeColor, type Palette } from "./look";
@@ -823,6 +824,14 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   return (
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
+    {devLabel ? (
+      <Text
+        accessibilityRole="header"
+        style={{ color: p.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 12, paddingVertical: 6 }}
+      >
+        {devLabel}
+      </Text>
+    ) : null}
     <View ref={frameRef} style={{ flex: 1 }} {...listResponder}>
     <ScrollView
       ref={scrollRef}
