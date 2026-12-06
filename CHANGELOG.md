@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Recently archived, at the bottom of the sidebar: the last three sessions archived in the past day, each with Restore. In Paseo, closing an agent's tab (Cmd+W included) archives and stops it with no undo; Restore brings the session back with its conversation and opens it. A session archived within the last minute is highlighted and the section opens by itself, so a tab closed by mistake is one press away. A sub-agent archived with its parent is folded into the parent's row. If its workspace was archived too, the restored session may stay out of the tree until the workspace is restored in Paseo.
+
 ## [0.13.0] - 2026-12-05
 
 ### Added

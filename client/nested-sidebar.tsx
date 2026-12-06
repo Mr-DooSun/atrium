@@ -38,6 +38,7 @@ import { canDeleteProject, canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
 import { ProjectTile } from "./project-tile";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
+import { RecentlyArchived } from "./recent-archive";
 import { MoveButton, PanesButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
   beginSessionDrag,
@@ -819,6 +820,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         );
       })}
       {reordering ? null : <HiddenProjects hidden={order.hidden} p={p} />}
+      {reordering ? null : <RecentlyArchived view={view} p={p} />}
     </ScrollView>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
