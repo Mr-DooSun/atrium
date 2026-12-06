@@ -1,8 +1,8 @@
 {
   "name": "atrium",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
-  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, split-view panes, named session groups, one-click restore for recently archived sessions, worktree badges, usage limits and an MCP manager.",
+  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, Collapse all and start-collapsed parent rows for long orchestration trees, split-view panes, named session groups, one-click restore for recently archived sessions, worktree badges, usage limits and an MCP manager.",
   "license": "MIT",
   "repository": {
     "type": "git",
