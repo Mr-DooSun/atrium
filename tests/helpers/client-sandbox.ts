@@ -125,11 +125,13 @@ export interface LoadOptions {
   globals?: Record<string, unknown>;
   /** Replacement for `react`; defaults to a throwaway runtime. */
   react?: unknown;
+  /** Plugin root `file` is relative to; defaults to the plugin under test (plugin-root.ts). */
+  root?: string;
 }
 
-/** Transpiles `file` (relative to the plugin root, see plugin-root.ts) and returns its exports plus the named internals in `expose`. */
+/** Transpiles `file` (relative to `options.root`, by default the plugin under test) and returns its exports plus the named internals in `expose`. */
 export function loadClient<T = Record<string, Any>>(file: string, expose: string[] = [], options: LoadOptions = {}): T {
-  const source = readFileSync(join(pluginRoot, file), "utf8")
+  const source = readFileSync(join(options.root ?? pluginRoot, file), "utf8")
     + (expose.length ? `\n;Object.assign(exports, { ${expose.join(", ")} });\n` : "");
   const js = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },

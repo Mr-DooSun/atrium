@@ -7,5 +7,7 @@ export const sidebarSettings = defineSettings({
   version: 1,
   schema: z.object({
     collapseParentsByDefault: z.boolean().default(false),
+    /** The one-time "moved to Atrium Toolbox" notice was closed on this device; see client/toolbox-moved.tsx. */
+    toolboxMovedDismissed: z.boolean().default(false),
   }),
 });

@@ -1,41 +1,17 @@
 // R-1: Paseo's app rejects a contribution whose id (or slash command name) is not /^[a-z][a-z0-9-]*$/
 // (packages/app/src/plugins/evaluate.ts requireId) and a throw there fails the whole client entry, so
-// no Atrium sidebar, panes or toolbox. The rule lives in the app, so this is our own copy of it, applied
-// to what the real registration code contributes.
+// no Atrium sidebar or panes. The rule (helpers/contributions.ts) is applied to what the real
+// registration code contributes. Atrium Toolbox checks its own entry in its tests.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { loadClient, createReact } from "./helpers/client-sandbox.ts";
+import { APP_ID_RULE, fakeClient, message } from "./helpers/contributions.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const APP_ID_RULE = /^[a-z][a-z0-9-]*$/;
-const message = { message: (key: string) => key };
-
-interface Contribution { method: string; field: "id" | "name"; value: unknown }
-
-/** A client that records every add* contribution and refuses, like the app, an id breaking the rule. */
-function fakeClient(options: { refuse?: (method: string) => boolean } = {}) {
-  const contributions: Contribution[] = [];
-  const removed: string[] = [];
-  const client = new Proxy({} as Record<string, unknown>, {
-    get(_target, method: string) {
-      if (!method.startsWith("add")) return () => undefined;
-      return (spec: Any) => {
-        if (options.refuse?.(method)) throw new Error(`refused ${method}`);
-        const field = method === "addSlashCommand" ? "name" : "id";
-        const value = spec?.[field];
-        if (typeof value !== "string" || !APP_ID_RULE.test(value)) throw new Error(`Invalid plugin contribution ${field}: ${JSON.stringify(value)}`);
-        contributions.push({ method, field, value });
-        return () => { removed.push(`${method}:${value}`); };
-      };
-    },
-  });
-  return { client, contributions, removed };
-}
 
 function loadEntry(warnings: unknown[][] = []) {
   const { react } = createReact();
   const globals = { console: { warn: (...args: unknown[]) => warnings.push(args), error() {}, log() {} } };
-  const toolbox = loadClient<Any>("client/toolbox/index.tsx", [], { react, globals, modules: { "./strings": { toolboxText: message } } });
   const panes = loadClient<Any>("client/panes/index.tsx", [], {
     react, globals,
     modules: {
@@ -51,7 +27,6 @@ function loadEntry(warnings: unknown[][] = []) {
     modules: {
       "./client/nested-sidebar": { NestedSidebar: () => null },
       "./client/sidebar-strings": { sidebarText: message },
-      "./client/toolbox": toolbox,
       "./client/panes": panes,
       "./client/worktree-badge-item": badge,
     },
@@ -68,22 +43,34 @@ describe("contributed ids follow the app's rule (R-1)", () => {
   test("every item, badge, screen, command and slash command the client contributes passes it, and none throws", () => {
     const { client, contributions } = fakeClient();
     assert.doesNotThrow(() => loadEntry()(client));
-    assert.ok(contributions.length >= 10, `only ${contributions.length} contributions were seen`);
+    assert.ok(contributions.length >= 6, `only ${contributions.length} contributions were seen`);
     for (const { method, field, value } of contributions) {
       assert.match(String(value), APP_ID_RULE, `${method}.${field} = ${JSON.stringify(value)}`);
     }
   });
 
-  test("the whole surface is there: sidebar view, panes entry, /mcp and /plugins screens, commands and the badge", () => {
+  test("the whole surface is there: sidebar view, panes entry and screen, panes commands and the badge", () => {
     const { client, contributions } = fakeClient();
     loadEntry()(client);
     const idsOf = (method: string) => contributions.filter((c) => c.method === method).map((c) => c.value).sort();
     assert.deepEqual(idsOf("addSidebarView"), ["atrium"]);
-    assert.deepEqual(idsOf("addScreen"), ["mcp", "panes", "plugins"]);
+    assert.deepEqual(idsOf("addScreen"), ["panes"]);
     assert.deepEqual(idsOf("addSidebarHeaderItem"), ["panes"]);
-    assert.deepEqual(idsOf("addSlashCommand"), ["mcp", "plugin", "plugins"]);
+    assert.deepEqual(idsOf("addSlashCommand"), []);
     assert.deepEqual(idsOf("addWorkspaceRowBadgeItem"), ["worktree"]);
-    assert.deepEqual(idsOf("addCommandCenterItem"), ["panes-open", "panes-open-this", "toolbox-mcp", "toolbox-plugins"]);
+    assert.deepEqual(idsOf("addCommandCenterItem"), ["panes-open", "panes-open-this"]);
+  });
+
+  test("Atrium Toolbox's /mcp, /plugins and /plugin, its screens and Command Center items are not registered here", () => {
+    // Paseo keeps only the first plugin slash command of a name, so Atrium registering these would hide
+    // Atrium Toolbox's own (docs/ecosystem-plan.md, decision record).
+    const { client, contributions } = fakeClient();
+    loadEntry()(client);
+    const taken = contributions.filter((c) =>
+      (c.method === "addSlashCommand" && ["mcp", "plugins", "plugin"].includes(String(c.value))) ||
+      (c.method === "addScreen" && ["mcp", "plugins"].includes(String(c.value))) ||
+      (c.method === "addCommandCenterItem" && String(c.value).startsWith("toolbox-")));
+    assert.deepEqual(taken, []);
   });
 
   test("ids are unique within each kind of contribution", () => {
@@ -118,9 +105,9 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     let cleanup: () => void = () => undefined;
     assert.doesNotThrow(() => { cleanup = loadEntry(warnings)(client); });
     const kinds = new Set(contributions.map((c) => c.method));
-    for (const kept of ["addSidebarView", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
+    for (const kept of ["addSidebarView", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 12, "the sidebar, panes and toolbox contributions are all there");
+    assert.equal(contributions.length, 5, "the sidebar and panes contributions are all there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });

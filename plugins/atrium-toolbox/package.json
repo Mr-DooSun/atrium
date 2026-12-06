@@ -1,0 +1,28 @@
+{
+  "name": "atrium-toolbox",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mr-DooSun/atrium.git",
+    "directory": "plugins/atrium-toolbox"
+  },
+  "homepage": "https://github.com/Mr-DooSun/atrium/tree/main/plugins/atrium-toolbox#readme",
+  "bugs": {
+    "url": "https://github.com/Mr-DooSun/atrium/issues"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "README.md",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "assets/"
+  ],
+  "type": "module"
+}

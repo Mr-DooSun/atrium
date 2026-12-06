@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
 import * as toolboxTypes from "../shared/toolbox/types.ts";
-import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox.ts";
+import { join } from "node:path";
+import { createReact, findAll, loadClient, typeName } from "../../../tests/helpers/client-sandbox.ts";
+
+const root = join(import.meta.dirname, "..");
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -21,6 +24,7 @@ describe("Plugins screen: Paseo is native-only (A-2)", () => {
   function render(params: Record<string, string>) {
     const { react, mount } = createReact();
     const mod = loadClient<Any>("client/toolbox/plugins-screen.tsx", ["PluginsBody"], {
+      root,
       react,
       modules: {
         "@getpaseo/plugin/client": { useRpc: (rpc: { name: string }) => { rpcRequested.push(rpc.name); return async () => ({}); } },

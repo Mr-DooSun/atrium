@@ -38,7 +38,7 @@ function stubModule(overrides: Record<string, unknown> = {}) {
 }
 
 function load(file: string, expose: string[], modules: Record<string, unknown> = {}): Any {
-  const source = readFileSync(join(process.cwd(), file), "utf8") + `\n;Object.assign(exports, { ${expose.join(", ")} });\n`;
+  const source = readFileSync(join(import.meta.dirname, "..", file), "utf8") + `\n;Object.assign(exports, { ${expose.join(", ")} });\n`;
   const js = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -241,7 +241,7 @@ describe("installed list filters, counts and sort", () => {
     assert.equal(catalogSorts("codex").length, 1);
     assert.equal(catalogSorts("antigravity").length, 1);
     // The screen renders the control only when there is more than one sort.
-    assert.match(readFileSync(join(process.cwd(), "client/toolbox/plugins-screen.tsx"), "utf8"), /sorts\.length > 1 \?/);
+    assert.match(readFileSync(join(import.meta.dirname, "..", "client/toolbox/plugins-screen.tsx"), "utf8"), /sorts\.length > 1 \?/);
   });
 
   test("Paseo is native-only: no plugin or marketplace actions, no sources, scopes or browsing", () => {

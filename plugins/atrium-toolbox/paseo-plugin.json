@@ -1,0 +1,8 @@
+{
+  "id": "atrium-toolbox",
+  "name": "Atrium Toolbox",
+  "description": "MCP servers, plugins and usage limits for Claude Code, Codex and Antigravity in Paseo.",
+  "requirements": {
+    "paseo": ">=0.16.1"
+  }
+}

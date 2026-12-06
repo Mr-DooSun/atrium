@@ -119,6 +119,9 @@ const en = {
   expandAll: "Expand all",
   listOptions: "List options",
   collapseParentsByDefault: "Start parent rows collapsed",
+  toolboxMovedTitle: "Moved to Atrium Toolbox",
+  toolboxMovedBody: "/mcp, /plugins and the usage limits are now in Atrium Toolbox, a separate plugin. Install Atrium Toolbox from the Paseo plugin marketplace to keep using them.",
+  toolboxMovedDismiss: "Dismiss",
 };
 
 const zhCN = {
@@ -238,6 +241,9 @@ const zhCN = {
   expandAll: "全部展开",
   listOptions: "列表选项",
   collapseParentsByDefault: "默认折叠上级会话",
+  toolboxMovedTitle: "已移至 Atrium Toolbox",
+  toolboxMovedBody: "/mcp、/plugins 和用量限额现在位于独立插件 Atrium Toolbox 中。如需继续使用，请从 Paseo 插件市场安装 Atrium Toolbox。",
+  toolboxMovedDismiss: "关闭",
 };
 
 const ptBR = {
@@ -357,6 +363,9 @@ const ptBR = {
   expandAll: "Expandir tudo",
   listOptions: "Opções da lista",
   collapseParentsByDefault: "Começar com sessões principais recolhidas",
+  toolboxMovedTitle: "Movido para o Atrium Toolbox",
+  toolboxMovedBody: "/mcp, /plugins e os limites de uso agora estão no Atrium Toolbox, um plugin separado. Instale o Atrium Toolbox pelo marketplace de plugins do Paseo para continuar usando esses recursos.",
+  toolboxMovedDismiss: "Fechar",
 };
 
 export const sidebarText = defineTranslations({
@@ -479,6 +488,9 @@ export const sidebarText = defineTranslations({
       expandAll: "모두 펼치기",
       listOptions: "목록 메뉴",
       collapseParentsByDefault: "상위 세션을 접힌 채로 시작",
+      toolboxMovedTitle: "Atrium Toolbox로 옮겼습니다",
+      toolboxMovedBody: "/mcp, /plugins와 사용량 한도는 이제 별도 플러그인인 Atrium Toolbox에 있습니다. 계속 쓰려면 Paseo 플러그인 마켓플레이스에서 Atrium Toolbox를 설치하세요.",
+      toolboxMovedDismiss: "닫기",
     },
     ja: {
       startChat: "新しいチャットを開始",
@@ -597,6 +609,9 @@ export const sidebarText = defineTranslations({
       expandAll: "すべて展開",
       listOptions: "リストのメニュー",
       collapseParentsByDefault: "親セッションを折りたたんだ状態で表示",
+      toolboxMovedTitle: "Atrium Toolbox に移動しました",
+      toolboxMovedBody: "/mcp、/plugins と使用量の上限は、別のプラグインである Atrium Toolbox に移りました。引き続き使うには、Paseo のプラグインマーケットプレイスから Atrium Toolbox をインストールしてください。",
+      toolboxMovedDismiss: "閉じる",
     },
     "zh-CN": zhCN,
     zh: zhCN,
@@ -717,6 +732,9 @@ export const sidebarText = defineTranslations({
       expandAll: "Expandir todo",
       listOptions: "Opciones de la lista",
       collapseParentsByDefault: "Empezar con las sesiones principales contraídas",
+      toolboxMovedTitle: "Movido a Atrium Toolbox",
+      toolboxMovedBody: "/mcp, /plugins y los límites de uso ahora están en Atrium Toolbox, un plugin aparte. Instala Atrium Toolbox desde el marketplace de plugins de Paseo para seguir usándolos.",
+      toolboxMovedDismiss: "Cerrar",
     },
     fr: {
       startChat: "Démarrer une discussion",
@@ -835,6 +853,9 @@ export const sidebarText = defineTranslations({
       expandAll: "Tout déplier",
       listOptions: "Options de la liste",
       collapseParentsByDefault: "Replier les sessions parentes au départ",
+      toolboxMovedTitle: "Déplacé vers Atrium Toolbox",
+      toolboxMovedBody: "/mcp, /plugins et les limites d'usage sont désormais dans Atrium Toolbox, un plugin distinct. Installez Atrium Toolbox depuis la marketplace de plugins de Paseo pour continuer à les utiliser.",
+      toolboxMovedDismiss: "Fermer",
     },
     "pt-BR": ptBR,
     pt: ptBR,
@@ -955,6 +976,9 @@ export const sidebarText = defineTranslations({
       expandAll: "Развернуть всё",
       listOptions: "Меню списка",
       collapseParentsByDefault: "Сворачивать родительские сеансы по умолчанию",
+      toolboxMovedTitle: "Перенесено в Atrium Toolbox",
+      toolboxMovedBody: "/mcp, /plugins и лимиты использования теперь в отдельном плагине Atrium Toolbox. Чтобы и дальше ими пользоваться, установите Atrium Toolbox из маркетплейса плагинов Paseo.",
+      toolboxMovedDismiss: "Закрыть",
     },
     ar: {
       startChat: "بدء محادثة جديدة",
@@ -1073,6 +1097,9 @@ export const sidebarText = defineTranslations({
       expandAll: "توسيع الكل",
       listOptions: "خيارات القائمة",
       collapseParentsByDefault: "طي الجلسات الرئيسية افتراضيًا",
+      toolboxMovedTitle: "نُقلت إلى Atrium Toolbox",
+      toolboxMovedBody: "أصبحت /mcp و/plugins وحدود الاستخدام الآن في Atrium Toolbox، وهي إضافة منفصلة. ثبّت Atrium Toolbox من سوق إضافات Paseo لمواصلة استخدامها.",
+      toolboxMovedDismiss: "إغلاق",
     },
   },
 });
