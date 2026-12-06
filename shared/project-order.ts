@@ -6,6 +6,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { TreeNode } from "./tree";
 import { hiddenProjectSchema } from "./project-rpc";
+import { sessionGroupsSchema } from "./session-groups";
 
 const Order = z.array(z.string().min(1)).max(1000);
 /** Parent key → its children's keys in order. A project's own rows go under `rootsGroup(path)`. */
@@ -15,7 +16,13 @@ export type NodeOrders = Readonly<Record<string, readonly string[]>>;
 export const getProjectOrder = defineRpc({
   name: "project.order.get",
   input: z.object({}),
-  output: z.object({ order: Order, nodes: NodeOrders, hiddenProjects: z.array(hiddenProjectSchema).default([]) }),
+  output: z.object({
+    order: Order,
+    nodes: NodeOrders,
+    hiddenProjects: z.array(hiddenProjectSchema).default([]),
+    // Absent from servers before session groups.
+    groups: sessionGroupsSchema.default([]),
+  }),
 });
 
 /** Sets the order of one parent's children; an empty order goes back to the default. */

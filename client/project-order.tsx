@@ -7,6 +7,7 @@ import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { getProjectOrder, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
 import type { HiddenProject } from "../shared/project-rpc";
+import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 
@@ -15,12 +16,15 @@ const KEY = PROJECT_ORDER_KEY;
 const NONE: readonly string[] = [];
 const NO_NODES: NodeOrders = {};
 const NO_HIDDEN: readonly HiddenProject[] = [];
+const NO_GROUPS: readonly SessionGroup[] = [];
 
 export interface Saved {
   order: readonly string[];
   nodes: NodeOrders;
   /** Projects hidden from the Atrium sidebar, by host and id. Absent from older servers. */
   hiddenProjects?: readonly HiddenProject[];
+  /** Session groups, in sidebar order. Absent from older servers. */
+  groups?: readonly SessionGroup[];
 }
 
 export interface ProjectOrder {
@@ -32,12 +36,16 @@ export interface ProjectOrder {
   saveNodes(group: string, order: readonly string[]): void;
   /** Projects hidden from this sidebar (project.hide), kept by the daemon with the order. */
   hidden: readonly HiddenProject[];
+  /** Session groups made by hand, kept by the daemon with the order. */
+  groups: readonly SessionGroup[];
+  saveGroups(groups: readonly SessionGroup[]): void;
 }
 
 export function useProjectOrder(): ProjectOrder {
   const get = useRpc(getProjectOrder);
   const set = useRpc(setProjectOrder);
   const setNodes = useRpc(setNodeOrder);
+  const setGroups = useRpc(setSessionGroups);
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
@@ -51,14 +59,19 @@ export function useProjectOrder(): ProjectOrder {
   // back, onto whatever the cache holds by then: a hide/unhide answered in the meantime (its
   // hiddenProjects) or another save must not be undone with it. Then the daemon's copy is fetched.
   const optimistic = useCallback(
-    (change: (current: Saved) => Saved, revert: (current: Saved, previous: Saved) => Saved, send: () => Promise<unknown>) => {
+    (
+      change: (current: Saved) => Saved,
+      revert: (current: Saved, previous: Saved) => Saved,
+      send: () => Promise<unknown>,
+      failed: "orderFailed" | "groupsFailed" = "orderFailed",
+    ) => {
       const previous = queryClient.getQueryData<Saved>(KEY) ?? { order: NONE, nodes: NO_NODES };
       queryClient.setQueryData<Saved>(KEY, change(previous));
       send().catch(() => {
         const current = queryClient.getQueryData<Saved>(KEY);
         if (current) queryClient.setQueryData<Saved>(KEY, revert(current, previous));
         void queryClient.invalidateQueries({ queryKey: KEY });
-        toast.error(t("orderFailed"));
+        toast.error(t(failed));
       });
     },
     [queryClient, toast, t],
@@ -81,11 +94,23 @@ export function useProjectOrder(): ProjectOrder {
       ),
     [optimistic, setNodes],
   );
+  const saveGroups = useCallback(
+    (groups: readonly SessionGroup[]) =>
+      optimistic(
+        (current) => ({ ...current, groups: [...groups] }),
+        (current, previous) => ({ ...current, groups: previous.groups }),
+        () => setGroups({ groups: groups.map((g) => ({ ...g, members: [...g.members] })) }),
+        "groupsFailed",
+      ),
+    [optimistic, setGroups],
+  );
   return {
     saved: query.data?.order ?? NONE,
     nodes: query.data?.nodes ?? NO_NODES,
     hidden: query.data?.hiddenProjects ?? NO_HIDDEN,
+    groups: query.data?.groups ?? NO_GROUPS,
     save,
+    saveGroups,
     saveNodes,
   };
 }
@@ -302,6 +327,7 @@ export function SessionMenu({
   onClose,
   onOpenInPanes,
   onRename,
+  onGroup,
   onArchive,
   onDelete,
   p,
@@ -312,6 +338,8 @@ export function SessionMenu({
   onOpenInPanes?: () => void;
   /** Workspace rows only: compact layouts have no hover button to rename with. */
   onRename?: () => void;
+  /** Put the session in a group, or take it out. */
+  onGroup?: () => void;
   onArchive?: () => void;
   onDelete?: () => void;
   p: Palette;
@@ -351,6 +379,7 @@ export function SessionMenu({
       <Modal.Content>
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
+        {onGroup ? item("Layers", t("addToGroup"), onGroup) : null}
         {onArchive ? item("Archive", t("archive"), onArchive) : null}
         {onDelete ? item("Trash2", t("deleteSession"), onDelete, true) : null}
       </Modal.Content>
