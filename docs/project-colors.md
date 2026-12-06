@@ -28,8 +28,8 @@ per session, so the color belongs to the project instead.
 | Meaning | Where | Shapes it already uses |
 |---|---|---|
 | Family (parent–child panes) | `FAMILY_COLORS` / `familyColor`, `client/panes/screen.tsx:53`. The same 8 hexes in both themes. | 2 px band line above panes, 8 px link dot between panes, wide pill badge ("Family · N", radius 10) in the band, **whole pane border** (3 px top). |
-| Worktree | `WORKTREE` / `worktreeColor`, `client/look.ts`. | 3 px vertical bar on a row's left edge (`WorktreeBar`), icon + branch text, outlined folder chip (`WorktreeBadge`), branch names in `BranchesBelow` (`nested-sidebar.tsx:1660`). |
-| Status | `DOT` in `look.ts` → `p.running/warning/danger/success`. | 6 px dot, spinning ring, `CircleAlert` icon (`StatusMark`, 16 × 20 slot). `+n/-n` diff text. Send button fill (`p.running`). |
+| Worktree | `WORKTREE` (`client/theme.ts`) / `worktreeColor` (`client/look.ts`). | 3 px vertical bar on a row's left edge (`WorktreeBar`), icon + branch text, outlined folder chip (`WorktreeBadge`), branch names in `BranchesBelow` (`nested-sidebar.tsx:1660`). |
+| Status | `DOT` in `client/theme.ts` → `p.running/warning/danger/success`. | 6 px dot, spinning ring, `CircleAlert` icon (`StatusMark`, 16 × 20 slot). `+n/-n` diff text. Send button fill (`p.running`). |
 
 **Free shape:** no existing mark is a filled *square* with a *single letter*. The family pill is the
 nearest relative: filled, with text in `readableOn`. It differs in every other way. It is a wide
@@ -270,9 +270,13 @@ Mitigations:
    index at that moment and **persist** it in `projectColors`. You get least-used-first without the
    drift, because it never recomputes. This is not part of stages 1–2.
 
-## 6. API (core, `client/look.ts` plus a new `client/project-tile.tsx`)
+## 6. API (core, `client/theme.ts` and `client/look.ts` plus a new `client/project-tile.tsx`)
 
-### 6.1 `client/look.ts`
+### 6.1 `client/theme.ts` and `client/look.ts`
+
+`Palette`, `PROJECT_COLORS` and `palette()` are in `client/theme.ts` (a file Atrium Toolbox shares,
+see `scripts/plugins.ts`); `hash`, `projectColorIndex` and `projectColor` are in `client/look.ts`,
+which re-exports the theme.
 
 ```ts
 import { projectOrderKey } from "../shared/project-order";
@@ -408,8 +412,9 @@ start at the same time as core. If core has not landed, stub `ProjectTile` local
 commit the stub.
 
 ### core
-- `client/look.ts`: `PROJECT_COLORS`, `Palette.projects`, the `palette()` field, a shared
-  `hash()` (keep `worktreeColor` output byte-identical), `projectColorIndex`, `projectColor`.
+- `client/theme.ts`: `PROJECT_COLORS`, `Palette.projects`, the `palette()` field.
+- `client/look.ts`: a shared `hash()` (keep `worktreeColor` output byte-identical),
+  `projectColorIndex`, `projectColor`.
 - `client/project-tile.tsx` (new): `projectInitial`, `ProjectTile`.
 - `tests/project-color.test.ts` (new), using the `theme()` helper pattern from
   `tests/worktree-badge.test.ts`:

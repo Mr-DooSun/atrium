@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
-import { COMMON_FILES, ORIGIN, copyTargets, pluginRootPath, repoRoot } from "../scripts/plugins.ts";
+import { COMMON_FILES, COMMON_MARKER, ORIGIN, copyTargets, pluginRootPath, repoRoot, strayCopies } from "../scripts/plugins.ts";
 
 const originRoot = pluginRootPath(ORIGIN);
 
@@ -28,6 +28,14 @@ test("every plugin's copy of a common file is byte-for-byte the original", () =>
     }
   }
   assert.deepEqual(problems, [], "edit the Atrium original, then run npm run sync:common");
+});
+
+test("every common file starts with the common-file marker, so a leftover copy can be found", () => {
+  assert.deepEqual(COMMON_FILES.filter((file) => !readFileSync(join(originRoot, file), "utf8").startsWith(COMMON_MARKER)), []);
+});
+
+test("no plugin keeps a common-file copy that COMMON_FILES no longer lists", () => {
+  assert.deepEqual(strayCopies(), [], "delete the copy, or add its file back to COMMON_FILES");
 });
 
 /** Module specifiers a file imports or re-exports, type-only ones included. */

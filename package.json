@@ -31,7 +31,7 @@
     "typecheck:atrium": "tsc --noEmit",
     "typecheck:toolbox": "tsc -p plugins/atrium-toolbox/tsconfig.json --noEmit",
     "test": "npm run test:atrium && npm run test:toolbox",
-    "test:atrium": "ATRIUM_PLUGIN=atrium node --import tsx --test tests/*.test.ts",
+    "test:atrium": "node --import tsx --test tests/*.test.ts",
     "test:toolbox": "ATRIUM_PLUGIN=atrium-toolbox node --import tsx --test tests/runtime-imports.test.ts tests/common-files.test.ts",
     "typecheck:tests": "npm run typecheck:tests:atrium && npm run typecheck:tests:toolbox",
     "typecheck:tests:atrium": "tsc -p tsconfig.tests.json --noEmit",

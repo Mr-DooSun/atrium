@@ -41,7 +41,7 @@ Need a contract change? Do not edit it; describe the change in your final report
 - Parse JSON output when the CLI offers it (`--json`); otherwise parse text defensively and keep
   unknown lines out rather than guessing.
 - `npm run typecheck` must pass. Unit tests: `node --test tests/<file>.test.ts` with fixtures.
-- Client code: React Native primitives only, colors from theme (see `client/look.ts`), no DOM.
+- Client code: React Native primitives only, colors from theme (see `client/theme.ts`), no DOM.
 
 ## Decisions (orchestrator)
 - File-edit actions (adapters that change a config file instead of running a CLI) report

@@ -1,9 +1,10 @@
 // Copies the common files (scripts/plugins.ts) from Atrium to every other plugin.
 //   npm run sync:common            write the copies
 //   npm run sync:common -- --check list missing or stale copies and exit 1, writing nothing
+// Either way, a copy whose file is no longer in COMMON_FILES is reported (exit 1), never deleted.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { COMMON_FILES, ORIGIN, copyTargets, pluginRootPath, repoRoot } from "./plugins.ts";
+import { COMMON_FILES, ORIGIN, copyTargets, pluginRootPath, repoRoot, strayCopies } from "./plugins.ts";
 
 const check = process.argv.includes("--check");
 const stale: string[] = [];
@@ -21,8 +22,16 @@ for (const file of COMMON_FILES) {
   }
 }
 
+const stray = strayCopies();
+let failed = false;
 if (check && stale.length) {
   console.error(`Common file copies differ from their originals; run npm run sync:common:\n  ${stale.join("\n  ")}`);
-  process.exit(1);
+  failed = true;
+} else {
+  console.log(stale.length ? `Updated: ${stale.join(", ")}` : "Common file copies are up to date.");
 }
-console.log(stale.length ? `${check ? "Stale" : "Updated"}: ${stale.join(", ")}` : "Common file copies are up to date.");
+if (stray.length) {
+  console.error(`Common file copies no longer in COMMON_FILES (scripts/plugins.ts); delete them or list them again:\n  ${stray.join("\n  ")}`);
+  failed = true;
+}
+if (failed) process.exit(1);
