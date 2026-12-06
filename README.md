@@ -2,7 +2,7 @@
 
 A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named session groups, restore for recently archived sessions and worktree badges.
 
-> **MCP, plugins and usage limits moved to [Atrium Toolbox](plugins/atrium-toolbox/README.md).** The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts are now a separate plugin, `mr-doosun/atrium-toolbox`. Update Atrium first, then install Atrium Toolbox (see [Install](#install)).
+> **MCP, plugins and usage limits moved to [Atrium Toolbox](https://github.com/Mr-DooSun/atrium/blob/main/plugins/atrium-toolbox/README.md).** The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts are now a separate plugin, `mr-doosun/atrium-toolbox`. Update Atrium first, then install Atrium Toolbox (see [Install](#install)).
 
 ![Claude Code subagents running under their parent in the Atrium sidebar](assets/listing-00-subagent-rows.jpg)
 
@@ -61,7 +61,7 @@ Atrium runs on the daemon host with your user's permissions and sends no telemet
 
 - It talks only to the Paseo daemon and the Paseo hosts the app is connected to.
 - It runs read-only `git` in session folders for worktree badges, and the `paseo` CLI only after you confirm a delete.
-- It reads Paseo's config. It writes the sidebar order file, the pane layout file and the `~/.paseo-chat` folder.
+- It reads only `$PASEO_HOME/server-id`, when the daemon API does not give the host ID. It writes the sidebar order file, the pane layout file and the `~/.paseo-chat` folder.
 
 The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). What Atrium Toolbox reads and runs is in [its overview](plugins/atrium-toolbox/OVERVIEW.md#data-access-and-limits).
 

@@ -73,7 +73,7 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 
 - `~/.paseo/atrium/project-order.json` 或 `$PASEO_HOME` 下对应的文件保存项目和会话顺序、由主机与项目 ID 组成的 `hiddenProjects` 列表，以及 `groups`（每个分组包含你起的名称和其中的会话 ID）。删除项目时会移除该主机下对应的条目。如果文件尚不存在，会从同一守护进程目录的旧版 `nested-agents/project-order.json` 迁移一次。
 - 守护进程通过布局 RPC 将本主机的会话引用、分屏布局、宽度和当前焦点保存到 `$PASEO_HOME/atrium/pane-layout/<host-hash>.json`。首次使用时可以从旧版布局迁移。
-- 网页端和 Electron 使用本地存储保存侧边栏折叠状态和手动展开的行、跨主机分屏布局及命名组合。 Paseo 将「通用」区的预览数量和「默认折叠上级会话」保存在插件的设备设置中。
+- 网页端和 Electron 使用本地存储保存侧边栏折叠状态和手动展开的行、跨主机分屏布局及命名组合。 Paseo 将「通用」区的预览数量、「默认折叠上级会话」以及是否已关闭 Atrium Toolbox 迁移提示保存在插件的设备设置中。
 - `~/.paseo-chat` 目录用于「通用」聊天。
 
 **保护措施和限制**

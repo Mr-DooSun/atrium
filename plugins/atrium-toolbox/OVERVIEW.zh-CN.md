@@ -1,4 +1,4 @@
-Atrium Toolbox 是 Paseo 中面向 Claude Code、Codex 和 Antigravity 的 MCP 与插件管理工具，并显示你使用的每个 Claude 和 Codex 账户的用量限额。在代理对话中，`/mcp` 可以查看、添加和移除 MCP 服务器，`/plugins` 可以浏览插件市场（marketplace）目录，并按配置（账户）安装、更新、启用或停用插件，执行前会显示确切的命令。在多账户环境中，Paseo 用量面板中的用量卡片会显示每个额外 Claude 或 Codex 账户的套餐、五小时、每周和模型专属限额。
+Atrium Toolbox 是 Paseo 中面向 Claude Code、Codex 和 Antigravity 的 MCP 与插件管理工具，并显示额外 Claude 和 Codex 账户的用量限额。在代理对话中，`/mcp` 可以查看、添加和移除 MCP 服务器，`/plugins` 可以浏览插件市场（marketplace）目录，并按配置（账户）安装、更新、启用或停用插件，执行前会显示确切的命令。在多账户环境中，Paseo 用量面板中的用量卡片会显示每个额外 Claude 或 Codex 账户的套餐、五小时、每周和模型专属限额。
 
 Atrium Toolbox 可以单独使用，不需要 Atrium。它就是以前包含在 Atrium 中的工具箱和用量部分；侧边栏和分屏仍在 Atrium 中。
 

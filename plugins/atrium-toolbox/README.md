@@ -1,8 +1,8 @@
 # Atrium Toolbox
 
-A Paseo plugin that manages MCP servers and plugins for Claude Code, Codex and Antigravity, and shows usage limits for every Claude and Codex account you run. `/mcp` and `/plugins` (or `/plugin`) open full screens in an agent chat: list, add and remove MCP servers, browse marketplace catalogs, and install, update, enable, disable and remove plugins per profile (account), with the exact command shown before anything runs.
+A Paseo plugin that manages MCP servers and plugins for Claude Code, Codex and Antigravity, and shows usage limits for your additional Claude and Codex accounts. `/mcp` and `/plugins` (or `/plugin`) open full screens in an agent chat: list, add and remove MCP servers, browse marketplace catalogs, and install, update, enable, disable and remove plugins per profile (account). Plugin and marketplace changes and MCP additions show the exact command before they run.
 
-Atrium Toolbox used to be part of [Atrium](../../README.md), the multi-agent sidebar. It works on its own; you don't need Atrium installed.
+Atrium Toolbox used to be part of [Atrium](https://github.com/Mr-DooSun/atrium/blob/main/README.md), the multi-agent sidebar. It works on its own; you don't need Atrium installed.
 
 ![Plugin catalogs in Atrium Toolbox](assets/listing-03-plugins.jpg)
 
@@ -62,7 +62,7 @@ Atrium Toolbox runs on the daemon host with your user's permissions and sends no
 - It runs the `claude`, `codex` and `agy` CLIs (and, on macOS, `/usr/bin/security` to read Claude logins from the Keychain). Changes run only after you confirm.
 - It reads Paseo's provider config, the additional accounts' identity, credential and session-log files, and MCP config files. It writes Antigravity's `mcp_config.json` only when you change an Antigravity MCP server.
 
-The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). Usage details are in [docs/usage-monitor.md](docs/usage-monitor.md).
+The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). Usage details are in [docs/usage-monitor.md](https://github.com/Mr-DooSun/atrium/blob/main/plugins/atrium-toolbox/docs/usage-monitor.md).
 
 ## Development
 
@@ -74,7 +74,7 @@ npm run typecheck:toolbox
 npm run test:toolbox
 ```
 
-Branching, release and review rules are in [RELEASING.md](../../RELEASING.md).
+Branching, release and review rules are in [RELEASING.md](https://github.com/Mr-DooSun/atrium/blob/main/RELEASING.md).
 
 ## License
 
