@@ -2,6 +2,7 @@
   "name": "atrium-toolbox",
   "version": "0.1.0",
   "private": true,
+  "description": "MCP and plugin manager for Claude Code, Codex and Antigravity in Paseo: add and remove MCP servers, browse marketplace catalogs and install, update, enable or disable plugins per profile after reviewing the exact command, and see usage limits for multi-account Claude and Codex setups.",
   "license": "MIT",
   "repository": {
     "type": "git",

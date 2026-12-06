@@ -38,7 +38,7 @@ Claude Code 的 Agent 工具和 Codex 的子代理运行在发起它们的代理
 
 ## 已移至 Atrium Toolbox
 
-`/mcp`、`/plugins` 界面和额外 Claude、Codex 账户的用量卡片已从 Atrium 移到 Atrium Toolbox（`mr-doosun/atrium-toolbox`），这是一个可在同一插件目录中安装的独立插件。请先更新 Atrium，再安装 Atrium Toolbox；用量卡片的顺序、隐藏状态和侧边栏固定都会保留。Atrium 不再注册 `/mcp` 和 `/plugins`，因此打开的是 Atrium Toolbox 的命令。在接下来的一两个版本中，Atrium 侧边栏会显示一次迁移提示。
+`/mcp`、`/plugins` 界面和额外 Claude、Codex 账户的用量卡片已从 Atrium 移到 Atrium Toolbox（`mr-doosun/atrium-toolbox`），这是一个可在同一插件目录中安装的独立插件。请先更新 Atrium，再安装 Atrium Toolbox；用量卡片的顺序、隐藏状态和侧边栏固定都会保留。Atrium 不再注册 `/mcp` 和 `/plugins`，因此打开的是 Atrium Toolbox 的命令。Atrium 侧边栏顶部会显示一次迁移提示，新安装的用户也会看到；关闭后，该设备上不再显示。此提示会在本版本之后的第二个次版本中移除。
 
 ## 环境要求
 

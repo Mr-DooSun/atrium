@@ -43,7 +43,16 @@ paseo plugin add git:Mr-DooSun/atrium:plugins/atrium-toolbox
 
 You can also paste either identifier into **Settings → Plugins → Plugin source** and select **Install plugin**. Everything works without further setup.
 
-**Coming from Atrium?** Update Atrium first, then install Atrium Toolbox. Both use the same usage source IDs, so your usage cards keep their order, hidden state and sidebar pins.
+### Coming from Atrium 0.15 or earlier
+
+Atrium 0.15 and earlier register the same usage sources (`claude-profiles`, `codex-profiles`) as Atrium Toolbox, and the daemon refuses a second copy. Install in this order:
+
+1. Update Atrium to the version that no longer includes the toolbox and usage cards.
+2. Install Atrium Toolbox.
+
+If you install Atrium Toolbox while an older Atrium is still enabled, the daemon rolls the install back with `Duplicate usage source: claude-profiles`. If Atrium Toolbox is already installed and shows as failed, update Atrium, then reload Atrium Toolbox in **Settings → Plugins**.
+
+Because both versions use the same usage source IDs, your usage cards keep their order, hidden state and sidebar pins.
 
 ## Data access
 
@@ -53,7 +62,7 @@ Atrium Toolbox runs on the daemon host with your user's permissions and sends no
 - It runs the `claude`, `codex` and `agy` CLIs (and, on macOS, `/usr/bin/security` to read Claude logins from the Keychain). Changes run only after you confirm.
 - It reads Paseo's provider config, the additional accounts' identity, credential and session-log files, and MCP config files. It writes Antigravity's `mcp_config.json` only when you change an Antigravity MCP server.
 
-The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits).
+The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). Usage details are in [docs/usage-monitor.md](docs/usage-monitor.md).
 
 ## Development
 
@@ -69,4 +78,4 @@ Branching, release and review rules are in [RELEASING.md](../../RELEASING.md).
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](LICENSE)

@@ -1,7 +1,40 @@
 {
   "id": "atrium-toolbox",
   "name": "Atrium Toolbox",
-  "description": "MCP servers, plugins and usage limits for Claude Code, Codex and Antigravity in Paseo.",
+  "description": "MCP and plugin manager for Claude Code, Codex and Antigravity in Paseo: add and remove MCP servers, browse marketplace catalogs and install, update, enable or disable plugins per profile after reviewing the exact command, and see usage limits for multi-account Claude and Codex setups.",
+  "translations": {
+    "ko": {
+      "description": "Paseo용 Claude Code·Codex·Antigravity MCP 및 플러그인 관리 도구: MCP 서버를 추가·삭제하고, 마켓플레이스(marketplace) 목록을 둘러보며 플러그인(plugins)을 프로필별로 설치·업데이트·켜기·끄기 전에 실행할 명령을 확인하고, 여러 계정(multi-account) Claude와 Codex의 사용량 한도(usage limits)를 보여 줍니다."
+    },
+    "ja": {
+      "description": "Paseo向けのClaude Code、Codex、AntigravityのMCPとプラグイン(plugins)の管理ツール: MCPサーバーの追加と削除、マーケットプレイス(marketplace)のカタログの閲覧、実行するコマンドを確認したうえでのプロファイルごとのプラグインのインストール、更新、有効化、無効化に加え、複数アカウント(multi-account)のClaudeとCodexの使用量の上限(usage limits)を表示します。"
+    },
+    "zh-CN": {
+      "name": "Atrium Toolbox",
+      "description": "Paseo 中面向 Claude Code、Codex 和 Antigravity 的 MCP 与插件（plugins）管理工具：添加和移除 MCP 服务器，浏览插件市场（marketplace）目录，在确认确切命令后按配置安装、更新、启用或停用插件，并显示多账户（multi-account）Claude 和 Codex 的用量限额（usage limits）。"
+    },
+    "es": {
+      "description": "Gestor de MCP y plugins para Claude Code, Codex y Antigravity en Paseo: añade y quita servidores MCP, explora catálogos de marketplace e instala, actualiza, activa o desactiva plugins por perfil tras revisar el comando exacto, y consulta los límites de uso de configuraciones multicuenta (multi-account) de Claude y Codex."
+    },
+    "fr": {
+      "description": "Gestionnaire de MCP et de plugins pour Claude Code, Codex et Antigravity dans Paseo : ajoutez et retirez des serveurs MCP, parcourez les catalogues de marketplace et installez, mettez à jour, activez ou désactivez des plugins par profil après avoir vérifié la commande exacte, et suivez les limites d'usage des configurations multi-comptes (multi-account) Claude et Codex."
+    },
+    "pt-BR": {
+      "description": "Gerenciador de MCP e plugins para Claude Code, Codex e Antigravity no Paseo: adicione e remova servidores MCP, navegue por catálogos de marketplace e instale, atualize, ative ou desative plugins por perfil depois de revisar o comando exato, e veja os limites de uso de configurações multiconta (multi-account) do Claude e do Codex."
+    },
+    "ru": {
+      "description": "Менеджер MCP и плагинов (plugins) для Claude Code, Codex и Antigravity в Paseo: добавляйте и удаляйте серверы MCP, просматривайте каталоги marketplace, устанавливайте, обновляйте, включайте и отключайте плагины по профилям после проверки точной команды и следите за лимитами использования (usage limits) нескольких аккаунтов (multi-account) Claude и Codex."
+    },
+    "ar": {
+      "description": "مدير MCP والإضافات (plugins) لـ Claude Code وCodex وAntigravity في Paseo: أضف خوادم MCP وأزلها، وتصفّح كتالوجات المتجر (marketplace)، وثبّت الإضافات وحدّثها وفعّلها أو عطّلها لكل ملف تعريف بعد مراجعة الأمر الدقيق، واطّلع على حدود الاستخدام (usage limits) لإعدادات Claude وCodex متعددة الحسابات (multi-account)."
+    }
+  },
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/listing-03-plugins.jpg",
+    "assets/listing-04-install-review.jpg",
+    "assets/listing-05-usage.jpg"
+  ],
   "requirements": {
     "paseo": ">=0.16.1"
   }

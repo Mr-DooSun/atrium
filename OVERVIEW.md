@@ -41,7 +41,7 @@ The Panes screen puts the chats of many agents next to each other, across projec
 
 ## Moved to Atrium Toolbox
 
-The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts moved from Atrium to Atrium Toolbox (`mr-doosun/atrium-toolbox`), a separate plugin you can install from the same plugin registry. Update Atrium first, then install Atrium Toolbox; the usage cards keep their order, hidden state and sidebar pins. Atrium no longer registers `/mcp` or `/plugins`, so Atrium Toolbox's commands are the ones that open. For one or two versions, the Atrium sidebar shows a one-time notice about the move.
+The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts moved from Atrium to Atrium Toolbox (`mr-doosun/atrium-toolbox`), a separate plugin you can install from the same plugin registry. Update Atrium first, then install Atrium Toolbox; the usage cards keep their order, hidden state and sidebar pins. Atrium no longer registers `/mcp` or `/plugins`, so Atrium Toolbox's commands are the ones that open. A notice about the move appears once at the top of the Atrium sidebar, new installs included; after you close it, it stays hidden on that device. The notice is removed in the second minor version after this one.
 
 ## Setup
 

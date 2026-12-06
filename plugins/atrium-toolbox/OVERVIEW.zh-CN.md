@@ -17,7 +17,7 @@ Paseo 的用量面板涵盖默认 Claude 和 Codex 账户。对于配置为 Pase
 
 ## 从 Atrium 迁移
 
-拆分前的 Atrium 版本包含这些界面和用量卡片。请先更新 Atrium，再安装 Atrium Toolbox：两者使用相同的用量来源 ID（Claude profiles 和 Codex profiles），因此卡片的顺序、隐藏状态和侧边栏固定都会保留；同一来源重复注册时 Paseo 会拒绝，不会出现重复卡片。Atrium 不再注册 `/mcp` 和 `/plugins`。
+拆分前的 Atrium 版本包含这些界面和用量卡片。请先更新 Atrium，再安装 Atrium Toolbox：两者使用相同的用量来源 ID（Claude profiles 和 Codex profiles），因此卡片的顺序、隐藏状态和侧边栏固定都会保留；同一来源重复注册时 Paseo 会拒绝，不会出现重复卡片。Atrium 不再注册 `/mcp` 和 `/plugins`。如果在旧版 Atrium 仍启用时安装了 Atrium Toolbox 并显示为失败，请先更新 Atrium，再在「设置 → 插件」中重新加载 Atrium Toolbox。
 
 ## 环境要求
 
