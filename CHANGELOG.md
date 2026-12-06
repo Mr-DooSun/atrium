@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-06
+
 ### Added
 
 - Recently archived, at the bottom of the sidebar: the last three sessions archived in the past day, each with Restore. In Paseo, closing an agent's tab (Cmd+W included) archives and stops it with no undo; Restore brings the session back with its conversation and opens it. A session archived within the last minute is highlighted and the section opens by itself, so a tab closed by mistake is one press away. A sub-agent archived with its parent is folded into the parent's row. If its workspace was archived too, the restored session may stay out of the tree until the workspace is restored in Paseo.
@@ -232,7 +234,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.13.0
 [0.12.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.11.0
