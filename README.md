@@ -1,6 +1,6 @@
 # Atrium
 
-A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, split-view panes, usage limits for additional Claude and Codex accounts, and `/mcp` and `/plugins` screens for every configured agent CLI.
+A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, split-view panes, named session groups, restore for recently archived sessions, usage limits for additional Claude and Codex accounts, and `/mcp` and `/plugins` screens for every configured agent CLI.
 
 ![Claude Code subagents running under their parent in the Atrium sidebar](assets/listing-00-subagent-rows.jpg)
 
@@ -15,6 +15,8 @@ A Paseo plugin for working with many agents at once: an agent tree sidebar that 
 ## Features
 
 - **Agent tree sidebar.** Workspaces and agents as a tree built from Paseo's parent agent records; sub-agents in their own worktrees show under the agent that started them. Drag projects and sessions to reorder them (long-press menu on mobile), rename workspaces, archive sessions, remove projects, and keep project-less chats in a pinned General section.
+- **Session groups.** Put the sessions you pick, from any project, under names of your own at the top of the sidebar; every client sees the same groups.
+- **Recently archived.** In Paseo, closing an agent's tab (Cmd+W included) archives and stops it. The last three sessions archived in the past day sit at the bottom of the sidebar with Restore, which brings a session back with its conversation.
 - **Built-in subagents.** Claude Code Agent-tool and Codex subagents appear as small rows under the agent that started them, with their type, task and running or failed state; finished ones fold into one "Subagents done: N" line. See [OVERVIEW.md](OVERVIEW.md#built-in-subagents).
 - **Worktree badges.** On session rows and single-agent workspace rows, a session in a linked git worktree shows its branch, the worktree's folder name and a colored bar, one color per worktree; a session in the main checkout shows its branch only when it is off the default branch. When you split work across several `git worktree` checkouts you can see at a glance which session runs where.
 - **Usage for additional accounts.** Cards in Paseo's usage panel for each extra Claude or Codex account configured as a Paseo provider: plan, 5-hour, weekly and model-specific limits with reset times, and local token totals.
