@@ -13,6 +13,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Built-in Claude Code and Codex subagents show as small dimmed rows under the agent that started them, with a running or failed mark; finished ones fold into one "Subagents done: N" line, and selecting a row opens the parent in Panes at that call.
 - Delete a chat for good from its row in General, as in the tree: the trash button on hover, or Delete session in the long-press menu on touch. It takes the chat's sub-sessions and archives the chat's workspace when nothing else is left in it.
+- Recently archived, at the bottom of the sidebar: the last three sessions archived in the past day, each with Restore. In Paseo, closing an agent's tab (Cmd+W included) archives and stops it with no undo; Restore brings the session back with its conversation and opens it. A session archived within the last minute is highlighted and the section opens by itself, so a tab closed by mistake is one press away. A sub-agent archived with its parent is folded into the parent's row. If its workspace was archived too, the restored session may stay out of the tree until the workspace is restored in Paseo.
 
 ### Fixed
 
