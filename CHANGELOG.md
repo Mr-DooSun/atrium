@@ -253,7 +253,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.15.0
 [0.14.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.13.0
 [0.12.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.12.0
