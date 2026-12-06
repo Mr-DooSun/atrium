@@ -9,7 +9,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- `/mcp`, `/plugins` (and `/plugin`), their Command Center items, the MCP and plugin manager screens and the usage limits of extra Claude Code and Codex profiles moved to Atrium Toolbox, a separate plugin in this repository (`plugins/atrium-toolbox`). Atrium no longer registers them, so it cannot hide Atrium Toolbox's own slash commands. The usage sources keep their IDs (`claude-profiles`, `codex-profiles`) and account keys, so card order, hidden cards and sidebar pins carry over once Atrium Toolbox is installed. Update Atrium first, then install Atrium Toolbox: a daemon refuses the second plugin that registers the same usage source.
+- `/mcp`, `/plugins` (and `/plugin`), their Command Center items, the MCP and plugin manager screens and the usage limits of extra Claude Code and Codex profiles moved to Atrium Toolbox, a separate plugin in this repository (`plugins/atrium-toolbox`). Atrium no longer registers them, so it cannot hide Atrium Toolbox's own slash commands. The usage sources keep their IDs (`claude-profiles`, `codex-profiles`) and account keys, so card order, hidden cards and sidebar pins carry over once Atrium Toolbox is installed. Update Atrium first, then install Atrium Toolbox. Next to an Atrium release from before the split, which still registers these usage sources, Atrium Toolbox installs and runs `/mcp` and `/plugins`, but leaves usage limits off and logs a warning; after updating Atrium, reload Atrium Toolbox (Settings > Plugins, or `paseo plugin reload`) to turn them on.
 
 ### Added
 
