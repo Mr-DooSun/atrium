@@ -1,16 +1,14 @@
 # Atrium
 
-A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named session groups, restore for recently archived sessions, usage limits for additional Claude and Codex accounts, and `/mcp` and `/plugins` screens for every configured agent CLI.
+A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named session groups, restore for recently archived sessions and worktree badges.
+
+> **MCP, plugins and usage limits moved to [Atrium Toolbox](plugins/atrium-toolbox/README.md).** The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts are now a separate plugin, `mr-doosun/atrium-toolbox`. Update Atrium first, then install Atrium Toolbox (see [Install](#install)).
 
 ![Claude Code subagents running under their parent in the Atrium sidebar](assets/listing-00-subagent-rows.jpg)
 
 ![Atrium agent tree sidebar with worktree badges](assets/listing-01-agent-tree.jpg)
 
 ![Many agent chats side by side in Panes](assets/listing-02-panes.jpg)
-
-![Plugin catalogs in the toolbox](assets/listing-03-plugins.jpg)
-
-![Install review showing the exact command](assets/listing-04-install-review.jpg)
 
 ## Features
 
@@ -20,19 +18,16 @@ A Paseo plugin for working with many agents at once: an agent tree sidebar that 
 - **Recently archived.** In Paseo, closing an agent's tab (Cmd+W included) archives and stops it. The last three sessions archived in the past day sit at the bottom of the sidebar with Restore, which brings a session back with its conversation.
 - **Built-in subagents.** Claude Code Agent-tool and Codex subagents appear as small rows under the agent that started them, with their type, task and running or failed state; finished ones fold into one "Subagents done: N" line. See [OVERVIEW.md](OVERVIEW.md#built-in-subagents).
 - **Worktree badges.** On session rows and single-agent workspace rows, a session in a linked git worktree shows its branch, the worktree's folder name and a colored bar, one color per worktree; a session in the main checkout shows its branch only when it is off the default branch. When you split work across several `git worktree` checkouts you can see at a glance which session runs where.
-- **Usage for additional accounts.** Cards in Paseo's usage panel for each extra Claude or Codex account configured as a Paseo provider: plan, 5-hour, weekly and model-specific limits with reset times, and local token totals.
-- **MCP and plugin toolbox.** `/mcp`, `/plugins` (or `/plugin`) and Command Center items open screens to list, add and remove MCP servers and to browse, install, remove, enable, disable and update plugins for Claude Code, Codex, Antigravity and Paseo, per profile (account). Every change shows the exact command and asks for confirmation first.
 
-The sidebar and the toolbox are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic.
+The sidebar and panes are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic.
 
 See [OVERVIEW.md](OVERVIEW.md) for the full description.
 
 ## Requirements
 
 - Paseo 0.16.1 or later.
-- For the toolbox: the agent CLIs you want to manage (`claude`, `codex`, `agy`) and the `paseo` CLI installed on the daemon host.
+- For deleting sessions and projects: the `paseo` CLI installed on the daemon host.
 - For worktree badges: `git` installed on the daemon host. Without it the sidebar works as usual, just without badges.
-- For usage cards: a Claude or Codex account configured as a Paseo provider (for example a custom provider that extends `claude` with its own `CLAUDE_CONFIG_DIR`) and logged in.
 
 ## Install
 
@@ -50,17 +45,25 @@ paseo plugin add git:Mr-DooSun/atrium
 
 You can also paste either identifier into **Settings → Plugins → Plugin source** and select **Install plugin**.
 
-Then choose **Settings → Sidebar → Sidebar view → Atrium** to use the agent tree. The usage cards and the toolbox commands work without further setup.
+Then choose **Settings → Sidebar → Sidebar view → Atrium** to use the agent tree. Panes work without further setup.
+
+For `/mcp`, `/plugins` and the usage cards, install Atrium Toolbox after updating Atrium:
+
+```bash
+paseo plugin add mr-doosun/atrium-toolbox
+```
+
+Or from Git: `paseo plugin add git:Mr-DooSun/atrium:plugins/atrium-toolbox`.
 
 ## Data access
 
 Atrium runs on the daemon host with your user's permissions and sends no telemetry. In short:
 
-- It sends each additional Claude account's OAuth token to `https://api.anthropic.com/api/oauth/usage` to read that account's limits, and downloads the public catalog from `https://plugins.paseo.sh/index.json`.
-- It runs the `claude`, `codex`, `agy`, `paseo` and `git` CLIs (and, on macOS, `/usr/bin/security` to read Claude logins from the Keychain). Changes run only after you confirm.
-- It reads Paseo's provider config, the additional accounts' identity, credential and session-log files, and MCP config files. It writes the sidebar order file, the `~/.paseo-chat` folder, and Antigravity's `mcp_config.json` when you change an Antigravity MCP server.
+- It talks only to the Paseo daemon and the Paseo hosts the app is connected to.
+- It runs read-only `git` in session folders for worktree badges, and the `paseo` CLI only after you confirm a delete.
+- It reads Paseo's config. It writes the sidebar order file, the pane layout file and the `~/.paseo-chat` folder.
 
-The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). Usage details are in [docs/usage-monitor.md](docs/usage-monitor.md).
+The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). What Atrium Toolbox reads and runs is in [its overview](plugins/atrium-toolbox/OVERVIEW.md#data-access-and-limits).
 
 ## Development
 

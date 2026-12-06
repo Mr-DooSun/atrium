@@ -1,42 +1,39 @@
 {
   "id": "atrium",
   "name": "Atrium",
-  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, Collapse all and start-collapsed parent rows for long orchestration trees, split-view panes, named session groups, one-click restore for recently archived sessions, worktree badges, usage limits and an MCP manager.",
+  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, Collapse all and start-collapsed parent rows for long orchestration trees, split-view panes, named session groups, one-click restore for recently archived sessions and worktree badges.",
   "translations": {
     "ko": {
-      "description": "Paseo용 멀티 에이전트 사이드바: 에이전트 트리에서 Claude Code와 Codex 서브에이전트(하위 에이전트)를 부모 아래에 보여 주고, 긴 오케스트레이션 트리를 위한 모두 접기와 상위 세션 처음부터 접기, 분할 보기 패널, 이름 붙인 세션 그룹, 최근 보관한 세션 되살리기, worktree 배지, 사용량 한도, MCP 관리를 제공합니다."
+      "description": "Paseo용 멀티 에이전트 사이드바: 에이전트 트리에서 Claude Code와 Codex 서브에이전트(하위 에이전트)를 부모 아래에 보여 주고, 긴 오케스트레이션 트리를 위한 모두 접기와 상위 세션 처음부터 접기, 분할 보기 패널, 이름 붙인 세션 그룹, 최근 보관한 세션 되살리기, worktree 배지를 제공합니다."
     },
     "ja": {
-      "description": "Paseo向けのマルチエージェント用サイドバー: エージェントツリーでClaude CodeとCodexのサブエージェントを親の下にまとめ、長いオーケストレーションのツリー向けにすべて折りたたむ機能と親セッションを最初から折りたたむ設定、分割ビューのペイン、名前付きのセッショングループ、最近アーカイブしたセッションの復元、worktreeバッジ、使用量の上限、MCP管理を備えます。"
+      "description": "Paseo向けのマルチエージェント用サイドバー: エージェントツリーでClaude CodeとCodexのサブエージェントを親の下にまとめ、長いオーケストレーションのツリー向けにすべて折りたたむ機能と親セッションを最初から折りたたむ設定、分割ビューのペイン、名前付きのセッショングループ、最近アーカイブしたセッションの復元、worktreeバッジを備えます。"
     },
     "zh-CN": {
       "name": "Atrium",
-      "description": "Paseo 多代理侧边栏：代理树把 Claude Code 和 Codex 的子代理（subagent）显示在父代理下方，并提供适合长编排树的全部折叠和默认折叠上级会话、分屏面板、可命名的会话分组、一键恢复最近归档的会话、工作树（worktree）徽标、用量限额和 MCP 管理。"
+      "description": "Paseo 多代理侧边栏：代理树把 Claude Code 和 Codex 的子代理（subagent）显示在父代理下方，并提供适合长编排树的全部折叠和默认折叠上级会话、分屏面板、可命名的会话分组、一键恢复最近归档的会话和工作树（worktree）徽标。"
     },
     "es": {
-      "description": "Barra lateral multiagente para Paseo: árbol de agentes con los subagentes de Claude Code y Codex bajo su agente principal, Contraer todo y sesiones principales contraídas desde el inicio para árboles de orquestación largos, paneles en vista dividida, grupos de sesiones con nombre, restauración de sesiones archivadas recientemente, insignias de worktree, límites de uso y gestor de MCP."
+      "description": "Barra lateral multiagente para Paseo: árbol de agentes con los subagentes de Claude Code y Codex bajo su agente principal, Contraer todo y sesiones principales contraídas desde el inicio para árboles de orquestación largos, paneles en vista dividida, grupos de sesiones con nombre, restauración de sesiones archivadas recientemente e insignias de worktree."
     },
     "fr": {
-      "description": "Barre latérale multi-agents pour Paseo : arbre d'agents avec les sous-agents de Claude Code et Codex sous leur parent, Tout replier et sessions parentes repliées au départ pour les longs arbres d'orchestration, volets en vue partagée, groupes de sessions nommés, restauration des sessions récemment archivées, badges de worktree, limites d'usage et gestionnaire MCP."
+      "description": "Barre latérale multi-agents pour Paseo : arbre d'agents avec les sous-agents de Claude Code et Codex sous leur parent, Tout replier et sessions parentes repliées au départ pour les longs arbres d'orchestration, volets en vue partagée, groupes de sessions nommés, restauration des sessions récemment archivées et badges de worktree."
     },
     "pt-BR": {
-      "description": "Barra lateral multiagente para Paseo: árvore de agentes com os subagentes do Claude Code e do Codex abaixo do agente pai, Recolher tudo e sessões principais recolhidas desde o início para árvores de orquestração longas, painéis em visão dividida, grupos de sessões com nome, restauração de sessões arquivadas recentemente, selos de worktree, limites de uso e gerenciador de MCP."
+      "description": "Barra lateral multiagente para Paseo: árvore de agentes com os subagentes do Claude Code e do Codex abaixo do agente pai, Recolher tudo e sessões principais recolhidas desde o início para árvores de orquestração longas, painéis em visão dividida, grupos de sessões com nome, restauração de sessões arquivadas recentemente e selos de worktree."
     },
     "ru": {
-      "description": "Боковая панель для нескольких агентов в Paseo: дерево агентов с субагентами Claude Code и Codex под родительским агентом, «Свернуть всё» и свёрнутые по умолчанию родительские сеансы для длинных деревьев оркестрации, панели в разделённом виде, именованные группы сеансов, восстановление недавно архивированных сеансов, значки worktree, лимиты использования и менеджер MCP."
+      "description": "Боковая панель для нескольких агентов в Paseo: дерево агентов с субагентами Claude Code и Codex под родительским агентом, «Свернуть всё» и свёрнутые по умолчанию родительские сеансы для длинных деревьев оркестрации, панели в разделённом виде, именованные группы сеансов, восстановление недавно архивированных сеансов и значки worktree."
     },
     "ar": {
-      "description": "شريط جانبي لتعدد الوكلاء في Paseo: شجرة وكلاء تعرض الوكلاء الفرعيين (subagents) في Claude Code وCodex تحت الوكيل الأصلي، مع طي الكل وطي الجلسات الرئيسية افتراضيًا لأشجار التنسيق الطويلة، ولوحات بعرض مقسّم ومجموعات جلسات مسمّاة واستعادة الجلسات المؤرشفة مؤخرًا وشارات worktree وحدود الاستخدام ومدير MCP."
+      "description": "شريط جانبي لتعدد الوكلاء في Paseo: شجرة وكلاء تعرض الوكلاء الفرعيين (subagents) في Claude Code وCodex تحت الوكيل الأصلي، مع طي الكل وطي الجلسات الرئيسية افتراضيًا لأشجار التنسيق الطويلة، ولوحات بعرض مقسّم ومجموعات جلسات مسمّاة واستعادة الجلسات المؤرشفة مؤخرًا وشارات worktree."
     }
   },
   "icon": "assets/icon.png",
   "media": [
     "assets/listing-00-subagent-rows.jpg",
     "assets/listing-01-agent-tree.jpg",
-    "assets/listing-02-panes.jpg",
-    "assets/listing-03-plugins.jpg",
-    "assets/listing-04-install-review.jpg",
-    "assets/listing-05-usage.jpg"
+    "assets/listing-02-panes.jpg"
   ],
   "requirements": {
     "paseo": ">=0.16.1"
