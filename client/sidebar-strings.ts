@@ -115,6 +115,10 @@ const en = {
   subagentDoneFailed: "{{n}} failed",
   subagentFailedOnly: "Subagents failed: {{n}}",
   subagentOpenParent: "Open {{name}} in panes",
+  collapseAll: "Collapse all",
+  expandAll: "Expand all",
+  listOptions: "List options",
+  collapseParentsByDefault: "Start parent rows collapsed",
 };
 
 const zhCN = {
@@ -230,6 +234,10 @@ const zhCN = {
   subagentDoneFailed: "{{n}} 个失败",
   subagentFailedOnly: "子代理失败：{{n}}",
   subagentOpenParent: "在分屏中打开 {{name}}",
+  collapseAll: "全部折叠",
+  expandAll: "全部展开",
+  listOptions: "列表选项",
+  collapseParentsByDefault: "默认折叠上级会话",
 };
 
 const ptBR = {
@@ -345,6 +353,10 @@ const ptBR = {
   subagentDoneFailed: "com falha: {{n}}",
   subagentFailedOnly: "Subagentes com falha: {{n}}",
   subagentOpenParent: "Abrir {{name}} nos painéis",
+  collapseAll: "Recolher tudo",
+  expandAll: "Expandir tudo",
+  listOptions: "Opções da lista",
+  collapseParentsByDefault: "Começar com sessões principais recolhidas",
 };
 
 export const sidebarText = defineTranslations({
@@ -463,6 +475,10 @@ export const sidebarText = defineTranslations({
       subagentDoneFailed: "{{n}}개 실패",
       subagentFailedOnly: "서브에이전트 {{n}}개 실패",
       subagentOpenParent: "{{name}} 패널에서 열기",
+      collapseAll: "모두 접기",
+      expandAll: "모두 펼치기",
+      listOptions: "목록 메뉴",
+      collapseParentsByDefault: "상위 세션을 접힌 채로 시작",
     },
     ja: {
       startChat: "新しいチャットを開始",
@@ -577,6 +593,10 @@ export const sidebarText = defineTranslations({
       subagentDoneFailed: "失敗 {{n}} 件",
       subagentFailedOnly: "サブエージェント失敗: {{n}} 件",
       subagentOpenParent: "{{name}} をペインで開く",
+      collapseAll: "すべて折りたたむ",
+      expandAll: "すべて展開",
+      listOptions: "リストのメニュー",
+      collapseParentsByDefault: "親セッションを折りたたんだ状態で表示",
     },
     "zh-CN": zhCN,
     zh: zhCN,
@@ -693,6 +713,10 @@ export const sidebarText = defineTranslations({
       subagentDoneFailed: "con error: {{n}}",
       subagentFailedOnly: "Subagentes con error: {{n}}",
       subagentOpenParent: "Abrir {{name}} en paneles",
+      collapseAll: "Contraer todo",
+      expandAll: "Expandir todo",
+      listOptions: "Opciones de la lista",
+      collapseParentsByDefault: "Empezar con las sesiones principales contraídas",
     },
     fr: {
       startChat: "Démarrer une discussion",
@@ -807,6 +831,10 @@ export const sidebarText = defineTranslations({
       subagentDoneFailed: "en échec : {{n}}",
       subagentFailedOnly: "Sous-agents en échec : {{n}}",
       subagentOpenParent: "Ouvrir {{name}} dans les volets",
+      collapseAll: "Tout replier",
+      expandAll: "Tout déplier",
+      listOptions: "Options de la liste",
+      collapseParentsByDefault: "Replier les sessions parentes au départ",
     },
     "pt-BR": ptBR,
     pt: ptBR,
@@ -923,6 +951,10 @@ export const sidebarText = defineTranslations({
       subagentDoneFailed: "с ошибкой: {{n}}",
       subagentFailedOnly: "Субагентов с ошибкой: {{n}}",
       subagentOpenParent: "Открыть {{name}} в панелях",
+      collapseAll: "Свернуть всё",
+      expandAll: "Развернуть всё",
+      listOptions: "Меню списка",
+      collapseParentsByDefault: "Сворачивать родительские сеансы по умолчанию",
     },
     ar: {
       startChat: "بدء محادثة جديدة",
@@ -1037,6 +1069,10 @@ export const sidebarText = defineTranslations({
       subagentDoneFailed: "فشل: {{n}}",
       subagentFailedOnly: "الوكلاء الفرعيون الفاشلون: {{n}}",
       subagentOpenParent: "فتح {{name}} في الألواح",
+      collapseAll: "طي الكل",
+      expandAll: "توسيع الكل",
+      listOptions: "خيارات القائمة",
+      collapseParentsByDefault: "طي الجلسات الرئيسية افتراضيًا",
     },
   },
 });

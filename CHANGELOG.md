@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Collapse all / Expand all, at the top of the sidebar: folds or opens every agent or workspace row that has child sessions or built-in subagents at once. Projects, session groups and General keep their own fold. The ⋯ next to it holds Start parent rows collapsed, a setting for this device: rows that have children start folded, including ones that get their first child later, and a row you open by hand stays open. Turning it off leaves the rows you folded yourself folded. Opening a session that sits under a folded row opens the rows above it once, so it shows in the tree.
+
 ## [0.14.0] - 2026-12-06
 
 ### Added
