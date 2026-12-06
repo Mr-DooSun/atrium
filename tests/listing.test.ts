@@ -5,14 +5,18 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { test } from "node:test";
+import { pluginRoot } from "./helpers/plugin-root.ts";
 
-const root = resolve(import.meta.dirname, "..");
+// The plugin under test (ATRIUM_PLUGIN); Atrium is the repository root.
+const root = pluginRoot;
 const manifest = JSON.parse(readFileSync(join(root, "paseo-plugin.json"), "utf8")) as {
   icon?: string;
   media?: string[];
   translations?: Record<string, Record<string, unknown>>;
 };
-const files = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { files: string[] }).files;
+// Only a plugin with its own package.json has an npm `files` list; git installs ignore it anyway.
+const packageJson = join(root, "package.json");
+const files = existsSync(packageJson) ? (JSON.parse(readFileSync(packageJson, "utf8")) as { files: string[] }).files : null;
 
 const IMAGES = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 const VIDEOS = [".mp4", ".webm"];
@@ -37,7 +41,7 @@ function checkPackagePath(path: string, allowed: string[]): string[] {
   if (rel.startsWith("..") || isAbsolute(rel)) problems.push(`${path}: outside the plugin directory`);
   if (!allowed.includes(extname(path).toLowerCase())) problems.push(`${path}: extension not allowed`);
   if (!existsSync(join(root, path))) problems.push(`${path}: missing`);
-  if (!files.some((entry) => entry === path || (entry.endsWith("/") && path.startsWith(entry)))) problems.push(`${path}: not in package.json files`);
+  if (files && !files.some((entry) => entry === path || (entry.endsWith("/") && path.startsWith(entry)))) problems.push(`${path}: not in package.json files`);
   return problems;
 }
 

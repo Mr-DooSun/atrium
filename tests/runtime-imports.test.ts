@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { dirname, relative } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { pluginId, pluginRoot } from "./helpers/plugin-root.ts";
 
 // Paseo supplies these modules even when a managed installation has no node_modules.
 const hostModules = new Set([
@@ -31,27 +31,49 @@ function moduleSpecifier(node: ts.Node): ts.Node | undefined {
   }
 }
 
-test("runtime files import only Paseo host modules, relative paths and Node built-ins", () => {
-  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+/** Runtime files of the plugin under test (ATRIUM_PLUGIN); nothing under plugins/ when that is Atrium. */
+function runtimeFiles(): string[] {
   const files = ts.sys.readDirectory(
-    root, [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], undefined,
+    pluginRoot, [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], undefined,
     ["client/**/*", "server/**/*", "shared/**/*", "index.client.*", "index.server.*"],
   );
-  const violations: string[] = [];
-  for (const file of files) {
+  assert.ok(files.length > 0, `${pluginId}: found runtime files under ${pluginRoot}`);
+  return files;
+}
+
+function eachImport(visitImport: (file: string, name: string | undefined, where: string) => void): void {
+  for (const file of runtimeFiles()) {
     const source = ts.createSourceFile(file, ts.sys.readFile(file)!, ts.ScriptTarget.Latest, true);
     const visit = (node: ts.Node): void => {
       const specifier = moduleSpecifier(node);
       if (specifier) {
         const name = ts.isStringLiteralLike(specifier) ? specifier.text : undefined;
-        if (!name || (!hostModules.has(name) && !/^(?:\.{1,2}\/|node:)/.test(name))) {
-          const { line } = source.getLineAndCharacterOfPosition(specifier.getStart(source));
-          violations.push(`${relative(root, file)}:${line + 1} ${name ?? specifier.getText(source)}`);
-        }
+        const { line } = source.getLineAndCharacterOfPosition(specifier.getStart(source));
+        visitImport(file, name, `${relative(pluginRoot, file)}:${line + 1} ${name ?? specifier.getText(source)}`);
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
   }
+}
+
+test(`${pluginId}: runtime files import only Paseo host modules, relative paths and Node built-ins`, () => {
+  const violations: string[] = [];
+  eachImport((_file, name, where) => {
+    if (!name || (!hostModules.has(name) && !/^(?:\.{1,2}\/|node:)/.test(name))) violations.push(where);
+  });
+  assert.deepEqual(violations, []);
+});
+
+// Paseo's compiler (compiler-build.ts directoryTarget) refuses a module outside the plugin root, or
+// inside it but outside client/, server/, shared/ and the index.* entries. A plugin under plugins/
+// therefore cannot reach Atrium's files; it carries copies (scripts/plugins.ts).
+test(`${pluginId}: relative imports stay inside the plugin's client/, server/, shared/ and index files`, () => {
+  const violations: string[] = [];
+  eachImport((file, name, where) => {
+    if (!name || !/^\.{1,2}\//.test(name)) return;
+    const target = relative(pluginRoot, resolve(dirname(file), name)).split(sep).join("/");
+    if (!/^(?:client|server|shared)\/|^index\.(?:client|server)(?:\.|$)/.test(target)) violations.push(where);
+  });
   assert.deepEqual(violations, []);
 });

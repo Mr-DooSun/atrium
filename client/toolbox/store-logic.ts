@@ -11,7 +11,7 @@ import {
   type PluginSourceInput,
   type PluginSourceKind,
 } from "../../shared/toolbox/types";
-import type { Palette } from "../look";
+import type { Palette } from "../theme";
 
 // ---- Tracked actions (progress on the item an action is about) --------------------------------
 

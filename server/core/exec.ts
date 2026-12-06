@@ -1,3 +1,6 @@
+// Common file: Atrium Toolbox keeps a byte-for-byte copy at plugins/atrium-toolbox/server/core/exec.ts.
+// Edit this original, then run `npm run sync:common` (list in scripts/plugins.ts). Import nothing
+// here but host modules, Node built-ins and other common files, or the copy breaks inside Atrium Toolbox.
 // Runs agent CLIs without a shell. Owned by the orchestrator.
 import { spawn } from "node:child_process";
 

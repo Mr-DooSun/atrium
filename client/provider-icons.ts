@@ -1,3 +1,6 @@
+// Common file: Atrium Toolbox keeps a byte-for-byte copy at plugins/atrium-toolbox/client/provider-icons.ts.
+// Edit this original, then run `npm run sync:common` (list in scripts/plugins.ts). Import nothing
+// here but host modules, Node built-ins and other common files, or the copy breaks inside Atrium Toolbox.
 // Provider marks copied from Paseo's own app (packages/app/src/components/icons) so agent rows
 // carry the same glyphs as the tabs. Inline SVG, tinted through currentColor.
 

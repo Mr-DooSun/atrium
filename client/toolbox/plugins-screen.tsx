@@ -45,7 +45,7 @@ import {
   type InstalledSort,
   type PluginRow,
 } from "./store-logic";
-import { palette } from "../look";
+import { palette } from "../theme";
 import { useActionFlow, type ActionFlow, type ActionTarget, type Activity, type ActivityKind } from "./action-flow";
 import { keys, useProfiles } from "./queries";
 import { CardGrid, PluginCard, PluginDetail, StateControl, catalogMeta, installedMeta, versionText } from "./store";
