@@ -1,6 +1,7 @@
 # Changelog
 
-All notable changes to this project are recorded here. The format follows
+All notable changes to Atrium are recorded here. Atrium Toolbox has its own
+[CHANGELOG](plugins/atrium-toolbox/CHANGELOG.md). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). Before 1.0, bug fixes go in a patch release (0.1.x), and new
 features or behavior changes go in a minor release (0.2.0).
@@ -252,7 +253,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.15.0
 [0.14.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.13.0
 [0.12.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.12.0
