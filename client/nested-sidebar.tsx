@@ -83,7 +83,7 @@ import { GroupButton, GroupMenu, GroupPicker, type GroupPick } from "./session-g
 import { usePendingPermissions } from "./pending-permissions";
 import { useWorktrees } from "./worktrees";
 import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./collapsed-store";
-import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys } from "./collapse-logic";
+import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
 import { displayedOrder, hiddenKeySet, isHiddenProject, reorderSection, sectionSaved, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
@@ -1187,7 +1187,8 @@ function ProjectBlock({
         <ProjectRow
           reference={ref}
           open={open}
-          hiddenSessions={hiddenAgents.size}
+          // Top-level sessions only: sub-sessions are counted on their parent row.
+          hiddenSessions={!open && !ctx.reordering ? topLevelSessions(project.roots) : 0}
           hasPendingPermission={hasPendingPermission}
           subagentsRunning={subagentsRunning}
           ctx={ctx}
@@ -1263,7 +1264,8 @@ function GroupBlock({
     [foldKey, nodes],
   );
   const urgent = useUrgentBelow(all, !open, ctx);
-  const hidden = open ? 0 : descendantAgents(all).size;
+  // Counted like a folded project: top-level sessions, as sub-sessions show on their parent row.
+  const hidden = open ? 0 : topLevelSessions(all.children);
   const empty = nodes.length === 0;
   return (
     <View style={{ paddingBottom: open ? PROJECT.blockGap : 2 }}>

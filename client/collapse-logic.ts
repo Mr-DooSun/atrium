@@ -15,6 +15,12 @@ export function parentRowKeys(roots: readonly TreeNode[], hasSubagents: (node: T
   return keys;
 }
 
+/** Count the top-level rows that represent sessions, including workspaces with sessions inside. */
+export function topLevelSessions(roots: readonly TreeNode[]): number {
+  const hasAgent = (node: TreeNode): boolean => node.kind === "agent" || node.children.some(hasAgent);
+  return roots.filter((node) => node.kind === "agent" || node.agentKey !== null || node.children.some(hasAgent)).length;
+}
+
 /** The rows above a target row, including workspace rows that stand for its agent. */
 export function ancestorRows(roots: readonly TreeNode[], key: string): string[] {
   const walk = (nodes: readonly TreeNode[], ancestors: string[]): string[] | undefined => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ancestorRows, effectiveCollapsed, foldRows, openParentRows, parentRowKeys } from "../client/collapse-logic.ts";
+import { ancestorRows, effectiveCollapsed, foldRows, openParentRows, parentRowKeys, topLevelSessions } from "../client/collapse-logic.ts";
 import type { TreeNode } from "../shared/tree.ts";
 import { loadClient } from "./helpers/client-sandbox.ts";
 
@@ -18,6 +18,32 @@ describe("parentRowKeys", () => {
       agent("ordinary"),
     ];
     assert.deepEqual(parentRowKeys(roots, (node) => node.key === "built-in"), ["workspace", "nested", "built-in"]);
+  });
+});
+
+describe("topLevelSessions", () => {
+  test("counts top-level sessions without counting their nested children", () => {
+    const roots: TreeNode[] = [
+      agent("parent", [agent("child", [agent("grandchild")])]),
+      { kind: "workspace", key: "workspace", agentKey: "root-agent", children: [agent("nested")] },
+      agent("other"),
+    ];
+    assert.equal(topLevelSessions(roots), 3);
+  });
+
+  test("empty workspaces do not count", () => {
+    assert.equal(topLevelSessions([]), 0);
+    assert.equal(topLevelSessions([{ kind: "workspace", key: "empty", agentKey: null, children: [] }]), 0);
+  });
+
+  test("a workspace containing several agents counts once", () => {
+    const roots: TreeNode[] = [
+      { kind: "workspace", key: "multi", agentKey: null, children: [agent("a"), agent("b")] },
+      { kind: "workspace", key: "deep", agentKey: null, children: [
+        { kind: "workspace", key: "nested", agentKey: null, children: [agent("c")] },
+      ] },
+    ];
+    assert.equal(topLevelSessions(roots), 2);
   });
 });
 
