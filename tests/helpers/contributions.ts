@@ -35,16 +35,14 @@ export interface ServerRegistration { method: string; value: string }
 
 /**
  * A plugin server that records each registration: `handle` by RPC name, `registerUsageSource` by
- * source id, anything else by its `id` or `name`. `refuse` makes a method throw, like the daemon's
- * "Duplicate usage source" when another plugin registered the same id first.
+ * source id, anything else by its `id` or `name`.
  */
-export function fakeServer(options: { refuse?: (method: string) => boolean } = {}) {
+export function fakeServer() {
   const registrations: ServerRegistration[] = [];
   const server = new Proxy({} as Record<string, unknown>, {
     get(_target, method: string) {
       if (method === "then") return undefined;
       return (spec: Any) => {
-        if (options.refuse?.(method)) throw new Error(`refused ${method}`);
         const value = method === "handle" ? spec?.name : spec?.id ?? spec?.name;
         registrations.push({ method, value: String(value) });
         return () => undefined;
