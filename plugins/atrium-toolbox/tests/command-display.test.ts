@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
-const source = readFileSync(join(process.cwd(), "client/toolbox/action-flow.tsx"), "utf8");
+const source = readFileSync(join(import.meta.dirname, "..", "client/toolbox/action-flow.tsx"), "utf8");
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const moduleExports: typeof import("../client/toolbox/action-flow.tsx") = {} as never;
 runInNewContext(js, { exports: moduleExports, require: () => ({}) });

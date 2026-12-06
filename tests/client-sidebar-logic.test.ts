@@ -117,7 +117,7 @@ describe("folded rows persist across reloads (U-7)", () => {
   });
 });
 
-describe("naming and input checks", () => {
+describe("naming checks", () => {
   test("renameFallback: the branch when there is one, else the folder name (U-8)", () => {
     const { renameFallback } = loadClient<Any>("client/rename.tsx");
     assert.deepEqual(plain(renameFallback("feat/x", "/a/b")), { kind: "branch", name: "feat/x" });
@@ -126,11 +126,6 @@ describe("naming and input checks", () => {
     assert.deepEqual(plain(renameFallback("", "/")), { kind: "folder", name: "/" });
   });
 
-  test("mcpNameOk: one plain word, the Codex rule, at most 64 characters (U-17)", () => {
-    const { mcpNameOk } = loadClient<Any>("client/toolbox/mcp-screen.tsx");
-    for (const ok of ["github", "my_server", "a.b-c", "@scope/pkg", "ns:tool", "a".repeat(64), "  padded  "]) assert.equal(mcpNameOk(ok), true, ok);
-    for (const bad of ["", "   ", "-lead", ".lead", "has space", "semi;colon", "a$b", "x".repeat(65), "한글", "--flag", "a\nb"]) assert.equal(mcpNameOk(bad), false, JSON.stringify(bad));
-  });
 });
 
 describe("sidebar visibility (U-1)", () => {

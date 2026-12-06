@@ -16,7 +16,7 @@ Legend: **[docs]** = stated in official docs (fetched as markdown, 2026-11-19). 
 | Plugins | Shell: `agy plugin install <name>[@antigravity-plugins-official] \| <github-url> \| <local-dir>`, `uninstall <name>`, `enable <name>`, `disable <name>`, `list [--json]`, `import [gemini\|claude]`, `validate`. Only marketplace: `antigravity-plugins-official` (needs sign-in). No documented update or marketplace add/remove/browse-from-shell (browse = `/plugin` Discover tab or App). `list --json` = array of `{name,enabled,version,source,path,skills[],agents[],rules[],mcpServers[],hooks[]}`. Plugins with required variables install disabled. [docs] | https://antigravity.google/docs/plugins.md , marketplace.md |
 | Headless | `agy -p "prompt" [--output-format json]`, `agy models`, `agy agents`. [docs] | cli/headless.md |
 
-## What the adapter does (`server/adapters/antigravity/`)
+## What the adapter does (`plugins/atrium-toolbox/server/adapters/antigravity/`)
 - `defaultCommand` `agy`; `configHomeEnv` `null` (nothing documented). Config paths use `profile.env.HOME` if set, else the daemon's home [assumed isolation].
 - `auth`: runs `agy --version`; spawn error → `not_installed`. Else `logged_in` (api_key / adc) from the documented signals, otherwise `unknown`. Never reports tokens or accounts.
 - `listMcp`: reads global + workspace `mcp_config.json` (read-only, tolerant of missing/invalid files); status `disabled` or `unknown` (no live status outside the TUI); env/headers never returned, URL query/userinfo stripped. Adds plugin-bundled server names from `agy plugin list --json`.

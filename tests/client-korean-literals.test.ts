@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import { pluginId, pluginRoot } from "./helpers/plugin-root.ts";
 
-const root = new URL("../client/", import.meta.url).pathname;
+// client/ of the plugin under test (ATRIUM_PLUGIN); Atrium is the repository root.
+const root = join(pluginRoot, "client");
 const resources = new Set(["sidebar-strings.ts", "chat-strings.ts"]);
 const aliases = new Set(["서버", "플러그인", "마켓플레이스"]);
 
@@ -13,7 +15,7 @@ async function files(dir: string): Promise<string[]> {
   return (await Promise.all(entries.map((entry) => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]))).flat();
 }
 
-test("client Korean literals are confined to translations, diagnostic matching and command aliases", async () => {
+test(`${pluginId}: client Korean literals are confined to translations, diagnostic matching and command aliases`, async () => {
   const violations: string[] = [];
   for (const file of await files(root)) {
     const path = relative(root, file);

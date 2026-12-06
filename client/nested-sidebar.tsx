@@ -85,6 +85,7 @@ import { useWorktrees } from "./worktrees";
 import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./collapsed-store";
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
+import { ToolboxMovedNotice } from "./toolbox-moved";
 import { displayedOrder, hiddenKeySet, isHiddenProject, reorderSection, sectionSaved, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
@@ -936,10 +937,20 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           foldByDefault={foldByDefault}
           canSetDefault={sidebarPrefs.status === "ready" && !sidebarPrefs.saving}
           onSetDefault={(next) => {
-            if (sidebarPrefs.status === "ready") void sidebarPrefs.save({ collapseParentsByDefault: next }, sidebarPrefs.revision);
+            if (sidebarPrefs.status === "ready") void sidebarPrefs.save({ ...sidebarPrefs.values, collapseParentsByDefault: next }, sidebarPrefs.revision);
           }}
         />
       )}
+      {!reordering && sidebarPrefs.status === "ready" && !sidebarPrefs.values.toolboxMovedDismissed ? (
+        <ToolboxMovedNotice
+          p={p}
+          onDismiss={() => {
+            if (sidebarPrefs.status === "ready" && !sidebarPrefs.saving) {
+              void sidebarPrefs.save({ ...sidebarPrefs.values, toolboxMovedDismissed: true }, sidebarPrefs.revision);
+            }
+          }}
+        />
+      ) : null}
       {reordering
         ? null
         : groupLists.map(({ group, nodes }, i) => (
