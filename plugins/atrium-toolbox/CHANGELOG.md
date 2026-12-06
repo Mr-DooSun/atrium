@@ -1,0 +1,13 @@
+# Changelog
+
+All notable changes to Atrium Toolbox are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, bug fixes go in a patch release (0.1.x), and new
+features or behavior changes go in a minor release (0.2.0).
+
+## [Unreleased]
+
+### Added
+
+- `/mcp`, `/plugins` (and `/plugin`), their Command Center items, MCP and plugin manager screens, and usage limits for extra Claude Code and Codex profiles move here from Atrium.
+- Usage source IDs and account keys stay the same, so saved card order, hidden cards and sidebar pins carry over. Update Atrium first, then install Atrium Toolbox: older Atrium versions register the same usage sources and cannot run alongside it.
