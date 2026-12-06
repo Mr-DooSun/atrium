@@ -1,4 +1,4 @@
-Atrium is for people who run many agents at once in Paseo. It adds an agent tree sidebar where agents started by other agents nest under their parent, and where the built-in subagents of Claude Code and Codex show as small rows under the agent that launched them while they run. The Panes screen opens many agent chats side by side in a split view. Atrium also shows usage limits for your extra Claude and Codex accounts, and its `/mcp` and `/plugins` screens manage MCP servers and plugins for Claude Code, Codex and Antigravity.
+Atrium is for people who run many agents at once in Paseo. It adds an agent tree sidebar where agents started by other agents nest under their parent, and where the built-in subagents of Claude Code and Codex show as small rows under the agent that launched them while they run. The Panes screen opens many agent chats side by side in a split view. MCP management, plugin management and usage limits now live in a separate plugin, Atrium Toolbox (see [Moved to Atrium Toolbox](#moved-to-atrium-toolbox)).
 
 ## Agent tree sidebar
 
@@ -39,78 +39,46 @@ The Panes screen puts the chats of many agents next to each other, across projec
 - Select a pane to make it active. Maximize it to read one conversation, then restore the split. Rebalance arranges the sessions in a grid. Save a split view by name to reopen the same set of conversations and their layout, or place the saved split beside the selected pane. Chats that are already open keep their positions.
 - While using the Panes screen, Cmd/Ctrl+1 through 9 selects a pane by position. Cmd/Ctrl+Shift+[ and ] step through the panes.
 
-## Usage for additional accounts
+## Moved to Atrium Toolbox
 
-Paseo's usage panel covers your default Claude and Codex accounts. Atrium adds a card for each other account configured as a Paseo provider, for example a custom provider that extends `claude` with its own `CLAUDE_CONFIG_DIR`. The Claude profiles and Codex profiles sources preserve the configured profile names. A card shows the plan, the 5-hour, weekly and model-specific limits with reset times, and local token totals. On Paseo 0.17.1, the quota window length and observation time also support Paseo’s usage forecasts. More detail is in [the usage monitor notes](https://github.com/Mr-DooSun/atrium/blob/main/docs/usage-monitor.md).
-
-## MCP and plugin toolbox
-
-In an agent chat, `/mcp` and `/plugins` open full screens in place of the providers' own commands. The Command Center has the same items.
-
-- `/mcp` lists, adds and removes MCP servers for Claude Code, Codex and Antigravity. For Claude-hosted connectors it offers to continue sign-in in the browser. For other servers it shows how to sign in with the provider's CLI.
-- `/plugins` manages Claude Code, Codex and Antigravity plugins by profile. Claude Code and Codex have searchable catalogs and installed lists. Claude Code also supports enabling, disabling and updating plugins, and Antigravity supports enabling and disabling them. You can install from a GitHub URL or local folder for Antigravity, or from a marketplace not added yet for Claude Code.
-- The Paseo tab directs you to the selected host’s Settings → Plugins, where Paseo handles browsing, installation and updates.
-- Each account is its own profile, and one change can run on several profiles. Every change asks for confirmation first. Plugin and marketplace changes and MCP additions also show the exact command for each profile, its source and any warnings; removing an MCP server shows a warning instead of a command.
+The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts moved from Atrium to Atrium Toolbox (`mr-doosun/atrium-toolbox`), a separate plugin you can install from the same plugin registry. Update Atrium first, then install Atrium Toolbox; the usage cards keep their order, hidden state and sidebar pins. Atrium no longer registers `/mcp` or `/plugins`, so Atrium Toolbox's commands are the ones that open. A notice about the move appears once at the top of the Atrium sidebar, new installs included; after you close it, it stays hidden on that device. The notice is removed in the second minor version after this one.
 
 ## Setup
 
-Requires Paseo 0.16.1 or later. Only the tree needs to be turned on (see above); panes, usage cards and the toolbox work right away.
+Requires Paseo 0.16.1 or later. Only the tree needs to be turned on (see above); panes work right away.
 
-- The toolbox uses the CLIs installed on the daemon host: `claude`, `codex` and `agy`. A missing CLI shows as not installed.
 - Worktree badges need `git` on the daemon host and are left out without it.
-- Usage cards need the extra account configured as a Paseo provider and logged in.
+- Deleting sessions and projects uses the `paseo` CLI on the daemon host.
 
-The sidebar, panes and toolbox are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic, following the app language.
+The sidebar and panes are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic, following the app language.
 
 ## Data access and limits
 
-Atrium runs on the daemon host with your user's permissions. It sends nothing to its author and collects no telemetry. Account emails appear on usage cards and in the toolbox. MCP environment values and headers are not sent to the app, and the toolbox masks tokens and other secrets it finds in command output.
+Atrium runs on the daemon host with your user's permissions. It sends nothing to its author and collects no telemetry.
 
 **Network requests the plugin makes**
 
-- Each additional Claude account's OAuth token goes to `https://api.anthropic.com/api/oauth/usage` to read its limits, at most once a minute per account. Redirects are refused, and the token is not logged, stored or returned to the app.
 - Panes reads timelines, parent links and open permission requests through the Paseo daemon. Answering a request in a pane sends your choice (the picked options or typed answer, or the selected action) to the agent through Paseo's agent API, the same answer Paseo's own chat sends. The `chat.send` RPC passes message text and the host and agent IDs to the daemon. It checks the target host, agent, workspace and project before sending the text through Paseo’s agent API. On the server, pane sends are text only and steer active turns.
 - While at least one Paseo app has the sidebar open, the plugin keeps one daemon event subscription for built-in subagents. It carries every agent's subagents: their IDs, parent agent, provider, type, description, status, times and token use, and the subagents' own messages. The messages are discarded on arrival. When the subscription starts, Atrium lists the host's agents and reads the last 50 timeline entries of each agent that is running or was updated in the last 30 minutes; it does the same when an app returns after the last one left. When the subscription reconnects, it reads the last 50 entries again only for parents with a running subagent and for parents whose earlier read failed. Every 60 seconds it refreshes each parent it still tracks, to forget archived or deleted ones; it also retries timeline reads that failed, and after a reconnect re-reads the timeline of a parent whose running subagent the provider has been silent on for 10 minutes. At most four of these reads run at once. When the last app disconnects, the subscription closes at once; what Atrium knows stays in memory for 10 minutes, so a reload or short disconnect does not lose it, and is then cleared. The result is sent to the connected Paseo app, which may run on another device: per parent, up to six running and 20 failed rows (call ID, type, task text of at most 120 characters, status, time), the total running count, and the done counts with the time of the last finish. Nothing is written to disk or sent anywhere else.
 - General reads chat and workspace metadata across the app's configured Paseo hosts. Starting a chat uses that host's existing connection to open its chat project.
 - Recently archived lists up to 50 closed agents per online host, archived ones included, through the app's connection to that host, and keeps the list live while the sidebar is open: each agent's ID, title, archive time and labels. Nothing is stored. Restore, only when you press it, reloads that agent through Paseo's agent API, which takes it out of the archive.
-- For a Claude-hosted connector, the daemon passes the Claude authorization link to the Paseo client. The client opens it on `claude.ai` only when you select the browser sign-in action.
 
 **Commands it runs on the daemon host** (separate processes, no shell, each name, source and option value passed as its own argument)
 
-- Each profile's own CLI with that profile's environment: `claude` (`auth status`, `mcp`, `plugin`, `plugin marketplace`), `codex` (`login status`, `mcp`, `plugin`, `plugin marketplace`) and `agy` (`--version`, `plugin`). Listing runs when a screen opens; changes run only after you confirm. These CLIs may contact their own services, for example to check MCP servers or download plugins.
-- For a Claude-hosted connector, `claude mcp login --no-browser -- <name>` requests an authorization link using the selected profile after you confirm.
-- Plugin changes: `claude plugin install`, `uninstall`, `enable`, `disable` and `update` (with `-s` for the scope, and `--marketplace` when the marketplace is not added yet) and `claude plugin marketplace add`, `remove` and `update`; `codex plugin add` and `remove` and `codex plugin marketplace add`, `remove` and `upgrade`; `agy plugin install`, `uninstall`, `enable` and `disable`.
 - Read-only `git` (`rev-parse`, `worktree list`, `symbolic-ref`, `for-each-ref`) in each session's folder for worktree badges and the default branch. It runs against the session's folder, not any `GIT_DIR` or similar variables set for the daemon, and each folder's answer is reused for a few seconds.
 - Only after you confirm a delete in the sidebar: the Paseo CLI with the daemon's own home (`paseo --home $PASEO_HOME`). It reads `inspect <agent> --json`, `project ls --json` and, when a workspace folder is unknown, `workspace ls --background --json`, then runs `delete <agent> --json` for the session and each sub-session, or `project delete <project> --json`. After a session delete it archives each workspace left without a session through the daemon API, first running the same `git status` in a worktree's folder. Before a project delete it runs `git status --porcelain --untracked-files=all --ignore-submodules=none` in each workspace folder, without taking optional locks. The daemon API also lists agents and workspaces, archived and background ones included, to check that nothing is running.
-- On macOS, `/usr/bin/security find-generic-password` to read an additional Claude account's login from the Keychain.
 
 **Files it reads**
 
-- `~/.paseo/config.json` (or `$PASEO_HOME/config.json`) to find the configured providers. Atrium checks `$PASEO_HOME/server-id` when the daemon API cannot provide its host ID for worktree badges, project visibility changes or pane messages.
-- Claude account state comes from `.claude.json` in the config directory, with `~/.claude.json` as a fallback when no config directory is set. Atrium reads `oauthAccount` for email, organization and plan metadata and hashes `accountUuid` with `organizationUuid` to identify duplicate accounts. For additional accounts it reads token counts from session logs under `projects/` and, outside macOS, the OAuth login from `.credentials.json` in the credential directory.
-- Codex account state comes from `auth.json` in each config directory. Atrium decodes local token claims for email and plan. For duplicate detection it hashes `tokens.account_id` (or `chatgpt_account_id` from the ID token) together with the ID token’s `chatgpt_user_id` (or `sub`). The two `chatgpt_*` fields come from the ID token’s `https://api.openai.com/auth` claim. For additional accounts it reads token counts and limit snapshots from logs under `sessions/`.
-- Toolbox, Claude Code: `.claude.json` in the profile's config directory (or `~/.claude.json`) and the chat folder's `.mcp.json` (MCP names only); `plugins/known_marketplaces.json` in the config directory and each added marketplace's `.claude-plugin/marketplace.json` (plugin names, versions, authors, homepages, categories, licenses).
-- Toolbox, Codex: the chat folder's `.codex/config.toml` (names only).
-- Toolbox, Antigravity: `~/.gemini/antigravity-cli/settings.json` and the two `mcp_config.json` files listed below.
+- Atrium checks `$PASEO_HOME/server-id` when the daemon API cannot provide its host ID for worktree badges, project visibility changes or pane messages.
 
 **Files it writes**
 
 - `~/.paseo/atrium/project-order.json` (or under `$PASEO_HOME`) stores project and session order, `hiddenProjects`, a list of host and project IDs, and `groups`, each a name you chose with the session IDs in it. Deleting a project removes its entries for that host. If the file does not exist yet, an earlier version’s `nested-agents/project-order.json` in the same daemon home is copied once.
 - The daemon stores its own open agent references, pane dimensions, tile arrangement and focused pane in `$PASEO_HOME/atrium/pane-layout/<host-hash>.json` (under `~/.paseo` by default). The client reads and saves this through the pane layout RPCs. On first use it can initialize the layout from the existing device state.
-- Web and Electron use local storage for folded sidebar rows and the rows you opened by hand, open panes, pane widths, focus, tile arrangement and named split views. Views spanning multiple hosts are kept on the device. Paseo saves the General preview count and Start parent rows collapsed in the plugin's device settings.
+- Web and Electron use local storage for folded sidebar rows and the rows you opened by hand, open panes, pane widths, focus, tile arrangement and named split views. Views spanning multiple hosts are kept on the device. Paseo saves the General preview count, Start parent rows collapsed and whether you closed the Atrium Toolbox move notice in the plugin's device settings.
 - The `~/.paseo-chat` folder for General chats.
-- Antigravity's `~/.gemini/config/mcp_config.json` or `<project>/.agents/mcp_config.json`, only when you add or remove an Antigravity MCP server.
-
-**Files the CLIs write when you confirm a plugin change** (Atrium does not edit them)
-
-- Claude Code: user scope changes `settings.json` in the profile's config directory, project scope the chat folder's `.claude/settings.json`, local scope its `.claude/settings.local.json`. Installing from a marketplace not added yet also adds it to the profile's user settings. Plugin files go to `plugins` in the profile's config directory.
-- Codex and Antigravity store plugins in their own locations.
 
 **Safeguards and limits**
 
-- The Toolbox validates sources for the provider that accepts them. It checks source formats such as marketplace names, GitHub URLs and existing local directories, and masks credentials in displayed URLs and command output.
-- Usage discovery compares extra profiles with the default and daemon-configured Claude and Codex homes. It groups matching homes and matching hashed account identities. If the identity fields are missing, the config directory is the fallback. The raw account IDs and Codex tokens stay on the daemon host.
-- Claude limits come from Anthropic's usage endpoint; accounts that use an API key, a custom base URL, Bedrock, Vertex or Foundry show no limits, and an expired login shows Paseo's re-login prompt.
-- Codex limits come from the newest snapshot in local session logs, shown with the time it was recorded; they can be out of date, and a window past its reset time shows 0%.
 - Panes show agents of the host the plugin runs on. Agents from other hosts open in Paseo instead.
-- Codex MCP servers are user scope only. The toolbox shows sign-in steps for MCP servers that require authentication in the CLI. Antigravity plugins are browsed in Antigravity itself.
