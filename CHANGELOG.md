@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-07
+
 ### Changed
 
 - `/mcp`, `/plugins` (and `/plugin`), their Command Center items, the MCP and plugin manager screens and the usage limits of extra Claude Code and Codex profiles moved to Atrium Toolbox, a separate plugin in this repository (`plugins/atrium-toolbox`). Atrium no longer registers them, so it cannot hide Atrium Toolbox's own slash commands. The usage sources keep their IDs (`claude-profiles`, `codex-profiles`) and account keys, so card order, hidden cards and sidebar pins carry over once Atrium Toolbox is installed. Update Atrium first, then install Atrium Toolbox. While an Atrium release from before the split is enabled, it holds these usage sources and the daemon refuses Atrium Toolbox (`Duplicate usage source: claude-profiles`): installing it is rolled back, and enabling an installed copy leaves it failed. After updating Atrium, install Atrium Toolbox, or reload it (Settings > Plugins, or `paseo plugin reload`) if it was already installed.
@@ -253,7 +255,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.16.0
 [0.15.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.15.0
 [0.14.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.14.0
 [0.13.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.13.0
