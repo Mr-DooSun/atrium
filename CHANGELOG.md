@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-09
+
 ### Fixed
 
 - Toggle project group membership with one click, keep the dialog open, and retain empty groups for reassignment.
@@ -294,7 +296,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.19.0
 [0.18.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.16.0
