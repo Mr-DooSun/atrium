@@ -12,6 +12,7 @@ import {
 } from "../server/team/sessions.ts";
 import { createTeamStore } from "../server/team/store.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
+import { completedTurnContainsMessage } from "../server/team/turn-message.ts";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { DEFAULT_TEAM_LIMITS, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
 import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
@@ -49,6 +50,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
   let failCreate = false;
   let failAfterCreate = false;
   const failReconcile = new Set<string>();
+  const completedMessages = new Map<string, string>();
   let failSend = false;
   let delaySendObservation = false;
   let ids = 0;
@@ -100,6 +102,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
   } as ReturnType<typeof createTeamSessionAdapter>;
   const operations = createTeamOperations({ hostId, store, adapter,
     async validateScope(project, workspace) { assert.equal(project, projectId); assert.equal(workspace, workspaceId); },
+    confirmCompletedMessage: async (target, turnId, messageId) => completedMessages.get(JSON.stringify([target.sessionId, turnId])) === messageId,
     newId: () => "reservation-" + ++ids,
   });
   function actor(team: TeamRecord, kind: "planner" | "leader" | "member", memberId?: string): TeamActor {
@@ -115,6 +118,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
     failSend: (value: boolean) => { failSend = value; },
     failReconcile: (id: string) => failReconcile.add(id),
     delaySendObservation: (value: boolean) => { delaySendObservation = value; },
+    completedMessage: (sessionId: string, turnId: string, messageId: string) => completedMessages.set(JSON.stringify([sessionId, turnId]), messageId),
   };
 }
 
@@ -260,6 +264,7 @@ test("delayed send keeps capacity through explicit refresh and stale turn events
   } as never, async () => ({ store: f.store, operations: f.operations }));
   const member = team.members[0];
   const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: member.id, kind: "member" } };
+  f.completedMessage(member.id, "old-turn", "old-message");
   await hooks.get("agent.turn.after")!({ agent: { id: member.agentId, workspaceId, metadata }, turnId: "old-turn" } as never, {} as never);
   team = await f.read();
   assert.equal(team.members[0].pendingMessage?.acknowledged, true);
@@ -310,8 +315,8 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   assert.equal(hooks.size, 0);
 });
 
-test("confirmed stop clears a delayed send reservation and permits a different continuation", async t => {
-  const f = await fixture(t);
+test("idle stop cannot release an unstarted send; an authoritative running stop clears it", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
   let team = await f.start();
   const leader = f.actor(team, "leader");
   team = saved(await f.operations.requestMember(leader, { requestId: "one", roleId: role.id, task: "Implement", placement: { kind: "team" } }));
@@ -320,9 +325,20 @@ test("confirmed stop clears a delayed send reservation and permits a different c
   team = saved(await f.operations.send(teamId, "one", "Continue", "message-one"));
   assert.equal(team.members[0].pendingMessage?.acknowledged, true);
   assert.deepEqual(await f.operations.send(teamId, "one", "Different", "message-two"), { status: "error", code: "request-conflict" });
+  assert.deepEqual(await f.operations.sessionCommand(teamId, "one", "stop"), { status: "error", code: "cli-failed" });
+  team = await f.read();
+  assert.ok(team.members[0].pendingMessage);
+  assert.equal(team.members[0].status, "running");
+  assert.equal(f.stopped.length, 0);
+  team = saved(await f.operations.requestMember(leader, { requestId: "two", roleId: role.id, task: "Review", placement: { kind: "team" } }));
+  assert.equal(team.members[1].status, "queued");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[1].status, "queued");
+  f.agents.set("one", { ...f.agents.get("one")!, status: "running" });
   team = saved(await f.operations.sessionCommand(teamId, "one", "stop"));
   assert.equal(team.members[0].pendingMessage, null);
   assert.equal(team.members[0].status, "idle");
+  assert.deepEqual(f.stopped, ["one"]);
   f.delaySendObservation(false);
   team = saved(await f.operations.send(teamId, "one", "Different", "message-two"));
   assert.equal(team.members[0].status, "running");
@@ -411,4 +427,57 @@ test("uncertain leader identity blocks replacement but pause still stops other v
   assert.equal(team.members[0].status, "idle");
   assert.ok(f.stopped.includes("worker"));
   assert.equal(f.launched.length, 2);
+});
+
+test("matching completed turn message settles a fast send without observing active execution", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  team = saved(await f.operations.requestMember(leader, { requestId: "one", roleId: role.id, task: "Implement", placement: { kind: "team" } }));
+  f.idle("one");
+  f.delaySendObservation(true);
+  team = saved(await f.operations.send(teamId, "one", "Continue", "message-one"));
+  team = saved(await f.operations.requestMember(leader, { requestId: "two", roleId: role.id, task: "Review", placement: { kind: "team" } }));
+  assert.equal(team.members[1].status, "queued");
+  const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
+  const dispose = registerTeamAgentTools({
+    addHook(name: string, handler: (payload: never, context: never) => Promise<unknown>) {
+      hooks.set(name, handler); return () => { hooks.delete(name); };
+    },
+  } as never, async () => ({ store: f.store, operations: f.operations }));
+  const member = team.members[0];
+  const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: member.id, kind: "member" } };
+  f.completedMessage(member.id, "completed-turn", "message-one");
+  await hooks.get("agent.turn.after")!({ agent: { id: member.agentId, workspaceId, metadata }, turnId: "completed-turn" } as never, {} as never);
+  team = await f.read();
+  assert.equal(team.members[0].pendingMessage, null);
+  assert.equal(team.members[0].status, "idle");
+  assert.equal(team.members[1].status, "running");
+  dispose();
+});
+
+test("completed turn timeline proof checks exact agent, turn and user message IDs only", async () => {
+  const target: TeamSessionTarget = { teamId, projectId, workspaceId, sessionId: "one", kind: "member", roleId: role.id, ai };
+  const id = plannedAgentId(hostId, teamId, target.sessionId);
+  const request: unknown[] = [];
+  let page = {
+    agentId: id, error: null as string | null, gap: false, staleCursor: false,
+    entries: [
+      { turnId: "old", item: { type: "user_message", messageId: "new-message" } },
+      { turnId: "new", item: { type: "user_message", clientMessageId: "new-message" } },
+      { turnId: "new", item: { type: "assistant_message", messageId: "unrelated" } },
+    ],
+  };
+  const paseo = { agents: { ref(agentId: string) {
+    assert.equal(agentId, id);
+    return { timeline: { refetch: async (options: unknown) => { request.push(options); return page; } } };
+  } } };
+  assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "new", "new-message"), true);
+  assert.deepEqual(request[0], { direction: "tail", limit: 1, wholeTurns: true, projection: "canonical" });
+  assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "new", "unrelated"), false);
+  assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "unseen", "new-message"), false);
+  page = { ...page, gap: true };
+  assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "new", "new-message"), false);
+  page = { ...page, gap: false, agentId: "foreign" };
+  assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "new", "new-message"), false);
 });

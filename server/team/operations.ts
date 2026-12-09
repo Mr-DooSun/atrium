@@ -128,6 +128,7 @@ export function createTeamOperations(deps: {
   store: TeamStore;
   adapter: Adapter;
   validateScope(projectId: string, workspaceId: string | null): Promise<void>;
+  confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
   now?: () => string;
   newId?: () => string;
 }) {
@@ -165,7 +166,7 @@ export function createTeamOperations(deps: {
     return team.workspaceId ? team : save(team, current => ({ ...current, workspaceId }));
   }
 
-  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
+  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnId?: string): Promise<TeamRecord> {
     if (session.status === "cancelled" || session.status === "queued" || session.status === "archived") return team;
     if (!session.workspaceId) return team;
     const actual = await adapter.reconcileSession(target(team, kind, session));
@@ -178,10 +179,14 @@ export function createTeamOperations(deps: {
     }
     // An acknowledged send is not proof that its turn has started. A stale idle snapshot
     // (including one triggered by an earlier turn.after) must keep its capacity reservation.
-    // Clear only after observing active execution after acknowledgement, or archive.
-    // An uncertain send stays reserved until retried or stopped explicitly.
+    // A completed hook can settle a fast turn only when its authoritative timeline has this
+    // exact message ID. Otherwise require observed active execution after acknowledgement.
     if (session.pendingMessage && actual.status !== "archived" &&
-        (!session.pendingMessage.acknowledged || !["running", "blocked"].includes(actual.status))) return team;
+        (!session.pendingMessage.acknowledged || !["running", "blocked"].includes(actual.status))) {
+      const confirmed = completedTurnId && deps.confirmCompletedMessage &&
+        await deps.confirmCompletedMessage(target(team, kind, session), completedTurnId, session.pendingMessage.id);
+      if (!confirmed) return team;
+    }
     if (!session.pendingMessage && actual.status === session.status && actual.agentId === session.agentId && actual.workspaceId === session.workspaceId) return team;
     return save(team, current => setSession(current, { ...observed(session, actual), pendingMessage: null }));
   }
@@ -236,6 +241,9 @@ export function createTeamOperations(deps: {
       if (!session.agentId || session.status === "missing") return team;
       return save(team, current => setSession(current, { ...session, status: "missing" }));
     }
+    // The SDK stop adapter treats an idle snapshot as a no-op. A pending send may not have
+    // started yet, so such a no-op does not establish that the reserved request is cancelled.
+    if (session.pendingMessage && (actual.status === "idle" || actual.status === "failed")) return team;
     const result = actual.status === "archived" || actual.status === "idle" ? actual : await adapter.stop(target(team, kind, session));
     const stopped = result.status === "idle" || result.status === "archived" || result.status === "failed";
     return save(team, current => setSession(current, { ...observed(session, result), ...(stopped ? { pendingMessage: null } : {}) }));
@@ -332,13 +340,13 @@ export function createTeamOperations(deps: {
     return launch(team, "member", member);
   }
 
-  async function refresh(team: TeamRecord, admitQueued = true): Promise<TeamRecord> {
+  async function refresh(team: TeamRecord, admitQueued = true, completed?: { sessionId: string; turnId: string }): Promise<TeamRecord> {
     if (team.status === "closed" || team.status === "cancelled") return team;
     for (const old of sessionEntries(team)) {
       // Queued members and members waiting for a worktree are not yet agents.
       if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived") continue;
       // Fail closed: no member admission if any observation is uncertain.
-      team = await reconcileOne(team, old.kind, old.session);
+      team = await reconcileOne(team, old.kind, old.session, completed?.sessionId === old.session.id ? completed.turnId : undefined);
     }
     if (admitQueued && team.status === "active") {
       for (const member of team.members.filter(candidate => candidate.status === "queued")) {
@@ -353,8 +361,8 @@ export function createTeamOperations(deps: {
     return team;
   }
 
-  function refreshTeam(id: string, admitQueued = true): OperationResult {
-    return operation(id, null, team => refresh(team, admitQueued));
+  function refreshTeam(id: string, admitQueued = true, completed?: { sessionId: string; turnId: string }): OperationResult {
+    return operation(id, null, team => refresh(team, admitQueued, completed));
   }
 
   function verifyActor(team: TeamRecord, actor: TeamActor): { kind: SessionKind; session: Session } {
@@ -509,7 +517,7 @@ export function createTeamOperations(deps: {
         team = await stopOne(team, kind, session);
         const result = sessionEntries(team).find(candidate => candidate.session.id === session.id)!.session;
         if (result.status === "missing") return refuse("agent-unavailable");
-        if (["running", "blocked"].includes(result.status)) return refuse("cli-failed");
+        if (result.pendingMessage || ["running", "blocked"].includes(result.status)) return refuse("cli-failed");
         return team;
       }
       if (command === "archive") {
@@ -536,7 +544,7 @@ export function createTeamOperations(deps: {
     // stopOne performs an authoritative reconcile. A confirmed absent old leader remains
     // in history as missing; an ownership mismatch or uncertain query throws and blocks replacement.
     team = await stopOne(team, "leader", team.leader!);
-    if (!team.leader || ["running", "blocked"].includes(team.leader.status)) return refuse("cli-failed");
+    if (!team.leader || (team.leader.status !== "missing" && (team.leader.pendingMessage || ["running", "blocked"].includes(team.leader.status)))) return refuse("cli-failed");
     const leader = { ...reserve(team.composition.leaderAi, team.workspaceId!, team.composition.name,
       leaderPrompt(team.composition) + "\n\nResume coordination of the existing team. Inspect the team roster and confirm the remaining work."), deferLaunchPrompt: true };
     team = await save(team, current => ({ ...current, previousLeaders: [...current.previousLeaders, current.leader!], leader }));
@@ -566,7 +574,7 @@ export function createTeamOperations(deps: {
             team = await stopOne(team, kind, session);
             const result = sessionEntries(team).find(candidate => candidate.session.id === session.id)!.session;
             if (result.status === "missing") unresolved ??= "agent-unavailable";
-            else if (["running", "blocked", "creation-failed", "creating"].includes(result.status)) unresolved ??= "cli-failed";
+            else if (result.pendingMessage || ["running", "blocked", "creation-failed", "creating"].includes(result.status)) unresolved ??= "cli-failed";
           } catch (error) {
             const result = operationFailure(error);
             unresolved ??= result.status === "error" ? result.code : "invalid-team";

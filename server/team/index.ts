@@ -6,6 +6,7 @@ import { approveTeam, refreshTeam, sendTeamMessage, startTeamPlanner, teamComman
 import { createTeamOperations, operationFailure } from "./operations";
 import { createTeamSessionAdapter } from "./sessions";
 import { registerTeamAgentTools } from "./tools";
+import { completedTurnContainsMessage } from "./turn-message";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
 export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
@@ -47,6 +48,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
   return { store, operations: createTeamOperations({
     hostId, store, adapter: createTeamSessionAdapter(context.paseo, hostId),
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
+    confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),
   }) };
 }
 
