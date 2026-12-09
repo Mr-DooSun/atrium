@@ -12,8 +12,8 @@
 | 4 | 운영 도구 | [#70](https://github.com/Mr-DooSun/atrium/pull/70) |
 | 5 | 구성 UI | [#71](https://github.com/Mr-DooSun/atrium/pull/71) |
 | 6 | 사이드바 | [#72](https://github.com/Mr-DooSun/atrium/pull/72) |
-| 7 | 관리와 종료 | 링크 및 최종 검사 결과 확인 대기 |
-| 8 | 통합 검증과 출시 준비 | 이 초안의 PR; 링크 및 최종 검사 결과 확인 대기 |
+| 7 | 관리와 종료 | [#73](https://github.com/Mr-DooSun/atrium/pull/73) |
+| 8 | 통합 검증과 출시 준비 | 이 초안의 PR (`feat/team-validation`) |
 
 ## 변경 사항 요약 초안
 
@@ -21,6 +21,15 @@
 - 실제 부모·자식 세션 관계와 worktree를 유지하면서 팀 내 위임, 제어, 메시지, 관리 화면, 한도 및 상태 복구를 제공한다.
 - 팀장 완료 보고와 사용자 확인 뒤 팀 세션을 보관한다. 조건을 충족한 팀 소유 worktree만 정리 대상으로 삼고 불확실한 변경은 보존한다.
 - 기존 paseo-agent-team 기록 자동 이전 및 연동이 없다. 사용량 소진 감지, 계정 자동 전환 및 자동 재개는 후속 개발이다. 실행 한도는 Atrium 관리 경로에 한정되며 원자적 SDK archive 전제조건은 제공되지 않는다.
+
+## 개발 브랜치 통합 검증 결과
+
+- `npm run typecheck`, `npm run typecheck:tests`, `npm run sync:common -- --check`: 통과.
+- `npm test` (기본 PATH, PASEO_HOME 해제): Atrium 816/817 통과. 알려진 시스템 권한 오류 1건: `spawn atrium-definitely-not-installed-xyz EACCES` (`tests/exec.test.ts`). 실패로 후속 Toolbox 검사가 실행되지 않음.
+- `npm test` (PATH에서 `/usr/local/bin` 제외, PASEO_HOME 해제 및 별도 임시 PASEO_HOME 설정 각각): Atrium 817/817, Toolbox 307/307 통과. 테스트를 삭제하거나 생략하지 않았다.
+- `node scripts/team-isolated-smoke.mjs feat/team-validation`: 커밋 `70c6ebf` 기준 로컬 bare clone 관리 설치, 동일 작업 공간의 두 팀 구성·승인, 프로필이 다른 팀원과 각각의 worktree, 플러그인 재로드 후 저장 상태·세션 ID 유지, 완료 승인과 보관, 깨끗한 worktree 삭제·변경 파일 유지, 격리 데몬 종료 모두 PASS. 실제 계정 대신 가상 ACP 공급자 두 개를 사용했다.
+- 격리 웹 클라이언트(PR7, `6b1a8e8`): 사이드바 팀 표시, 구성 화면 진입, 프로필 선택, 초안 저장, 기존 팀의 완료 승인 대기·실행 한도·세션·worktree 상태 표시를 확인했다. 실제 Claude/Codex 호출, 사용량 기반 계정 재선택, 모든 기기·언어의 시각 검증은 하지 않았다. 출시 후보에서 브라우저 콘솔과 4절의 전체 출시 점검을 다시 수행한다.
+- 독립 검토에서 지적한 작업 공간 참조 및 실패 정리, 기본 모델 식별자 중복 등은 수정했다. Toolbox 소스와 실제 사용자 설정은 변경하지 않았다.
 
 ## 출시 전 확인 (미완료 체크리스트)
 
