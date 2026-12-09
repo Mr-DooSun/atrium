@@ -140,3 +140,50 @@ test("project group edit applies each checkbox and color immediately and closing
   assert.equal(closed, 1);
   assert.deepEqual(groups.find((g) => g.id === group.id)?.members, ["/three"]);
 });
+
+test("project group picker Back returns to settings, new group Back returns to the picker without undoing changes", () => {
+  const { react, mount } = createReact();
+  let nextId = 0;
+  const { ProjectGroupDialog } = loadClient("client/project-groups.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: { Content: "ModalContent" }, TextInput: "TextInput" },
+      "../shared/project-groups": { editProjectGroup, moveProjectToGroup },
+      "../shared/session-groups": { newGroupId: () => `fresh-${++nextId}` },
+      "./look": { projectColorIndex: () => 0, projectColor: () => "#111111" },
+    },
+  });
+  let groups = [group, other];
+  let back = 0;
+  let closed = 0;
+  const props = () => ({
+    pick: { hostId: "h1", root: "/three", projectKey: "project-three" }, groups,
+    folders: ["/one", "/two", "/three"],
+    onBack: () => back++,
+    onClose: () => closed++,
+    onChange: (change: (current: readonly ProjectGroup[]) => readonly ProjectGroup[] | null) => {
+      const next = change(groups);
+      if (next) groups = cleanProjectGroups(next);
+      view.update(props());
+    },
+    p: { projects: Array.from({ length: 8 }, () => "#111111") },
+  });
+  const view = mount(ProjectGroupDialog, props());
+  const pressBack = () => findAll(view.tree(), (el) => el.props.accessibilityLabel === "projectGroupBack")[0].props.onPress();
+  pressBack();
+  assert.equal(back, 1);
+  assert.equal(closed, 0);
+  const create = () => findAll(view.tree(), (el) => typeName(el) === "GroupChoice" && el.props.label === "projectGroupCreate")[0].props.onPress();
+  create();
+  const created = findProjectGroup(groups, "h1", "/three");
+  assert.ok(created);
+  pressBack();
+  assert.equal(back, 1);
+  assert.equal(view.tree().props.title, "projectGroupOptions");
+  assert.equal(findProjectGroup(groups, "h1", "/three")?.id, created.id);
+  pressBack();
+  assert.equal(back, 2);
+  view.tree().props.onOpenChange(false);
+  assert.equal(closed, 1);
+});

@@ -214,6 +214,8 @@ interface Ctx {
   /** Opens the dialog that puts a session (by node key) in a group. */
   pickGroup(key: string, name: string): void;
   pickProjectGroup(key: string): void;
+  projectSettingsReturn: string | null;
+  consumeProjectSettingsReturn(): void;
   projectGroupOf(key: string): ProjectGroup | undefined;
   folderLabel(key: string): string | undefined;
   projectAlias(key: string): string | undefined;
@@ -339,6 +341,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, [byRoot]);
   const order = useProjectOrder();
   const [projectGroupPick, setProjectGroupPick] = useState<ProjectGroupPick | null>(null);
+  const [projectSettingsReturn, setProjectSettingsReturn] = useState<string | null>(null);
+  const consumeProjectSettingsReturn = useCallback(() => setProjectSettingsReturn(null), []);
   const projectGroupOf = useCallback((key: string) => {
     const ref = projectRefs.get(key);
     const root = projectRoot.get(key)?.root;
@@ -347,7 +351,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pickProjectGroup = useCallback((key: string) => {
     const ref = projectRefs.get(key);
     const root = projectRoot.get(key)?.root;
-    if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root });
+    if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root, projectKey: key });
   }, [projectRefs, projectRoot]);
   const folderLabel = useCallback((key: string) => {
     if (!projectGroupOf(key)) return undefined;
@@ -969,6 +973,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     subagentRunning,
     pickGroup,
     pickProjectGroup,
+    projectSettingsReturn,
+    consumeProjectSettingsReturn,
     projectGroupOf,
     folderLabel,
     projectAlias: (key) => {
@@ -1079,7 +1085,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
-      onClose={() => setProjectGroupPick(null)} onChange={order.saveProjectGroups} p={p} /> : null}
+      onClose={() => setProjectGroupPick(null)}
+      onBack={"projectKey" in projectGroupPick ? () => {
+        const group = projectGroupOf(projectGroupPick.projectKey);
+        if (group && shown.has(projectGroupKey(group.id))) toggle(projectGroupKey(group.id));
+        setProjectSettingsReturn(projectGroupPick.projectKey);
+        setProjectGroupPick(null);
+      } : undefined} onChange={order.saveProjectGroups} p={p} /> : null}
     <GroupPicker
       pick={picking}
       groups={order.groups}
@@ -2491,6 +2503,11 @@ function ProjectRow({
   const actualFolder = project?.root.split(/[\\/]/).filter(Boolean).pop() ?? project?.root;
   const displayName = alias ?? folder ?? project?.name;
   const rename = useProjectRename(alias ?? null, (name) => ctx.saveProjectAlias(reference.key, name));
+  useEffect(() => {
+    if (ctx.projectSettingsReturn !== reference.key) return;
+    rename.begin();
+    ctx.consumeProjectSettingsReturn();
+  }, [ctx.projectSettingsReturn, reference.key, rename.begin, ctx.consumeProjectSettingsReturn]);
   const host = ctx.hostLabel(reference.hostId);
   // Menus and dialogs name the host too, so the right one of two same-named projects is meant.
   const name = displayName && host ? `${displayName} · ${host}` : displayName;

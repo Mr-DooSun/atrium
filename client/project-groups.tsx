@@ -9,7 +9,7 @@ import { readableOn } from "./panes/layout";
 import type { ProjectGroupChange } from "./project-order";
 import { sidebarText } from "./sidebar-strings";
 
-export type ProjectGroupPick = { hostId: string; root: string } | { hostId: string; group: ProjectGroup };
+export type ProjectGroupPick = { hostId: string; root: string; projectKey: string } | { hostId: string; group: ProjectGroup };
 
 export function groupAccent(p: Palette, group: Pick<ProjectGroup, "hostId" | "id" | "color">): string {
   return projectColor(p, group.hostId, group.id, group.color);
@@ -67,11 +67,12 @@ function DialogAction({ label, onPress, p, danger }: {
   );
 }
 
-export function ProjectGroupDialog({ pick, groups, folders, onClose, onChange, p }: {
+export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onChange, p }: {
   pick: ProjectGroupPick;
   groups: readonly ProjectGroup[];
   folders: readonly string[];
   onClose(): void;
+  onBack?: () => void;
   onChange(change: ProjectGroupChange): void;
   p: Palette;
 }) {
@@ -79,7 +80,7 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onChange, p
   const existing = "group" in pick ? pick.group : undefined;
   const root = "root" in pick ? pick.root : undefined;
   const current = groups.find((g) => g.hostId === pick.hostId && root !== undefined && g.members.includes(root));
-  const [id] = useState(() => existing?.id ?? newGroupId());
+  const [id, setId] = useState(() => existing?.id ?? newGroupId());
   const initialName = existing?.name ?? (root ? folderName(root).slice(0, 60) : t("projectGroupCreate"));
   const [draft, setDraft] = useState(initialName);
   const [fallbackColor, setFallbackColor] = useState(() => projectColorIndex(p, pick.hostId, id, existing?.color));
@@ -123,12 +124,27 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onChange, p
     onChange((latest) => latest.filter((group) => group.id !== id));
     onClose();
   };
+  const goBack = () => {
+    if (!editing) { onBack?.(); return; }
+    // Creating a group saves immediately; going back only navigates, never undoes membership.
+    const nextId = newGroupId();
+    setId(nextId);
+    setDraft(initialName);
+    setFallbackColor(projectColorIndex(p, pick.hostId, nextId));
+    setEditing(false);
+  };
   const title = editing ? t(existing ? "projectGroupEdit" : "projectGroupCreate") : t("projectGroupOptions");
   const labelStyle = { color: p.foreground, fontSize: 13, fontWeight: "600" as const };
   return (
     <Modal title={title} icon={<Icon name="Layers" size={18} color={accent} />} open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
         <View style={{ gap: 14 }}>
+          {onBack ? <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupBack")} onPress={goBack}
+            style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6,
+              paddingHorizontal: 8, paddingVertical: 6, borderRadius: 6, backgroundColor: pressed ? p.pressed : "transparent" })}>
+            <Icon name="ChevronLeft" size={17} color={p.muted} />
+            <Text style={{ color: p.foreground, fontSize: 13 }}>{t("projectGroupBack")}</Text>
+          </Pressable> : null}
           {editing ? <>
             <View style={{ gap: 7 }}>
               <Text style={labelStyle}>{t("groupName")}</Text>
