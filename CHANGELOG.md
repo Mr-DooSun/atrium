@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-09
+
 ### Added
 
 - Project display aliases with the real folder name shown below.
@@ -22,6 +24,8 @@ features or behavior changes go in a minor release (0.2.0).
 - Internal team domain model for multiple teams per workspace, role instances, role permissions, delegation and configurable concurrent, lifetime and depth limits.
 
 ### Changed
+
+- Refresh the marketplace with an English description and four current interface images.
 
 - Edit project names and see the current group directly in project settings; use the compact project + menu to choose a new chat or agent team.
 - Consolidate sidebar row actions into a single ellipsis menu; bring hidden projects back and remove the send-to-panes row button.
@@ -285,7 +289,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.18.0
 [0.17.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.16.0
 [0.15.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.15.0
