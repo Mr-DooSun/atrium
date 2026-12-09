@@ -10,6 +10,7 @@ import { pluginRoot } from "./helpers/plugin-root.ts";
 // The plugin under test (ATRIUM_PLUGIN); Atrium is the repository root.
 const root = pluginRoot;
 const manifest = JSON.parse(readFileSync(join(root, "paseo-plugin.json"), "utf8")) as {
+  description?: string;
   icon?: string;
   media?: string[];
   translations?: Record<string, Record<string, unknown>>;
@@ -70,6 +71,14 @@ test("translations: canonical non-en tags, only non-empty name/description", () 
   }
   assert.deepEqual(problems, []);
 });
+
+// Atrium intentionally uses the English listing description in every marketplace locale.
+if (process.env.ATRIUM_PLUGIN !== "atrium-toolbox") {
+  test("Atrium marketplace description uses the English base text in all locales", () => {
+    assert.match(manifest.description ?? "", /^AI agent teams and a multi-agent sidebar for Paseo\./);
+    assert.ok(Object.values(manifest.translations ?? {}).every((entry) => !("description" in entry)));
+  });
+}
 
 const overviews = readdirSync(root).filter((name) => /^OVERVIEW(?:\.[^.]+)?\.md$/.test(name));
 

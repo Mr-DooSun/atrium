@@ -1,8 +1,8 @@
 {
   "name": "atrium",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
-  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, Collapse all and start-collapsed parent rows for long orchestration trees, split-view panes, named project and session groups, one-click restore for recently archived sessions and worktree badges. Create and manage agent teams with AI-assisted planning, per-role profile selection and worktree delegation.",
+  "description": "AI agent teams and a multi-agent sidebar for Paseo. Plan and approve teams, choose Claude Code, Codex or other registered profiles for each role, delegate across Git worktrees, track nested agents, organize project and session groups, and monitor parallel chats in split-view panes.",
   "license": "MIT",
   "repository": {
     "type": "git",

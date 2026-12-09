@@ -1,19 +1,21 @@
 # Atrium
 
-A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named session groups, restore for recently archived sessions, worktree badges and built-in agent team management.
+A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named project and session groups, restore for recently archived sessions, worktree badges and built-in agent team management.
 
 > **MCP, plugins and usage limits moved to [Atrium Toolbox](https://github.com/Mr-DooSun/atrium/blob/main/plugins/atrium-toolbox/README.md).** The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts are now a separate plugin, `mr-doosun/atrium-toolbox`. Update Atrium first, then install Atrium Toolbox (see [Install](#install)).
 
-![Claude Code subagents running under their parent in the Atrium sidebar](assets/listing-00-subagent-rows.jpg)
+![Build and manage independent agent teams inside Paseo](assets/listing-00-agent-teams.jpg)
 
-![Atrium agent tree sidebar with worktree badges](assets/listing-01-agent-tree.jpg)
+![Choose AI provider profiles and models for each team role](assets/listing-01-team-profiles.jpg)
 
-![Many agent chats side by side in Panes](assets/listing-02-panes.jpg)
+![Organize projects and sessions, and create a chat or team from the sidebar](assets/listing-02-project-sidebar.jpg)
+
+![Monitor parallel agent chats in split-view panes](assets/listing-03-panes.jpg)
 
 ## Features
 
 - **Agent tree sidebar.** Workspaces and agents as a tree built from Paseo's parent agent records; sub-agents in their own worktrees show under the agent that started them. Drag projects and sessions to reorder them (long-press menu on mobile), rename workspaces, archive sessions, remove projects, and keep project-less chats in a pinned General section.
-- **Agent teams.** Create independent teams from a project or workspace, with an AI-assisted plan, your explicit approval, and a choice of Paseo provider, profile and model for each role. Teams can share a workspace or delegate across worktrees; manage their roles, execution limits, messages and completion from Atrium. See [OVERVIEW.md](OVERVIEW.md#agent-teams).
+- **Agent teams.** Create independent teams from a project or workspace + menu, with an AI-assisted plan, your explicit approval, and a choice of Paseo provider, profile and model for each role. Teams can share a workspace or delegate across worktrees; manage their roles, execution limits, messages and completion from Atrium. Clean, merged team-owned worktrees can be removed after approval when no session or terminal occupies them. See [OVERVIEW.md](OVERVIEW.md#agent-teams).
 - **Collapse all.** One press folds every row that has sub-sessions or built-in subagents, and a device setting starts such rows collapsed, so a long orchestration tree stays short. Rows you open by hand stay open, and opening a session under a folded row opens the rows above it.
 - **Project aliases.** Rename a project from its ⋯ menu; the actual folder name remains visible below.
 - **Project groups.** Bundle project folders on the same host under a named, colored header. Add or remove folders with checkboxes, drag folders into groups, and change names or colors immediately.
