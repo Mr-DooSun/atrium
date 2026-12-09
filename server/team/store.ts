@@ -1,0 +1,167 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { canTransitionTeam, cloneTeamDraft, createTeamDraft } from "../../shared/team/lifecycle";
+import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, type TeamCollection, type TeamComposition, type TeamRecord } from "../../shared/team/model";
+import type { TeamMutationResult, TeamRpcErrorCode } from "../../shared/team/rpc";
+
+export class TeamStoreError extends Error {
+  constructor(readonly code: TeamRpcErrorCode) { super(code); }
+}
+
+type WriteResult = Exclude<TeamMutationResult, { status: "error" }>;
+type TeamListener = (collection: TeamCollection) => void;
+type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition };
+type CloneInput = { id: string; sourceId: string; expectedRevision: number; projectId: string; workspaceId: string | null; name?: string };
+
+const queues = new Map<string, Promise<unknown>>();
+const listeners = new Map<string, Set<TeamListener>>();
+
+/** All instances for the same daemon path share their write queue. */
+function serialize<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const next = (queues.get(file) ?? Promise.resolve()).then(fn);
+  const tail = next.catch(() => {});
+  queues.set(file, tail);
+  void tail.then(() => { if (queues.get(file) === tail) queues.delete(file); });
+  return next;
+}
+
+export function teamStorePath(home: string, hostId: string): string {
+  // The host ID is never a raw path component; each daemon host gets its own record file.
+  return join(home, "atrium", "team", createHash("sha256").update(hostId).digest("hex") + ".json");
+}
+
+export function createTeamStore(path: string, hostId: string, now: () => string = () => new Date().toISOString()) {
+  const file = resolve(path);
+  const empty = TeamCollectionSchema.parse({ version: 1, hostId, teams: [] });
+
+  async function list(): Promise<TeamCollection> {
+    let text: string;
+    try { text = await readFile(file, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return structuredClone(empty);
+      throw new TeamStoreError("storage-unavailable");
+    }
+    // A bad schema, version, identity or JSON payload is corruption. Never reset or drop records.
+    try {
+      const stored = TeamCollectionSchema.parse(JSON.parse(text));
+      if (stored.hostId !== hostId) throw new Error("foreign-host");
+      return stored;
+    } catch { throw new TeamStoreError("storage-corrupt"); }
+  }
+
+  async function get(id: string): Promise<TeamRecord | null> {
+    return (await list()).teams.find(team => team.id === id) ?? null;
+  }
+
+  async function write(collection: TeamCollection): Promise<void> {
+    const data = TeamCollectionSchema.safeParse(collection);
+    if (!data.success || data.data.hostId !== hostId) throw new TeamStoreError("invalid-team");
+    const temp = file + "." + randomUUID() + ".tmp";
+    try {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      const handle = await open(temp, "wx", 0o600);
+      try { await handle.writeFile(JSON.stringify(data.data), "utf8"); await handle.sync(); }
+      finally { await handle.close(); }
+      await rename(temp, file);
+      if (process.platform !== "win32") {
+        try {
+          const directory = await open(dirname(file), "r");
+          try { await directory.sync(); } finally { await directory.close(); }
+        } catch (error) {
+          if (!["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EBADF"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        }
+      }
+    } catch { throw new TeamStoreError("storage-unavailable"); }
+    finally {
+      await unlink(temp).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw new TeamStoreError("storage-unavailable");
+      });
+    }
+    for (const listener of listeners.get(file) ?? []) {
+      // A subscriber may fail or mutate its snapshot; neither can affect the committed write.
+      try { listener(structuredClone(data.data)); } catch { /* subscriber failure */ }
+    }
+  }
+
+  function create(input: DraftInput): Promise<WriteResult> {
+    const draft = createTeamDraft({ ...input, hostId, createdAt: now() });
+    return serialize(file, async () => {
+      const collection = await list();
+      const existing = collection.teams.find(team => team.id === draft.id);
+      if (existing) return { status: "conflict", team: existing };
+      await write({ ...collection, teams: [...collection.teams, draft] });
+      return { status: "saved", team: draft };
+    });
+  }
+
+  function clone(input: CloneInput): Promise<WriteResult> {
+    const snapshot = { ...input, id: TeamIdSchema.parse(input.id), sourceId: TeamIdSchema.parse(input.sourceId) };
+    return serialize(file, async () => {
+      const collection = await list();
+      const existing = collection.teams.find(team => team.id === snapshot.id);
+      if (existing) return { status: "conflict", team: existing };
+      const source = collection.teams.find(team => team.id === snapshot.sourceId);
+      if (!source) return { status: "not-found" };
+      if (source.revision !== snapshot.expectedRevision) return { status: "conflict", team: source };
+      const draft = cloneTeamDraft(source, { ...snapshot, createdAt: now() });
+      await write({ ...collection, teams: [...collection.teams, draft] });
+      return { status: "saved", team: draft };
+    });
+  }
+
+  /** Only server operations use this transaction. A null revision requests the latest committed state. */
+  function mutate(id: string, expectedRevision: number | null, change: (team: TeamRecord) => TeamRecord): Promise<WriteResult> {
+    return serialize(file, async () => {
+      const collection = await list();
+      const current = collection.teams.find(team => team.id === id);
+      if (!current) return { status: "not-found" };
+      if (expectedRevision !== null && expectedRevision !== current.revision) return { status: "conflict", team: current };
+      if (current.revision >= Number.MAX_SAFE_INTEGER) throw new TeamStoreError("invalid-team");
+      const next = change(structuredClone(current));
+      // A transaction cannot move records across teams or hosts, or bypass lifecycle transitions.
+      if (next.id !== current.id || next.hostId !== current.hostId || next.projectId !== current.projectId ||
+          next.createdAt !== current.createdAt || (current.workspaceId !== null && next.workspaceId !== current.workspaceId) ||
+          (next.status !== current.status && !canTransitionTeam(current.status, next.status))) {
+        throw new TeamStoreError("invalid-team");
+      }
+      const parsed = TeamRecordSchema.safeParse({ ...next, updatedAt: now(), revision: current.revision + 1 });
+      if (!parsed.success) throw new TeamStoreError("invalid-team");
+      await write({ ...collection, teams: collection.teams.map(team => team.id === id ? parsed.data : team) });
+      return { status: "saved", team: parsed.data };
+    });
+  }
+
+  function saveDraft(id: string, expectedRevision: number, composition: TeamComposition): Promise<WriteResult> {
+    const snapshot = TeamCompositionSchema.parse(composition);
+    return mutate(id, expectedRevision, team => {
+      if (team.status !== "draft") throw new TeamStoreError("not-draft");
+      return { ...team, composition: snapshot };
+    });
+  }
+
+  /** The initial snapshot and listener attachment use the same queue as writes, so no update is lost. */
+  function subscribe(listener: TeamListener, signal: AbortSignal): Promise<void> {
+    return serialize(file, async () => {
+      const collection = await list();
+      if (signal.aborted) return;
+      const set = listeners.get(file) ?? new Set<TeamListener>();
+      listeners.set(file, set);
+      set.add(listener);
+      const remove = () => {
+        set.delete(listener);
+        if (!set.size && listeners.get(file) === set) listeners.delete(file);
+      };
+      signal.addEventListener("abort", remove, { once: true });
+      try { listener(collection); }
+      catch (error) {
+        signal.removeEventListener("abort", remove);
+        remove();
+        throw error;
+      }
+    });
+  }
+
+  return { list, get, create, clone, mutate, saveDraft, subscribe };
+}
+export type TeamStore = ReturnType<typeof createTeamStore>;

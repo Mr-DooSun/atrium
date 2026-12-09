@@ -1,0 +1,81 @@
+import "./helpers/isolated-home.ts";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { registerTeam } from "../server/team/index.ts";
+import { clearOwnHostId } from "../server/core/host-id.ts";
+import { cloneTeam, createTeam, getTeam, listTeams, saveTeamDraft, teamSnapshots } from "../shared/team/rpc.ts";
+import { DEFAULT_TEAM_LIMITS } from "../shared/team/model.ts";
+
+const ai = { providerId: "codex-profile", modelId: "example-model", thinkingOptionId: null, modeId: null };
+const composition = { name: "Team", goal: "Implement an application feature", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: { ...DEFAULT_TEAM_LIMITS }, roles: [] };
+const input = { hostId: "host-a", projectId: "project-a", workspaceId: "workspace-a", id: "team-a", composition };
+
+test("team RPC schemas expose only host-scoped draft writes with strict input and revision contracts", () => {
+  assert.equal(createTeam.input.safeParse(input).success, true);
+  assert.equal(createTeam.input.safeParse({ ...input, status: "active" }).success, false);
+  assert.equal(createTeam.input.safeParse({ ...input, hostId: "" }).success, false);
+  assert.equal(createTeam.input.safeParse({ ...input, composition: { ...composition, authToken: "example" } }).success, false);
+  assert.equal(saveTeamDraft.input.safeParse({ hostId: "host-a", id: "team-a", expectedRevision: -1, composition }).success, false);
+  assert.equal(saveTeamDraft.input.safeParse({ hostId: "host-a", id: "team-a", expectedRevision: 0, composition, leader: {} }).success, false);
+  assert.equal(cloneTeam.input.safeParse({ ...input, sourceId: "source", expectedRevision: 0 }).success, false); // No composition override.
+  assert.equal(getTeam.input.safeParse({ id: "team-a" }).success, false);
+  assert.equal(listTeams.input.safeParse({ hostId: "host-a" }).success, true);
+  assert.equal(teamSnapshots.input.safeParse({ hostId: "host-a" }).success, true);
+});
+
+test("registered team handlers enforce exact daemon, project, and workspace before creating or modifying records", async () => {
+  const home = await mkdtemp(join(tmpdir(), "atrium-team-rpc-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  clearOwnHostId();
+  try {
+    const handlers = new Map<string, (input: never, context: never) => Promise<unknown>>();
+    registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); } } as never);
+    let projectReads = 0;
+    let projectExists = true;
+    let workspaceExists = true;
+    let workspaceProject = "project-a";
+    let workspaceArchiving: string | null = null;
+    let workspaceArchived: string | null = null;
+    const context = { paseo: {
+      hosts: { list: async () => ({ self: { serverId: "host-a" } }) },
+      projects: { list: async () => { projectReads++; return { projects: projectExists ? [{ projectId: "project-a" }, { projectId: "project-b" }] : [] }; } },
+      workspaces: { ref: (id: string) => ({ refresh: async () => workspaceExists ? { id, projectId: workspaceProject, archivingAt: workspaceArchiving, archivedAt: workspaceArchived } : null }) },
+    } };
+    const call = (name: string, value: unknown) => handlers.get(name)!(value as never, context as never);
+    assert.deepEqual(await call(createTeam.name, { ...input, hostId: "foreign" }), { status: "error", code: "host-mismatch" });
+    assert.equal(projectReads, 0);
+    assert.deepEqual(await call(createTeam.name, { ...input, projectId: "missing" }), { status: "error", code: "project-missing" });
+    workspaceProject = "project-b";
+    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-project-mismatch" });
+    workspaceProject = "project-a";
+    workspaceExists = false;
+    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-missing" });
+    workspaceExists = true;
+    workspaceArchiving = "2026-12-09";
+    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-missing" });
+    workspaceArchiving = null;
+    workspaceArchived = "2026-12-09";
+    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-missing" });
+    workspaceArchived = null;
+    const created = createTeam.output.parse(await call(createTeam.name, input));
+    assert.equal(created.status, "saved");
+    assert.equal((getTeam.output.parse(await call(getTeam.name, { hostId: "host-a", id: input.id }))).status, "ready");
+    const clone = cloneTeam.output.parse(await call(cloneTeam.name, { hostId: "host-a", id: "copy", sourceId: input.id, expectedRevision: 0, projectId: "project-b", workspaceId: null }));
+    assert.equal(clone.status, "saved");
+    projectExists = false;
+    assert.deepEqual(await call(saveTeamDraft.name, { hostId: "host-a", id: input.id, expectedRevision: 0, composition }), { status: "error", code: "project-missing" });
+    // History remains readable even after the underlying project's deletion.
+    const listed = listTeams.output.parse(await call(listTeams.name, { hostId: "host-a" }));
+    assert.equal(listed.status, "ready");
+    assert.equal(listed.status === "ready" && listed.collection.teams.length, 2);
+    assert.deepEqual(await call(getTeam.name, { hostId: "foreign", id: input.id }), { status: "error", code: "host-mismatch" });
+  } finally {
+    if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
+    clearOwnHostId();
+    await rm(home, { recursive: true, force: true });
+  }
+});
