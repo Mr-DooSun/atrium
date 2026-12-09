@@ -5,13 +5,15 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { TreeNode } from "./tree";
-import { hiddenProjectSchema } from "./project-rpc";
+import { hiddenProjectSchema, projectHostIdSchema } from "./project-rpc";
 import { projectGroupsSchema } from "./project-groups";
 import { sessionGroupsSchema } from "./session-groups";
 
 const Order = z.array(z.string().min(1)).max(1000);
 /** Parent key → its children's keys in order. A project's own rows go under `rootsGroup(path)`. */
 const NodeOrders = z.record(z.string().min(1), Order);
+const ProjectName = z.string().trim().min(1).max(80);
+export const projectNamesSchema = z.record(z.string().min(1), ProjectName);
 export type NodeOrders = Readonly<Record<string, readonly string[]>>;
 
 export const getProjectOrder = defineRpc({
@@ -24,7 +26,15 @@ export const getProjectOrder = defineRpc({
     // Absent from servers before session groups.
     groups: sessionGroupsSchema.default([]),
     projectGroups: projectGroupsSchema.default([]),
+    projectNames: projectNamesSchema.default({}),
   }),
+});
+
+/** Change only one host/root alias; null restores the native project name. */
+export const setProjectName = defineRpc({
+  name: "project.name.set",
+  input: z.object({ hostId: projectHostIdSchema, rootPath: z.string().min(1).max(8192), name: ProjectName.nullable() }),
+  output: z.object({ name: ProjectName.nullable() }),
 });
 
 /** Sets the order of one parent's children; an empty order goes back to the default. */

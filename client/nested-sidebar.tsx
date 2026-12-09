@@ -28,22 +28,20 @@ import type { Bucket } from "./look";
 import { ChatSection, useChatDir } from "./chat";
 import { isChatFolder } from "../shared/chat/folder";
 import {
-  ArchiveButton,
   ArchiveModal,
   useArchive,
   type ArchiveTarget,
   type EmptiedWorkspaces,
 } from "./archive";
-import { RenameButton, RenameModal, renameFallback, useRename } from "./rename";
-import { DeleteButton, DeleteSessionModal, DeleteWorkspaceModal, useDelete } from "./delete";
+import { RenameModal, renameFallback, useRename, useProjectRename } from "./rename";
+import { DeleteSessionModal, DeleteWorkspaceModal, useDelete } from "./delete";
 import { canDeleteProject, canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { ProjectTile } from "./project-tile";
-import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import { RecentlyArchived } from "./recent-archive";
-import { MoveButton, PanesButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
+import { MoveButton, RowMenuButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
   beginSessionDrag,
   endSessionDrag,
@@ -69,7 +67,7 @@ import {
 import { sidebarText } from "./sidebar-strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexTeamViews, resetTeamSidebarHost, waitingRoles, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
-import { TeamAnnotation, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
+import { TeamAnnotation, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import { openTeamPanel } from "./team/panel-bus";
 import {
@@ -86,14 +84,14 @@ import {
   type GroupedNode,
   type SessionGroup,
 } from "../shared/session-groups";
-import { GroupButton, GroupMenu, GroupPicker, type GroupPick } from "./session-groups";
+import { GroupMenu, GroupPicker, type GroupPick } from "./session-groups";
 import { usePendingPermissions } from "./pending-permissions";
 import { useWorktrees } from "./worktrees";
 import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./collapsed-store";
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
 import { ToolboxMovedNotice } from "./toolbox-moved";
-import { displayedOrder, hiddenKeySet, reorderGroupMembers, reorderProjectUnits, visibleProjectBlocks } from "./sidebar-visibility";
+import { displayedOrder, reorderGroupMembers, reorderProjectUnits } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentRows } from "./subagent-rows";
@@ -217,6 +215,8 @@ interface Ctx {
   pickGroup(key: string, name: string): void;
   pickProjectGroup(key: string): void;
   folderLabel(key: string): string | undefined;
+  projectAlias(key: string): string | undefined;
+  saveProjectAlias(key: string, name: string | null): Promise<void>;
   teams: TeamViewIndex;
   teamHost: string | null;
 }
@@ -379,7 +379,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     (projectKey: string) => (hostSections ? (projectRefs.get(projectKey)?.hostId ?? null) : null),
     [hostSections, projectRefs],
   );
-  const hiddenKeys = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
 
   // Projects with sessions in tree order (most recent work first), then empty ones by name.
   const allBlocks = useMemo(() => {
@@ -395,8 +394,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [allBlocks, savedOrder, rootOf],
   );
   const blocks = useMemo(() => {
-    // Hidden from this sidebar (project.hide): by host and id, since ids can repeat across hosts.
-    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys);
+    // Legacy hidden projects are visible again; hiding is no longer offered in the sidebar.
+    const shown = allBlocks;
     // A hand-set order, when there is one, wins over recent work, for projects and the sessions
     // under them at every depth.
     const ordered = applyOrder(shown, savedOrder, (b) => rootOf(b.projectKey)).map((b) => ({
@@ -406,7 +405,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (!hostSections) return ordered;
     // Hosts in the app's order, a host it no longer lists last; projects keep their order inside.
     return sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId));
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, rootGroup, nodeOrders, hostSections, hosts, hostOf]);
+  }, [allBlocks, savedOrder, rootOf, rootGroup, nodeOrders, hostSections, hosts, hostOf]);
 
   // Sessions put in a group by hand leave their project's tree and show in the group.
   const split = useMemo(() => splitGroups(blocks, order.groups), [blocks, order.groups]);
@@ -970,6 +969,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     pickGroup,
     pickProjectGroup,
     folderLabel,
+    projectAlias: (key) => {
+      const orderKey = projectRoot.get(key)?.orderKey;
+      return orderKey ? order.projectNames[orderKey] : undefined;
+    },
+    saveProjectAlias: async (key, name) => {
+      const root = projectRoot.get(key)?.root;
+      const ref = projectRefs.get(key);
+      if (!ref || !root) throw new Error("project-unavailable");
+      await order.saveProjectName(ref.hostId, root, name);
+    },
     teams: teamViews,
     teamHost: ownHost,
   };
@@ -1062,7 +1071,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           </Fragment>
         );
       })}
-      {reordering ? null : <HiddenProjects hidden={order.hidden} p={p} />}
       {reordering ? null : <RecentlyArchived view={view} p={p} />}
     </ScrollView>
     </View>
@@ -1559,7 +1567,8 @@ function ProjectOrigin({ projectKey, ctx }: { projectKey: string; ctx: Ctx }) {
 }
 
 function ProjectOriginOf({ reference, ctx }: { reference: ProjectRef; ctx: Ctx }) {
-  const name = useProject(reference, (pr) => pr.displayName);
+  const nativeName = useProject(reference, (pr) => pr.displayName);
+  const name = ctx.projectAlias(reference.key) ?? nativeName;
   if (!name) return null;
   const host = ctx.hostLabel(reference.hostId);
   const { p } = ctx;
@@ -2155,7 +2164,7 @@ function WorkspaceRow({
       name={label}
       open={menu}
       onClose={() => setMenu(false)}
-      onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
+      onOpenInPanes={ctx.compact && payload ? () => openInPanes(payload) : undefined}
       onRename={rename.begin}
       onGroup={() => ctx.pickGroup(node.key, label)}
       onCreateTeam={createTeam}
@@ -2210,15 +2219,8 @@ function WorkspaceRow({
               ) : null}
               {hovered && !archive.confirming && !del.confirming && !rename.editing ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
-                  {/* No agent yet: nothing to open, and the dimmed button says so rather than vanish. */}
-                  <PanesButton onPress={payload ? ctx.guard(() => openInPanes(payload)) : undefined} p={p} />
-                  <RenameButton onPress={ctx.guard(rename.begin)} p={p} />
-                  <GroupButton onPress={ctx.guard(() => ctx.pickGroup(node.key, label))} p={p} />
-                  {createTeam ? <TeamSidebarButton action="create" onPress={ctx.guard(createTeam)} p={p} /> : null}
-                  {manageTeam ? <TeamSidebarButton action="manage" onPress={ctx.guard(manageTeam)} p={p} /> : null}
-                  {canArchive ? <ArchiveButton onPress={ctx.guard(archive.begin)} p={p} /> : null}
-                  {canDelete ? <DeleteButton onPress={ctx.guard(del.begin)} p={p} /> : null}
-                  {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
+                  <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
+                  <StatusMark bucket={bucket} p={p} />
                 </View>
               ) : (
                 <StatusMark bucket={bucket} p={p} />
@@ -2329,7 +2331,7 @@ function AgentRow({
       name={agent.label}
       open={menu}
       onClose={() => setMenu(false)}
-      onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
+      onOpenInPanes={ctx.compact && payload ? () => openInPanes(payload) : undefined}
       onGroup={() => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
       onArchive={canArchive ? archive.begin : undefined}
@@ -2367,11 +2369,8 @@ function AgentRow({
               </Text>
               {hovered && !archive.confirming && !del.confirming ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
-                  {payload ? <PanesButton onPress={ctx.guard(() => openInPanes(payload))} p={p} /> : null}
-                  <GroupButton onPress={ctx.guard(() => ctx.pickGroup(node.key, agent.label))} p={p} />
-                  {manageTeam ? <TeamSidebarButton action="manage" onPress={ctx.guard(manageTeam)} p={p} /> : null}
-                  {canArchive ? <ArchiveButton onPress={ctx.guard(archive.begin)} p={p} /> : null}
-                  {canDelete ? <DeleteButton onPress={ctx.guard(del.begin)} p={p} /> : null}
+                  <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
+                  <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
                 </View>
               ) : (
                 <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
@@ -2484,14 +2483,16 @@ function ProjectRow({
   ctx: Ctx;
 }) {
   const { t } = useTranslation(sidebarText);
-  const projectName = useProject(reference, (pr) => pr.displayName);
+  const project = useProject(reference, (pr) => ({ name: pr.displayName, root: pr.rootPath }));
   const folder = ctx.folderLabel(reference.key);
-  const displayName = folder ?? projectName;
+  const alias = ctx.projectAlias(reference.key);
+  const actualFolder = project?.root.split(/[\\/]/).filter(Boolean).pop() ?? project?.root;
+  const displayName = alias ?? folder ?? project?.name;
+  const rename = useProjectRename(alias ?? null, (name) => ctx.saveProjectAlias(reference.key, name));
   const host = ctx.hostLabel(reference.hostId);
-  // Menus and the hide dialog name the host too, so the right one of two same-named projects is meant.
+  // Menus and dialogs name the host too, so the right one of two same-named projects is meant.
   const name = displayName && host ? `${displayName} · ${host}` : displayName;
   const [hovered, setHovered] = useState(false);
-  const hide = useHideProject(reference);
   const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => ({ kind: "project" as const, projectId: reference.id, hostId: reference.hostId }),
@@ -2516,14 +2517,14 @@ function ProjectRow({
   if (!name) return null;
   return (
     <>
-    <HideProjectModal name={name} state={hide} p={p} />
+    <RenameModal state={rename} fallback={{ kind: "project", name: folder ?? project?.name ?? actualFolder ?? "" }} p={p} />
     <DeleteWorkspaceModal name={name} state={del} p={p} />
     <ProjectMenu
       name={name}
       open={menu}
       onClose={() => setMenu(false)}
       onReorder={ctx.startReorder}
-      onHide={hide.begin}
+      onRename={project?.root ? rename.begin : undefined}
       onProjectGroup={() => ctx.pickProjectGroup(reference.key)}
       onCreateTeam={createTeam}
       onDelete={canDelete ? del.begin : undefined}
@@ -2548,7 +2549,7 @@ function ProjectRow({
           minHeight: ROW.minHeight,
           paddingVertical: ROW.paddingVertical,
           paddingLeft: 8,
-          paddingRight: ctx.reordering ? 64 : hovered ? (canDelete ? 120 : 92) + (createTeam ? 28 : 0) : !open && urgent !== "done" ? 88 : 64,
+          paddingRight: ctx.reordering ? 64 : !open && urgent !== "done" ? 88 : 64,
           borderRadius: 8,
           flexDirection: "row",
           alignItems: "center",
@@ -2568,13 +2569,14 @@ function ProjectRow({
             column, so the name lines up with the session titles below. */}
         <ProjectTile project={reference} p={p} size={16} />
         {/* Not selectable, so dragging the header never selects its name. */}
-        <Text
-          numberOfLines={folder ? 2 : 1}
-          selectable={false}
-          style={{ flexShrink: 1, minWidth: 0, color: holdsActive || folder ? p.foreground : p.muted, fontSize: 14, lineHeight: 18, fontWeight: holdsActive ? "600" : "400", textAlign: "left" }}
-        >
-          {displayName}
-        </Text>
+        <View style={{ flexShrink: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={1} selectable={false}
+            style={{ color: holdsActive || folder || alias ? p.foreground : p.muted, fontSize: 14, lineHeight: 18, fontWeight: holdsActive ? "600" : "400" }}>
+            {displayName}
+          </Text>
+          {alias && actualFolder && alias !== actualFolder ? <Text numberOfLines={1} selectable={false}
+            style={{ color: p.muted, fontSize: 11, lineHeight: 14 }}>{actualFolder}</Text> : null}
+        </View>
         {hiddenSessions > 0 ? (
           <Text selectable={false} style={{ color: p.muted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
             {hiddenSessions}
@@ -2607,65 +2609,15 @@ function ProjectRow({
       >
         <Icon name="Plus" size={14} color={p.muted} />
       </Pressable>
-      {!open && !ctx.reordering && urgent !== "done" && !(hovered && !hide.confirming && !del.confirming) ? (
-        // Same slot as the hide button, which takes it over on hover.
+      {!open && urgent !== "done" ? (
         <View pointerEvents="none" style={{ position: "absolute", right: 66, top: ROW.paddingVertical }}>
           <StatusMark bucket={urgent} p={p} />
         </View>
       ) : null}
-      {hovered && !hide.confirming && !del.confirming ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("hide")}
-          hitSlop={6}
-          onPress={ctx.guard(hide.begin)}
-          style={({ pressed }) => ({
-            position: "absolute",
-            right: 62,
-            top: 6,
-            width: 24,
-            height: 24,
-            borderRadius: 6,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: pressed ? p.pressed : "transparent",
-          })}
-        >
-          <Icon name="EyeOff" size={14} color={p.muted} />
-        </Pressable>
-      ) : null}
-      {!hide.confirming && !del.confirming ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupOptions")} hitSlop={6}
-          onPress={ctx.guard(() => ctx.pickProjectGroup(reference.key))}
-          style={({ pressed }) => ({ position: "absolute", right: 34, top: 6, width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}>
-          <Icon name="Layers" size={15} color={hovered ? p.foreground : p.muted} />
-        </Pressable>
-      ) : null}
-      {hovered && createTeam && !hide.confirming && !del.confirming ? (
-        <View style={{ position: "absolute", right: canDelete ? 120 : 90, top: 6 }}>
-          <TeamSidebarButton action="create" onPress={ctx.guard(createTeam)} p={p} />
+      {!del.confirming && !rename.editing ? (
+        <View style={{ position: "absolute", right: 34, top: 6 }}>
+          <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
         </View>
-      ) : null}
-      {hovered && canDelete && !hide.confirming && !del.confirming ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("deleteWorkspace")}
-          hitSlop={6}
-          onPress={ctx.guard(del.begin)}
-          style={({ pressed }) => ({
-            position: "absolute",
-            right: 90,
-            top: 6,
-            width: 24,
-            height: 24,
-            borderRadius: 6,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: pressed ? p.pressed : "transparent",
-          })}
-        >
-          <Icon name="Trash2" size={14} color={p.danger} />
-        </Pressable>
       ) : null}
       </>
       )}

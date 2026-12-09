@@ -29,11 +29,11 @@ for (const scenario of ["migrate", "existing", "empty"] as const) {
       const handlers = new Map();
       registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
       const result = await handlers.get(getProjectOrder)({});
-      assert.deepEqual(result, scenario === "migrate" ? { ...JSON.parse(oldData), hiddenProjects: [], groups: [], projectGroups: [] } : scenario === "existing" ? { ...JSON.parse(newData), hiddenProjects: [], groups: [], projectGroups: [] } : { order: [], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [] });
+      assert.deepEqual(result, scenario === "migrate" ? { ...JSON.parse(oldData), hiddenProjects: [], groups: [], projectGroups: [], projectNames: {} } : scenario === "existing" ? { ...JSON.parse(newData), hiddenProjects: [], groups: [], projectGroups: [], projectNames: {} } : { order: [], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [], projectNames: {} });
       if (scenario === "empty") {
         await assert.rejects(readFile(current), { code: "ENOENT" });
         await handlers.get(setProjectOrder)({ order: ["first"] });
-        assert.deepEqual(JSON.parse(await readFile(current, "utf8")), { order: ["first"], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [] });
+        assert.deepEqual(JSON.parse(await readFile(current, "utf8")), { order: ["first"], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [], projectNames: {} });
       } else {
         assert.equal(await readFile(current, "utf8"), scenario === "migrate" ? oldData : newData);
         assert.equal(await readFile(legacy, "utf8"), oldData);
@@ -58,13 +58,41 @@ test("project order: a file with hiddenProjects keeps it through reads and order
     const { registerProjectOrder } = await import(`../server/project-order.ts?scenario=${"hidden"}`);
     const handlers = new Map();
     registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
-    assert.deepEqual(await handlers.get(getProjectOrder)({}), { order: ["o"], nodes: {}, hiddenProjects: hidden, groups: [], projectGroups: [] });
+    assert.deepEqual(await handlers.get(getProjectOrder)({}), { order: ["o"], nodes: {}, hiddenProjects: hidden, groups: [], projectGroups: [], projectNames: {} });
     await handlers.get(setProjectOrder)({ order: ["n"] });
-    assert.deepEqual(JSON.parse(await readFile(current, "utf8")), { order: ["n"], nodes: {}, hiddenProjects: hidden, groups: [], projectGroups: [] });
+    assert.deepEqual(JSON.parse(await readFile(current, "utf8")), { order: ["n"], nodes: {}, hiddenProjects: hidden, groups: [], projectGroups: [], projectNames: {} });
     // An older client's schema default: output parsing fills in [] when the field is absent.
     assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).hiddenProjects, []);
     assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).groups, []);
     assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).projectGroups, []);
+  } finally {
+    if (previous === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("project aliases are host/root scoped, survive unrelated writes and reset independently", async () => {
+  const home = await mkdtemp(join(tmpdir(), "atrium-project-alias-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  try {
+    const { registerProjectOrder, pruneDeletedProject } = await import("../server/project-order.ts?scenario=alias");
+    const { setProjectName, projectOrderKey } = await import("../shared/project-order.ts");
+    const handlers = new Map();
+    registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
+    const set = handlers.get(setProjectName);
+    const rootPath = "/example/project";
+    const a = projectOrderKey("host-a", rootPath), b = projectOrderKey("host-b", rootPath);
+    await Promise.all([set({ hostId: "host-a", rootPath, name: "Alpha" }), set({ hostId: "host-b", rootPath, name: "Beta" })]);
+    await handlers.get(setProjectOrder)({ order: [a, b] });
+    assert.deepEqual((await handlers.get(getProjectOrder)({})).projectNames, { [a]: "Alpha", [b]: "Beta" });
+    await set({ hostId: "host-a", rootPath, name: null });
+    assert.deepEqual((await handlers.get(getProjectOrder)({})).projectNames, { [b]: "Beta" });
+    await set({ hostId: "host-a", rootPath, name: "Again" });
+    await pruneDeletedProject("host-a", "project", rootPath);
+    assert.deepEqual((await handlers.get(getProjectOrder)({})).projectNames, { [b]: "Beta" });
+    assert.equal(setProjectName.input.safeParse({ hostId: "host-a", rootPath, name: " ".repeat(3) }).success, false);
   } finally {
     if (previous === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = previous;

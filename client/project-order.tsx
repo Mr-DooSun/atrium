@@ -5,7 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { getProjectOrder, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
+import { getProjectOrder, setNodeOrder, setProjectOrder, setProjectName, projectOrderKey, type NodeOrders } from "../shared/project-order";
 import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import type { HiddenProject } from "../shared/project-rpc";
 import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
@@ -29,6 +29,7 @@ export interface Saved {
   /** Session groups, in sidebar order. Absent from older servers. */
   groups?: readonly SessionGroup[];
   projectGroups?: readonly ProjectGroup[];
+  projectNames?: Readonly<Record<string, string>>;
 }
 
 export type ProjectGroupChange = (groups: readonly ProjectGroup[]) => readonly ProjectGroup[] | null;
@@ -47,6 +48,8 @@ export interface ProjectOrder {
   saveGroups(groups: readonly SessionGroup[]): void;
   projectGroups: readonly ProjectGroup[];
   saveProjectGroups(change: ProjectGroupChange): void;
+  projectNames: Readonly<Record<string, string>>;
+  saveProjectName(hostId: string, rootPath: string, name: string | null): Promise<void>;
 }
 
 export function useProjectOrder(): ProjectOrder {
@@ -55,6 +58,7 @@ export function useProjectOrder(): ProjectOrder {
   const setNodes = useRpc(setNodeOrder);
   const setGroups = useRpc(setSessionGroups);
   const setFolderGroups = useRpc(setProjectGroups);
+  const setName = useRpc(setProjectName);
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
@@ -148,7 +152,22 @@ export function useProjectOrder(): ProjectOrder {
       void queryClient.invalidateQueries({ queryKey: KEY });
     })();
   }, [queryClient, setFolderGroups, toast, t]);
+  const saveProjectName = useCallback(async (hostId: string, rootPath: string, name: string | null) => {
+    const result = await setName({ hostId, rootPath, name });
+    const key = projectOrderKey(hostId, rootPath);
+    await queryClient.cancelQueries({ queryKey: KEY });
+    queryClient.setQueryData<Saved>(KEY, (current) => {
+      const base = current ?? { order: NONE, nodes: NO_NODES };
+      const names = { ...base.projectNames };
+      if (result.name === null) delete names[key];
+      else names[key] = result.name;
+      return { ...base, projectNames: names };
+    });
+    void queryClient.invalidateQueries({ queryKey: KEY });
+  }, [setName, queryClient]);
   return {
+    projectNames: query.data?.projectNames ?? {},
+    saveProjectName,
     projectGroups: query.data?.projectGroups ?? NO_PROJECT_GROUPS,
     saveProjectGroups,
     saved: query.data?.order ?? NONE,
@@ -246,7 +265,7 @@ export function ProjectMenu({
   open,
   onClose,
   onReorder,
-  onHide,
+  onRename,
   onProjectGroup,
   onCreateTeam,
   onDelete,
@@ -256,7 +275,7 @@ export function ProjectMenu({
   open: boolean;
   onClose(): void;
   onReorder(): void;
-  onHide(): void;
+  onRename?: () => void;
   onProjectGroup?: () => void;
   onCreateTeam?: () => void;
   /** Remove the Paseo project; absent when it can't work from here (another host). */
@@ -300,7 +319,7 @@ export function ProjectMenu({
         {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
         {onProjectGroup ? item("Layers", t("projectGroupOptions"), onProjectGroup) : null}
         {item("ArrowUpDown", t("reorder"), onReorder)}
-        {item("EyeOff", t("hide"), onHide)}
+        {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onDelete ? item("Trash2", t("deleteWorkspace"), onDelete, true) : null}
       </Modal.Content>
     </Modal>
@@ -341,36 +360,15 @@ export function isPaneDrag(args: {
   return Math.abs(args.x - args.startX) > (args.active ? PANE_DRAG_FAR_EXIT : PANE_DRAG_FAR);
 }
 
-/** Hover button on a session row: opens it in the panes screen. */
-/** `onPress` omitted: the row has no chat to open yet, and the button says so instead of hiding. */
-export function PanesButton({ onPress, p }: { onPress?: () => void; p: Palette }) {
-  const [hovered, setHovered] = useState(false);
+/** A single row-actions entry replaces the separate hover buttons. */
+export function RowMenuButton({ onPress, p }: { onPress: () => void; p: Palette }) {
   const { t } = useTranslation(sidebarText);
-  const disabled = !onPress;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={disabled ? t("panesNoChat") : t("openInPanes")}
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      disabled={disabled}
-      hitSlop={6}
-      onPress={onPress}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      style={{
-        width: 20,
-        height: TITLE_LINE,
-        borderRadius: 5,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: hovered && !disabled ? p.pressed : "transparent",
-        opacity: disabled ? 0.4 : 1,
-      }}
-    >
-      <Icon name="PanelRightOpen" size={13} color={hovered && !disabled ? p.foreground : p.muted} />
-    </Pressable>
-  );
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("rowOptions")}
+    hitSlop={6} onPress={onPress}
+    style={({ pressed }) => ({ width: 22, height: TITLE_LINE, borderRadius: 5, alignItems: "center",
+      justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}>
+    <Icon name="Ellipsis" size={15} color={p.muted} />
+  </Pressable>;
 }
 
 /** Compact layouts have no hover: a long press on a session row offers these. */
@@ -390,6 +388,7 @@ export function SessionMenu({
   name: string;
   open: boolean;
   onClose(): void;
+  /** Compact-only fallback for the removed desktop hover button. */
   onOpenInPanes?: () => void;
   /** Workspace rows only: compact layouts have no hover button to rename with. */
   onRename?: () => void;

@@ -157,7 +157,7 @@ describe("project hide / unhide / remove", () => {
   test("a file from before hiding existed loads with no hidden projects; broken entries are dropped", async () => {
     mkdirSync(join(home, "atrium"), { recursive: true });
     writeFileSync(store, JSON.stringify({ order: ["a"], nodes: {} }));
-    assert.deepEqual(await getOrder(), { order: ["a"], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [] });
+    assert.deepEqual(await getOrder(), { order: ["a"], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [], projectNames: {} });
     writeFileSync(store, JSON.stringify({ order: [], nodes: {}, hiddenProjects: [
       { hostId: "srv_a", projectId: "ok" }, { hostId: "srv_a", projectId: "ok" }, { hostId: "", projectId: "x" }, { projectId: "y" }, "junk", null,
     ] }));
