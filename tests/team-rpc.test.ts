@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerTeam } from "../server/team/index.ts";
+import { registerTeam, teamStoreFor } from "../server/team/index.ts";
+import { plannedAgentId } from "../server/team/sessions.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { cloneTeam, createTeam, getTeam, listTeams, saveTeamDraft, teamSnapshots } from "../shared/team/rpc.ts";
 import { DEFAULT_TEAM_LIMITS } from "../shared/team/model.ts";
@@ -33,7 +34,7 @@ test("registered team handlers enforce exact daemon, project, and workspace befo
   clearOwnHostId();
   try {
     const handlers = new Map<string, (input: never, context: never) => Promise<unknown>>();
-    registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); } } as never);
+    registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); }, addHook() { return () => {}; } } as never);
     let projectReads = 0;
     let projectExists = true;
     let workspaceExists = true;
@@ -73,6 +74,72 @@ test("registered team handlers enforce exact daemon, project, and workspace befo
     assert.equal(listed.status, "ready");
     assert.equal(listed.status === "ready" && listed.collection.teams.length, 2);
     assert.deepEqual(await call(getTeam.name, { hostId: "foreign", id: input.id }), { status: "error", code: "host-mismatch" });
+  } finally {
+    if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
+    clearOwnHostId();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("initial list and reconnected subscription reconcile existing sessions without creating a replacement", async () => {
+  const home = await mkdtemp(join(tmpdir(), "atrium-team-reconnect-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  clearOwnHostId();
+  try {
+    const handlers = new Map<string, (input: never, context: never) => Promise<unknown>>();
+    const dispose = registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); }, addHook() { return () => {}; } } as never);
+    let missing = true;
+    let reads = 0;
+    let launchCalls = 0;
+    const reservationId = "lead-1";
+    const agentId = plannedAgentId(input.hostId, input.id, reservationId);
+    const agent = {
+      id: agentId, workspaceId: input.workspaceId, status: "idle", provider: ai.providerId,
+      model: ai.modelId, labels: {}, pendingPermissions: [],
+      metadata: { "atrium.team.session": {
+        version: 1, hostId: input.hostId, teamId: input.id, projectId: input.projectId,
+        sessionId: reservationId, kind: "leader", roleId: null, ai, resolvedModelId: ai.modelId, parentAgentId: null,
+      } },
+    };
+    const context = { paseo: {
+      hosts: { list: async () => ({ self: { serverId: input.hostId } }) },
+      projects: { list: async () => ({ projects: [{ projectId: input.projectId }] }) },
+      agents: {
+        ref: (id: string) => ({ refresh: async () => { reads++; assert.equal(id, agentId); return missing ? null : { agent, project: null }; } }),
+        create: async () => { launchCalls++; throw new Error("unexpected launch"); },
+      },
+      workspaces: { ref: (id: string) => ({
+        refresh: async () => ({ id, projectId: input.projectId }),
+        agents: { create: async () => { launchCalls++; throw new Error("unexpected launch"); } },
+      }) },
+    } };
+    const store = await teamStoreFor(context as never, input.hostId);
+    await store.create({ id: input.id, projectId: input.projectId, workspaceId: input.workspaceId, composition });
+    await store.mutate(input.id, null, team => ({ ...team, status: "starting", leader: {
+      id: reservationId, agentId: null, workspaceId: input.workspaceId,
+      status: "creating", createdAt: team.createdAt, ai,
+    } }));
+    await store.mutate(input.id, null, team => ({ ...team, status: "active", leader: { ...team.leader!, agentId, status: "running" } }));
+    const listed = listTeams.output.parse(await handlers.get(listTeams.name)!({ hostId: input.hostId } as never, context as never));
+    assert.ok(listed.status === "ready");
+    assert.equal(listed.collection.teams[0].leader?.status, "missing");
+    assert.equal(reads, 1);
+    assert.equal(launchCalls, 0);
+    missing = false;
+    const controller = new AbortController();
+    const first = new Promise<unknown>(resolve => {
+      handlers.get(teamSnapshots.name)!({ hostId: input.hostId } as never, {
+        ...context, signal: controller.signal, push: async (event: unknown) => resolve(event),
+      } as never);
+    });
+    const snapshot = teamSnapshots.event.parse(await first);
+    assert.ok(snapshot.status === "ready");
+    assert.equal(snapshot.collection.teams[0].leader?.status, "idle");
+    assert.equal(reads, 2);
+    assert.equal(launchCalls, 0);
+    controller.abort();
+    dispose();
   } finally {
     if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
     clearOwnHostId();

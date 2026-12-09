@@ -1,0 +1,603 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  evaluateMemberCreation, evaluateMemberRun, teamMemberCounts,
+  type TeamComposition, type TeamMember, type TeamRecord, type TeamSession, type TeamWorktree,
+} from "../../shared/team/model";
+import type { TeamOperationErrorCode, TeamOperationResult } from "../../shared/team/operations-rpc";
+import { type TeamStore, TeamStoreError } from "./store";
+import {
+  createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
+  type TeamSessionObservation, type TeamSessionTarget, type TeamWorktreeTarget,
+} from "./sessions";
+
+type Adapter = ReturnType<typeof createTeamSessionAdapter>;
+type Session = TeamSession | TeamMember;
+type SessionKind = TeamSessionTarget["kind"];
+type OperationResult = Promise<TeamOperationResult>;
+
+export class TeamOperationError extends Error {
+  constructor(readonly code: TeamOperationErrorCode) { super(code); }
+}
+function refuse(code: TeamOperationErrorCode): never { throw new TeamOperationError(code); }
+
+export function operationFailure(error: unknown): TeamOperationResult {
+  return { status: "error", code: error instanceof TeamOperationError || error instanceof TeamStoreError || error instanceof TeamSdkError
+    ? error.code : "invalid-team" };
+}
+
+const queues = new Map<string, Promise<unknown>>();
+function serialize<T>(hostId: string, id: string, operation: () => Promise<T>): Promise<T> {
+  const key = JSON.stringify([hostId, id]);
+  const next = (queues.get(key) ?? Promise.resolve()).then(operation);
+  const tail = next.catch(() => {});
+  queues.set(key, tail);
+  void tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
+  return next;
+}
+
+export interface TeamActor {
+  teamId: string;
+  sessionId: string;
+  agentId: string;
+  kind: SessionKind;
+}
+
+export interface MemberRequest {
+  requestId: string;
+  roleId: string;
+  task: string;
+  placement: { kind: "inherit" | "team" } | { kind: "owned"; workspaceId: string } |
+    { kind: "new-worktree"; branch: string; baseRef: string };
+}
+
+export function sessionEntries(team: TeamRecord): { kind: SessionKind; session: Session }[] {
+  return [
+    ...(team.planner ? [{ kind: "planner" as const, session: team.planner }] : []),
+    ...(team.leader ? [{ kind: "leader" as const, session: team.leader }] : []),
+    ...team.previousLeaders.map(session => ({ kind: "leader" as const, session })),
+    ...team.members.map(session => ({ kind: "member" as const, session })),
+  ];
+}
+
+/** Agent identity is checked against the stored reservation, not a caller-provided team label. */
+export function findTeamActor(teams: readonly TeamRecord[], agentId: string, workspaceId: string | null): TeamActor | null {
+  for (const team of teams) {
+    if (team.status === "closed" || team.status === "cancelled" || team.status === "closing") continue;
+    for (const { kind, session } of sessionEntries(team)) {
+      if (kind === "leader" && team.leader?.id !== session.id) continue;
+      if (["archived", "cancelled", "queued"].includes(session.status)) continue;
+      if (session.workspaceId !== workspaceId || !workspaceId) continue;
+      const expected = plannedAgentId(team.hostId, team.id, session.id);
+      if (agentId !== expected || (session.agentId !== null && session.agentId !== expected)) continue;
+      return { teamId: team.id, sessionId: session.id, agentId, kind };
+    }
+  }
+  return null;
+}
+
+function target(team: TeamRecord, kind: SessionKind, session: Session) {
+  if (!session.workspaceId) refuse("workspace-unavailable");
+  return {
+    teamId: team.id, projectId: team.projectId, sessionId: session.id, workspaceId: session.workspaceId,
+    kind, ai: session.ai, ...("roleId" in session ? { roleId: session.roleId } : {}),
+    ...(session.parentAgentId ? { parentAgentId: session.parentAgentId } : {}),
+  };
+}
+
+function worktreeTarget(team: TeamRecord, worktree: TeamWorktree): TeamWorktreeTarget {
+  return { teamId: team.id, projectId: team.projectId, worktreeId: worktree.id, branch: worktree.branch, baseRef: worktree.baseRef };
+}
+
+function observed(session: Session, observation: TeamSessionObservation): Session {
+  return { ...session, ...observation };
+}
+
+function setSession(team: TeamRecord, replacement: Session): TeamRecord {
+  if (!("roleId" in replacement)) {
+    if (team.planner?.id === replacement.id) return { ...team, planner: replacement };
+    if (team.leader?.id === replacement.id) return { ...team, leader: replacement };
+    if (team.previousLeaders.some(session => session.id === replacement.id)) {
+      return { ...team, previousLeaders: team.previousLeaders.map(session => session.id === replacement.id ? replacement : session) };
+    }
+  }
+  if (team.members.some(session => session.id === replacement.id) && "roleId" in replacement) {
+    return { ...team, members: team.members.map(session => session.id === replacement.id ? replacement : session) };
+  }
+  return refuse("session-unavailable");
+}
+
+function setWorktree(team: TeamRecord, replacement: TeamWorktree): TeamRecord {
+  return { ...team, worktrees: team.worktrees.map(worktree => worktree.id === replacement.id ? replacement : worktree) };
+}
+
+const plannerPrompt = (composition: TeamComposition) => [
+  "Help the user plan a team for their authorized software project. Use the team_propose tool to submit a proposed role composition for user review. Do not launch teammates. The user must approve the final configuration.",
+  "Goal: " + composition.goal,
+].join("\n\n");
+const leaderPrompt = (composition: TeamComposition) => [
+  "You are the coordinator of an approved software project team. Use the team roster and messaging tools to collaborate with approved roles. Respect the user's scope, repository rules, and execution limits. Request user approval for changes in scope. Report completion to the user for confirmation.",
+  "Goal: " + composition.goal, "Leader instructions: " + composition.leaderInstructions,
+].join("\n\n");
+const memberPrompt = (task: string, roleName: string, instructions: string) => [
+  "You are a participant in an approved software project team. Follow the user's authorized scope and project rules, and communicate results to your team using its messaging tools.",
+  "Role: " + roleName, "Role instructions: " + instructions, "Task: " + task,
+].join("\n\n");
+
+export function createTeamOperations(deps: {
+  hostId: string;
+  store: TeamStore;
+  adapter: Adapter;
+  validateScope(projectId: string, workspaceId: string | null): Promise<void>;
+  confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
+  now?: () => string;
+  newId?: () => string;
+}) {
+  const { store, hostId, adapter, validateScope } = deps;
+  const now = deps.now ?? (() => new Date().toISOString());
+  const newId = deps.newId ?? randomUUID;
+
+  function operation(id: string, revision: number | null, run: (team: TeamRecord) => Promise<TeamRecord>): OperationResult {
+    return serialize(hostId, id, async () => {
+      try {
+        const team = await store.get(id);
+        if (!team) return { status: "not-found" };
+        if (revision !== null && revision !== team.revision) return { status: "conflict", team };
+        return { status: "saved", team: await run(team) };
+      } catch (error) { return operationFailure(error); }
+    });
+  }
+
+  async function save(team: TeamRecord, change: (current: TeamRecord) => TeamRecord): Promise<TeamRecord> {
+    const result = await store.mutate(team.id, team.revision, change);
+    if (result.status !== "saved") return refuse(result.status === "conflict" ? "request-conflict" : "invalid-team");
+    return result.team;
+  }
+
+  function reserve(ai: TeamSession["ai"], workspaceId: string, title: string, prompt: string, parentAgentId?: string): TeamSession {
+    return {
+      id: newId(), agentId: null, workspaceId, status: "creating", ai, createdAt: now(),
+      launchTitle: title, launchPrompt: prompt, ...(parentAgentId ? { parentAgentId } : {}),
+    };
+  }
+
+  async function selectWorkspace(team: TeamRecord, workspaceId: string): Promise<TeamRecord> {
+    if (team.workspaceId !== null && team.workspaceId !== workspaceId) return refuse("workspace-project-mismatch");
+    await validateScope(team.projectId, workspaceId);
+    return team.workspaceId ? team : save(team, current => ({ ...current, workspaceId }));
+  }
+
+  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnId?: string): Promise<TeamRecord> {
+    if (session.status === "cancelled" || session.status === "queued" || session.status === "archived") return team;
+    if (!session.workspaceId) return team;
+    const actual = await adapter.reconcileSession(target(team, kind, session));
+    if (!actual) {
+      // A failed initial reservation cannot be silently erased, and a prior agent ID remains recorded.
+      if (session.agentId && session.status !== "missing") {
+        return save(team, current => setSession(current, { ...session, status: "missing" }));
+      }
+      return team;
+    }
+    // An acknowledged send is not proof that its turn has started. A stale idle snapshot
+    // (including one triggered by an earlier turn.after) must keep its capacity reservation.
+    // A completed hook can settle a fast turn only when its authoritative timeline has this
+    // exact message ID. Otherwise require observed active execution after acknowledgement.
+    if (session.pendingMessage && actual.status !== "archived" &&
+        (!session.pendingMessage.acknowledged || !["running", "blocked"].includes(actual.status))) {
+      const confirmed = completedTurnId && deps.confirmCompletedMessage &&
+        await deps.confirmCompletedMessage(target(team, kind, session), completedTurnId, session.pendingMessage.id);
+      if (!confirmed) return team;
+    }
+    if (!session.pendingMessage && actual.status === session.status && actual.agentId === session.agentId && actual.workspaceId === session.workspaceId) return team;
+    return save(team, current => setSession(current, { ...observed(session, actual), pendingMessage: null }));
+  }
+
+  async function launch(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
+    const attemptable = session.status === "creating" || session.status === "creation-failed";
+    if (!attemptable) return team;
+    if (!session.launchTitle || session.launchPrompt === undefined) return refuse("invalid-state");
+    if (session.status !== "creating") {
+      team = await save(team, current => setSession(current, { ...session, status: "creating" }));
+      session = { ...session, status: "creating" };
+    }
+    let observation: TeamSessionObservation;
+    try {
+      observation = await adapter.createSession({
+        ...target(team, kind, session), title: session.launchTitle!,
+        ...(session.deferLaunchPrompt ? {} : { prompt: session.launchPrompt }),
+      });
+    } catch (error) {
+      // The resource may have been provisioned before the request failed; retain the stable reservation.
+      await save(team, current => setSession(current, { ...session, status: "creation-failed" }));
+      throw error;
+    }
+    return save(team, current => setSession(current, observed(session, observation)));
+  }
+
+  async function archiveOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
+    if (session.status === "archived" || session.status === "cancelled") return team;
+    if (session.status === "queued") {
+      const worktree = team.worktrees.find(candidate => candidate.id === session.id);
+      return save(team, current => {
+        const next = setSession(current, { ...session, status: "cancelled" });
+        return worktree?.status === "queued" ? setWorktree(next, { ...worktree, status: "cancelled" }) : next;
+      });
+    }
+    if (!session.workspaceId) return refuse("workspace-unavailable");
+    const actual = await adapter.reconcileSession(target(team, kind, session));
+    if (!actual) {
+      // Only an unused reservation may be cancelled. A vanished known agent stays visible for review.
+      if (session.agentId) return refuse("agent-unavailable");
+      return save(team, current => setSession(current, { ...session, status: "cancelled" }));
+    }
+    const result = actual.status === "archived" ? actual : await adapter.archive(target(team, kind, session));
+    return save(team, current => setSession(current, { ...observed(session, result), pendingMessage: null }));
+  }
+
+  async function stopOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
+    if (session.status === "queued" || session.status === "cancelled" || session.status === "archived") return team;
+    if (!session.workspaceId) return refuse("workspace-unavailable");
+    const actual = await adapter.reconcileSession(target(team, kind, session));
+    if (!actual) {
+      if (!session.agentId || session.status === "missing") return team;
+      return save(team, current => setSession(current, { ...session, status: "missing" }));
+    }
+    // The SDK stop adapter treats an idle snapshot as a no-op. A pending send may not have
+    // started yet, so such a no-op does not establish that the reserved request is cancelled.
+    if (session.pendingMessage && (actual.status === "idle" || actual.status === "failed")) return team;
+    const result = actual.status === "archived" || actual.status === "idle" ? actual : await adapter.stop(target(team, kind, session));
+    const stopped = result.status === "idle" || result.status === "archived" || result.status === "failed";
+    return save(team, current => setSession(current, { ...observed(session, result), ...(stopped ? { pendingMessage: null } : {}) }));
+  }
+
+  async function finishStart(team: TeamRecord): Promise<TeamRecord> {
+    if (team.status !== "starting" || !team.leader) return refuse("invalid-state");
+    if (team.planner) team = await archiveOne(team, "planner", team.planner);
+    team = await launch(team, "leader", team.leader!);
+    if (!team.leader?.agentId || team.leader.status === "archived") return refuse("agent-unavailable");
+    return save(team, current => ({ ...current, status: "active" }));
+  }
+
+  function startPlanner(id: string, expectedRevision: number, workspaceId: string): OperationResult {
+    return operation(id, expectedRevision, async team => {
+      if (team.status !== "draft") return refuse("invalid-state");
+      team = await selectWorkspace(team, workspaceId);
+      if (!team.planner) {
+        const planner = reserve(team.composition.plannerAi, workspaceId, team.composition.name, plannerPrompt(team.composition));
+        team = await save(team, current => ({ ...current, planner }));
+      }
+      return launch(team, "planner", team.planner!);
+    });
+  }
+
+  function approve(id: string, expectedRevision: number, workspaceId: string): OperationResult {
+    return operation(id, expectedRevision, async team => {
+      if (team.status !== "draft" && team.status !== "starting") return refuse("invalid-state");
+      team = await selectWorkspace(team, workspaceId);
+      if (team.status === "draft") {
+        const leader = reserve(team.composition.leaderAi, workspaceId, team.composition.name, leaderPrompt(team.composition));
+        team = await save(team, current => ({ ...current, status: "starting", leader }));
+      }
+      return finishStart(team);
+    });
+  }
+
+  function updateComposition(id: string, expectedRevision: number, composition: TeamComposition): OperationResult {
+    return operation(id, expectedRevision, async team => {
+      if (!["draft", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
+      const roles = new Set(composition.roles.map(role => role.id));
+      if (team.members.some(member => !roles.has(member.roleId))) return refuse("role-in-use");
+      return save(team, current => ({ ...current, composition }));
+    });
+  }
+
+  async function spawnMember(team: TeamRecord, member: TeamMember): Promise<TeamRecord> {
+    if (team.status !== "active") return refuse("team-not-active");
+    if (!["queued", "creating", "creation-failed"].includes(member.status)) return team;
+    let worktree = team.worktrees.find(candidate => candidate.id === member.id);
+    if (member.status === "queued") {
+      const checks = evaluateMemberCreation(team, { roleId: member.roleId, parentMemberId: member.parentMemberId, requiresNewWorktree: !!worktree });
+      if (!checks.allowed) return refuse(checks.reason);
+      const parent = member.parentMemberId === null ? team.leader : team.members.find(candidate => candidate.id === member.parentMemberId);
+      // Queued work from a replaced team leader requires explicit delegation by the new leader.
+      if (!parent?.agentId || parent.agentId !== member.parentAgentId) return refuse("parent-unavailable");
+      const role = team.composition.roles.find(candidate => candidate.id === member.roleId)!;
+      member = { ...member, status: "creating", ai: role.ai, launchTitle: role.name, launchPrompt: memberPrompt(member.task, role.name, role.instructions) };
+      team = await save(team, current => {
+        const next = setSession(current, member);
+        return worktree?.status === "queued" ? setWorktree(next, { ...worktree, status: "creating" }) : next;
+      });
+      worktree = team.worktrees.find(candidate => candidate.id === member.id);
+    }
+    if (member.status === "creation-failed" || member.status === "creating") {
+      // Reconcile an uncertain prior launch before considering a new SDK request.
+      const actual = await adapter.reconcileSession(target(team, "member", member));
+      if (actual) return save(team, current => setSession(current, observed(member, actual)));
+      const parent = member.parentMemberId === null ? team.leader : team.members.find(candidate => candidate.id === member.parentMemberId);
+      if (!parent?.agentId || parent.agentId !== member.parentAgentId) return refuse("parent-unavailable");
+      const approved = team.composition.roles.find(candidate => candidate.id === member.roleId);
+      if (!approved || JSON.stringify(approved.ai) !== JSON.stringify(member.ai)) return refuse("invalid-state");
+      const checking = { ...team, members: team.members.filter(candidate => candidate.id !== member.id) };
+      const decision = evaluateMemberCreation(checking, {
+        roleId: member.roleId, parentMemberId: member.parentMemberId, requiresNewWorktree: !!worktree,
+      });
+      if (!decision.allowed) return refuse(decision.reason);
+    }
+    if (worktree && worktree.status !== "created") {
+      if (worktree.status === "cancelled" || worktree.status === "retained" || worktree.status === "deleted" || !worktree.sourceWorkspaceId)
+        return refuse("workspace-unavailable");
+      try {
+        const actual = await adapter.createWorktree({
+          ...worktreeTarget(team, worktree), sourceWorkspaceId: worktree.sourceWorkspaceId,
+          ...(worktree.callerAgentId ? { callerAgentId: worktree.callerAgentId } : {}),
+        });
+        if (actual.workspaceId !== member.workspaceId) return refuse("ownership-mismatch");
+        team = await save(team, current => setWorktree(current, { ...worktree!, ...actual, status: "created" }));
+      } catch (error) {
+        await save(team, current => setWorktree(setSession(current, { ...member, status: "creation-failed" }), { ...worktree!, status: "creation-failed" }));
+        throw error;
+      }
+    }
+    return launch(team, "member", member);
+  }
+
+  async function refresh(team: TeamRecord, admitQueued = true, completed?: { sessionId: string; turnId: string }): Promise<TeamRecord> {
+    if (team.status === "closed" || team.status === "cancelled") return team;
+    for (const old of sessionEntries(team)) {
+      // Queued members and members waiting for a worktree are not yet agents.
+      if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived") continue;
+      // Fail closed: no member admission if any observation is uncertain.
+      team = await reconcileOne(team, old.kind, old.session, completed?.sessionId === old.session.id ? completed.turnId : undefined);
+    }
+    if (admitQueued && team.status === "active") {
+      for (const member of team.members.filter(candidate => candidate.status === "queued")) {
+        try { team = await spawnMember(team, member); }
+        catch (error) {
+          if (error instanceof TeamOperationError && ["parent-unavailable", "delegation-denied", "worktree-denied", "depth-limit", "total-limit", "unknown-role"].includes(error.code)) continue;
+          if (error instanceof TeamOperationError && error.code === "concurrent-limit") break;
+          throw error;
+        }
+      }
+    }
+    return team;
+  }
+
+  function refreshTeam(id: string, admitQueued = true, completed?: { sessionId: string; turnId: string }): OperationResult {
+    return operation(id, null, team => refresh(team, admitQueued, completed));
+  }
+
+  function verifyActor(team: TeamRecord, actor: TeamActor): { kind: SessionKind; session: Session } {
+    const found = sessionEntries(team).find(entry => entry.kind === actor.kind && entry.session.id === actor.sessionId);
+    if (!found || actor.teamId !== team.id || actor.agentId !== plannedAgentId(hostId, team.id, actor.sessionId) ||
+        (found.session.agentId !== null && found.session.agentId !== actor.agentId) ||
+        ["queued", "archived", "cancelled", "missing"].includes(found.session.status) ||
+        (actor.kind === "leader" && team.leader?.id !== actor.sessionId)) return refuse("session-unavailable");
+    return found;
+  }
+
+  async function authenticate(team: TeamRecord, actor: TeamActor): Promise<{ team: TeamRecord; session: Session }> {
+    const { kind, session } = verifyActor(team, actor);
+    team = await reconcileOne(team, kind, session);
+    const found = verifyActor(team, actor);
+    if (found.session.agentId !== actor.agentId || !["running", "idle", "blocked"].includes(found.session.status))
+      return refuse("session-unavailable");
+    return { team, session: found.session };
+  }
+
+  function roster(actor: TeamActor): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (!["draft", "active"].includes(team.status)) return refuse("invalid-state");
+      return (await authenticate(team, actor)).team;
+    });
+  }
+
+  function propose(actor: TeamActor, composition: Pick<TeamComposition, "leaderInstructions" | "roles">): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (actor.kind !== "planner" || team.status !== "draft") return refuse("invalid-state");
+      team = (await authenticate(team, actor)).team;
+      // The planner suggests a draft only. Goal, chosen planner/leader AI, limits, and user approval stay untouched.
+      return save(team, current => ({ ...current, composition: { ...current.composition, ...composition } }));
+    });
+  }
+
+  function requestMember(actor: TeamActor, request: MemberRequest): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (team.status !== "active" || actor.kind === "planner") return refuse("team-not-active");
+      const auth = await authenticate(team, actor);
+      team = await refresh(auth.team, false);
+      const parent = verifyActor(team, actor).session;
+      const parentMemberId = actor.kind === "leader" ? null : actor.sessionId;
+      const existing = team.members.find(member => member.id === request.requestId);
+      if (existing) {
+        const priorWorktree = team.worktrees.find(worktree => worktree.id === existing.id);
+        const requestedWorkspace = request.placement.kind === "inherit" ? parent.workspaceId :
+          request.placement.kind === "team" ? team.workspaceId :
+          request.placement.kind === "owned" ? request.placement.workspaceId : plannedWorktreeWorkspaceId(hostId, team.id, existing.id);
+        if (existing.roleId !== request.roleId || existing.task !== request.task || existing.parentAgentId !== actor.agentId ||
+            existing.workspaceId !== requestedWorkspace || (request.placement.kind === "new-worktree"
+              ? priorWorktree?.branch !== request.placement.branch || priorWorktree.baseRef !== request.placement.baseRef
+              : !!priorWorktree)) return refuse("request-conflict");
+        if (["queued", "creation-failed", "creating"].includes(existing.status)) {
+          try { return await spawnMember(team, existing); }
+          catch (error) {
+            if (existing.status === "queued" && error instanceof TeamOperationError && error.code === "concurrent-limit") return team;
+            throw error;
+          }
+        }
+        return team;
+      }
+      if (sessionEntries(team).some(entry => entry.session.id === request.requestId)) return refuse("request-conflict");
+      const requiresNewWorktree = request.placement.kind === "new-worktree";
+      const decision = evaluateMemberCreation(team, { roleId: request.roleId, parentMemberId, requiresNewWorktree });
+      if (!decision.allowed && decision.reason !== "concurrent-limit") return refuse(decision.reason);
+      const limit = team.composition.limits.totalMembers;
+      if (limit !== null && teamMemberCounts(team).total + team.members.filter(member => member.status === "queued").length >= limit)
+        return refuse("total-limit");
+      const role = team.composition.roles.find(candidate => candidate.id === request.roleId)!;
+      let workspaceId = parent.workspaceId;
+      let worktree: TeamWorktree | null = null;
+      switch (request.placement.kind) {
+        case "team": workspaceId = team.workspaceId; break;
+        case "owned": {
+          const selectedWorkspaceId = request.placement.workspaceId;
+          if (!team.worktrees.some(candidate => candidate.workspaceId === selectedWorkspaceId && candidate.status === "created"))
+            return refuse("workspace-unavailable");
+          workspaceId = selectedWorkspaceId;
+          break;
+        }
+        case "new-worktree": {
+          if (!parent.workspaceId) return refuse("workspace-unavailable");
+          worktree = {
+            id: request.requestId, workspaceId: null, path: null, branch: request.placement.branch,
+            baseRef: request.placement.baseRef, status: "queued", sourceWorkspaceId: parent.workspaceId, callerAgentId: actor.agentId,
+          };
+          workspaceId = plannedWorktreeWorkspaceId(hostId, team.id, request.requestId);
+        }
+      }
+      if (!workspaceId) return refuse("workspace-unavailable");
+      const member: TeamMember = {
+        ...reserve(role.ai, workspaceId, role.name, memberPrompt(request.task, role.name, role.instructions), actor.agentId),
+        id: request.requestId, roleId: role.id, task: request.task, parentMemberId, status: "queued",
+      };
+      team = await save(team, current => ({ ...current, members: [...current.members, member], worktrees: worktree ? [...current.worktrees, worktree] : current.worktrees }));
+      if (decision.allowed) team = await spawnMember(team, member);
+      return team;
+    });
+  }
+
+  async function deliver(team: TeamRecord, sessionId: string, message: string, messageId: string, sourceAgentId?: string): Promise<TeamRecord> {
+    const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
+    if (!entry || (entry.kind === "leader" && team.leader?.id !== sessionId) || !entry.session.agentId)
+      return refuse("session-unavailable");
+    if (entry.kind === "planner" ? team.status !== "draft" : team.status !== "active") return refuse("invalid-state");
+    team = await refresh(team, false);
+    const session = sessionEntries(team).find(candidate => candidate.session.id === sessionId)!.session;
+    if (entry.kind === "member") {
+      const decision = evaluateMemberRun(team, session.id);
+      if (!decision.allowed) return refuse(decision.reason);
+    } else if (!["idle", "running", "blocked", "failed"].includes(session.status)) return refuse("session-unavailable");
+    const digest = createHash("sha256").update(message).digest("hex");
+    if (session.pendingMessage && (session.pendingMessage.id !== messageId || session.pendingMessage.digest !== digest))
+      return refuse("request-conflict");
+    // Reserve a running slot before calling the SDK; a later observation reconciles an uncertain send.
+    team = await save(team, current => setSession(current, { ...session, status: "running", pendingMessage: { id: messageId, digest, acknowledged: false } }));
+    await adapter.send(target(team, entry.kind, session), message, { messageId, ...(sourceAgentId ? { sourceAgentId } : {}) });
+    const reserved = sessionEntries(team).find(candidate => candidate.session.id === sessionId)!.session;
+    team = await save(team, current => setSession(current, { ...reserved, pendingMessage: { id: messageId, digest, acknowledged: true } }));
+    return reconcileOne(team, entry.kind, { ...reserved, pendingMessage: { id: messageId, digest, acknowledged: true } });
+  }
+
+  function send(id: string, sessionId: string, message: string, messageId: string): OperationResult {
+    return operation(id, null, team => deliver(team, sessionId, message, messageId));
+  }
+
+  function communicate(actor: TeamActor, recipientId: string, message: string, messageId: string): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (actor.kind === "planner" || team.status !== "active" || recipientId === actor.sessionId) return refuse("invalid-state");
+      team = (await authenticate(team, actor)).team;
+      return deliver(team, recipientId, message, messageId, actor.agentId);
+    });
+  }
+
+  function completion(actor: TeamActor, report: string): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (actor.kind !== "leader" || team.leader?.id !== actor.sessionId) return refuse("not-current-leader");
+      if (team.status !== "active" || !report.trim()) return refuse("invalid-state");
+      team = (await authenticate(team, actor)).team;
+      return save(team, current => ({ ...current, status: "completion-pending", completionReport: report.trim() }));
+    });
+  }
+
+  function sessionCommand(id: string, sessionId: string, command: "stop" | "archive" | "retry"): OperationResult {
+    return operation(id, null, async team => {
+      if (["closed", "cancelled"].includes(team.status)) return refuse("invalid-state");
+      const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
+      if (!entry) return refuse("session-unavailable");
+      const { kind, session } = entry;
+      if (command === "stop") {
+        team = await stopOne(team, kind, session);
+        const result = sessionEntries(team).find(candidate => candidate.session.id === session.id)!.session;
+        if (result.status === "missing") return refuse("agent-unavailable");
+        if (result.pendingMessage || ["running", "blocked"].includes(result.status)) return refuse("cli-failed");
+        return team;
+      }
+      if (command === "archive") {
+        if (kind === "leader" && team.leader?.id === session.id && !["closing", "starting"].includes(team.status))
+          return refuse("invalid-state");
+        return archiveOne(team, kind, session);
+      }
+      if (kind === "planner" && team.status === "draft") return launch(team, kind, session);
+      if (kind === "leader" && team.status === "starting" && team.leader?.id === session.id) return finishStart(team);
+      if (kind === "leader" && team.status === "paused" && team.leader?.id === session.id) return launch(team, kind, session);
+      if (kind === "member" && "roleId" in session && team.status === "active") {
+        team = await refresh(team, false);
+        return spawnMember(team, team.members.find(candidate => candidate.id === session.id)!);
+      }
+      return refuse("invalid-state");
+    });
+  }
+
+  async function replaceLeader(team: TeamRecord): Promise<TeamRecord> {
+    if (team.status !== "paused" && team.status !== "active" && team.status !== "completion-pending") return refuse("invalid-state");
+    if (!team.leader || !team.workspaceId) return refuse("invalid-state");
+    if (team.status !== "paused") team = await save(team, current => ({ ...current, status: "paused", completionReport: null }));
+    if (!team.leader?.agentId && ["creating", "creation-failed"].includes(team.leader!.status)) return launch(team, "leader", team.leader!);
+    // stopOne performs an authoritative reconcile. A confirmed absent old leader remains
+    // in history as missing; an ownership mismatch or uncertain query throws and blocks replacement.
+    team = await stopOne(team, "leader", team.leader!);
+    if (!team.leader || (team.leader.status !== "missing" && (team.leader.pendingMessage || ["running", "blocked"].includes(team.leader.status)))) return refuse("cli-failed");
+    const leader = { ...reserve(team.composition.leaderAi, team.workspaceId!, team.composition.name,
+      leaderPrompt(team.composition) + "\n\nResume coordination of the existing team. Inspect the team roster and confirm the remaining work."), deferLaunchPrompt: true };
+    team = await save(team, current => ({ ...current, previousLeaders: [...current.previousLeaders, current.leader!], leader }));
+    return launch(team, "leader", leader);
+  }
+
+  function command(id: string, expectedRevision: number, action: "cancel" | "pause" | "resume" | "close" | "replace-leader"): OperationResult {
+    return operation(id, expectedRevision, async team => {
+      if (action === "cancel") {
+        if (team.status !== "draft") return refuse("invalid-state");
+        if (team.planner) team = await archiveOne(team, "planner", team.planner);
+        return save(team, current => ({ ...current, status: "cancelled" }));
+      }
+      if (action === "replace-leader") return replaceLeader(team);
+      if (action === "close") {
+        if (team.status === "closing") return team;
+        if (!["starting", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
+        // This explicit user action confirms completion or requests an early termination. PR7 finalizes resources.
+        return save(team, current => ({ ...current, status: "closing" }));
+      }
+      if (action === "pause") {
+        if (!["active", "completion-pending", "paused"].includes(team.status)) return refuse("invalid-state");
+        if (team.status !== "paused") team = await save(team, current => ({ ...current, status: "paused", completionReport: null }));
+        let unresolved: TeamOperationErrorCode | undefined;
+        for (const { kind, session } of sessionEntries(team)) {
+          try {
+            team = await stopOne(team, kind, session);
+            const result = sessionEntries(team).find(candidate => candidate.session.id === session.id)!.session;
+            if (result.status === "missing") unresolved ??= "agent-unavailable";
+            else if (result.pendingMessage || ["running", "blocked", "creation-failed", "creating"].includes(result.status)) unresolved ??= "cli-failed";
+          } catch (error) {
+            const result = operationFailure(error);
+            unresolved ??= result.status === "error" ? result.code : "invalid-team";
+            // An error may follow a successful persisted update. Continue with the latest record
+            // so a missing or unavailable session cannot prevent stopping the remaining team.
+            team = await store.get(team.id) ?? team;
+          }
+        }
+        if (unresolved) return refuse(unresolved);
+        return team;
+      }
+      if (team.status !== "paused" && team.status !== "completion-pending" &&
+          !(team.status === "active" && team.leader?.deferLaunchPrompt)) return refuse("invalid-state");
+      if (!team.leader?.agentId || ["missing", "archived", "cancelled"].includes(team.leader.status)) return refuse("session-unavailable");
+      if (team.status !== "active") team = await save(team, current => ({ ...current, status: "active", completionReport: null }));
+      if (team.leader?.deferLaunchPrompt && team.leader.launchPrompt) {
+        const leader = team.leader;
+        team = await deliver(team, leader.id, leader.launchPrompt!, leader.id);
+        team = await save(team, current => ({ ...current, leader: { ...current.leader!, deferLaunchPrompt: false } }));
+      }
+      return refresh(team);
+    });
+  }
+
+  return { startPlanner, approve, updateComposition, command, sessionCommand, send, refreshTeam, roster, propose, requestMember, communicate, completion };
+}

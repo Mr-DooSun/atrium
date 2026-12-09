@@ -1,0 +1,166 @@
+import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
+  type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import { TeamIdSchema, TeamRoleSchema, type TeamRecord } from "../../shared/team/model";
+import type { TeamOperationResult } from "../../shared/team/operations-rpc";
+import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
+import type { TeamStore } from "./store";
+import { plannedAgentId } from "./sessions";
+
+type OperationContext = { store: TeamStore; operations: ReturnType<typeof createTeamOperations> };
+type ResolveOperations = (context: PluginHandlerContext) => Promise<OperationContext>;
+const message = z.string().trim().min(1);
+const placement = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("inherit") }), z.strictObject({ kind: z.literal("team") }),
+  z.strictObject({ kind: z.literal("owned"), workspaceId: z.string().min(1) }),
+  z.strictObject({ kind: z.literal("new-worktree"), branch: z.string().min(1), baseRef: z.string().min(1) }),
+]);
+
+// Read only the identifiers which may be verified against the reserved session and hook identity.
+// The SDK stores additional provider/parent metadata; ignore those keys here.
+const identity = z.object({
+  version: z.literal(1), hostId: z.string(), teamId: TeamIdSchema, projectId: z.string(),
+  sessionId: TeamIdSchema, kind: z.enum(["planner", "leader", "member"]),
+});
+type Metadata = Readonly<Record<string, unknown>>;
+
+function scopedActor(teams: readonly TeamRecord[], agentId: string, workspaceId: string | null, metadata: Metadata): TeamActor | null {
+  const parsed = identity.safeParse(metadata["atrium.team.session"]);
+  if (!parsed.success) return null;
+  const data = parsed.data;
+  const team = teams.find(candidate => candidate.id === data.teamId && candidate.hostId === data.hostId && candidate.projectId === data.projectId);
+  if (!team) return null;
+  const actor = findTeamActor([team], agentId, workspaceId);
+  return actor && actor.sessionId === data.sessionId && actor.kind === data.kind ? actor : null;
+}
+
+function answer(result: TeamOperationResult, project: (team: TeamRecord) => unknown = team => ({ teamId: team.id })): AgentToolResult {
+  if (result.status === "saved") {
+    return { structuredContent: { status: "saved", result: project(result.team) } };
+  }
+  return { isError: true, structuredContent: { status: result.status, ...(result.status === "error" ? { code: result.code } : {}) } };
+}
+
+function roster(team: TeamRecord) {
+  return {
+    teamId: team.id, goal: team.composition.goal, status: team.status, limits: team.composition.limits,
+    roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, ai: role.ai, permissions: role.permissions })),
+    leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,
+    members: team.members.map(member => ({
+      id: member.id, roleId: member.roleId, parentMemberId: member.parentMemberId, status: member.status,
+      task: member.task, workspaceId: member.workspaceId,
+    })),
+  };
+}
+
+function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations): AgentToolDefinition[] {
+  async function call(
+    context: AgentToolContext,
+    operation: (operations: OperationContext["operations"], actor: TeamActor) => Promise<TeamOperationResult>,
+    project?: (team: TeamRecord) => unknown,
+  ): Promise<AgentToolResult> {
+    if (context.signal.aborted || context.agent.id !== expected.agentId)
+      return answer({ status: "error", code: "session-unavailable" });
+    try {
+      const { store, operations } = await resolveOperations(context);
+      const actor = scopedActor((await store.list()).teams, context.agent.id, context.agent.workspaceId, context.agent.metadata);
+      if (!actor || actor.teamId !== expected.teamId || actor.sessionId !== expected.sessionId || actor.kind !== expected.kind)
+        return answer({ status: "error", code: "session-unavailable" });
+      if (context.signal.aborted) return answer({ status: "error", code: "session-unavailable" });
+      return answer(await operation(operations, actor), project);
+    } catch (error) { return answer(operationFailure(error)); }
+  }
+
+  const readRoster = defineAgentTool({
+    name: "team_roster",
+    description: "Read this team's approved roles, limits, session IDs and status. IDs are used for team messages.",
+    input: z.strictObject({}),
+    execute: (_, context) => call(context, (operations, actor) => operations.roster(actor), roster),
+  });
+  if (expected.kind === "planner") {
+    return [
+      readRoster,
+      defineAgentTool({
+        name: "team_propose",
+        description: "Propose role definitions and coordinator instructions for the user's review. This saves a draft only and cannot start any team sessions.",
+        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema) }),
+        execute: (input, context) => call(context, (operations, actor) => operations.propose(actor, input), team => ({ revision: team.revision })),
+      }),
+    ];
+  }
+  const tools: AgentToolDefinition[] = [
+    readRoster,
+    defineAgentTool({
+      name: "team_request_member",
+      description: "Request an approved role for a task within the authorized software project. Use a new request ID for each unique assignment, and reuse it for retries. A request may be queued while the approved concurrency limit is reached.",
+      input: z.strictObject({
+        requestId: TeamIdSchema, roleId: TeamIdSchema, task: message,
+        placement: placement.default({ kind: "inherit" }),
+      }),
+      execute: (input, context) => call(context,
+        (operations, actor) => operations.requestMember(actor, input),
+        team => {
+          const member = team.members.find(candidate => candidate.id === input.requestId)!;
+          return { id: member.id, status: member.status };
+        }),
+    }),
+    defineAgentTool({
+      name: "team_message",
+      description: "Send a collaboration message to a session in this same team. Use a unique message ID for each message and the same ID for its retry.",
+      input: z.strictObject({ sessionId: TeamIdSchema, message, messageId: TeamIdSchema }),
+      execute: (input, context) => call(context, (operations, actor) => operations.communicate(actor, input.sessionId, input.message, input.messageId)),
+    }),
+  ];
+  if (expected.kind === "leader") {
+    tools.push(defineAgentTool({
+      name: "team_report_completion",
+      description: "Report the result to the user for completion confirmation. This does not close sessions or delete files.",
+      input: z.strictObject({ report: message }),
+      execute: (input, context) => call(context, (operations, actor) => operations.completion(actor, input.report)),
+    }));
+  }
+  return tools;
+}
+
+export function registerTeamAgentTools(server: PluginServerContext, resolveOperations: ResolveOperations): () => void {
+  const remove = [
+    server.addHook("agent.open.before", async ({ request }, context) => {
+      if (request.purpose === "history" || !request.metadata["atrium.team.session"]) return;
+      try {
+        const { store } = await resolveOperations(context);
+        const actor = scopedActor((await store.list()).teams, request.agentId, request.workspaceId, request.metadata);
+        if (!actor) return;
+        const tools = scopedTools(actor, resolveOperations);
+        return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))] };
+      } catch {
+        // Local storage/host problems must never introduce an unscoped tool or block ordinary agents.
+        return;
+      }
+    }),
+  ];
+  async function onChange(agent: { id: string; workspaceId: string | null; metadata: Metadata }, context: PluginHandlerContext, completedTurnId?: string | null) {
+    if (!agent.metadata["atrium.team.session"]) return;
+    try {
+      const { store, operations } = await resolveOperations(context);
+      const parsed = identity.safeParse(agent.metadata["atrium.team.session"]);
+      if (!parsed.success) return;
+      const team = await store.get(parsed.data.teamId);
+      if (!team || team.hostId !== parsed.data.hostId || team.projectId !== parsed.data.projectId) return;
+      // Terminal and former-leader sessions still need to reconcile on their final lifecycle events.
+      const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members];
+      const session = sessions.find(candidate => candidate?.id === parsed.data.sessionId);
+      if (!session || session.workspaceId !== agent.workspaceId || (session.agentId !== null && session.agentId !== agent.id)) return;
+      // A stale observation never admits queued work when identity cannot be independently verified.
+      if (plannedAgentId(team.hostId, team.id, session.id) !== agent.id) return;
+      await operations.refreshTeam(team.id, true, completedTurnId ? { sessionId: session.id, turnId: completedTurnId } : undefined);
+    } catch { /* Lifecycle notifications are best-effort; explicit refresh is always available. */ }
+  }
+  remove.push(server.addHook("agent.create.after", async ({ agent }, context) => onChange(agent, context)));
+  remove.push(server.addHook("agent.turn.before", async ({ agent }, context) => onChange(agent, context)));
+  remove.push(server.addHook("agent.turn.after", async ({ agent, turnId }, context) => onChange(agent, context, turnId)));
+  remove.push(server.addHook("agent.permission.before", async ({ agent }, context) => onChange(agent, context)));
+  remove.push(server.addHook("agent.permission.after", async ({ agent }, context) => onChange(agent, context)));
+  remove.push(server.addHook("agent.archive.after", async ({ agent }, context) => onChange(agent, context)));
+  remove.push(server.addHook("agent.close.after", async ({ agent }, context) => onChange(agent, context)));
+  return () => { for (const dispose of remove) dispose(); };
+}

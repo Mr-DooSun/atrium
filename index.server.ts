@@ -11,9 +11,10 @@ export default function contribute(server: PluginServerContext) {
   registerProject(server);
   registerProjectOrder(server);
   registerPaneLayout(server);
-  registerTeam(server);
+  const stopTeam = registerTeam(server);
   const stopSubagents = registerSubagents(server);
   return () => {
     stopSubagents();
+    stopTeam();
   };
 }

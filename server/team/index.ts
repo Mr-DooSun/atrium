@@ -2,6 +2,11 @@ import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin
 import { cloneTeam, createTeam, getTeam, listTeams, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
+import { approveTeam, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { createTeamOperations, operationFailure } from "./operations";
+import { createTeamSessionAdapter } from "./sessions";
+import { registerTeamAgentTools } from "./tools";
+import { completedTurnContainsMessage } from "./turn-message";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
 export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
@@ -36,9 +41,51 @@ function failure(error: unknown): { status: "error"; code: TeamRpcErrorCode } {
   return { status: "error", code: error instanceof TeamStoreError ? error.code : "invalid-team" };
 }
 
+export async function teamOperationsFor(context: PluginHandlerContext, expectedHostId?: string) {
+  const hostId = await ownHostId(context?.paseo);
+  if (!hostId) throw new TeamStoreError("host-unavailable");
+  const store = await teamStoreFor(context, expectedHostId);
+  return { store, operations: createTeamOperations({
+    hostId, store, adapter: createTeamSessionAdapter(context.paseo, hostId),
+    validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
+    confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),
+  }) };
+}
+
 export function registerTeam(server: PluginServerContext) {
+  async function perform(hostId: string, context: PluginHandlerContext, operation: (operations: ReturnType<typeof createTeamOperations>) => Promise<TeamOperationResult>): Promise<TeamOperationResult> {
+    try { return await operation((await teamOperationsFor(context, hostId)).operations); }
+    catch (error) { return operationFailure(error); }
+  }
+  const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  async function refreshKnownTeams(context: PluginHandlerContext, hostId: string) {
+    const { store, operations } = await teamOperationsFor(context, hostId);
+    const collection = await store.list();
+    for (const team of collection.teams) {
+      if (["active", "paused", "starting", "completion-pending", "closing"].includes(team.status) || (team.status === "draft" && team.planner)) {
+        // A list or reconnect restores observed status only. It never re-creates a missing
+        // leader or launches queued work; lifecycle notifications and explicit refresh admit work.
+        await operations.refreshTeam(team.id, false);
+      }
+    }
+    return store;
+  }
+  server.handle(startTeamPlanner, ({ hostId, id, expectedRevision, workspaceId }, context) =>
+    perform(hostId, context, operations => operations.startPlanner(id, expectedRevision, workspaceId)));
+  server.handle(approveTeam, ({ hostId, id, expectedRevision, workspaceId }, context) =>
+    perform(hostId, context, operations => operations.approve(id, expectedRevision, workspaceId)));
+  server.handle(updateTeamComposition, ({ hostId, id, expectedRevision, composition }, context) =>
+    perform(hostId, context, operations => operations.updateComposition(id, expectedRevision, composition)));
+  server.handle(teamCommand, ({ hostId, id, expectedRevision, command }, context) =>
+    perform(hostId, context, operations => operations.command(id, expectedRevision, command)));
+  server.handle(teamSessionCommand, ({ hostId, id, sessionId, command }, context) =>
+    perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command)));
+  server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId }, context) =>
+    perform(hostId, context, operations => operations.send(id, sessionId, message, messageId)));
+  server.handle(refreshTeam, ({ hostId, id }, context) =>
+    perform(hostId, context, operations => operations.refreshTeam(id)));
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
-    try { return { status: "ready", collection: await (await teamStoreFor(context, hostId)).list() }; }
+    try { return { status: "ready", collection: await (await refreshKnownTeams(context, hostId)).list() }; }
     catch (error) { return failure(error); }
   });
   server.handle(getTeam, async ({ hostId, id }, context): Promise<TeamGetResult> => {
@@ -77,7 +124,7 @@ export function registerTeam(server: PluginServerContext) {
     // Return synchronously: Paseo keeps the subscription open until its signal aborts.
     void (async () => {
       try {
-        const store = await teamStoreFor(context, hostId);
+        const store = await refreshKnownTeams(context, hostId);
         await store.subscribe(collection => {
           if (!signal.aborted) void push({ status: "ready", collection }).catch(() => {});
         }, signal);
@@ -86,4 +133,5 @@ export function registerTeam(server: PluginServerContext) {
       }
     })();
   });
+  return removeHooks;
 }
