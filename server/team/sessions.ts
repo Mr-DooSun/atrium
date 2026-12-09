@@ -23,13 +23,16 @@ export interface TeamSessionTarget {
   workspaceId: string;
   kind: TeamSessionKind;
   roleId?: string;
+  // The saved selection from the session reservation, not the role's current settings.
+  ai: AiSelection;
+  // When known, check the real creation parent. Reconciliation can verify it against
+  // the immutable creation metadata after the logical team leader has been replaced.
+  parentAgentId?: string;
 }
 
 export interface TeamSessionCreate extends TeamSessionTarget {
-  ai: AiSelection;
   title: string;
   prompt?: string;
-  parentAgentId?: string;
 }
 
 export interface TeamWorktreeTarget {
@@ -100,6 +103,9 @@ const sessionMetadataSchema = z.strictObject({
   sessionId: TeamIdSchema,
   kind: z.enum(["planner", "leader", "member"]),
   roleId: TeamIdSchema.nullable(),
+  ai: AiSelectionSchema,
+  resolvedModelId: z.string().min(1),
+  parentAgentId: z.string().nullable(),
 });
 
 const worktreeMetadataSchema = z.strictObject({
@@ -112,7 +118,7 @@ const worktreeMetadataSchema = z.strictObject({
   branch: z.string(),
 });
 
-function sessionMetadata(hostId: string, target: TeamSessionTarget) {
+function sessionMetadata(hostId: string, target: TeamSessionTarget, resolvedModelId: string) {
   return {
     version: 1 as const,
     hostId,
@@ -121,6 +127,9 @@ function sessionMetadata(hostId: string, target: TeamSessionTarget) {
     sessionId: target.sessionId,
     kind: target.kind,
     roleId: target.roleId ?? null,
+    ai: target.ai,
+    resolvedModelId,
+    parentAgentId: target.parentAgentId ?? null,
   };
 }
 
@@ -149,41 +158,69 @@ function validateSessionTarget(target: TeamSessionTarget): void {
   reservationId(target.sessionId);
   exactId(target.projectId);
   exactId(target.workspaceId);
+  if (!AiSelectionSchema.safeParse(target.ai).success) refuse("invalid-model");
+  if (target.parentAgentId) exactId(target.parentAgentId);
   if (target.kind === "member") {
     if (!target.roleId) refuse("invalid-target");
     reservationId(target.roleId);
-  } else if (target.roleId !== undefined || !["leader", "planner"].includes(target.kind)) {
+  } else if (target.roleId !== undefined || target.parentAgentId !== undefined ||
+      !["leader", "planner"].includes(target.kind)) {
     refuse("invalid-target");
   }
+}
+
+/** A branch/ref here names a Git ref, never a revision expression or option.
+ * Match Git's refname restrictions, allowing one-level names (e.g. main or HEAD).
+ */
+function validGitRef(value: string): boolean {
+  if (!deleteIdSchema.safeParse(value).success || value === "@" || value.endsWith(".") ||
+      value.includes("..") || value.includes("@{") || /[~^:?*\[\\]/.test(value)) return false;
+  return value.split("/").every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
 function validateWorktreeTarget(target: TeamWorktreeTarget): void {
   reservationId(target.teamId);
   reservationId(target.worktreeId);
   exactId(target.projectId);
-  // Only ref values are sent to the SDK, never command strings. Reject option-like refs.
-  exactId(target.branch);
-  exactId(target.baseRef);
+  if (!validGitRef(target.branch) || target.branch === "HEAD" || !validGitRef(target.baseRef)) {
+    refuse("invalid-target");
+  }
+}
+
+function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof sessionMetadataSchema>): boolean {
+  const actualParent = agent.labels["paseo.parent-agent-id"] ?? null;
+  return agent.provider === metadata.ai.providerId && agent.model === metadata.resolvedModelId &&
+    (metadata.ai.modelId === null || metadata.ai.modelId === metadata.resolvedModelId) &&
+    actualParent === metadata.parentAgentId &&
+    (metadata.kind === "member" ? metadata.parentAgentId !== null : metadata.parentAgentId === null);
 }
 
 function verifySession(hostId: string, target: TeamSessionTarget, agent: AgentSnapshot): TeamSessionObservation {
-  const actual = sessionMetadataSchema.safeParse(agent.metadata?.[sessionMetadataKey]);
-  const expected = sessionMetadata(hostId, target);
+  const parsed = sessionMetadataSchema.safeParse(agent.metadata?.[sessionMetadataKey]);
+  if (!parsed.success) refuse("ownership-mismatch");
+  const actual = parsed.data;
+  const expected = sessionMetadata(hostId, target, actual.resolvedModelId);
   if (agent.id !== plannedAgentId(hostId, target.teamId, target.sessionId) ||
       agent.workspaceId !== target.workspaceId ||
-      !actual.success || Object.keys(expected).some((key) =>
-        actual.data[key as keyof typeof expected] !== expected[key as keyof typeof expected])) {
+      actual.hostId !== expected.hostId || actual.teamId !== expected.teamId ||
+      actual.projectId !== expected.projectId || actual.sessionId !== expected.sessionId ||
+      actual.kind !== expected.kind || actual.roleId !== expected.roleId ||
+      actual.ai.providerId !== expected.ai.providerId || actual.ai.modelId !== expected.ai.modelId ||
+      actual.ai.thinkingOptionId !== expected.ai.thinkingOptionId || actual.ai.modeId !== expected.ai.modeId ||
+      (target.parentAgentId !== undefined && actual.parentAgentId !== target.parentAgentId) ||
+      !verifySessionRuntime(agent, actual)) {
     refuse("ownership-mismatch");
   }
   return { agentId: agent.id, workspaceId: agent.workspaceId, status: teamSessionStatus(agent) };
 }
-
 function verifyWorktree(hostId: string, target: TeamWorktreeTarget, workspace: WorkspaceSnapshot): TeamWorktreeObservation {
   const actual = worktreeMetadataSchema.safeParse(workspace.metadata?.[worktreeMetadataKey]);
   const expected = worktreeMetadata(hostId, target);
   if (workspace.id !== plannedWorktreeWorkspaceId(hostId, target.teamId, target.worktreeId) ||
       workspace.projectId !== target.projectId || workspace.workspaceKind !== "worktree" ||
       !workspace.workspaceDirectory || workspace.archivingAt ||
+      workspace.gitRuntime?.isPaseoOwnedWorktree !== true ||
+      workspace.gitRuntime.currentBranch !== target.branch || workspace.worktreeSlug !== workspace.id ||
       !actual.success || Object.keys(expected).some((key) =>
         actual.data[key as keyof typeof expected] !== expected[key as keyof typeof expected])) {
     refuse("ownership-mismatch");
@@ -264,26 +301,28 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     if (!parent || parent.id !== agentId || parent.archivedAt || parent.background || parent.internal ||
         !meta.success || meta.data.hostId !== hostId || meta.data.teamId !== target.teamId ||
         meta.data.projectId !== target.projectId || meta.data.kind === "planner" ||
-        parent.id !== plannedAgentId(hostId, target.teamId, meta.data.sessionId)) {
+        parent.id !== plannedAgentId(hostId, target.teamId, meta.data.sessionId) ||
+        !verifySessionRuntime(parent, meta.data)) {
       refuse("invalid-parent");
     }
   }
 
   async function selectConfig(ai: AiSelection, cwd: string) {
     if (!AiSelectionSchema.safeParse(ai).success) refuse("invalid-model");
-    let model = ai.modelId;
-    if (!model) {
-      const result = await sdk(() => paseo.providers.listModels(ai.providerId, { cwd }));
-      if (result.error || result.provider !== ai.providerId) refuse("provider-unavailable");
-      const defaults = (result.models ?? []).filter((item) =>
-        item.provider === ai.providerId && item.isSelectable !== false && item.isDefault);
-      if (defaults.length !== 1 || !defaults[0].id) refuse("invalid-model");
-      model = defaults[0].id;
-    }
+    const result = await sdk(() => paseo.providers.listModels(ai.providerId, { cwd }));
+    if (result.error || result.provider !== ai.providerId) refuse("provider-unavailable");
+    const models = (result.models ?? []).filter((item) =>
+      item.provider === ai.providerId && item.isSelectable !== false);
+    const candidates = models.filter((item) => ai.modelId === null ? item.isDefault : item.id === ai.modelId);
+    if (candidates.length !== 1 || !candidates[0].id) refuse("invalid-model");
+    const resolvedModelId = candidates[0].id;
     return {
-      provider: ai.providerId + "/" + model,
-      ...(ai.thinkingOptionId === null ? {} : { thinkingOptionId: ai.thinkingOptionId }),
-      ...(ai.modeId === null ? {} : { modeId: ai.modeId }),
+      resolvedModelId,
+      config: {
+        provider: ai.providerId + "/" + resolvedModelId,
+        ...(ai.thinkingOptionId === null ? {} : { thinkingOptionId: ai.thinkingOptionId }),
+        ...(ai.modeId === null ? {} : { modeId: ai.modeId }),
+      },
     };
   }
 
@@ -301,7 +340,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       if (!target.parentAgentId) refuse("invalid-parent");
       await readParent(target.parentAgentId, target);
     } else if (target.parentAgentId) refuse("invalid-parent");
-    const config = await selectConfig(target.ai, workspace.workspaceDirectory!);
+    const { config, resolvedModelId } = await selectConfig(target.ai, workspace.workspaceDirectory!);
     const id = plannedAgentId(hostId, target.teamId, target.sessionId);
     const operationKey = "atrium-team-session-" + hash(hostId, target.teamId, "session", target.sessionId);
     const created = await sdk(() => handle.agents.create({
@@ -317,7 +356,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
         [kindLabelKey]: target.kind,
         ...(target.roleId ? { [roleLabelKey]: target.roleId } : {}),
       },
-      metadata: { [sessionMetadataKey]: sessionMetadata(hostId, target) },
+      metadata: { [sessionMetadataKey]: sessionMetadata(hostId, target, resolvedModelId) },
     }));
     if (created.id !== id) refuse("ownership-mismatch");
     const snapshot = created.current() ?? (await sdk(() => created.refresh()))?.agent;
@@ -360,7 +399,10 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       },
     }));
     if (created.id !== id) refuse("ownership-mismatch");
-    const snapshot = created.current() ?? await sdk(() => created.refresh());
+    let snapshot = created.current();
+    // Git runtime can be observed after creation. Require the authoritative fields from the
+    // fresh workspace snapshot, even if the creation response omitted them.
+    if (!snapshot?.gitRuntime || !snapshot.worktreeSlug) snapshot = await sdk(() => created.refresh());
     if (!snapshot) refuse("sdk-failed");
     return verifyWorktree(hostId, target, snapshot);
   }
@@ -436,7 +478,9 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     const found = await requireSession(target);
     if (found.observation.status === "archived") return found.observation;
     // Paseo's archive cascades down the real parent hierarchy. Team coordinators must archive
-    // leaf-first; never archive another team's agent just because its actual parent is ours.
+    // leaf-first; never intentionally archive another team's agent just because its parent is
+    // ours. The public archive RPC has no atomic descendant precondition, so an external
+    // agent created after this preflight cannot be ruled out by Atrium alone.
     const id = found.observation.agentId;
     const descendants = collectDescendants(id, await listAllAgents());
     if (!descendants.some((agent) => agent.id === id)) refuse("agent-unavailable");

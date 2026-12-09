@@ -52,8 +52,14 @@ function fake(actualHost = hostId) {
   let homeArgs = ["--home", "/test/fake-daemon"];
   let failAfterAgentCreate = false;
   let failAfterWorkspaceCreate = false;
+  let createdWorkspaceFields: Partial<Workspace> = {};
   let inspectId: string | null = null;
-  let models = [{ provider: "claude-work", id: "default-model", isDefault: true }];
+  let models = [
+    { provider: "claude-work", id: "default-model", isDefault: true },
+    { provider: "claude-work", id: "sonnet", isDefault: false },
+    { provider: "codex-work", id: "gpt/model", isDefault: true },
+  ];
+  let providerError: string | undefined;
   const refAgent = (id: string) => ({
     id,
     current: () => agents.get(id) ?? null,
@@ -75,6 +81,8 @@ function fake(actualHost = hostId) {
         if (!options.agentId) throw new Error("missing test id");
         agents.set(options.agentId, agent({
           id: options.agentId, workspaceId: id, metadata: options.metadata,
+          provider: options.config.provider.split("/", 1)[0],
+          model: options.config.provider.slice(options.config.provider.indexOf("/") + 1),
           labels: { ...options.labels, ...(typeof options.parent === "string" ? { "paseo.parent-agent-id": options.parent } : {}) },
           status: "running",
         }));
@@ -96,13 +104,16 @@ function fake(actualHost = hostId) {
         workspaces.set(options.workspaceId, workspace({
           id: options.workspaceId, workspaceDirectory: "/test/other-tree", metadata: options.metadata,
           projectId: options.source.projectId, workspaceKind: "worktree",
+          worktreeSlug: options.source.worktreeSlug,
+          gitRuntime: { currentBranch: options.source.branchName, isPaseoOwnedWorktree: true },
+          ...createdWorkspaceFields,
         }));
         if (failAfterWorkspaceCreate) throw new Error("private checkout details");
         return refWorkspace(options.workspaceId);
       },
     },
     providers: {
-      listModels: async (provider: string) => ({ provider, models }),
+      listModels: async (provider: string) => ({ provider, models: models.filter((model) => model.provider === provider), error: providerError }),
     },
   } as unknown as Paseo;
   const adapter = createTeamSessionAdapter(paseo, hostId, {
@@ -121,9 +132,11 @@ function fake(actualHost = hostId) {
     adapter, agents, workspaces, agentCreates, workspaceCreates, sends, archived, commands,
     failAgent: () => { failAfterAgentCreate = true; },
     failWorkspace: () => { failAfterWorkspaceCreate = true; },
+    setCreatedWorkspaceFields: (fields: Partial<Workspace>) => { createdWorkspaceFields = fields; },
     clearHome: () => { homeArgs = []; },
     setInspectId: (id: string) => { inspectId = id; },
     clearModels: () => { models = []; },
+    setProviderError: () => { providerError = "provider unavailable"; },
   };
 }
 
@@ -154,6 +167,7 @@ test("creates in the exact workspace with full provider/model selection and inde
   assert.equal(leaderOptions.labels?.["atrium.team-id"], "team-A");
   assert.deepEqual(leaderOptions.metadata?.["atrium.team.session"], {
     version: 1, hostId, teamId: "team-A", projectId: "project-A", sessionId: "lead-1", kind: "leader", roleId: null,
+    ai: leader.ai, resolvedModelId: "sonnet", parentAgentId: null,
   });
   assert.match(leaderOptions.idempotencyKey!, /^atrium-team-session-[0-9a-f]{64}$/);
   await f.adapter.createSession(member);
@@ -276,4 +290,101 @@ test("agent observation maps initialization, permissions, errors, closed and arc
   assert.equal(teamSessionStatus({ ...sample, status: "error" }), "failed");
   assert.equal(teamSessionStatus({ ...sample, status: "closed" }), "idle");
   assert.equal(teamSessionStatus({ ...sample, archivedAt: "2026-12-09T00:00:00Z" }), "archived");
+});
+
+test("worktree ownership and exact branch/slug are verified against actual SDK Git runtime", async () => {
+  const f = fake();
+  await f.adapter.createSession(leader);
+  const result = await f.adapter.createWorktree(worktree);
+  const original = f.workspaces.get(result.workspaceId)!;
+  const invalid: Partial<Workspace>[] = [
+    { gitRuntime: { isPaseoOwnedWorktree: false, currentBranch: worktree.branch } },
+    { gitRuntime: { isPaseoOwnedWorktree: true, currentBranch: "feat/other-branch" } },
+    { gitRuntime: { isPaseoOwnedWorktree: true, currentBranch: null } },
+    { gitRuntime: null },
+    { gitRuntime: { currentBranch: worktree.branch } },
+    { worktreeSlug: "other-slug" },
+    { worktreeSlug: undefined },
+  ];
+  for (const fields of invalid) {
+    f.workspaces.set(result.workspaceId, { ...original, ...fields });
+    await assert.rejects(f.adapter.reconcileWorktree(worktree), errorCode("ownership-mismatch"));
+    await assert.rejects(f.adapter.createWorktree(worktree), errorCode("ownership-mismatch"));
+  }
+  // A daemon returning a different branch from the requested one must not become a successful
+  // reservation, even after an ambiguous create and retry.
+  const wrong = fake();
+  await wrong.adapter.createSession(leader);
+  wrong.setCreatedWorkspaceFields({ gitRuntime: { isPaseoOwnedWorktree: true, currentBranch: "feat/renamed" } });
+  await assert.rejects(wrong.adapter.createWorktree(worktree), errorCode("ownership-mismatch"));
+  assert.equal(wrong.workspaceCreates.length, 1);
+  await assert.rejects(wrong.adapter.createWorktree(worktree), errorCode("ownership-mismatch"));
+  assert.equal(wrong.workspaceCreates.length, 1);
+});
+
+test("worktree requests reject malformed Git branch/base refs before SDK creation", async () => {
+  const f = fake();
+  const invalidRefs = [
+    "bad..branch", "refs/heads//x", "/leading", "trailing/", "end.", ".hidden",
+    "topic/.hidden", "topic.lock/child", "topic.lock", "@", "topic@{1}",
+    "topic~1", "topic^1", "topic:name", "topic?name", "topic*name", "topic[name",
+    "topic\\name", "with space", "-option",
+  ];
+  for (const value of invalidRefs) {
+    await assert.rejects(f.adapter.createWorktree({ ...worktree, branch: value }), errorCode("invalid-target"));
+    await assert.rejects(f.adapter.createWorktree({ ...worktree, baseRef: value }), errorCode("invalid-target"));
+  }
+  await assert.rejects(f.adapter.createWorktree({ ...worktree, branch: "HEAD" }), errorCode("invalid-target"));
+  assert.equal(f.workspaceCreates.length, 0);
+  await f.adapter.createSession(leader);
+  await f.adapter.createWorktree({ ...worktree, baseRef: "HEAD" });
+  assert.equal(f.workspaceCreates.length, 1);
+});
+
+test("session reconciliation verifies actual provider, model and real parent against immutable metadata", async () => {
+  const f = fake();
+  const leaderId = (await f.adapter.createSession(leader)).agentId;
+  const memberId = (await f.adapter.createSession(member)).agentId;
+  const original = f.agents.get(memberId)!;
+  const invalid: Partial<Agent>[] = [
+    { provider: "claude-work" },
+    { model: "wrong/model" },
+    { labels: { ...original.labels, "paseo.parent-agent-id": "unrelated-parent" } },
+    { labels: {} },
+  ];
+  for (const fields of invalid) {
+    f.agents.set(memberId, { ...original, ...fields });
+    await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));
+    await assert.rejects(f.adapter.send(member, "hello", { messageId: "invalid" }), errorCode("ownership-mismatch"));
+  }
+  f.agents.set(memberId, original);
+  await assert.rejects(f.adapter.reconcileSession({ ...member, parentAgentId: "replacement-leader" }), errorCode("ownership-mismatch"));
+  await assert.rejects(f.adapter.reconcileSession({ ...member, ai: { ...member.ai, modelId: "different" } }), errorCode("ownership-mismatch"));
+  // Existing members keep their real parent after logical leader replacement. The persisted
+  // metadata still verifies the original parent even without the caller's expected parent ID.
+  const { parentAgentId: _, ...withoutExpectedParent } = member;
+  assert.equal((await f.adapter.reconcileSession(withoutExpectedParent))?.agentId, memberId);
+  assert.equal(f.sends.length, 0);
+  const originalLeader = f.agents.get(leaderId)!;
+  f.agents.set(leaderId, { ...originalLeader, labels: { "paseo.parent-agent-id": "foreign" } });
+  await assert.rejects(f.adapter.reconcileSession(leader), errorCode("ownership-mismatch"));
+});
+
+test("explicit models are checked against the selected profile and missing choices fail before creation", async () => {
+  const f = fake();
+  await assert.rejects(f.adapter.createSession({ ...leader, ai: { ...leader.ai, modelId: "gpt/model" } }), errorCode("invalid-model"));
+  assert.equal(f.agentCreates.length, 0);
+  f.setProviderError();
+  await assert.rejects(f.adapter.createSession(leader), errorCode("provider-unavailable"));
+  assert.equal(f.agentCreates.length, 0);
+});
+
+test("default model identity is recorded and reconciled without selecting a new default on retry", async () => {
+  const f = fake();
+  const target = { ...leader, ai: { ...leader.ai, modelId: null } };
+  const first = await f.adapter.createSession(target);
+  f.clearModels();
+  assert.deepEqual(await f.adapter.createSession(target), first);
+  assert.equal(f.agentCreates.length, 1);
+  assert.equal(f.agents.get(first.agentId)?.model, "default-model");
 });
