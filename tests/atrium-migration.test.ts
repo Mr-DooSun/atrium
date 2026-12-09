@@ -77,7 +77,7 @@ test("project aliases are host/root scoped, survive unrelated writes and reset i
   const previous = process.env.PASEO_HOME;
   process.env.PASEO_HOME = home;
   try {
-    const { registerProjectOrder, pruneDeletedProject } = await import("../server/project-order.ts?scenario=alias");
+    const { registerProjectOrder, pruneDeletedProject } = await import(`../server/project-order.ts?scenario=${"alias"}`);
     const { setProjectName, projectOrderKey } = await import("../shared/project-order.ts");
     const handlers = new Map();
     registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
