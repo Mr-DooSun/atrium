@@ -8,6 +8,18 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Give team creation a guided, responsive form with accessible input states and separate management and configuration views.
+- Make sidebar row menus available without hover and expose opening a session in panes on desktop and compact layouts.
+- Improve spacing, action hierarchy, wrapping and localized guidance in team, pane and group dialogs.
+
+### Fixed
+
+- Preserve explicit pane opens until the daemon acknowledges them so a second pane is not lost during layout restoration.
+- Distinguish permission waiting from an executing agent in the pane composer.
+- Reopen and verify the original workspace before restoring a single archived session; direct multi-session workspace recovery to Paseo history and keep deliberately archived team sessions out of quick restore.
+
 ## [0.19.0] - 2026-12-09
 
 ### Fixed

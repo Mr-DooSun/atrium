@@ -409,3 +409,71 @@ test("a remote completion report shows the saved goal rather than unsaved local 
   assert.equal(h.field("goal").disabled, true);
   assert.ok(h.action("discardChanges"));
 });
+
+test("new team shows ordered creation guidance and advances only as required inputs are completed", () => {
+  const h = setup(null);
+  const note = (key: string) => !!h.el("Note", (props) => props.children === key);
+  assert.ok(note("nameRequired"));
+  assert.equal(note("invalidForm"), false);
+  assert.equal(h.action("saveDraft").primary, true);
+  h.field("teamName").onChange("Fixture");
+  assert.ok(note("goalRequired"));
+  h.field("goal").onChange("Review the fixture");
+  assert.ok(note("plannerRequired"));
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  assert.ok(note("draftHint"));
+  assert.equal(h.action("saveDraft").disabled, false);
+});
+
+test("team fields show required errors after blur and clear them when corrected", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<typeof import("../client/team/controls.tsx")>("client/team/controls.tsx", [], {
+    react, modules: { "@getpaseo/plugin/client/ui": { TextInput: "TextInput" } },
+  });
+  const props = { label: "Name", value: "", onChange() {}, p: palette, requiredMessage: "Enter a name" };
+  const field = mount(mod.Field, props);
+  const input = () => findAll(field.tree(), (el) => typeName(el) === "TextInput")[0]!.props;
+  const error = () => findAll(field.tree(), (el) => typeName(el) === "Note" && el.props.error).length;
+  assert.equal(error(), 0);
+  input().onFocus();
+  assert.equal(input().style.borderColor, palette.running);
+  input().onBlur();
+  assert.equal(error(), 1);
+  assert.equal(input().style.borderColor, palette.danger);
+  field.update({ ...props, value: "Fixture" });
+  assert.equal(error(), 0);
+});
+
+test("operating teams separate management and configuration while preserving editor state", () => {
+  const { react, mount } = createReact();
+  const record: TeamRecord = { ...planned(), status: "active" };
+  const mod = loadClient<{ TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useProject: () => ({ displayName: "Fixture", rootPath: "/fixture" }),
+        useRpc: () => async () => ({}),
+        useWorkspaces: () => [{ key: "Main", items: [workspace.ref] }],
+        useSettings: () => ({ status: "ready", values: {} }),
+      },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
+      "./form": form, "./status": status, "./management-logic": managementLogic,
+      "./use-team-records": { useTeamRecords: () => ({ records: [record], status: "ready" }) },
+      "./management-panel": { TeamManagementView: "TeamManagementView" },
+    },
+  });
+  const props = { scope: { ...scope, teamId: record.id }, props: { params: {} }, p: palette, projectRef: {} };
+  const screen = mount(mod.TeamProjectScreen, props);
+  const tab = (key: string) => findAll(screen.tree(), el => el.props.accessibilityRole === "tab" && findAll(el.props.children, child => child.props.children === key).length > 0)[0]!.props;
+  const visible = (childName: string) => findAll(screen.tree(), el => el.props.style?.display !== undefined && findAll(el.props.children, child => typeName(child) === childName).length > 0)[0]!.props.style.display;
+  assert.equal(tab("manageTeam").accessibilityState.selected, true);
+  assert.equal(visible("TeamManagementView"), "flex");
+  assert.equal(visible("TeamEditor"), "none");
+  tab("teamConfiguration").onPress();
+  assert.equal(visible("TeamManagementView"), "none");
+  assert.equal(visible("TeamEditor"), "flex");
+  tab("manageTeam").onPress();
+  assert.equal(visible("TeamEditor"), "none");
+  assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 1);
+});

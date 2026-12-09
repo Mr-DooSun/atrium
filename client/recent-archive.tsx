@@ -7,6 +7,7 @@ import { getPaseoClient, useAgents, useHosts, useTranslation, type PluginSidebar
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { ROW, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
+import { restoreArchivedSession, WorkspaceRestoreRequired } from "./restore-archive";
 import {
   archivedAge,
   isJustArchived,
@@ -228,15 +229,12 @@ function ArchivedRow({
   const restore = () => {
     if (pending) return;
     setPending(true);
-    // Reopening the provider session is how Paseo's own "Unarchive" brings an agent back.
-    getPaseoClient(item.hostId)
-      .agents.ref(item.id)
-      .reload()
+    restoreArchivedSession(getPaseoClient(item.hostId), item.id)
       .then(() => {
         toast.show(t("restoreDone", { name: title }));
         onRestored();
       })
-      .catch((error: unknown) => toast.error(error instanceof Error && error.message ? error.message : t("restoreFailed")))
+      .catch((error: unknown) => toast.error(t(error instanceof WorkspaceRestoreRequired ? "restoreWorkspaceRequired" : "restoreFailed")))
       .finally(() => setPending(false));
   };
   return (

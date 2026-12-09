@@ -1,28 +1,52 @@
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import type { Palette } from "../theme";
 
-export function Action({ label, onPress, p, disabled = false, danger = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
-    style={({ pressed }) => ({ alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover, borderWidth: 1, borderColor: p.guide, opacity: disabled ? 0.5 : 1 })}>
-    <Text style={{ color: danger ? p.danger : p.foreground, fontWeight: "600" }}>{label}</Text>
+/** Form cards are deliberately not SettingsCard: that component owns row separators,
+ * but has no padding for arbitrary form fields or custom content. */
+export function TeamCard({ children, p }: { children: ReactNode; p: Palette }) {
+  return <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 10, padding: 16, gap: 12, backgroundColor: p.hover, minWidth: 0 }}>{children}</View>;
+}
+
+export function TeamSection({ title, children, p }: { title: string; children: ReactNode; p: Palette }) {
+  return <View style={{ gap: 8, minWidth: 0 }}>
+    <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 16, fontWeight: "600", lineHeight: 22 }}>{title}</Text>
+    {children}
+  </View>;
+}
+
+export function Action({ label, onPress, p, disabled = false, danger = false, primary = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean }) {
+  const [focused, setFocused] = useState(false);
+  const filled = primary && !danger && !disabled;
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: 40, justifyContent: "center", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8,
+      backgroundColor: filled ? p.foreground : pressed ? p.pressed : p.background,
+      borderWidth: 1, borderColor: focused ? p.running : filled ? p.foreground : p.guide, opacity: disabled ? 0.55 : 1 })}>
+    <Text style={{ color: filled ? p.background : danger ? p.danger : p.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600", textAlign: "center" }}>{label}</Text>
   </Pressable>;
 }
 
-export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false }: {
-  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean;
+export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage }: {
+  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string;
 }) {
-  return <View style={{ gap: 6, paddingVertical: 6 }}>
-    <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{label}</Text>
+  const [focused, setFocused] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const fieldError = error ?? (touched && !disabled && !value.trim() ? requiredMessage : undefined);
+  return <View style={{ gap: 8, minWidth: 0 }}>
+    <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600", lineHeight: 18 }}>{label}</Text>
     <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled} multiline={multiline}
+      placeholder={placeholder} placeholderTextColor={p.muted} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setTouched(true); }}
       keyboardType={numeric ? "numeric" : "default"} style={{
-        borderColor: p.guide, borderWidth: 1, borderRadius: 6, paddingHorizontal: 9, paddingVertical: 8,
-        color: p.foreground, backgroundColor: p.background, width: "100%", minHeight: multiline ? 80 : 36,
-        opacity: disabled ? 0.65 : 1, ...(multiline ? { textAlignVertical: "top" } : {}),
+        borderColor: fieldError ? p.danger : focused ? p.running : p.guide, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 12,
+        fontSize: 14, lineHeight: 20, color: p.foreground, backgroundColor: p.background, width: "100%", minHeight: multiline ? 104 : 44,
+        opacity: disabled ? 0.75 : 1, ...(multiline ? { textAlignVertical: "top" } : {}),
       }} />
+    {fieldError && <Note p={p} error>{fieldError}</Note>}
   </View>;
 }
 
 export function Note({ children, p, error = false }: { children: string; p: Palette; error?: boolean }) {
-  return <Text accessibilityRole={error ? "alert" : undefined} style={{ color: error ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>{children}</Text>;
+  return <Text accessibilityRole={error ? "alert" : undefined} style={{ color: error ? p.danger : p.muted, fontSize: 13, lineHeight: 20, flexShrink: 1 }}>{children}</Text>;
 }

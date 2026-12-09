@@ -148,7 +148,7 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
           {editing ? <>
             <View style={{ gap: 7 }}>
               <Text style={labelStyle}>{t("groupName")}</Text>
-              <TextInput autoFocus={!existing} value={draft} onChangeText={rename} onBlur={() => setDraft(live?.name ?? (draft.trim() || initialName))} maxLength={60} placeholder={t("groupName")} placeholderTextColor={p.muted}
+              <TextInput accessibilityLabel={t("groupName")} autoFocus={!existing} value={draft} onChangeText={rename} onBlur={() => setDraft(live?.name ?? (draft.trim() || initialName))} maxLength={60} placeholder={t("groupName")} placeholderTextColor={p.muted}
                 style={{ color: p.foreground, backgroundColor: p.hover, fontSize: 15, borderColor: accent, borderWidth: 1, borderRadius: 8, padding: 12 }} />
             </View>
             <View style={{ gap: 7 }}>

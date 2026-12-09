@@ -148,6 +148,7 @@ export function RenameModal({
       <Modal.Content>
         <TextInput
           autoFocus
+          accessibilityLabel={t("displayName")}
           value={state.draft}
           onChangeText={state.setDraft}
           onSubmitEditing={state.save}
@@ -170,7 +171,7 @@ export function RenameModal({
         <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>
           {t(fallback.kind === "branch" ? "renameFallbackBranch" : fallback.kind === "project" ? "renameFallbackProject" : "renameFallbackFolder", { name: fallback.name })}
         </Text>
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t("cancel")}

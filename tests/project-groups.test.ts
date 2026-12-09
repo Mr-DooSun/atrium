@@ -137,6 +137,8 @@ test("project group edit applies each checkbox and color immediately and closing
   checkbox("/two").props.onPress();
   checkbox("/three").props.onPress();
   assert.deepEqual(groups.find((g) => g.id === group.id)?.members, []);
+  assert.equal(groups.find((g) => g.id === group.id)?.name, "Renamed");
+  assert.equal(groups.find((g) => g.id === group.id)?.color, 6);
   checkbox("/three").props.onPress();
   assert.deepEqual(groups.find((g) => g.id === group.id)?.members, ["/three"]);
   assert.equal(groups.find((g) => g.id === group.id)?.name, "Renamed");

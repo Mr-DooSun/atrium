@@ -23,8 +23,8 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
   const close = () => { setOpen(false); setEditing(null); setDocking(null); setName(""); };
   const button = (label: string, icon: string, action: () => void, disabled = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, opacity: disabled ? .4 : 1, padding: 8, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}>
-      <Icon name={icon} size={15} color={p.foreground} /><Text style={{ color: p.foreground, fontSize: 12 }}>{label}</Text>
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 40, opacity: disabled ? .4 : 1, padding: 8, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}>
+      <Icon name={icon} size={15} color={p.foreground} /><Text style={{ color: p.foreground, fontSize: 12, flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
   const save = () => {
@@ -53,8 +53,8 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
         <View style={{ gap: 8 }}>
           {editing !== null ? <View style={{ gap: 8 }}>
             <TextInput value={name} onChangeText={setName} placeholder={t("splitName")} accessibilityLabel={t("splitName")} maxLength={40}
-              onSubmitEditing={save} autoFocus />
-            <View style={{ flexDirection: "row", gap: 8 }}>
+              onSubmitEditing={save} autoFocus placeholderTextColor={p.muted} style={{ color: p.foreground, backgroundColor: p.background, borderWidth: 1, borderColor: p.guide, borderRadius: 8, padding: 12, minHeight: 44 }} />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {button(t("saveSplitName"), "Check", save, !name.trim())}
               {button(t("cancel"), "X", () => { setEditing(null); setName(""); })}
             </View>

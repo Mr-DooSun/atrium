@@ -234,7 +234,7 @@ function QuestionForm({
           ) : null}
         </View>
       ))}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 }}>
         <ActionButton
           label={dismissLabel}
           variant="secondary"

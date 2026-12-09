@@ -184,7 +184,7 @@ export function ArchiveModal({
             {error}
           </Text>
         ) : null}
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={l.cancel}

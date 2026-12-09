@@ -3,6 +3,7 @@ const readline = require("node:readline");
 const { randomUUID } = require("node:crypto");
 const port = process.argv[2];
 const sessions = new Map();
+const permissionRequests = new Map();
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
 
 async function callMcp(servers, name, args) {
@@ -91,6 +92,12 @@ readline.createInterface({ input: process.stdin }).on("line", async line => {
     ({ id } = input);
     const { method, params } = input;
     if (id === undefined) return;
+    if (method === undefined && permissionRequests.has(id)) {
+      const resolve = permissionRequests.get(id);
+      permissionRequests.delete(id);
+      resolve(input.result);
+      return;
+    }
     if (method === "initialize") {
       send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } });
     } else if (method === "session/new") {
@@ -104,7 +111,20 @@ readline.createInterface({ input: process.stdin }).on("line", async line => {
       send({ id, result: {} });
     } else if (method === "session/prompt") {
       const text = (params.prompt ?? []).map(part => part.text ?? "").join("\n");
-      await prompt(text, sessions.get(params.sessionId) ?? []);
+      if (text === "fixture permission") {
+        const permissionId = "fixture-permission-" + randomUUID();
+        await new Promise(resolve => {
+          permissionRequests.set(permissionId, resolve);
+          send({ id: permissionId, method: "session/request_permission", params: {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId: permissionId, title: "Review fixture sample", kind: "read", status: "pending", rawInput: { path: "sample.txt" } },
+            options: [
+              { optionId: "allow", name: "Allow fixture review", kind: "allow_once" },
+              { optionId: "deny", name: "Deny fixture review", kind: "reject_once" },
+            ],
+          } });
+        });
+      } else await prompt(text, sessions.get(params.sessionId) ?? []);
       send({ method: "session/update", params: { sessionId: params.sessionId, update: {
         sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Fixture response." },
       } } });

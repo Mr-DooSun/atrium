@@ -242,7 +242,7 @@ export const Pane = memo(function Pane({
             {card}
           </>
         ) : (
-          <PaneBody agent={agent} p={p} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} />
+          <PaneBody agent={agent} p={p} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
         )}
       </View>
       {onResize ? <ResizeHandle agent={agent} width={width} gap={gap} onResize={onResize} label={t("resize")} p={p} /> : null}
@@ -469,6 +469,7 @@ function PaneBody(props: {
   onHostRefused(): void;
   /** Shown between the rows and the composer (an open permission request). */
   footer?: ReactNode;
+  waitingPermission?: boolean;
 }) {
   // Retry = remount: a fresh subscription, without touching the input schema. The rows live here,
   // above the remount, so older pages already loaded survive a retry: the new snapshot has the
@@ -502,6 +503,7 @@ function LiveBody({
   update: setState,
   onRetry,
   footer,
+  waitingPermission,
 }: {
   agent: AgentRef;
   p: Palette;
@@ -509,6 +511,7 @@ function LiveBody({
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
   footer?: ReactNode;
+  waitingPermission?: boolean;
   state: Timelines;
   /** Changes the rows, unless this body's generation was replaced by a retry. */
   update(change: (prev: Timelines) => Timelines): void;
@@ -701,7 +704,7 @@ function LiveBody({
           </View>
         )}
       {footer}
-      {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}
+      {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} waitingPermission={waitingPermission} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}
     </>
   );
 }
@@ -794,11 +797,13 @@ function useMissingAgent(agent: AgentRef, present: boolean): boolean {
 function Composer({
   agent,
   p,
+  waitingPermission = false,
   onUnavailable,
   onHostRefused,
 }: {
   agent: AgentRef;
   p: Palette;
+  waitingPermission?: boolean;
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
 }) {
@@ -866,7 +871,7 @@ function Composer({
         onChangeText={setText}
         onKeyPress={onKeyPress}
         editable={!sending}
-        placeholder={working ? t("composerSteer") : t("composerPlaceholder")}
+        placeholder={waitingPermission ? t("composerPermission") : working ? t("composerSteer") : t("composerPlaceholder")}
         placeholderTextColor={p.muted}
         accessibilityLabel={t("composerPlaceholder")}
         style={{
