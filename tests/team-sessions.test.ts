@@ -104,7 +104,7 @@ function fake(actualHost = hostId) {
         workspaces.set(options.workspaceId, workspace({
           id: options.workspaceId, workspaceDirectory: "/test/other-tree", metadata: options.metadata,
           projectId: options.source.projectId, workspaceKind: "worktree",
-          worktreeSlug: options.source.worktreeSlug.replaceAll("_", "-"),
+          worktreeSlug: options.source.worktreeSlug?.replaceAll("_", "-"),
           gitRuntime: { currentBranch: options.source.branchName, isPaseoOwnedWorktree: true },
           ...createdWorkspaceFields,
         }));
