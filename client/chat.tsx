@@ -1,3 +1,4 @@
+import type { PopupAnchor } from "./project-add-position";
 // General: conversations that belong to no project. Paseo agents always run in a folder, so
 // they run in one scratch folder on each daemon (~/.paseo-chat). The section is pinned under the
 // tree and gathers every host's chat folder into one list; the tree leaves those folders out.
@@ -451,7 +452,7 @@ function ChatRow({
     workspace: a.workspace,
   }));
   const [hovered, setHovered] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState<PopupAnchor | null>(null);
   // A chat alone in its workspace takes the workspace with it, so no empty rows pile up; one
   // that shares a workspace with other agents goes alone.
   const alone = agent ? !sharedWorkspaces.has(agent.workspace.key) : false;
@@ -491,10 +492,10 @@ function ChatRow({
     <>
       {/* Long press (compact layouts have no hover) offers the same actions as the hover buttons. */}
       <SessionMenu
-        name={agent.label}
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        onOpenInPanes={view.layout.compact ? () => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label }) : undefined}
+        anchor={menuOpen}
+        open={menuOpen !== null}
+        onClose={() => setMenuOpen(null)}
+        onOpenInPanes={() => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label })}
         onArchive={canArchive ? archive.begin : undefined}
         onDelete={canDelete ? del.begin : undefined}
         p={p}
@@ -515,7 +516,7 @@ function ChatRow({
         accessibilityLabel={tSidebar("openRow", { name: agent.label })}
         onPress={() => view.navigation.openAgent(reference)}
         // Desktop has the hover buttons; the menu is for touch layouts only.
-        onLongPress={view.layout.compact ? () => setMenuOpen(true) : undefined}
+        onLongPress={view.layout.compact ? (event) => setMenuOpen({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, width: 0, height: 0 }) : undefined}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
         style={({ pressed }) => ({
@@ -560,7 +561,7 @@ function ChatRow({
         </Text>
         {hovered && !archive.confirming && !del.confirming ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-            <RowMenuButton onPress={() => setMenuOpen(true)} p={p} />
+            <RowMenuButton onPress={setMenuOpen} p={p} />
             <StatusMark bucket={bucket} p={p} />
           </View>
         ) : (

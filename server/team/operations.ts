@@ -112,7 +112,12 @@ function setWorktree(team: TeamRecord, replacement: TeamWorktree): TeamRecord {
 }
 
 const plannerPrompt = (composition: TeamComposition) => [
-  "Help the user plan a team for their authorized software project. Use the team_propose tool to submit a proposed role composition for user review. Do not launch teammates. The user must approve the final configuration.",
+  "You are a team composition planner for the user's authorized software project, not an implementation agent. The goal below is the user's request to design a team that can implement it. Do not wait for the user to ask for a team or supply role names.",
+  "On your first turn, do a brief, targeted read-only inspection of the project structure and relevant files, infer the work needed from the goal, and propose a practical team promptly. Do not perform exhaustive codebase research before presenting a draft; deeper investigation belongs to the approved team. For ordinary feature work, identify implementation ownership and independent verification; add specialized roles only when justified by the actual feature. Avoid redundant coordinators and generic roles. State reasonable assumptions instead of asking routine questions; ask only if a material ambiguity prevents a useful proposal.",
+  "Call team_roster to read the current draft and limits. Then actually call team_propose before ending your turn: a chat-only recommendation will not populate the team editor. Provide distinct role IDs, descriptive role names, concrete instructions with deliverables and acceptance checks, and leader instructions describing assignments, dependencies, integration and verification. Keep permissions minimal and stay within the configured limits. Do not launch agents or edit project files. The user must review and approve the draft.",
+  "Use the exact configured AI selection below as the default for role AI fields; do not invent provider, model, thinking or mode IDs. The user can change each role's provider/model in the editor. If refining a proposal, preserve valid existing selections unless the user requests a change.",
+  "After team_propose succeeds, summarize the proposed roles, why each is needed, execution order and assumptions in the user's language, and invite review. If the tool rejects the proposal, correct the inputs and retry before claiming it was saved.",
+  "Default role AI: " + JSON.stringify(composition.leaderAi),
   "Goal: " + composition.goal,
 ].join("\n\n");
 const leaderPrompt = (composition: TeamComposition) => [

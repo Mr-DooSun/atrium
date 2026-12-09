@@ -142,9 +142,10 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
           justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}>
         <Icon name="ChevronLeft" size={20} color={p.foreground} />
       </Pressable>
-    ) : <Icon name="Layers" size={18} color={accent} />} open onOpenChange={(open) => { if (!open) onClose(); }}>
+    ) : <Icon name="Folder" size={18} color={accent} />} open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
         <View style={{ gap: 14 }}>
+          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{t("projectGroupHint")}</Text>
           {editing ? <>
             <View style={{ gap: 7 }}>
               <Text style={labelStyle}>{t("groupName")}</Text>
@@ -185,7 +186,7 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
             </View> : null}
             <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 6 }}>
               {groups.filter((g) => g.hostId === pick.hostId).map((g) => <GroupChoice key={g.id} label={g.name}
-                detail={`${t("projectGroupFolders")} · ${g.members.length}`} icon="Layers" disabled={g.id !== current?.id && g.members.length >= 1000} accent={groupAccent(p, g)} checked={g.id === current?.id} checkbox p={p}
+                detail={`${t("projectGroupFolders")} · ${g.members.length}`} icon="Folder" disabled={g.id !== current?.id && g.members.length >= 1000} accent={groupAccent(p, g)} checked={g.id === current?.id} checkbox p={p}
                 onPress={() => { if (root) onChange((latest) => toggleProjectGroupMembership(latest, g.id, pick.hostId, root)); }} />)}
             </ScrollView>
             <GroupChoice label={t("projectGroupCreate")} icon="Plus" accent={accent} onPress={createGroup} disabled={groups.length >= 100} p={p} />

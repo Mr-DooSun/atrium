@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
 import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { PROJECT_POPUP, projectAddPosition, type PopupAnchor } from "./project-add-position";
-import type { Palette } from "./look";
+import { TITLE_LINE, type Palette } from "./look";
 
 export function ProjectAddButton({ name, p, compact, guard, onChat, onTeam }: {
   name: string; p: Palette; compact: boolean; guard: (action: () => void) => () => void; onChat(): void; onTeam?: () => void;
@@ -47,17 +47,15 @@ export function ProjectAddButton({ name, p, compact, guard, onChat, onTeam }: {
     {onTeam ? item("Users", teamT("createTeam"), onTeam) : null}
   </>;
   return <>
-    <View ref={button} style={{ position: "absolute", right: 6, top: 6 }}>
+    <View ref={button}>
       <Pressable accessibilityRole="button" accessibilityLabel={t("newWorkspaceIn", { name })}
         accessibilityState={{ expanded: open }} hitSlop={6} onPress={guard(show)}
-        style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 6, alignItems: "center",
+        style={({ pressed }) => ({ width: 22, height: TITLE_LINE, borderRadius: 5, alignItems: "center",
           justifyContent: "center", backgroundColor: pressed || open ? p.pressed : "transparent" })}>
         <Icon name="Plus" size={14} color={open ? p.foreground : p.muted} />
       </Pressable>
     </View>
-    {compact ? <Modal title={t("newWorkspaceIn", { name })} open={open} onOpenChange={(next) => { if (!next) close(); }}>
-      <Modal.Content contentContainerStyle={{ padding: 8, gap: 4 }}>{choices}</Modal.Content>
-    </Modal> : open ? <NativeModal visible transparent animationType="none" onRequestClose={close}>
+    {open ? <NativeModal visible transparent animationType="none" onRequestClose={close}>
       <View style={{ flex: 1 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={t("close")} onPress={close}
           style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />

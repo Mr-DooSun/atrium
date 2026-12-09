@@ -73,7 +73,7 @@ export function buildTeamComposition(form: TeamForm): TeamComposition | null {
   if (LIMIT_FIELDS.some((key) => limits[key] === undefined)) return null;
   const parsed = TeamCompositionSchema.safeParse({
     ...form,
-    name: form.name.trim(),
+    name: form.name.trim() || Array.from(form.goal.trim().split(/\n/)[0]).slice(0, 80).join(""),
     goal: form.goal.trim(),
     leaderAi: form.leaderAi ?? form.plannerAi,
     limits: limits as TeamLimits,
@@ -100,4 +100,16 @@ export function teamsInScope(teams: readonly TeamRecord[], hostId: string, proje
 
 export function sameComposition(left: TeamComposition, right: TeamComposition): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** Proposal progress is derived from durable session state, not the editor's local busy flag. */
+export function proposalState(team: TeamRecord | null): "proposalStarting" | "proposalAnalyzing" | "proposalBlocked" | "proposalReady" | "proposalMissing" | "proposalFailed" | null {
+  if (!team || team.status !== "draft") return null;
+  const planner = team.planner;
+  if (!planner) return null;
+  if (planner.status === "creating") return "proposalStarting";
+  if (planner.status === "blocked") return "proposalBlocked";
+  if (planner.status === "running" || planner.pendingMessage) return "proposalAnalyzing";
+  if (["creation-failed", "failed", "missing", "archived", "removed", "cancelled"].includes(planner.status)) return "proposalFailed";
+  return team.composition.roles.length || team.composition.leaderInstructions.trim() ? "proposalReady" : "proposalMissing";
 }

@@ -27,7 +27,7 @@ function draft(id = "team-1", hostId = "host-1", projectId = "project-1", worksp
 const workspace = { id: "workspace-1", ref: { kind: "workspace" as const, id: "workspace-1", key: "workspace-key", hostId: "host-1" }, label: "main" };
 const scope = { hostId: "host-1", projectId: "project-1", workspaceId: null, teamId: null };
 
-test("draft form requires name, goal and profile, defaults only the lead until separate selection", () => {
+test("draft form requires goal and profile, supports optional name and independent lead selection", () => {
   const blank = form.blankTeamForm();
   assert.equal(form.buildTeamComposition(blank), null);
   const filled = { ...blank, name: "  Team  ", goal: "  Goal  ", plannerAi: ai };
@@ -115,8 +115,8 @@ const palette: Palette = {
 
 type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (props: unknown) => unknown };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-function setup(record: TeamRecord | null) {
-  const { react, mount } = createReact();
+function setup(record: TeamRecord | null, runEffects = false) {
+  const { react, mount } = createReact({ runEffects });
   const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
   const saved: TeamRecord[] = [];
   const remembered: TeamComposition[] = [];
@@ -126,7 +126,7 @@ function setup(record: TeamRecord | null) {
     modules: {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string) => key }),
-        useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return result; },
+        useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return Array.isArray(result) ? result.shift() : result; },
         useWorkspace: (ref: { id?: string; hostId?: string } | string) => typeof ref === "object" && ref.id === workspace.id && ref.hostId === scope.hostId ? { directory: "/example/root", id: workspace.id, hostId: scope.hostId, projectId: scope.projectId } : null,
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch" },
@@ -176,6 +176,22 @@ test("creating the draft is separate from starting any session; first creation r
   assert.deepEqual(h.calls[0], h.calls[1]);
   assert.equal(h.calls[0].input.composition.leaderAi.providerId, "claude-profile");
   assert.deepEqual(h.calls[0].input.composition.roles, []);
+});
+
+test("feature description can create a draft and request a proposal with one action", async () => {
+  const h = setup(null);
+  h.field("goal").onChange("Implement a search feature");
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  assert.equal(h.action("startPlanner").disabled, false);
+  const values = form.buildTeamComposition({ ...form.blankTeamForm(), goal: "Implement a search feature", plannerAi: ai })!;
+  const created = { ...draft("stable-draft"), composition: values };
+  h.setResult([{ status: "saved", team: created }, { status: "saved", team: planned(created) }]);
+  h.action("startPlanner").onPress();
+  await flush();
+  assert.deepEqual(h.calls.map(call => call.name), ["team.create", "team.planner.start"]);
+  assert.equal(h.calls[0].input.composition.name, "Implement a search feature");
+  assert.equal(h.calls[1].input.expectedRevision, created.revision);
+  assert.equal(h.saved.at(-1)?.planner?.agentId, "agent-1");
 });
 
 test("the planner has a separate start action; only a confirmed start action approves the team", async () => {
@@ -413,9 +429,9 @@ test("a remote completion report shows the saved goal rather than unsaved local 
 test("new team shows ordered creation guidance and advances only as required inputs are completed", () => {
   const h = setup(null);
   const note = (key: string) => !!h.el("Note", (props) => props.children === key);
-  assert.ok(note("nameRequired"));
+  assert.ok(note("goalRequired"));
   assert.equal(note("invalidForm"), false);
-  assert.equal(h.action("saveDraft").primary, true);
+  assert.equal(h.action("startPlanner").primary, true);
   h.field("teamName").onChange("Fixture");
   assert.ok(note("goalRequired"));
   h.field("goal").onChange("Review the fixture");
@@ -476,4 +492,73 @@ test("operating teams separate management and configuration while preserving edi
   tab("manageTeam").onPress();
   assert.equal(visible("TeamEditor"), "none");
   assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 1);
+});
+
+test("saved drafts can be reopened and deleted from the list after confirmation, cancelled drafts stay hidden", async () => {
+  const { react, mount } = createReact();
+  const record = draft();
+  const cancelled = { ...draft("deleted"), status: "cancelled" as const };
+  let records = [record, cancelled];
+  const calls: unknown[] = [];
+  const mod = loadClient<{ TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useProject: () => ({ displayName: "Fixture", rootPath: "/fixture" }),
+        useRpc: () => async (input: unknown) => { calls.push(plain(input)); return { status: "saved", team: { ...record, status: "cancelled", revision: 1 } }; },
+        useWorkspaces: () => [{ key: "Main", items: [workspace.ref] }],
+        useSettings: () => ({ status: "ready", values: {} }),
+      },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
+      "./form": form, "./status": status, "./management-logic": managementLogic,
+      "./use-team-records": { useTeamRecords: () => ({ records, status: "ready", applyRecord: (team: TeamRecord) => { records = records.map(item => item.id === team.id ? team : item); } }) },
+      "./management-panel": { TeamManagementView: "TeamManagementView" },
+    },
+  });
+  const screen = mount(mod.TeamProjectScreen, { scope, props: { params: {} }, p: palette, projectRef: {} });
+  const action = (label: string) => findAll(screen.tree(), el => typeName(el) === "Action" && el.props.label === label);
+  assert.equal(findAll(screen.tree(), el => el.props.testID === "team-record-deleted").length, 0);
+  action("editConfiguration")[0]!.props.onPress();
+  assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor")[0]!.props.record.id, record.id);
+  action("cancelDraft")[0]!.props.onPress();
+  assert.equal(calls.length, 0);
+  action("cancelDraft").at(-1)!.props.onPress();
+  await flush();
+  assert.deepEqual(calls, [{ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, command: "cancel" }]);
+  assert.equal(findAll(screen.tree(), el => el.props.testID === "team-record-team-1").length, 0);
+  assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor")[0]!.props.record, null);
+});
+
+test("proposal progress follows persisted planner status and exposes retry when no proposal arrived", async () => {
+  const empty = { ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } };
+  const pending = planned(empty);
+  const running = { ...pending, planner: { ...pending.planner!, status: "running" as const } };
+  assert.equal(form.proposalState(running), "proposalAnalyzing");
+  assert.equal(form.proposalState(pending), "proposalMissing");
+  assert.equal(form.proposalState(planned()), "proposalReady");
+  const h = setup(running);
+  assert.equal(h.action("startTeam").disabled, true);
+  assert.ok(h.el("Note", props => props.children === "proposalProgressHint"));
+  assert.equal(h.field("goal").disabled, true);
+  assert.equal(h.el("TeamSection", props => props.title === "roles"), undefined);
+  assert.equal(h.action("sendMessage").disabled, true);
+  const idle = { ...pending, revision: 1 };
+  h.component.update({ ...h.props, record: idle });
+  assert.ok(h.action("retry"));
+  h.action("retry").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.message.send");
+  assert.match(h.calls[0].input.message, /team_propose/);
+});
+
+test("live proposal fills the editor and enables review without a manual refresh", () => {
+  const empty = { ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } };
+  const pending = planned(empty);
+  const running = { ...pending, planner: { ...pending.planner!, status: "running" as const } };
+  const h = setup(running, true);
+  const completed = { ...planned(), revision: 3 };
+  h.component.update({ ...h.props, record: completed });
+  assert.equal(h.field("roleName").value, composition.roles[0].name);
+  assert.equal(h.action("startTeam").disabled, false);
+  assert.ok(h.el("Note", props => props.children === "proposalReadyHint"));
 });

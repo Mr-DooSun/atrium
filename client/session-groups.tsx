@@ -1,4 +1,4 @@
-// Session groups in the sidebar: the button on a session row, the dialog that puts a session in a
+// Session groups in the sidebar: the dialog that puts a session in a
 // group (or makes one), and the group header's menu. The groups themselves are kept by the daemon
 // with the sidebar order (see `useProjectOrder`).
 import { useEffect, useState } from "react";
@@ -6,34 +6,8 @@ import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { MAX_GROUP_NAME, MAX_GROUPS, type SessionGroup } from "../shared/session-groups";
-import { TITLE_LINE, type Palette } from "./look";
+import { type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
-
-/** Hover button on a session row: opens the group dialog for it. */
-export function GroupButton({ onPress, p }: { onPress(): void; p: Palette }) {
-  const [hovered, setHovered] = useState(false);
-  const { t } = useTranslation(sidebarText);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t("addToGroup")}
-      hitSlop={6}
-      onPress={onPress}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      style={{
-        width: 20,
-        height: TITLE_LINE,
-        borderRadius: 5,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: hovered ? p.pressed : "transparent",
-      }}
-    >
-      <Icon name="Layers" size={13} color={hovered ? p.foreground : p.muted} />
-    </Pressable>
-  );
-}
 
 function MenuItem({
   icon,
@@ -180,18 +154,20 @@ export function GroupPicker({
   };
   return (
     <Modal
-      title={pick?.name ?? t("addToGroup")}
-      icon={<Icon name="Layers" size={16} color={p.foreground} />}
+      title={t("addToGroup")}
+      icon={<Icon name="MessagesSquare" size={16} color={p.foreground} />}
       open={pick !== null}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
     >
       <Modal.Content>
+        {pick ? <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{pick.name}</Text> : null}
+        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17, marginBottom: 8 }}>{t("sessionGroupHint")}</Text>
         {groups.map((g) => (
           <MenuItem
             key={g.id}
-            icon="Layers"
+            icon="MessagesSquare"
             label={g.name}
             checked={g.id === current}
             onPress={done(() => (g.id === current ? undefined : onAdd(g.id)))}
@@ -255,7 +231,7 @@ export function GroupMenu({
   return (
     <Modal
       title={group.name}
-      icon={<Icon name="Layers" size={16} color={p.foreground} />}
+      icon={<Icon name="MessagesSquare" size={16} color={p.foreground} />}
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();

@@ -2,8 +2,8 @@
 //
 // Depth means parentage and nothing else: an agent sits directly under the agent that started
 // it, wherever it runs inside the same project; a parent in another project makes it a root of its own. Where it runs (a worktree workspace) is an attribute of its row, not a
-// level of the tree. Top-level rows are workspaces whose agents have no parent, as in Paseo's
-// own sidebar.
+// level of the tree. Top-level rows represent root sessions (or empty workspaces). Independent roots sharing a
+// workspace are siblings, never children of an artificial workspace/session row.
 
 export interface TreeInput {
   /** Workspace keys in display order. */
@@ -21,8 +21,10 @@ export type TreeNode =
   | {
       readonly kind: "workspace";
       readonly key: string;
-      /** Set when the workspace has exactly one root agent; its row stands for that agent. */
+      /** Set for the representative root; additional independent roots have their own rows. */
       readonly agentKey: string | null;
+      /** Other independent roots share this workspace; row actions must target only its agent. */
+      readonly sharedWorkspace?: boolean;
       readonly children: readonly TreeNode[];
     }
   | {
@@ -132,20 +134,22 @@ export function buildTree(input: TreeInput): ProjectTree[] {
 
   function workspaceNode(workspace: string): TreeNode {
     const roots = rootAgentsOf.get(workspace) ?? [];
-    if (roots.length === 1) {
+    if (roots.length) {
       return {
         kind: "workspace",
         key: workspace,
         agentKey: roots[0],
+        ...(roots.length > 1 ? { sharedWorkspace: true } : {}),
         children: childrenOfAgent(roots[0]),
       };
     }
-    return {
-      kind: "workspace",
-      key: workspace,
-      agentKey: null,
-      children: groupByWorkspace(roots).map(agentNode),
-    };
+    return { kind: "workspace", key: workspace, agentKey: null, children: [] };
+  }
+
+  // The oldest root keeps the historic workspace row key so existing order/group/collapse
+  // preferences survive when a planner or another independent session is started.
+  function workspaceRoots(workspace: string): TreeNode[] {
+    return [workspaceNode(workspace), ...(rootAgentsOf.get(workspace) ?? []).slice(1).map(agentNode)];
   }
 
   // Top level: workspaces holding a root agent, or holding nothing and claimed by no agent.
@@ -160,7 +164,7 @@ export function buildTree(input: TreeInput): ProjectTree[] {
   }
   return [...byProject].map(([projectKey, roots]) => ({
     projectKey,
-    roots: roots.map(workspaceNode),
+    roots: roots.flatMap(workspaceRoots),
   }));
 }
 

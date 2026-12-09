@@ -121,7 +121,7 @@ test("project group edit applies each checkbox and color immediately and closing
     p: { projects: Array.from({ length: 8 }, () => "#111111") },
   });
   const view = mount(ProjectGroupDialog, props());
-  assert.equal(view.tree().props.icon.props.name, "Layers");
+  assert.equal(view.tree().props.icon.props.name, "Folder");
   const checkbox = (path: string) => findAll(view.tree(), (el) => typeName(el) === "GroupChoice" && el.props.detail === path)[0];
   assert.equal(checkbox("/three").props.checked, false);
   checkbox("/three").props.onPress();

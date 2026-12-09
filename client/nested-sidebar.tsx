@@ -1,5 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -40,6 +40,8 @@ import { useOwnHost } from "./own-host";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { RecentlyArchived } from "./recent-archive";
+import type { PopupAnchor } from "./project-add-position";
+import { ChildAgentButton } from "./child-agent-button";
 import { ProjectAddButton } from "./project-add-button";
 import { MoveButton, RowMenuButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
@@ -1321,7 +1323,7 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
             })}>
             <Icon name={ctx.reordering && !empty ? "GripVertical" : open ? "ChevronDown" : "ChevronRight"} size={15} color={accent} />
             <View style={{ width: 25, height: 25, borderRadius: 6, backgroundColor: `${accent}35`, alignItems: "center", justifyContent: "center" }}>
-              <Icon name="Layers" size={16} color={accent} />
+              <Icon name="Folder" size={16} color={accent} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 14, fontWeight: "700" }}>{group.name}</Text>
@@ -1506,8 +1508,9 @@ function GroupBlock({
           })}
         >
           <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
-            <Icon name={hovered || !open ? (open ? "ChevronDown" : "ChevronRight") : "Layers"} size={14} color={hovered ? p.foreground : p.muted} />
+            <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={hovered ? p.foreground : p.muted} />
           </View>
+          <Icon name="MessagesSquare" size={15} color={p.muted} />
           <Text numberOfLines={1} selectable={false} style={{ flexShrink: 1, color: p.foreground, fontSize: 14, fontWeight: "600", textAlign: "left" }}>
             {group.name}
           </Text>
@@ -1803,6 +1806,11 @@ function Connectors({ ctx }: { ctx: Ctx }) {
   );
 }
 
+function menuAnchor(event: GestureResponderEvent): PopupAnchor {
+  const { pageX, pageY } = event.nativeEvent;
+  return { x: pageX, y: pageY, width: 0, height: 0 };
+}
+
 function Row({
   depth,
   active,
@@ -1816,7 +1824,7 @@ function Row({
   active: boolean;
   label: string;
   onPress(): void;
-  onLongPress?: () => void;
+  onLongPress?: (event: GestureResponderEvent) => void;
   ctx: Ctx;
   children: (hovered: boolean) => ReactNode;
 }) {
@@ -2075,19 +2083,8 @@ function WorkspaceRow({
   }).length;
   const hasActiveDescendants = useHasActiveDescendants(childAgents);
   const below = useUrgentBelow(node, !open, ctx);
-  // The row stands for the workspace's root agent when it has exactly one. Opening the
-  // workspace would restore whichever tab was focused last, often a sub-agent's chat.
-  // With several root agents the row opens the most recently active one: opening the workspace
-  // itself only restores its last tab, which may be nothing at all.
-  const rootKeys = useMemo(
-    () => new Set(node.agentKey ? [] : node.children.filter((c) => c.kind === "agent").map((c) => c.key)),
-    [node],
-  );
-  const recentRoots = useAgents({
-    where: (a) => rootKeys.has(a.ref.key),
-    orderBy: ["lastActivityAt", "desc"],
-  });
-  const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : recentRoots[0];
+  // The workspace row represents one root session, not the most recently active unrelated root.
+  const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
   const activeAgent = ctx.view.active.agent?.key ?? null;
   const inWorkspace = ctx.view.active.workspace?.key === node.key;
   const active = rootAgent
@@ -2103,13 +2100,13 @@ function WorkspaceRow({
   }));
   // A workspace drawn as one row with its only agent and no name of its own reads as that agent.
   const label = ws
-    ? workspaceRowLabel({ customTitle: ws.customTitle, name: ws.label, singleAgent: !!node.agentKey, agentTitle: root?.title })
+    ? workspaceRowLabel({ customTitle: node.sharedWorkspace ? null : ws.customTitle, name: ws.label, singleAgent: !!node.agentKey, agentTitle: root?.title })
     : undefined;
   const emptied = useEmptiedWorkspaces(node, ctx);
   const target: ArchiveTarget | null = useMemo(
     () =>
-      reference && ws
-        ? {
+      reference && ws && (!node.agentKey || rootAgent)
+        ? node.sharedWorkspace ? (rootAgent ? { kind: "agent", ref: rootAgent, emptied } : null) : {
             kind: "workspace",
             ref: reference,
             rootAgent: rootAgent ?? null,
@@ -2118,7 +2115,7 @@ function WorkspaceRow({
             emptied,
           }
         : null,
-    [reference, rootAgent, ws?.kind, ws?.additions, ws?.deletions, emptied],
+    [reference, rootAgent, node.sharedWorkspace, ws?.kind, ws?.additions, ws?.deletions, emptied],
   );
   const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject);
   const ownHost = useOwnHost();
@@ -2127,28 +2124,27 @@ function WorkspaceRow({
     [rootAgent, node.agentKey],
   );
   const del = useDelete(deleteTarget, ws?.project ?? null, ctx.view.navigation.openProject);
-  const rename = useRename(reference ?? null, ws?.title ?? null);
+  const rename = useRename(node.sharedWorkspace ? null : reference ?? null, ws?.title ?? null);
   const payload = useSessionPayload(node.key, rootAgent, label, ctx);
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<PopupAnchor | null>(null);
   const open_ = () =>
     rootAgent
       ? ctx.view.navigation.openAgent(rootAgent)
       : reference && ctx.view.navigation.openWorkspace(reference);
-  if (!ws || !reference || label === undefined) return null;
+  if (!ws || !reference || label === undefined || (node.agentKey && !rootAgent)) return null;
   const { p } = ctx;
   const membership = node.agentKey && rootAgent ? ctx.teams.byAgent(rootAgent.hostId, rootAgent.id) : undefined;
   const workspaceTeams = ctx.teams.inWorkspace(reference.hostId, reference.id);
   const canOpenTeam = ctx.teamHost === reference.hostId;
-  const createTeam = canOpenTeam ? () => openTeamScreen(reference.hostId, ws.project.id, reference.id) : undefined;
   const manageTeam = membership && canOpenTeam ? () => openManagedTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : childAgents.size;
-  const bucket = mostUrgent(ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
+  const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
-  const canArchive = ws.indicator !== "running" && !root?.activeTurn && !hasActiveDescendants;
+  const canArchive = !!target && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = canDeleteSession({
-    // Several root sessions: the row only stands for the most recent one, so it isn't a delete target.
+    // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
-    running: ws.indicator === "running" || !!root?.activeTurn,
+    running: (!node.sharedWorkspace && ws.indicator === "running") || !!root?.activeTurn,
     hasActiveDescendants,
     ownHost,
     hostId: rootAgent?.hostId,
@@ -2165,8 +2161,8 @@ function WorkspaceRow({
   ) : null;
   // A single-session row is its workspace: deleting the session empties it as well.
   const deleteEmptied = {
-    workspaces: emptied.refs.length + 1,
-    worktrees: emptied.worktrees + (ws.kind === "worktree" ? 1 : 0),
+    workspaces: emptied.refs.length + (node.sharedWorkspace ? 0 : 1),
+    worktrees: emptied.worktrees + (!node.sharedWorkspace && ws.kind === "worktree" ? 1 : 0),
   };
   const deleteModal = deleteTarget ? (
     <DeleteSessionModal title={label} descendants={countDescendants(node)} emptied={deleteEmptied} state={del} p={p} />
@@ -2180,13 +2176,12 @@ function WorkspaceRow({
     {deleteModal}
     {renameModal}
     <SessionMenu
-      name={label}
-      open={menu}
-      onClose={() => setMenu(false)}
+      anchor={menu}
+      open={menu !== null}
+      onClose={() => setMenu(null)}
       onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
-      onRename={rename.begin}
+      onRename={node.sharedWorkspace ? undefined : rename.begin}
       onGroup={() => ctx.pickGroup(node.key, label)}
-      onCreateTeam={createTeam}
       onManageTeam={manageTeam}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
@@ -2199,7 +2194,7 @@ function WorkspaceRow({
         ? `${t("openRow", { name: label })} · ${t("collapsedBelow", { n: hiddenSessions })}`
         : t("openRow", { name: label })}
       onPress={open_}
-      onLongPress={() => setMenu(true)}
+      onLongPress={(event) => setMenu(menuAnchor(event))}
       ctx={ctx}
     >
       {(hovered) => (
@@ -2238,7 +2233,8 @@ function WorkspaceRow({
               ) : null}
               {!archive.confirming && !del.confirming && !rename.editing ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
-                  <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
+                  {rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
+                  <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
                   <StatusMark bucket={bucket} p={p} />
                 </View>
               ) : (
@@ -2308,7 +2304,7 @@ function AgentRow({
   );
   const del = useDelete(deleteTarget, workspace?.project ?? null, ctx.view.navigation.openProject);
   const payload = useSessionPayload(node.key, reference, agent?.label, ctx);
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<PopupAnchor | null>(null);
   if (!agent || !reference) return null;
   const { p } = ctx;
   const membership = ctx.teams.byAgent(reference.hostId, reference.id);
@@ -2347,9 +2343,9 @@ function AgentRow({
       p={p}
     />
     <SessionMenu
-      name={agent.label}
-      open={menu}
-      onClose={() => setMenu(false)}
+      anchor={menu}
+      open={menu !== null}
+      onClose={() => setMenu(null)}
       onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
       onGroup={() => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
@@ -2362,7 +2358,7 @@ function AgentRow({
       active={active}
       label={t("openAgentRow", { name: agent.label })}
       onPress={() => ctx.view.navigation.openAgent(reference)}
-      onLongPress={() => setMenu(true)}
+      onLongPress={(event) => setMenu(menuAnchor(event))}
       ctx={ctx}
     >
       {(hovered) => (
@@ -2388,7 +2384,8 @@ function AgentRow({
               </Text>
               {!archive.confirming && !del.confirming ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
-                  <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
+                  <ChildAgentButton parent={reference} workspace={agent.workspace} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} />
+                  <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
                   <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
                 </View>
               ) : (
@@ -2544,6 +2541,7 @@ function ProjectRow({
     <ProjectMenu
       name={name}
       rename={rename}
+      currentAlias={alias ?? null}
       fallback={folder ?? project?.name ?? actualFolder ?? ""}
       group={ctx.projectGroupOf(reference.key)}
       onReorder={ctx.compact ? ctx.startReorder : undefined}
@@ -2606,21 +2604,15 @@ function ProjectRow({
           <MoveButton up={false} disabled={index >= last} onPress={() => ctx.moveProject(reference.key, 1)} p={p} />
         </View>
       ) : (
-      <>
-      <ProjectAddButton name={name} p={p} compact={ctx.compact} guard={ctx.guard}
-        onChat={() => ctx.view.navigation.openProject(reference)}
-        onTeam={createTeam} />
-      {!open && urgent !== "done" ? (
-        <View pointerEvents="none" style={{ position: "absolute", right: 66, top: ROW.paddingVertical }}>
-          <StatusMark bucket={urgent} p={p} />
-        </View>
-      ) : null}
-      {!del.confirming && !rename.editing && project?.root ? (
-        <View style={{ position: "absolute", right: 34, top: 6 }}>
+      <View style={{ position: "absolute", right: 12, top: ROW.paddingVertical, flexDirection: "row", alignItems: "center", gap: 2 }}>
+        <ProjectAddButton name={name} p={p} compact={ctx.compact} guard={ctx.guard}
+          onChat={() => ctx.view.navigation.openProject(reference)}
+          onTeam={createTeam} />
+        {!del.confirming && !rename.editing && project?.root ? (
           <RowMenuButton onPress={ctx.guard(rename.begin)} p={p} />
-        </View>
-      ) : null}
-      </>
+        ) : null}
+        {!open && urgent !== "done" ? <StatusMark bucket={urgent} p={p} /> : null}
+      </View>
       )}
     </View>
     </>

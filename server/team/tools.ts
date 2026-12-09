@@ -44,7 +44,8 @@ function answer(result: TeamOperationResult, project: (team: TeamRecord) => unkn
 function roster(team: TeamRecord) {
   return {
     teamId: team.id, goal: team.composition.goal, status: team.status, limits: team.composition.limits,
-    roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, ai: role.ai, permissions: role.permissions })),
+    leaderInstructions: team.composition.leaderInstructions,
+    roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions })),
     leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,
     members: team.members.map(member => ({
       id: member.id, roleId: member.roleId, parentMemberId: member.parentMemberId, status: member.status,
@@ -73,7 +74,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
 
   const readRoster = defineAgentTool({
     name: "team_roster",
-    description: "Read this team's approved roles, limits, session IDs and status. IDs are used for team messages.",
+    description: "Read this team's current draft or approved roles, limits, session IDs and status. IDs are used for team messages.",
     input: z.strictObject({}),
     execute: (_, context) => call(context, (operations, actor) => operations.roster(actor), roster),
   });
@@ -82,7 +83,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
       readRoster,
       defineAgentTool({
         name: "team_propose",
-        description: "Propose role definitions and coordinator instructions for the user's review. This saves a draft only and cannot start any team sessions.",
+        description: "Save the proposed role definitions and coordinator instructions for user review in the team editor. The planner should call this on its first turn after analyzing the goal, and again when the user requests revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
         input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema) }),
         execute: (input, context) => call(context, (operations, actor) => operations.propose(actor, input), team => ({ revision: team.revision })),
       }),
