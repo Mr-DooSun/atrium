@@ -373,6 +373,24 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
       const observed = await adapter.reconcileSession(ownedTarget);
       if (observed?.agentId !== agent.id || observed.workspaceId !== ownedTarget.workspaceId || observed.status !== "archived") return null;
     }
+    // An idle workspace can still have a terminal with a live process. Check both
+    // workspace ownership and the unfiltered host collection (a terminal owned by
+    // another workspace may have been launched in this checkout or via a symlink).
+    // The SDK returns no per-terminal host ID; the list is bound to this daemon.
+    // An unsupported or malformed list is uncertainty, not proof of absence.
+    if (await dep.getOwnHostId(paseo) !== hostId) return null;
+    const scopedTerminals = await paseo.terminals.list({ workspaceId: current.id });
+    if (!Array.isArray(scopedTerminals.entries) || scopedTerminals.entries.length > 0) return null;
+    const terminals = await paseo.terminals.list();
+    if (!Array.isArray(terminals.entries)) return null;
+    const terminalIds = new Set<string>();
+    const workspaceIds = new Set(workspaces.map(ws => ws.id));
+    for (const terminal of terminals.entries) {
+      if (!terminal.id.trim() || terminalIds.has(terminal.id) || !workspaceIds.has(terminal.workspaceId)) return null;
+      terminalIds.add(terminal.id);
+      if (overlaps.has(terminal.workspaceId) || isInside(await canonicalPath(terminal.cwd, dep), path)) return null;
+    }
+    if (await dep.getOwnHostId(paseo) !== hostId) return null;
     return current.projectRootPath;
   }
 
