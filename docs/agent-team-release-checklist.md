@@ -13,7 +13,7 @@
 | 5 | 구성 UI | [#71](https://github.com/Mr-DooSun/atrium/pull/71) |
 | 6 | 사이드바 | [#72](https://github.com/Mr-DooSun/atrium/pull/72) |
 | 7 | 관리와 종료 | [#73](https://github.com/Mr-DooSun/atrium/pull/73) |
-| 8 | 통합 검증과 출시 준비 | 이 초안의 PR (`feat/team-validation`) |
+| 8 | 통합 검증과 출시 준비 | [#74](https://github.com/Mr-DooSun/atrium/pull/74) |
 
 ## 변경 사항 요약 초안
 
@@ -39,7 +39,7 @@
 
 ## 사용자 승인 후 실행할 순서 (RELEASING 8절)
 
-1. 사용자가 기능 PR 머지를 승인하면 의존 순서로 머지하고 실제 diff를 확인한다. 최신 `origin/main`에 release worktree를 생성한다.
+1. 사용자가 기능 PR 머지를 승인하면 의존 순서로 머지하고 실제 diff를 확인한다. 각 부모 PR의 squash merge 뒤 다음 PR을 최신 `origin/main`로 재배치하고 base를 main으로 바꿔 이미 머지된 변경이 중복되지 않는지 확인한 후 필수 검사를 다시 실행한다. 최신 `origin/main`에 release worktree를 생성한다.
 2. 승인한 Atrium 버전으로 루트 `package.json`과 CHANGELOG Unreleased 및 비교 링크를 확정한다. Toolbox 버전은 그대로 둔다. 3절·4절 검사와 소개글, 기능, Data access, 검색성 검증을 다시 한다.
 3. 버전 PR 검토 및 사용자 승인 뒤 squash merge하고 검증한 트리와 머지 트리를 대조한다.
 4. 사용자 승인 뒤 확정 CHANGELOG 항목을 notes 파일로 만들고, 버전 PR 머지 SHA에 Atrium 태그 및 GitHub Release를 생성한다. 제안 버전을 승인한 경우의 예시: `gh release create v0.18.0 --target <merge-sha> --title "Atrium v0.18.0" --notes-file <notes-file>`.
