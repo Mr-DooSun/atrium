@@ -15,9 +15,9 @@ export type Bucket = "needs_input" | "failed" | "running" | "attention" | "done"
 export const TITLE_LINE = 20;
 /** Project header: gap before its first session, and between project blocks. */
 export const PROJECT = { gapBelow: 4, blockGap: 12 } as const;
-/** rail: where depth-0 rows start (Paseo's rowIndented); step: each nesting level. */
-/** Every level, the first included, sits one equal step further in than its parent. */
-export const INDENT = { step: 24 } as const;
+/** The first session needs extra room because the project header also has a tile.
+ * Later sessions each take one regular nesting step. */
+export const INDENT = { firstExtra: 16, step: 24 } as const;
 /**
  * Tree connectors. Column 0 runs down from the project chevron's centre (x 16); column c+1 from the
  * status mark of the row at depth c. The elbow meets a row at its title line's centre.
@@ -25,9 +25,9 @@ export const INDENT = { step: 24 } as const;
 export const CONNECT = { x0: 16, elbowY: ROW.paddingVertical + TITLE_LINE / 2 } as const;
 
 /** x of connector column c: 0 is the project chevron's centre, c >= 1 the status-slot centre
- *  of the row at depth c-1. One step apart, so every level is indented the same. */
+ *  of the row at depth c-1. The first column clears the project title; later columns are evenly spaced. */
 export function connectorX(column: number): number {
-  return CONNECT.x0 + column * INDENT.step;
+  return CONNECT.x0 + column * INDENT.step + (column > 0 ? INDENT.firstExtra : 0);
 }
 
 /** Left edge of the leading slot of a row at this depth. */
