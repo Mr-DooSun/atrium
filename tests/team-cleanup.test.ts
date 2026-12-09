@@ -176,7 +176,7 @@ test("closure archives owned real descendants leaf-first, deletes an integrated 
   assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
 });
 
-for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked", "ambiguous-base", "different-repo"] as const) {
+for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked", "ambiguous-base", "different-repo", "assume-unchanged", "skip-worktree"] as const) {
   test(`closure retains the ${scenario} worktree`, async t => {
     const f = fixture();
     t.after(f.dispose);
@@ -187,6 +187,11 @@ for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked", "
       git(f.source, "commit", "-m", "ignore");
       git(f.worktree, "merge", "--ff-only", "main");
       writeFileSync(join(f.worktree, "ignored"), "preserve");
+    }
+    if (scenario === "assume-unchanged" || scenario === "skip-worktree") {
+      git(f.worktree, "update-index", "--" + scenario, "base.txt");
+      writeFileSync(join(f.worktree, "base.txt"), "hidden change");
+      assert.equal(git(f.worktree, "status", "--porcelain"), "");
     }
     if (scenario === "unmerged") {
       writeFileSync(join(f.worktree, "unmerged"), "preserve");
@@ -249,18 +254,21 @@ test("another workspace using the same path prevents worktree archive", async t 
   assert.deepEqual(f.workspaceArchives, []);
 });
 
-test("a missing known session remains unresolved; uncreated reservations cancel only after deterministic reconciliation", async t => {
+test("a confirmed removed session preserves identity; uncreated reservations cancel after deterministic reconciliation", async t => {
   const f = fixture();
   t.after(f.dispose);
   f.agents.delete(agentId("worker"));
   f.edit(team => ({ ...team, members: [...team.members, {
     ...session("failed", workspaceId, "creation-failed"), agentId: null, roleId: "role", parentMemberId: null, task: "Work",
   }] }));
-  const partial = await f.close();
-  assert.equal(partial.status, "closing");
-  assert.equal(partial.members.find(m => m.id === "failed")?.status, "cancelled");
-  assert.notEqual(partial.members.find(m => m.id === "worker")?.status, "cancelled");
-  assert.deepEqual(f.workspaceArchives, []);
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.members.find(m => m.id === "failed")?.status, "cancelled");
+  const removed = closed.members.find(m => m.id === "worker");
+  assert.equal(removed?.status, "removed");
+  assert.equal(removed?.agentId, agentId("worker"));
+  assert.equal(removed?.workspaceId, ownedWorkspaceId);
+  assert.deepEqual([...f.archived].sort(), ["child", "lead"]);
 });
 
 test("workspace archive uncertainty retains the known path; a lost success response reconciles observed absence", async t => {
@@ -367,7 +375,7 @@ test("foreign occupancy on a later SDK page also blocks automatic worktree clean
   assert.deepEqual(f.workspaceArchives, []);
 });
 
-test("untracked submodule changes preserve a worktree even when its branch is integrated", async t => {
+for (const scenario of ["untracked", "ignored"] as const) test(`${scenario} submodule changes preserve a worktree even when its branch is integrated`, async t => {
   const f = fixture();
   t.after(f.dispose);
   const moduleSource = join(f.source, "..", "subrepo");
@@ -375,14 +383,35 @@ test("untracked submodule changes preserve a worktree even when its branch is in
   git(moduleSource, "config", "user.name", "Synthetic Test");
   git(moduleSource, "config", "user.email", "test@example.invalid");
   writeFileSync(join(moduleSource, "tracked.txt"), "module");
-  git(moduleSource, "add", "tracked.txt");
+  writeFileSync(join(moduleSource, ".gitignore"), "ignored\n");
+  git(moduleSource, "add", "tracked.txt", ".gitignore");
   git(moduleSource, "commit", "-m", "module");
   git(f.source, "-c", "protocol.file.allow=always", "submodule", "add", moduleSource, "module");
   git(f.source, "commit", "-m", "submodule");
   git(f.worktree, "merge", "--ff-only", "main");
   git(f.worktree, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
-  writeFileSync(join(f.worktree, "module", "untracked"), "preserve");
+  writeFileSync(join(f.worktree, "module", scenario), "preserve");
+  if (scenario === "ignored") assert.equal(git(f.worktree, "status", "--porcelain", "--ignore-submodules=none"), "");
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("an absent known session is not removed when exact lookup fails or the global listing disagrees", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  const before = f.adapter.reconcileSession;
+  f.adapter.reconcileSession = async target => target.sessionId === "worker" ? null : before(target);
+  const disagree = await f.close();
+  assert.equal(disagree.status, "closing");
+  assert.equal(disagree.members[0].status, "idle");
+  f.agents.delete(agentId("worker"));
+  f.adapter.reconcileSession = async target => {
+    if (target.sessionId === "worker") throw new Error("Synthetic unavailable lookup");
+    return before(target);
+  };
+  const unavailable = await f.close();
+  assert.equal(unavailable.status, "closing");
+  assert.equal(unavailable.members[0].status, "idle");
   assert.deepEqual(f.workspaceArchives, []);
 });

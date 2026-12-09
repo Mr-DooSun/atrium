@@ -42,7 +42,7 @@ function worktreeTarget(team: TeamRecord, worktree: TeamWorktree): TeamWorktreeT
 }
 
 function terminalSession(session: Session): boolean {
-  return session.status === "archived" || session.status === "cancelled";
+  return session.status === "archived" || session.status === "removed" || session.status === "cancelled";
 }
 
 function terminalWorktree(worktree: TeamWorktree): boolean {
@@ -218,6 +218,15 @@ async function cleanAndMerged(dep: CleanupDependencies, worktree: TeamWorktree, 
       current[0].fields.some(field => /^(?:locked|prunable)(?: |$)/.test(field))) return false;
   const base = await checkedBaseRef(dep, path, worktree.baseRef, currentBranch);
   if (!base) return false;
+  // Git status can hide changes under assume-unchanged or skip-worktree. Gitlinks
+  // can hide ignored/untracked data in a submodule. Preserve these checkouts rather
+  // than clearing index flags or trying to recursively prove all submodules clean.
+  const flagged = await readGit(dep, path, "ls-files", "-v", "-z");
+  if (flagged && (!flagged.endsWith("\0") || flagged.split("\0").filter(Boolean).some(entry =>
+    !/^[A-Z] /.test(entry) || entry.startsWith("S ")))) return false;
+  const staged = await readGit(dep, path, "ls-files", "--stage", "-z");
+  if (staged && (!staged.endsWith("\0") || staged.split("\0").filter(Boolean).some(entry =>
+    !/^\d{6} [0-9a-f]+ [0-3]\t/.test(entry) || entry.startsWith("160000 ")))) return false;
   // Check ignored files as well: archive can remove user data not tracked by Git.
   if (await readGit(dep, path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")) return false;
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
@@ -287,8 +296,13 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
       let observed: Awaited<ReturnType<Adapter["reconcileSession"]>>;
       try { observed = await adapter.reconcileSession(target); } catch { continue; }
       if (!observed) {
-        if (!item && session.agentId === null && !terminalSession(session)) {
-          await saveSession({ ...session, status: "cancelled" }); changed = true;
+        if (!item && !terminalSession(session)) {
+          // Both the complete daemon listing and exact-ID reconciliation confirmed
+          // absence. A known session keeps its historical ID and workspace.
+          await saveSession(session.agentId === null
+            ? { ...session, status: "cancelled" }
+            : { ...session, status: "removed" });
+          changed = true;
         }
         continue;
       }

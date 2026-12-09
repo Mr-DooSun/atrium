@@ -69,7 +69,7 @@ export const TeamStatusSchema = z.enum([
 export type TeamStatus = z.infer<typeof TeamStatusSchema>;
 
 export const TeamSessionStatusSchema = z.enum([
-  "creating", "creation-failed", "idle", "running", "blocked", "failed", "missing", "archived", "cancelled",
+  "creating", "creation-failed", "idle", "running", "blocked", "failed", "missing", "archived", "removed", "cancelled",
 ]);
 export type TeamSessionStatus = z.infer<typeof TeamSessionStatusSchema>;
 
@@ -234,7 +234,7 @@ export const TeamRecordSchema = z.strictObject({
     ctx.addIssue({ code: "custom", path: ["completionReport"], message: "missing-completion-report" });
   }
   if (team.status === "closed" || team.status === "cancelled") {
-    if (sessions.some((session) => session.status !== "archived" && session.status !== "cancelled")) {
+    if (sessions.some((session) => session.status !== "archived" && session.status !== "removed" && session.status !== "cancelled")) {
       ctx.addIssue({ code: "custom", path: ["status"], message: "team-sessions-not-archived" });
     }
     if (team.worktrees.some((worktree) => worktree.status !== "retained" && worktree.status !== "deleted" && worktree.status !== "cancelled")) {
