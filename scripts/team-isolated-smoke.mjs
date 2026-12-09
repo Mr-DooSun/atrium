@@ -1,4 +1,4 @@
-// Run manually against a pushed Atrium ref; never pointed at an existing daemon.
+// Run manually against a committed local Atrium ref; never pointed at an existing daemon.
 // Usage: node scripts/team-isolated-smoke.mjs <git-ref>
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -13,7 +13,7 @@ import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 
 const ref = process.argv[2];
 if (process.argv.length !== 3 || !ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref)) {
-  console.error("Usage: node scripts/team-isolated-smoke.mjs <pushed-git-ref>");
+  console.error("Usage: node scripts/team-isolated-smoke.mjs <local-git-ref>");
   process.exit(2);
 }
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
@@ -38,7 +38,7 @@ function run(binary, args, label, env) {
 function cli(args, label, daemonCommand = false) {
   if (!home || !port || port === 6767 || !host?.startsWith("127.0.0.1:")) throw new Error("Invalid isolated target");
   // daemon start/stop are scoped by their home, not a remote host.
-  run(paseo, [...args, "--home", home, ...(daemonCommand ? [] : ["--host", host])], label, isolatedEnv(home));
+  run(paseo, [...args, ...(daemonCommand ? ["--home", home] : ["--host", host])], label, isolatedEnv(home));
 }
 async function freePort() {
   const server = createServer();
@@ -165,8 +165,9 @@ async function finish(record, expectedWorktreeStatus) {
 }
 async function archiveRemaining() {
   if (!hostId || !client || !sdk) return;
-  const result = await rpc("team.list", {}, "ready");
-  for (const record of result.collection.teams) {
+  let result;
+  try { result = await rpc("team.list", {}, "ready"); } catch { /* plugin may not be installed yet */ }
+  for (const record of result?.collection.teams ?? []) {
     if (!ids.includes(record.id)) continue;
     let current = await team(record.id);
     if (!["closed", "cancelled"].includes(current.status)) {
@@ -184,6 +185,29 @@ async function archiveRemaining() {
       const profile = agent.current()?.provider;
       if (["fixture-a", "fixture-b"].includes(profile) && !agent.archivedAt) await agent.archive();
     }
+  }
+  // Reconcile actual fixture agents even if an SDK create succeeded before its id was persisted.
+  const cursors = new Set();
+  const fixtureAgents = [];
+  let cursor;
+  do {
+    const page = await sdk.agents.list({
+      filter: { includeArchived: false, includeBackground: true, includeInternal: true },
+      includeBackground: true, page: { limit: 200, cursor },
+    });
+    for (const { agent } of page.entries) {
+      if (!["fixture-a", "fixture-b"].includes(agent.provider)) continue;
+      fixtureAgents.push(agent.id);
+    }
+    cursor = page.pageInfo.nextCursor ?? undefined;
+    requireFact(!page.pageInfo.hasMore || cursor, "Incomplete fixture agent listing");
+    requireFact(!cursor || !cursors.has(cursor), "Repeated fixture agent cursor");
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  for (const id of fixtureAgents) {
+    const handle = sdk.agents.ref(id);
+    await handle.refresh();
+    if (!handle.archivedAt) await handle.archive();
   }
 }
 
@@ -216,7 +240,9 @@ try {
   cli(["daemon", "start"], step, true);
   await connect();
   step = "install supplied Atrium ref";
-  cli(["plugin", "install", "git:Mr-DooSun/atrium", "--ref", ref, "--id", pluginId], step);
+  const bare = join(home, "atrium.git");
+  run("git", ["clone", "--bare", "--branch", ref, resolve(dirname(fileURLToPath(import.meta.url)), ".."), bare], "local bare clone", env);
+  cli(["plugin", "install", `git:file://${bare}`, "--ref", ref, "--id", pluginId], step);
   await rpc("team.list", {}, "ready");
   step = "create fixture workspace";
   const handle = await sdk.workspaces.create({ source: { kind: "directory", path: repo } });
