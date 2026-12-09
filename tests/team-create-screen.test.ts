@@ -306,7 +306,7 @@ test("native workspace panel scopes the team tab to the exact current host and w
   const gate = findAll(panel.tree(), (el) => typeName(el) === "WorkspaceTeamGate")[0]!;
   assert.ok(gate);
   assert.equal(gate.props.workspaceRef, local.ref);
-  const content = mount(gate.type, gate.props);
+  const content = mount(gate.type as (props: typeof gate.props) => unknown, gate.props);
   const teamScreen = findAll(content.tree(), (el) => typeName(el) === "TeamScreen")[0]!;
   assert.deepEqual(plain(teamScreen.props.params), { hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1" });
   assert.equal(teamScreen.props.tab, tab);
