@@ -3,6 +3,8 @@
 import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
+  rowOptions: "Row options",
+  projectRenameFailed: "Could not rename the project",
   projectGroupOptions: "Project group",
   projectGroupCreate: "New project group",
   projectGroupEdit: "Edit project group",
@@ -60,6 +62,7 @@ const en = {
   close: "Close",
   renameFallbackBranch: "Leave blank to use the branch name ({{name}})",
   renameFallbackFolder: "Leave blank to use the folder name ({{name}})",
+  renameFallbackProject: "Leave blank to restore the original name ({{name}})",
   worktreeBadgeItem: "Worktree (Atrium)",
   panesNoChat: "No chat to open in panes yet",
   collapse: "Collapse",
@@ -132,6 +135,8 @@ const en = {
 };
 
 const zhCN = {
+  rowOptions: "行操作",
+  projectRenameFailed: "无法重命名项目",
   projectGroupOptions: "项目分组",
   projectGroupCreate: "新建项目分组",
   projectGroupEdit: "编辑项目分组",
@@ -189,6 +194,7 @@ const zhCN = {
   close: "关闭",
   renameFallbackBranch: "留空则使用分支名称（{{name}}）",
   renameFallbackFolder: "留空则使用文件夹名称（{{name}}）",
+  renameFallbackProject: "留空则恢复原名称（{{name}}）",
   worktreeBadgeItem: "工作树（Atrium）",
   panesNoChat: "还没有可在分屏中打开的聊天",
   collapse: "折叠",
@@ -261,6 +267,8 @@ const zhCN = {
 };
 
 const ptBR = {
+  rowOptions: "Opções da linha",
+  projectRenameFailed: "Não foi possível renomear o projeto",
   projectGroupOptions: "Grupo de projetos",
   projectGroupCreate: "Novo grupo de projetos",
   projectGroupEdit: "Editar grupo de projetos",
@@ -318,6 +326,7 @@ const ptBR = {
   close: "Fechar",
   renameFallbackBranch: "Deixe em branco para usar o nome do branch ({{name}})",
   renameFallbackFolder: "Deixe em branco para usar o nome da pasta ({{name}})",
+  renameFallbackProject: "Deixe em branco para restaurar o nome original ({{name}})",
   worktreeBadgeItem: "Árvore de trabalho (Atrium)",
   panesNoChat: "Ainda não há chat para abrir nos painéis",
   collapse: "Recolher",
@@ -393,6 +402,8 @@ export const sidebarText = defineTranslations({
   resources: {
     en,
     ko: {
+      rowOptions: "행 옵션",
+      projectRenameFailed: "프로젝트 이름을 바꾸지 못했습니다",
       projectGroupOptions: "프로젝트 그룹",
       projectGroupCreate: "새 프로젝트 그룹",
       projectGroupEdit: "프로젝트 그룹 수정",
@@ -450,6 +461,7 @@ export const sidebarText = defineTranslations({
       close: "닫기",
       renameFallbackBranch: "비워 두면 브랜치 이름({{name}})으로 돌아갑니다",
       renameFallbackFolder: "비워 두면 폴더 이름({{name}})으로 돌아갑니다",
+      renameFallbackProject: "비워 두면 원래 이름({{name}})으로 돌아갑니다",
       worktreeBadgeItem: "워크트리 (Atrium)",
       panesNoChat: "아직 패널에서 열 대화가 없습니다",
       collapse: "접기",
@@ -521,6 +533,8 @@ export const sidebarText = defineTranslations({
       toolboxMovedDismiss: "닫기",
     },
     ja: {
+      rowOptions: "行のオプション",
+      projectRenameFailed: "プロジェクト名を変更できませんでした",
       projectGroupOptions: "プロジェクトグループ",
       projectGroupCreate: "新しいプロジェクトグループ",
       projectGroupEdit: "プロジェクトグループを編集",
@@ -578,6 +592,7 @@ export const sidebarText = defineTranslations({
       close: "閉じる",
       renameFallbackBranch: "空欄にするとブランチ名（{{name}}）に戻ります",
       renameFallbackFolder: "空欄にするとフォルダ名（{{name}}）に戻ります",
+      renameFallbackProject: "空欄にすると元の名前（{{name}}）に戻ります",
       worktreeBadgeItem: "ワークツリー（Atrium）",
       panesNoChat: "ペインで開けるチャットはまだありません",
       collapse: "折りたたむ",
@@ -651,6 +666,8 @@ export const sidebarText = defineTranslations({
     "zh-CN": zhCN,
     zh: zhCN,
     es: {
+      rowOptions: "Opciones de fila",
+      projectRenameFailed: "No se pudo cambiar el nombre del proyecto",
       projectGroupOptions: "Grupo de proyectos",
       projectGroupCreate: "Nuevo grupo de proyectos",
       projectGroupEdit: "Editar grupo de proyectos",
@@ -708,6 +725,7 @@ export const sidebarText = defineTranslations({
       close: "Cerrar",
       renameFallbackBranch: "Déjalo en blanco para usar el nombre de la rama ({{name}})",
       renameFallbackFolder: "Déjalo en blanco para usar el nombre de la carpeta ({{name}})",
+      renameFallbackProject: "Déjalo en blanco para restaurar el nombre original ({{name}})",
       worktreeBadgeItem: "Árbol de trabajo (Atrium)",
       panesNoChat: "Todavía no hay ningún chat para abrir en paneles",
       collapse: "Contraer",
@@ -779,6 +797,8 @@ export const sidebarText = defineTranslations({
       toolboxMovedDismiss: "Cerrar",
     },
     fr: {
+      rowOptions: "Options de la ligne",
+      projectRenameFailed: "Impossible de renommer le projet",
       projectGroupOptions: "Groupe de projets",
       projectGroupCreate: "Nouveau groupe de projets",
       projectGroupEdit: "Modifier le groupe de projets",
@@ -836,6 +856,7 @@ export const sidebarText = defineTranslations({
       close: "Fermer",
       renameFallbackBranch: "Laissez vide pour utiliser le nom de la branche ({{name}})",
       renameFallbackFolder: "Laissez vide pour utiliser le nom du dossier ({{name}})",
+      renameFallbackProject: "Laissez vide pour rétablir le nom d’origine ({{name}})",
       worktreeBadgeItem: "Arbre de travail (Atrium)",
       panesNoChat: "Aucune discussion à ouvrir dans les volets pour l'instant",
       collapse: "Replier",
@@ -909,6 +930,8 @@ export const sidebarText = defineTranslations({
     "pt-BR": ptBR,
     pt: ptBR,
     ru: {
+      rowOptions: "Действия строки",
+      projectRenameFailed: "Не удалось переименовать проект",
       projectGroupOptions: "Группа проектов",
       projectGroupCreate: "Новая группа проектов",
       projectGroupEdit: "Изменить группу проектов",
@@ -966,6 +989,7 @@ export const sidebarText = defineTranslations({
       close: "Закрыть",
       renameFallbackBranch: "Оставьте пустым, чтобы использовать имя ветки ({{name}})",
       renameFallbackFolder: "Оставьте пустым, чтобы использовать имя папки ({{name}})",
+      renameFallbackProject: "Оставьте пустым, чтобы восстановить исходное имя ({{name}})",
       worktreeBadgeItem: "Рабочее дерево (Atrium)",
       panesNoChat: "Пока нет чата, который можно открыть в панелях",
       collapse: "Свернуть",
@@ -1037,6 +1061,8 @@ export const sidebarText = defineTranslations({
       toolboxMovedDismiss: "Закрыть",
     },
     ar: {
+      rowOptions: "خيارات الصف",
+      projectRenameFailed: "تعذّرت إعادة تسمية المشروع",
       projectGroupOptions: "مجموعة المشاريع",
       projectGroupCreate: "مجموعة مشاريع جديدة",
       projectGroupEdit: "تعديل مجموعة المشاريع",
@@ -1094,6 +1120,7 @@ export const sidebarText = defineTranslations({
       close: "إغلاق",
       renameFallbackBranch: "اتركه فارغًا لاستخدام اسم الفرع ({{name}})",
       renameFallbackFolder: "اتركه فارغًا لاستخدام اسم المجلد ({{name}})",
+      renameFallbackProject: "اتركه فارغًا لاستعادة الاسم الأصلي ({{name}})",
       worktreeBadgeItem: "شجرة العمل (Atrium)",
       panesNoChat: "لا توجد محادثة لفتحها في الألواح بعد",
       collapse: "طي",

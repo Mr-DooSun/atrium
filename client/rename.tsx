@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { usePaseo, useTranslation, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
@@ -9,7 +9,7 @@ import { sidebarText } from "./sidebar-strings";
 export const MAX_NAME_LENGTH = 80;
 
 export interface RenameFallback {
-  kind: "branch" | "folder";
+  kind: "branch" | "folder" | "project";
   name: string;
 }
 
@@ -74,6 +74,27 @@ export function useRename(ref: WorkspaceRef | null, current: string | null): Ren
     cancel: useCallback(() => setEditing(false), []),
     save,
   };
+}
+
+/** Alias only: it does not rename the checkout or the native project. */
+export function useProjectRename(current: string | null, persist: (name: string | null) => Promise<void>): RenameState {
+  const toast = useToast();
+  const { t } = useTranslation(sidebarText);
+  const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [draft, setDraft] = useState("");
+  const saving = useRef(false);
+  const save = () => {
+    if (saving.current) return;
+    const next = draft.trim() || null;
+    if (next === current) { setEditing(false); return; }
+    saving.current = true;
+    setPending(true);
+    void persist(next).then(() => setEditing(false)).catch(() => toast.error(t("projectRenameFailed")))
+      .finally(() => { saving.current = false; setPending(false); });
+  };
+  return { editing, pending, draft, setDraft, save, cancel: () => setEditing(false),
+    begin: () => { setDraft(current ?? ""); setEditing(true); } };
 }
 
 /** Trailing button shown on hover, before the archive button. */
@@ -147,7 +168,7 @@ export function RenameModal({
           }}
         />
         <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>
-          {t(fallback.kind === "branch" ? "renameFallbackBranch" : "renameFallbackFolder", { name: fallback.name })}
+          {t(fallback.kind === "branch" ? "renameFallbackBranch" : fallback.kind === "project" ? "renameFallbackProject" : "renameFallbackFolder", { name: fallback.name })}
         </Text>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
           <Pressable

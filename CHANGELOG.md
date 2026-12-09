@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Project display aliases with the real folder name shown below.
 - Open team creation and management directly from Paseo’s workspace New tab (+) menu.
 - User-confirmed team closure archives owned sessions and checks team worktrees for clean, merged and unused state before automatic cleanup.
 - Team management panel with live team and session state, approved configuration edits, member controls, completion review and worktree history.
@@ -19,6 +20,10 @@ features or behavior changes go in a minor release (0.2.0).
 - Team session and worktree SDK adapters with explicit provider profiles, parent links and idempotent creation.
 - Host-scoped team draft storage with revision checks, configuration cloning, and live snapshots.
 - Internal team domain model for multiple teams per workspace, role instances, role permissions, delegation and configurable concurrent, lifetime and depth limits.
+
+### Changed
+
+- Consolidate sidebar row actions into a single ellipsis menu; bring hidden projects back and remove the send-to-panes row button.
 
 ### Fixed
 

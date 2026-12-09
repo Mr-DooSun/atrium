@@ -27,10 +27,10 @@ import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
-import { ArchiveButton, ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
-import { DeleteButton, DeleteSessionModal, useDelete } from "./delete";
+import { ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
+import { DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession, chatFamily } from "./delete-logic";
-import { PanesButton, SessionMenu } from "./project-order";
+import { RowMenuButton, SessionMenu } from "./project-order";
 import { openInPanes } from "./panes/drop-bus";
 import { useCollapsed } from "./collapsed-store";
 import type { SubagentSummary } from "../shared/subagents/rpc";
@@ -487,7 +487,6 @@ function ChatRow({
     ownHost,
     hostId: reference.hostId,
   });
-  const openPanes = () => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label });
   return (
     <>
       {/* Long press (compact layouts have no hover) offers the same actions as the hover buttons. */}
@@ -495,7 +494,7 @@ function ChatRow({
         name={agent.label}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
-        onOpenInPanes={openPanes}
+        onOpenInPanes={view.layout.compact ? () => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label }) : undefined}
         onArchive={canArchive ? archive.begin : undefined}
         onDelete={canDelete ? del.begin : undefined}
         p={p}
@@ -561,9 +560,8 @@ function ChatRow({
         </Text>
         {hovered && !archive.confirming && !del.confirming ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-            <PanesButton onPress={openPanes} p={p} />
-            {canArchive ? <ArchiveButton onPress={archive.begin} p={p} /> : null}
-            {canDelete ? <DeleteButton onPress={del.begin} p={p} /> : null}
+            <RowMenuButton onPress={() => setMenuOpen(true)} p={p} />
+            <StatusMark bucket={bucket} p={p} />
           </View>
         ) : (
           <StatusMark bucket={bucket} p={p} />

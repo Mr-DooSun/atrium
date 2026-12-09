@@ -2,7 +2,7 @@ import { access, copyFile, link, mkdir, readFile, rename, unlink, writeFile } fr
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getProjectOrder, projectOrderKey, setNodeOrder, setProjectOrder } from "../shared/project-order";
+import { getProjectOrder, projectOrderKey, projectNamesSchema, setProjectName, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
 import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import { cleanGroups, setSessionGroups, type SessionGroup } from "../shared/session-groups";
@@ -18,6 +18,7 @@ interface Stored {
   hiddenProjects: HiddenProject[];
   groups: SessionGroup[];
   projectGroups: ProjectGroup[];
+  projectNames: Record<string, string>;
 }
 
 const strings = (value: unknown): string[] =>
@@ -57,7 +58,7 @@ async function read(strict = false): Promise<Stored> {
   });
   await migration;
   try {
-    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown; groups?: unknown; projectGroups?: unknown };
+    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown; groups?: unknown; projectGroups?: unknown; projectNames?: unknown };
     const nodes: Record<string, string[]> = {};
     if (value.nodes && typeof value.nodes === "object") {
       for (const [group, list] of Object.entries(value.nodes)) {
@@ -70,12 +71,14 @@ async function read(strict = false): Promise<Stored> {
       const parsed = hiddenProjectSchema.safeParse(entry);
       if (parsed.success) hidden.set(hiddenProjectKey(parsed.data.hostId, parsed.data.projectId), parsed.data);
     }
-    return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()], groups: cleanGroups(value.groups), projectGroups: cleanProjectGroups(value.projectGroups) };
+    const projectNames = Object.fromEntries(Object.entries(value.projectNames && typeof value.projectNames === "object" ? value.projectNames : {})
+      .filter(([key, name]) => projectNamesSchema.safeParse({ [key]: name }).success));
+    return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()], groups: cleanGroups(value.groups), projectGroups: cleanProjectGroups(value.projectGroups), projectNames: projectNames as Record<string, string> };
   } catch (error) {
     // Best-effort delete cleanup must not overwrite a preference file it couldn't read.
     if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     // No file yet, or a broken one: the default order.
-    return { order: [], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [] };
+    return { order: [], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [], projectNames: {} };
   }
 }
 
@@ -123,7 +126,9 @@ export async function pruneDeletedProject(hostId: string, projectId: string, roo
     const projectGroups = rootPath ? cleanProjectGroups(stored.projectGroups.map((group) => group.hostId === hostId
       ? { ...group, members: group.members.filter((root) => root !== rootPath) }
       : group)) : stored.projectGroups;
-    const changed = hiddenProjects.length !== stored.hiddenProjects.length || order.length !== stored.order.length
+    const aliasRemoved = !!orderKey && Object.hasOwn(stored.projectNames, orderKey);
+    if (aliasRemoved) delete stored.projectNames[orderKey!];
+    const changed = aliasRemoved || hiddenProjects.length !== stored.hiddenProjects.length || order.length !== stored.order.length
       || projectGroups.length !== stored.projectGroups.length
       || projectGroups.some((group, index) => group.members.length !== stored.projectGroups[index]?.members.length);
     stored.projectGroups = projectGroups;
@@ -135,6 +140,14 @@ export async function pruneDeletedProject(hostId: string, projectId: string, roo
 
 export function registerProjectOrder(server: PluginServerContext) {
   server.handle(getProjectOrder, async () => read());
+  server.handle(setProjectName, async ({ hostId, rootPath, name }) => {
+    await update((stored) => {
+      const key = projectOrderKey(hostId, rootPath);
+      if (name === null) delete stored.projectNames[key];
+      else stored.projectNames[key] = name;
+    }, true);
+    return { name };
+  });
   server.handle(setProjectOrder, async ({ order }) => {
     await update((stored) => {
       stored.order = order;
