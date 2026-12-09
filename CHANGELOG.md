@@ -27,6 +27,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Indent top-level sessions below project headers and align nested tree guides.
 - Reject ambiguous default model identities before launching a team session.
 
 ## [0.17.0] - 2026-12-09
