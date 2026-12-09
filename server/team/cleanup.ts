@@ -151,7 +151,9 @@ async function pathAbsent(path: string, dep: CleanupDependencies): Promise<boole
 
 function git(dep: CleanupDependencies, cwd: string, ...args: string[]) {
   // Ignore inherited repository selectors. Commands are read-only, fixed argv and bounded.
-  const env = Object.fromEntries(Object.keys(process.env).filter(key => key.startsWith("GIT_")).map(key => [key, undefined]));
+  const configEnv = new Set(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"]);
+  const env = Object.fromEntries(Object.keys(process.env)
+    .filter(key => key.startsWith("GIT_") && !configEnv.has(key)).map(key => [key, undefined]));
   return dep.runCommand("git", ["-C", cwd, "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", ...args], {
     timeoutMs: 5_000, env: { ...env, LC_ALL: "C" },
   });
@@ -219,7 +221,7 @@ async function cleanAndMerged(dep: CleanupDependencies, worktree: TeamWorktree, 
   // Check ignored files as well: archive can remove user data not tracked by Git.
   if (await readGit(dep, path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")) return false;
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
-  return failure(result) === null;
+  return failure(result) === null && !result.stderr.trim();
 }
 
 export interface TeamClosureOptions {
@@ -311,7 +313,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
   if (!sessions(team).every(entry => terminalSession(entry.session))) return team;
   let snapshot: Agent[];
   try { snapshot = await allAgents(paseo); } catch { return team; }
-  const sessionIds = new Set<string>();
+  const sessionTargets = new Map<string, TeamSessionTarget>();
   for (const entry of sessions(team)) {
     const id = plannedAgentId(hostId, team.id, entry.session.id);
     const actual = snapshot.find(agent => agent.id === id);
@@ -322,7 +324,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
     try {
       const observed = await adapter.reconcileSession(target);
       if (observed?.agentId !== id || observed.workspaceId !== target.workspaceId || observed.status !== "archived") return team;
-      sessionIds.add(id);
+      sessionTargets.set(id, target);
     } catch { return team; }
   }
 
@@ -340,7 +342,8 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
     const workspaces = await allWorkspaces(paseo);
     const current = workspaces.find(ws => ws.id === worktree.workspaceId);
     if (!current || !current.projectRootPath || current.workspaceDirectory !== worktree.path || current.projectId !== team!.projectId ||
-        current.archivingAt || current.status === "running" || current.status === "needs_input") return null;
+        current.archivingAt || current.status === "running" || current.status === "needs_input" ||
+        current.scripts?.some(script => script.lifecycle === "running")) return null;
     const overlaps = new Set<string>([current.id]);
     for (const ws of workspaces) {
       if (!ws.workspaceDirectory) return null;
@@ -351,7 +354,10 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
       const usesWorkspace = !!agent.workspaceId && overlaps.has(agent.workspaceId);
       const usesPath = isInside(await canonicalPath(agent.cwd, dep), path);
       if (!usesWorkspace && !usesPath) continue;
-      if (!sessionIds.has(agent.id) || !agent.archivedAt || agent.activeTurn || agent.status === "running" || agent.pendingPermissions.length) return null;
+      const ownedTarget = sessionTargets.get(agent.id);
+      if (!ownedTarget || !agent.archivedAt || agent.activeTurn || agent.status === "running" || agent.pendingPermissions.length) return null;
+      const observed = await adapter.reconcileSession(ownedTarget);
+      if (observed?.agentId !== agent.id || observed.workspaceId !== ownedTarget.workspaceId || observed.status !== "archived") return null;
     }
     return current.projectRootPath;
   }
@@ -381,6 +387,9 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
         if (worktree.path || worktree.workspaceId) return worktree;
         const all = await allWorkspaces(paseo);
         if (all.some(ws => ws.id === expectedId)) return worktree;
+        // Queued worktrees have never been submitted. Failed/creating reservations may
+        // have provisioned part of a workspace even when no descriptor can be read.
+        if (String(worktree.status) === "queued") return { ...worktree, status: "cancelled" };
         // A failed creation may have provisioned a Git worktree without an SDK descriptor.
         // Check the original repository before dropping this reservation.
         const sourceId = "sourceWorkspaceId" in worktree && typeof worktree.sourceWorkspaceId === "string"
@@ -418,7 +427,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
       // Archive response can be lost after completion; only observable absence establishes deletion.
       try {
         const result = await paseo.workspaces.archive(expectedId);
-        if (result.error || result.workspaceId !== expectedId || !result.archivedAt) return retain;
+        if (result.workspaceId !== expectedId) return retain;
       } catch { /* Reconcile a possible completed archive. */ }
       return await confirmAbsent(known) ? { ...known, status: "deleted" } : retain;
     } catch { return retain; }

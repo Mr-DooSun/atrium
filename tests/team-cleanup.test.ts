@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -21,7 +21,11 @@ const ownedWorkspaceId = plannedWorktreeWorkspaceId(hostId, teamId, worktreeId);
 const agentId = (id: string) => plannedAgentId(hostId, teamId, id);
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_TERMINAL_PROMPT: "0" },
+  });
 }
 
 type TestAgent = {
@@ -79,6 +83,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
   let failArchive = false;
   let loseArchiveResponse = false;
   let badPage = false;
+  let paginate = false;
   let foreignTeam: TeamRecord | null = null;
   const store = {
     get: async () => structuredClone(team),
@@ -89,10 +94,13 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
       return { status: "saved" as const, team: structuredClone(team) };
     },
   };
-  const listAgents = async () => ({
-    entries: [...agents.values()].map(agent => ({ agent })),
-    pageInfo: badPage ? { hasMore: true, nextCursor: null } : { hasMore: false, nextCursor: null },
-  });
+  const listAgents = async (options?: { page?: { cursor?: string } }) => {
+    const all = [...agents.values()].map(agent => ({ agent }));
+    if (badPage) return { entries: all, pageInfo: { hasMore: true, nextCursor: null } };
+    if (paginate && !options?.page?.cursor) return { entries: all.slice(0, 3), pageInfo: { hasMore: true, nextCursor: "second" } };
+    if (paginate) return { entries: all.slice(3), pageInfo: { hasMore: false, nextCursor: null } };
+    return { entries: all, pageInfo: { hasMore: false, nextCursor: null } };
+  };
   const paseo = {
     agents: { list: listAgents },
     workspaces: {
@@ -144,6 +152,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
     fail() { failArchive = true; },
     lostResponse() { loseArchiveResponse = true; },
     badPage() { badPage = true; },
+    paginate() { paginate = true; },
     otherTeam(other: TeamRecord) { foreignTeam = other; },
     dispose() { rmSync(temp, { recursive: true, force: true }); },
   };
@@ -167,7 +176,7 @@ test("closure archives owned real descendants leaf-first, deletes an integrated 
   assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
 });
 
-for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked"] as const) {
+for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked", "ambiguous-base", "different-repo"] as const) {
   test(`closure retains the ${scenario} worktree`, async t => {
     const f = fixture();
     t.after(f.dispose);
@@ -186,6 +195,12 @@ for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked"] a
     }
     if (scenario === "self-base") f.edit(team => ({ ...team, worktrees: team.worktrees.map(w => ({ ...w, baseRef: "task" })) }));
     if (scenario === "locked") git(f.source, "worktree", "lock", f.worktree);
+    if (scenario === "ambiguous-base") git(f.source, "tag", "main");
+    if (scenario === "different-repo") {
+      const other = join(f.source, "other");
+      git(f.source, "init", "-b", "main", other);
+      f.workspaces.get(ownedWorkspaceId)!.projectRootPath = other;
+    }
     const closed = await f.close();
     assert.equal(closed.status, "closed");
     assert.equal(closed.worktrees[0].status, "retained");
@@ -292,5 +307,82 @@ test("failed worktree reservation without a descriptor or Git registration cance
   const closed = await f.close();
   assert.equal(closed.status, "closed");
   assert.equal(closed.worktrees[0].status, "cancelled");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("a late created reservation is verified and archived before final closure", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.edit(team => ({ ...team, members: team.members.map(m =>
+    m.id === "worker" ? { ...m, status: "cancelled", agentId: null } : m) }));
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.members[0].agentId, agentId("worker"));
+  assert.equal(closed.members[0].status, "archived");
+  assert.deepEqual(f.archived, ["child", "worker", "lead"]);
+});
+
+test("an agent using a symlink to the worktree prevents automatic cleanup", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  const alias = join(f.source, "alias");
+  symlinkSync(f.worktree, alias, "dir");
+  f.agents.set("foreign", f.foreign(alias));
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("another team owning the same candidate workspace preserves the worktree", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.otherTeam({ ...f.team, id: "other-team", workspaceId: ownedWorkspaceId, members: [], leader: null, worktrees: [] });
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("inconsistent observed session identity cannot be treated as confirmed archived", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.edit(team => ({ ...team, leader: { ...team.leader!, status: "archived" } }));
+  f.agents.get(agentId("lead"))!.archivedAt = now;
+  const before = f.adapter.reconcileSession;
+  f.adapter.reconcileSession = async target => {
+    if (target.sessionId === "lead") throw new Error("Synthetic ownership mismatch");
+    return before(target);
+  };
+  const pending = await f.close();
+  assert.equal(pending.status, "closing");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("foreign occupancy on a later SDK page also blocks automatic worktree cleanup", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.agents.set("foreign", f.foreign(f.worktree));
+  f.paginate();
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("untracked submodule changes preserve a worktree even when its branch is integrated", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  const moduleSource = join(f.source, "..", "subrepo");
+  git(f.source, "init", "-b", "main", moduleSource);
+  git(moduleSource, "config", "user.name", "Synthetic Test");
+  git(moduleSource, "config", "user.email", "test@example.invalid");
+  writeFileSync(join(moduleSource, "tracked.txt"), "module");
+  git(moduleSource, "add", "tracked.txt");
+  git(moduleSource, "commit", "-m", "module");
+  git(f.source, "-c", "protocol.file.allow=always", "submodule", "add", moduleSource, "module");
+  git(f.source, "commit", "-m", "submodule");
+  git(f.worktree, "merge", "--ff-only", "main");
+  git(f.worktree, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
+  writeFileSync(join(f.worktree, "module", "untracked"), "preserve");
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
   assert.deepEqual(f.workspaceArchives, []);
 });
