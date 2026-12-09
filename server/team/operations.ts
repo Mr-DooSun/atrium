@@ -285,7 +285,7 @@ export function createTeamOperations(deps: {
 
   function updateComposition(id: string, expectedRevision: number, composition: TeamComposition): OperationResult {
     return operation(id, expectedRevision, async team => {
-      if (!["draft", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
+      if (!["draft", "active", "paused"].includes(team.status)) return refuse("invalid-state");
       const roles = new Set(composition.roles.map(role => role.id));
       if (team.members.some(member => !roles.has(member.roleId))) return refuse("role-in-use");
       return save(team, current => ({ ...current, composition }));
@@ -509,8 +509,8 @@ export function createTeamOperations(deps: {
     });
   }
 
-  function sessionCommand(id: string, sessionId: string, command: "stop" | "archive" | "retry"): OperationResult {
-    return operation(id, null, async team => {
+  function sessionCommand(id: string, sessionId: string, command: "stop" | "archive" | "retry", expectedRevision: number | null = null): OperationResult {
+    return operation(id, expectedRevision, async team => {
       if (["closed", "cancelled"].includes(team.status)) return refuse("invalid-state");
       const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
       if (!entry) return refuse("session-unavailable");

@@ -100,7 +100,7 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive }: {
   };
   const command = (action: SessionCommand) => {
     if (disabled || (action === "stop" ? !commands.stop : !commands.retry)) return;
-    void run(() => sessionCommand({ hostId: team.hostId, id: team.id, sessionId: session.id, command: action }));
+    void run(() => sessionCommand({ hostId: team.hostId, id: team.id, expectedRevision: team.revision, sessionId: session.id, command: action }));
   };
   return <SettingsCard>
     <Heading p={p}>{title}</Heading>
@@ -204,7 +204,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     if (!confirm || locked || !confirmationCurrent) return;
     setConfirm(null);
     if (confirm.command === "archive") {
-      void run(() => sessionCommand({ hostId: team.hostId, id: team.id, sessionId: confirm.sessionId, command: "archive" }));
+      void run(() => sessionCommand({ hostId: team.hostId, id: team.id, expectedRevision: confirm.revision, sessionId: confirm.sessionId, command: "archive" }));
     } else execute(confirm.command);
   };
   const quota = (count: number, limit: number | null) => `${count} / ${limit === null ? t("unlimited") : limit}`;

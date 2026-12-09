@@ -499,3 +499,33 @@ test("close persists confirmation and invokes resource finalizer, including a cl
   team = saved(await f.operations.command(team.id, team.revision, "close"));
   assert.deepEqual(seen, ["Verified result", "Verified result"]);
 });
+
+test("a stale queued cancellation cannot archive a member launched after the confirmation", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const request = { requestId: "first", roleId: role.id, task: "Prepare the fixture", placement: { kind: "team" as const } };
+  team = saved(await f.operations.requestMember(leader, request));
+  team = saved(await f.operations.requestMember(leader, { ...request, requestId: "queued", task: "Review the fixture" }));
+  assert.equal(team.members[1].status, "queued");
+  const reviewedRevision = team.revision;
+  f.idle("first");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[1].status, "running");
+  assert.equal((await f.operations.sessionCommand(teamId, "queued", "archive", reviewedRevision)).status, "conflict");
+  assert.equal(f.archived.length, 0);
+});
+
+test("completion review rejects configuration changes until explicitly resumed", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  team = saved(await f.operations.completion(f.actor(team, "leader"), "Original goal completed"));
+  const changed = { ...team.composition, goal: "Different goal" };
+  assert.deepEqual(await f.operations.updateComposition(teamId, team.revision, changed), { status: "error", code: "invalid-state" });
+  assert.equal((await f.read()).completionReport, "Original goal completed");
+  assert.equal((await f.read()).composition.goal, composition.goal);
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  assert.equal(team.completionReport, null);
+  team = saved(await f.operations.updateComposition(teamId, team.revision, changed));
+  assert.equal(team.composition.goal, "Different goal");
+});

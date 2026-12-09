@@ -210,7 +210,7 @@ test("replacement and abort are separate explicit confirmations; a queued cancel
   card.props.onArchive(card.props.entry);
   h.confirm("cancelQueued").onPress();
   await flush();
-  assert.deepEqual(h.calls[1], { name: "team.session.command", input: { hostId: active.hostId, id: active.id, sessionId: "queued", command: "archive" } });
+  assert.deepEqual(h.calls[1], { name: "team.session.command", input: { hostId: active.hostId, id: active.id, expectedRevision: active.revision, sessionId: "queued", command: "archive" } });
 
   h.action("abortTeam").onPress();
   assert.equal(h.calls.length, 2);

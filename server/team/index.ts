@@ -81,8 +81,8 @@ export function registerTeam(server: PluginServerContext) {
     perform(hostId, context, operations => operations.updateComposition(id, expectedRevision, composition)));
   server.handle(teamCommand, ({ hostId, id, expectedRevision, command }, context) =>
     perform(hostId, context, operations => operations.command(id, expectedRevision, command)));
-  server.handle(teamSessionCommand, ({ hostId, id, sessionId, command }, context) =>
-    perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command)));
+  server.handle(teamSessionCommand, ({ hostId, id, sessionId, command, expectedRevision }, context) =>
+    perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command, expectedRevision)));
   server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId }, context) =>
     perform(hostId, context, operations => operations.send(id, sessionId, message, messageId)));
   server.handle(refreshTeam, ({ hostId, id }, context) =>
