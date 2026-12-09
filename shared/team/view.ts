@@ -62,7 +62,7 @@ export function indexTeamViews(teams: readonly TeamRecord[]): TeamViewIndex {
   for (const team of teams) {
     if (!isVisibleTeam(team)) continue;
     const addSession = (session: TeamSession | TeamMember | null, kind: TeamAgentView["kind"], role?: TeamRole) => {
-      if (session?.agentId && session.status !== "archived") {
+      if (session?.agentId && session.status !== "archived" && session.status !== "removed") {
         agents.set(entityKey(team.hostId, session.agentId), { team, session, kind, ...(role ? { role } : {}) });
       }
     };

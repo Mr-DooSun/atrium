@@ -5,6 +5,7 @@ import {
 } from "../../shared/team/model";
 import type { TeamOperationErrorCode, TeamOperationResult } from "../../shared/team/operations-rpc";
 import { type TeamStore, TeamStoreError } from "./store";
+import { TeamClosureError } from "./cleanup";
 import {
   createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
   type TeamSessionObservation, type TeamSessionTarget, type TeamWorktreeTarget,
@@ -21,7 +22,7 @@ export class TeamOperationError extends Error {
 function refuse(code: TeamOperationErrorCode): never { throw new TeamOperationError(code); }
 
 export function operationFailure(error: unknown): TeamOperationResult {
-  return { status: "error", code: error instanceof TeamOperationError || error instanceof TeamStoreError || error instanceof TeamSdkError
+  return { status: "error", code: error instanceof TeamOperationError || error instanceof TeamStoreError || error instanceof TeamSdkError || error instanceof TeamClosureError
     ? error.code : "invalid-team" };
 }
 
@@ -65,7 +66,7 @@ export function findTeamActor(teams: readonly TeamRecord[], agentId: string, wor
     if (team.status === "closed" || team.status === "cancelled" || team.status === "closing") continue;
     for (const { kind, session } of sessionEntries(team)) {
       if (kind === "leader" && team.leader?.id !== session.id) continue;
-      if (["archived", "cancelled", "queued"].includes(session.status)) continue;
+      if (["archived", "removed", "cancelled", "queued"].includes(session.status)) continue;
       if (session.workspaceId !== workspaceId || !workspaceId) continue;
       const expected = plannedAgentId(team.hostId, team.id, session.id);
       if (agentId !== expected || (session.agentId !== null && session.agentId !== expected)) continue;
@@ -129,6 +130,7 @@ export function createTeamOperations(deps: {
   adapter: Adapter;
   validateScope(projectId: string, workspaceId: string | null): Promise<void>;
   confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
+  finalizeClosure?: (teamId: string) => Promise<TeamRecord>;
   now?: () => string;
   newId?: () => string;
 }) {
@@ -167,7 +169,7 @@ export function createTeamOperations(deps: {
   }
 
   async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnId?: string): Promise<TeamRecord> {
-    if (session.status === "cancelled" || session.status === "queued" || session.status === "archived") return team;
+    if (session.status === "cancelled" || session.status === "queued" || session.status === "archived" || session.status === "removed") return team;
     if (!session.workspaceId) return team;
     const actual = await adapter.reconcileSession(target(team, kind, session));
     if (!actual) {
@@ -214,7 +216,7 @@ export function createTeamOperations(deps: {
   }
 
   async function archiveOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
-    if (session.status === "archived" || session.status === "cancelled") return team;
+    if (session.status === "archived" || session.status === "removed" || session.status === "cancelled") return team;
     if (session.status === "queued") {
       const worktree = team.worktrees.find(candidate => candidate.id === session.id);
       return save(team, current => {
@@ -234,7 +236,7 @@ export function createTeamOperations(deps: {
   }
 
   async function stopOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
-    if (session.status === "queued" || session.status === "cancelled" || session.status === "archived") return team;
+    if (session.status === "queued" || session.status === "cancelled" || session.status === "archived" || session.status === "removed") return team;
     if (!session.workspaceId) return refuse("workspace-unavailable");
     const actual = await adapter.reconcileSession(target(team, kind, session));
     if (!actual) {
@@ -344,7 +346,7 @@ export function createTeamOperations(deps: {
     if (team.status === "closed" || team.status === "cancelled") return team;
     for (const old of sessionEntries(team)) {
       // Queued members and members waiting for a worktree are not yet agents.
-      if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived") continue;
+      if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived" || old.session.status === "removed") continue;
       // Fail closed: no member admission if any observation is uncertain.
       team = await reconcileOne(team, old.kind, old.session, completed?.sessionId === old.session.id ? completed.turnId : undefined);
     }
@@ -369,7 +371,7 @@ export function createTeamOperations(deps: {
     const found = sessionEntries(team).find(entry => entry.kind === actor.kind && entry.session.id === actor.sessionId);
     if (!found || actor.teamId !== team.id || actor.agentId !== plannedAgentId(hostId, team.id, actor.sessionId) ||
         (found.session.agentId !== null && found.session.agentId !== actor.agentId) ||
-        ["queued", "archived", "cancelled", "missing"].includes(found.session.status) ||
+        ["queued", "archived", "removed", "cancelled", "missing"].includes(found.session.status) ||
         (actor.kind === "leader" && team.leader?.id !== actor.sessionId)) return refuse("session-unavailable");
     return found;
   }
@@ -560,10 +562,13 @@ export function createTeamOperations(deps: {
       }
       if (action === "replace-leader") return replaceLeader(team);
       if (action === "close") {
-        if (team.status === "closing") return team;
-        if (!["starting", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
-        // This explicit user action confirms completion or requests an early termination. PR7 finalizes resources.
-        return save(team, current => ({ ...current, status: "closing" }));
+        if (team.status !== "closing") {
+          if (!["starting", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
+          // Only approval of the currently reported completion authorizes automatic worktree cleanup.
+          const completed = team.status === "completion-pending";
+          team = await save(team, current => ({ ...current, status: "closing", completionReport: completed ? current.completionReport : null }));
+        }
+        return deps.finalizeClosure ? deps.finalizeClosure(team.id) : team;
       }
       if (action === "pause") {
         if (!["active", "completion-pending", "paused"].includes(team.status)) return refuse("invalid-state");
@@ -588,7 +593,7 @@ export function createTeamOperations(deps: {
       }
       if (team.status !== "paused" && team.status !== "completion-pending" &&
           !(team.status === "active" && team.leader?.deferLaunchPrompt)) return refuse("invalid-state");
-      if (!team.leader?.agentId || ["missing", "archived", "cancelled"].includes(team.leader.status)) return refuse("session-unavailable");
+      if (!team.leader?.agentId || ["missing", "archived", "removed", "cancelled"].includes(team.leader.status)) return refuse("session-unavailable");
       if (team.status !== "active") team = await save(team, current => ({ ...current, status: "active", completionReport: null }));
       if (team.leader?.deferLaunchPrompt && team.leader.launchPrompt) {
         const leader = team.leader;
