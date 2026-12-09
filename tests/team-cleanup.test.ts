@@ -35,6 +35,7 @@ type TestAgent = {
 type TestWorkspace = {
   id: string; projectId: string; workspaceDirectory: string; projectRootPath: string; status: string; archivingAt: null;
 };
+type TestTerminal = { id: string; workspaceId: string; cwd: string; name: string };
 function session(id: string, workspace: string, status: TeamSession["status"] = "idle"): TeamSession {
   return { id, agentId: agentId(id), workspaceId: workspace, status, createdAt: now, ai };
 }
@@ -80,6 +81,11 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
   workspaces.set(ownedWorkspaceId, { id: ownedWorkspaceId, projectId, workspaceDirectory: worktree, projectRootPath: source, status: "done", archivingAt: null });
   const archived: string[] = [];
   const workspaceArchives: string[] = [];
+  const terminals: TestTerminal[] = [];
+  let terminalLists = 0;
+  let failTerminalList = false;
+  let scopedTerminalOnly = false;
+  let lateTerminal: TestTerminal | null = null;
   let failArchive = false;
   let loseArchiveResponse = false;
   let badPage = false;
@@ -103,6 +109,17 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
   };
   const paseo = {
     agents: { list: listAgents },
+    terminals: { list: async (options?: { workspaceId?: string }) => {
+      if (failTerminalList) throw new Error("Synthetic unavailable terminal collection");
+      terminalLists++;
+      // Simulate a terminal opening after the first complete preflight.
+      if (terminalLists === 3 && lateTerminal) terminals.push(lateTerminal);
+      return {
+        entries: options?.workspaceId ? terminals.filter(terminal => terminal.workspaceId === options.workspaceId) :
+          scopedTerminalOnly ? [] : terminals.slice(),
+        requestId: "synthetic",
+      };
+    } },
     workspaces: {
       list: async () => ({ entries: [...workspaces.values()], pageInfo: { hasMore: false, nextCursor: null } }),
       ref: (id: string) => ({ refresh: async () => workspaces.get(id) ?? null }),
@@ -147,7 +164,10 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
     pendingPermissions: [], labels: parent ? { "paseo.parent-agent-id": agentId(parent) } : {},
   });
   return {
-    source, worktree, agents, workspaces, archived, workspaceArchives, close, foreign, adapter, get team() { return team; },
+    source, worktree, agents, workspaces, terminals, archived, workspaceArchives, close, foreign, adapter, get team() { return team; },
+    failTerminalList() { failTerminalList = true; },
+    scopedTerminalOnly() { scopedTerminalOnly = true; },
+    openLateTerminal(terminal: TestTerminal) { lateTerminal = terminal; },
     edit(change: (team: TeamRecord) => TeamRecord) { team = TeamRecordSchema.parse(change(team)); },
     fail() { failArchive = true; },
     lostResponse() { loseArchiveResponse = true; },
@@ -336,6 +356,63 @@ test("an agent using a symlink to the worktree prevents automatic cleanup", asyn
   const alias = join(f.source, "alias");
   symlinkSync(f.worktree, alias, "dir");
   f.agents.set("foreign", f.foreign(alias));
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("a terminal owned by the candidate workspace blocks cleanup even with a cwd elsewhere", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.terminals.push({ id: "terminal", workspaceId: ownedWorkspaceId, cwd: f.source, name: "Shell" });
+  // Even if the unscoped list cannot see it, the candidate's own list must protect it.
+  f.scopedTerminalOnly();
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("a terminal in another workspace launched inside the candidate worktree or via a symlink protects it", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  const alias = join(f.source, "terminal-alias");
+  symlinkSync(f.worktree, alias, "dir");
+  f.terminals.push({ id: "terminal", workspaceId, cwd: alias, name: "Shell" });
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("an unrelated terminal with a known workspace and working directory does not prevent cleanup", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.terminals.push({ id: "terminal", workspaceId, cwd: f.source, name: "Shell" });
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "deleted");
+  assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
+});
+
+for (const scenario of ["unavailable", "unknown-workspace", "invalid-cwd", "duplicate-id"] as const) {
+  test(`uncertain terminal occupancy (${scenario}) retains the worktree`, async t => {
+    const f = fixture();
+    t.after(f.dispose);
+    const terminal = { id: "terminal", workspaceId, cwd: f.source, name: "Shell" };
+    if (scenario === "unavailable") f.failTerminalList();
+    if (scenario === "unknown-workspace") f.terminals.push({ ...terminal, workspaceId: "unknown" });
+    if (scenario === "invalid-cwd") f.terminals.push({ ...terminal, cwd: "relative" });
+    if (scenario === "duplicate-id") f.terminals.push(terminal, { ...terminal });
+    const closed = await f.close();
+    assert.equal(closed.status, "closed");
+    assert.equal(closed.worktrees[0].status, "retained");
+    assert.deepEqual(f.workspaceArchives, []);
+  });
+}
+
+test("a terminal opened after the first worktree preflight blocks archive on the repeated check", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.openLateTerminal({ id: "late", workspaceId, cwd: f.worktree, name: "Shell" });
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
   assert.deepEqual(f.workspaceArchives, []);

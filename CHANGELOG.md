@@ -28,6 +28,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Keep team-owned worktrees when open terminals use their workspace or reported working directory, or terminal occupancy cannot be verified.
 - Remove project header initial tiles so project names are visibly separated from sessions without extra indentation.
 - Reject ambiguous default model identities before launching a team session.
 
