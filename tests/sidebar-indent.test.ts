@@ -4,10 +4,10 @@ import { CONNECT, INDENT, connectorX, slotX } from "../client/look.ts";
 
 test("project rail stays at the chevron, and the first session clears the project title", () => {
   assert.equal(connectorX(0), CONNECT.x0);
-  // Header starts at padding 8, chevron 16, gap 8, tile 16, gap 8.
-  const projectTitle = 56;
+  // Header starts at padding 8, chevron 16, gap 8.
+  const projectTitle = 32;
   const sessionTitle = slotX(0) + 16 + 8;
-  assert.equal(sessionTitle - projectTitle, INDENT.firstExtra);
+  assert.equal(sessionTitle - projectTitle, INDENT.step);
   assert.ok(sessionTitle > projectTitle);
 });
 

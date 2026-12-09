@@ -5,7 +5,6 @@ Atrium is for people who run many agents at once in Paseo. It adds an agent tree
 Turn it on under Settings, Sidebar, Sidebar view, Atrium. Sub-agents show under the agent that started them, at any depth, even when they run in their own worktree workspace. Rows show the provider and whether an agent is running, waiting for permission or failed.
 
 - Each Git session shows its branch under its title, with one color per linked worktree. Paseo’s default sidebar can also show the badge from its Show menu.
-- Each project header shows a tile with the project's first letter in the project's own color. The project's panes show the same tile.
 - Drag projects and sessions to set your own order, which every client sees. On mobile, long-press a project header instead.
 - Rename a workspace; the name is saved as its Paseo title, so every client shows it.
 - Organize project folders on the same host under named, colored project group headers. Choose a group from a project's ⋯ menu, drag a folder onto another group header, or edit membership with checkboxes. Name and color changes save immediately. Fold each group and its folders independently, and drag group headers or member folders to reorder them.
@@ -44,7 +43,7 @@ Limits: a subagent counts as done when its own turn ends, which can be before a 
 The Panes screen puts the chats of many agents next to each other, across projects. Drag a session out of the sidebar to add it, or use the Command Center. On mobile, use the long-press menu.
 
 - Parents and their sub-agents stay together and share a color.
-- Each pane shows its project's tile before the project name, in the same color as the project's sidebar header, so you can see which project a pane belongs to. The family color frames the pane; the project color stays in the tile.
+- Each pane shows its project's tile before the project name, in the project's own color, so you can see which project a pane belongs to. The family color frames the pane; the project color stays in the tile.
 - Each active pane has its own text box. Messages join an active turn, and panes keep the chat history available when a session becomes read-only. Panes show who sent instructions to a sub-agent. When an agent asks something, the pane answers it in place: pick options or type an answer to a question, approve or reject a plan, allow or deny a tool call. Each pane also links to the original Paseo chat.
 - Tool calls show what they ran or touched (the command, the file, the query) and how they went; runs of tool calls fold into one line. To-do lists show as checklists and reasoning stays folded until opened.
 - On a wide screen the panes fill the screen without scrolling. Drop a session (or drag a pane by its grip) onto the left, right, top or bottom edge of a pane to split it there; drag the lines between panes to resize them, and double-click a line to share the space equally. Sub-agents open below their parent. On a phone, panes sit in a row and page sideways.
