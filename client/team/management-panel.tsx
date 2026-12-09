@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useRpc, useTranslation, useWorkspace, useWorkspaces, type PluginAgentPanelProps, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { Modal, ScrollView, SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
-import { Action, Field, Note } from "./controls";
+import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
 import { newTeamId } from "./form";
 import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, type TeamSessionEntry } from "./management-logic";
 import { openTeamScreen } from "./open-bus";
@@ -29,6 +29,13 @@ function Detail({ label, value, p }: { label: string; value: string; p: Palette 
   </View>;
 }
 
+function Metric({ label, value, p }: { label: string; value: string; p: Palette }) {
+  return <View style={{ flexBasis: 140, flexGrow: 1, minWidth: 0, borderRadius: 8, backgroundColor: p.background, padding: 12, gap: 4 }}>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
+    <Text style={{ color: p.foreground, fontSize: 19, fontWeight: "600", lineHeight: 26 }}>{value}</Text>
+  </View>;
+}
+
 function AiSummary({ ai, p }: { ai: AiSelection; p: Palette }) {
   const { t } = useTranslation(teamText);
   return <Note p={p}>{[ai.providerId, ai.modelId ?? t("providerDefault"), ai.thinkingOptionId, ai.modeId].filter((value) => value !== null).join(" · ")}</Note>;
@@ -37,21 +44,21 @@ function AiSummary({ ai, p }: { ai: AiSelection; p: Palette }) {
 function TeamConfigurationSummary({ team, p }: { team: TeamRecord; p: Palette }) {
   const { t } = useTranslation(teamText);
   return <>
-    <SettingsSection title={t("leader")}>
-      <SettingsCard><AiSummary ai={team.composition.leaderAi} p={p} />
+    <TeamSection p={p} title={t("leader")}>
+      <TeamCard p={p}><AiSummary ai={team.composition.leaderAi} p={p} />
         {team.composition.leaderInstructions && <Detail label={t("instructions")} value={team.composition.leaderInstructions} p={p} />}
-      </SettingsCard>
-    </SettingsSection>
-    <SettingsSection title={t("roles")}>
-      {team.composition.roles.map((role) => <SettingsCard key={role.id}>
+      </TeamCard>
+    </TeamSection>
+    <TeamSection p={p} title={t("roles")}>
+      {team.composition.roles.map((role) => <TeamCard p={p} key={role.id}>
         <Heading p={p}>{role.name}</Heading>
         <AiSummary ai={role.ai} p={p} />
         {role.instructions && <Detail label={t("instructions")} value={role.instructions} p={p} />}
         <Detail label={t("canDelegate")} value={t(role.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
         <Detail label={t("canCreateWorktree")} value={t(role.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
-      </SettingsCard>)}
+      </TeamCard>)}
       {team.composition.roles.length === 0 && <Note p={p}>{t("noRoles")}</Note>}
-    </SettingsSection>
+    </TeamSection>
   </>;
 }
 
@@ -102,7 +109,7 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive }: {
     if (disabled || (action === "stop" ? !commands.stop : !commands.retry)) return;
     void run(() => sessionCommand({ hostId: team.hostId, id: team.id, expectedRevision: team.revision, sessionId: session.id, command: action }));
   };
-  return <SettingsCard>
+  return <TeamCard p={p}>
     <Heading p={p}>{title}</Heading>
     <Detail label={t("sessionId")} value={session.id} p={p} />
     <Note p={p}>{t(TEAM_SESSION_STATUS[session.status])}</Note>
@@ -121,9 +128,9 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive }: {
       <Field label={t("sessionMessage")} p={p} value={message} onChange={(next) => {
         setMessage(next); messageId.current = newTeamId();
       }} multiline disabled={disabled} />
-      <Action label={t("sendMessage")} p={p} disabled={disabled || !message.trim()} onPress={sendMessage} />
+      <Action label={t("sendMessage")} p={p} primary disabled={disabled || !message.trim()} onPress={sendMessage} />
     </>}
-  </SettingsCard>;
+  </TeamCard>;
 }
 
 type Confirmation = {
@@ -209,15 +216,18 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   };
   const quota = (count: number, limit: number | null) => `${count} / ${limit === null ? t("unlimited") : limit}`;
   return <>
-    <SettingsSection title={t("manageTeam")}>
-      <SettingsCard>
-        <Heading p={p}>{team.composition.name}</Heading>
-        <Note p={p}>{t(TEAM_STATUS[team.status])}</Note>
+    <TeamSection p={p} title={team.composition.name}>
+      <TeamCard p={p}>
+        <View style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: 6, backgroundColor: p.background, paddingHorizontal: 8, paddingVertical: 4 }}>
+          <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: team.status === "active" ? p.success : team.status === "completion-pending" || team.status === "paused" ? p.warning : p.foreground }}>{t(TEAM_STATUS[team.status])}</Text>
+        </View>
         <Detail label={t("goal")} value={team.composition.goal} p={p} />
         <Detail label={t("executionState")} value={stateSummary} p={p} />
-        <Detail label={t("maxConcurrent")} value={quota(counts.concurrent, team.composition.limits.concurrentMembers)} p={p} />
-        <Detail label={t("maxTotal")} value={quota(counts.total, team.composition.limits.totalMembers)} p={p} />
-        <Detail label={t("maxDepth")} value={team.composition.limits.delegationDepth === null ? t("unlimited") : String(team.composition.limits.delegationDepth)} p={p} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Metric label={t("maxConcurrent")} value={quota(counts.concurrent, team.composition.limits.concurrentMembers)} p={p} />
+          <Metric label={t("maxTotal")} value={quota(counts.total, team.composition.limits.totalMembers)} p={p} />
+          <Metric label={t("maxDepth")} value={team.composition.limits.delegationDepth === null ? t("unlimited") : String(team.composition.limits.delegationDepth)} p={p} />
+        </View>
         <Note p={p}>{t("queuedCount", { n: team.members.filter((member) => member.status === "queued").length })}</Note>
         {team.completionReport !== null && <Detail label={t("completionReport")} value={team.completionReport} p={p} />}
         {team.status === "paused" && <Note p={p}>{t("pausedHint")}</Note>}
@@ -227,17 +237,16 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
           <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void run(() => refresh({ hostId: team.hostId, id: team.id }))} />
           {controls.edit && onEdit && <Action label={t("editConfiguration")} p={p} disabled={locked} onPress={onEdit} />}
           {controls.pause && <Action label={t(team.status === "paused" ? "retryPause" : "pauseTeam")} p={p} disabled={locked} onPress={() => execute("pause")} />}
-          {controls.resume && <Action label={t("resumeTeam")} p={p} disabled={locked} onPress={() => execute("resume")} />}
+          {controls.resume && <Action label={t("resumeTeam")} p={p} primary disabled={locked} onPress={() => execute("resume")} />}
           {controls.replace && <Action label={t("replaceLeader")} p={p} disabled={locked} onPress={() => setConfirm({ command: "replace-leader", revision: team.revision, completion: false })} />}
           {controls.close && (team.status === "closing"
             ? <Action label={t("retryClosing")} p={p} disabled={locked} onPress={() => execute("close")} />
             : <Action label={t(completion ? "confirmCompletion" : "abortTeam")} p={p} disabled={locked} danger
               onPress={() => setConfirm({ command: "close", revision: team.revision, completion })} />)}
         </View>
-      </SettingsCard>
-    </SettingsSection>
-    {showConfiguration && <TeamConfigurationSummary team={team} p={p} />}
-    <SettingsSection title={t("sessions")}>
+      </TeamCard>
+    </TeamSection>
+    <TeamSection p={p} title={t("sessions")}>
       {sessions.map((entry) => <SessionCard key={entry.session.id} team={team} entry={entry} p={p} navigation={navigation} disabled={locked} run={run}
         onArchive={(selected) => {
           if (!locked && sessionControlAvailability(team, selected).archive) {
@@ -245,22 +254,23 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
           }
         }} />)}
       {sessions.length === 0 && <Note p={p}>{t("noSessions")}</Note>}
-    </SettingsSection>
-    <SettingsSection title={t("worktrees")}>
-      {team.worktrees.map((tree) => <SettingsCard key={tree.id}>
+    </TeamSection>
+    <TeamSection p={p} title={t("worktrees")}>
+      {team.worktrees.map((tree) => <TeamCard p={p} key={tree.id}>
         <Detail label={t("branch")} value={tree.branch} p={p} />
         <Detail label={t("baseRef")} value={tree.baseRef} p={p} />
         <Note p={p}>{t(TEAM_WORKTREE_STATUS[tree.status])}</Note>
         {tree.path !== null && <Detail label={t("workspace")} value={tree.path} p={p} />}
-      </SettingsCard>)}
+      </TeamCard>)}
       {team.worktrees.length === 0 && <Note p={p}>{t("noWorktrees")}</Note>}
-    </SettingsSection>
+    </TeamSection>
+    {showConfiguration && <TeamConfigurationSummary team={team} p={p} />}
     <Modal title={confirmationLabel} open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
       <Modal.Content>
         <Note p={p}>{confirmationHint}</Note>
         {confirm !== null && !confirmationCurrent && <Note p={p} error>{t("conflict")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-          <Action label={confirmationLabel} p={p} disabled={locked || !confirmationCurrent} danger={confirm?.command !== "replace-leader"} onPress={finishConfirmation} />
+          <Action label={confirmationLabel} p={p} primary disabled={locked || !confirmationCurrent} danger={confirm?.command !== "replace-leader"} onPress={finishConfirmation} />
           <Action label={t("cancel")} p={p} onPress={() => setConfirm(null)} />
         </View>
       </Modal.Content>
@@ -280,7 +290,7 @@ function TeamPanelBody({ props }: { props: PluginAgentPanelProps }) {
   const hostId = props.host.id;
   const records = useTeamRecords(hostId);
   const team = findManagementTeam(records.records, hostId, props.workspaceId, props.params.agentId);
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ gap: 12, padding: 12 }}>
+  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ gap: 24, padding: 16, maxWidth: 760, width: "100%", alignSelf: "center" }}>
     {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
     {records.status === "error" && <>
       <Note p={p} error>{t("teamsLoadFailed")}</Note>
@@ -290,6 +300,6 @@ function TeamPanelBody({ props }: { props: PluginAgentPanelProps }) {
     {records.stream === "error" || records.stream === "closed" ? <Note p={p}>{t("updatesUnavailable")}</Note> : null}
     {team && <TeamManagementView key={team.id} team={team} p={p} navigation={props.navigation}
       disabled={records.status !== "ready"} onRecord={records.applyRecord}
-      onEdit={() => openTeamScreen(hostId, team.projectId, team.workspaceId, team.id)} />}
+      onEdit={() => openTeamScreen(hostId, team.projectId, team.workspaceId, team.id, "configuration")} />}
   </ScrollView>;
 }

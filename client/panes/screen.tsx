@@ -786,7 +786,7 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
       >
         <Modal.Content>
           <Text style={{ color: p.muted, fontSize: 13, lineHeight: 19 }}>{t("closeAllBody", { n: count })}</Text>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
             <Pressable
               accessibilityRole="button"
               onPress={() => setConfirming(false)}

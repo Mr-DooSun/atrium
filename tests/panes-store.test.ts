@@ -344,3 +344,31 @@ test('manual tile proportions and focus survive local reload', async () => {
   assert.deepEqual(reloaded.store.getTiles(), tree);
   assert.equal(reloaded.store.getFocusedKey(), b.key);
 });
+
+test('explicitly opened pane survives repeated remote layout restores until acknowledged', async () => {
+  const { store } = await load(fakeStorage());
+  const first = p('first'), second = p('second');
+  const hostId = first.hostId;
+  assert.equal(second.hostId, hostId);
+  const stale = { version: 1 as const, panes: serializePanes([first]), tiles: JSON.stringify(first.key), focusedKey: first.key };
+  store.setPanes([first]);
+  store.noteOpen(second);
+  store.setPanes([first, second]);
+  store.applyHostLayout(hostId, stale);
+  store.applyHostLayout(hostId, stale);
+  assert.deepEqual(keys(store.getPanes()), [first.key, second.key]);
+  store.acknowledgePaneOpens(hostId, store.layoutSnapshot());
+  store.applyHostLayout(hostId, stale);
+  assert.deepEqual(keys(store.getPanes()), [first.key]);
+});
+
+test('closing an unacknowledged pane does not resurrect it during restore', async () => {
+  const { store } = await load(fakeStorage());
+  const first = p('first'), second = p('second');
+  store.setPanes([first]);
+  store.noteOpen(second);
+  store.setPanes([first, second]);
+  store.setPanes([first]);
+  store.applyHostLayout(first.hostId, { version: 1, panes: serializePanes([first]), tiles: JSON.stringify(first.key), focusedKey: first.key });
+  assert.deepEqual(keys(store.getPanes()), [first.key]);
+});

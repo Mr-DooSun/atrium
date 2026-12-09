@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRpc } from "@getpaseo/plugin/client";
 import { getPaneLayout, setPaneLayout, projectPaneLayout, type PaneLayout } from "../../shared/panes/layout-rpc";
-import { applyHostLayout, layoutSnapshot, subscribe, takePendingOpens } from "./store";
+import { applyHostLayout, layoutSnapshot, subscribe, acknowledgePaneOpens } from "./store";
 
 // A dirty partition cannot be routed once its host stops being the active surface. Retain it
 // across a host switch, and only replay against the revision it was based on.
@@ -49,13 +49,14 @@ export function usePanePersistence(hostId: string) {
           if (result.status === "conflict") {
             if (active && result.layout) {
               applying = true;
-              takePendingOpens(hostId);
               applyHostLayout(hostId, result.layout);
               applying = false;
-              saved = JSON.stringify(projected());
+              saved = JSON.stringify(result.layout);
+              if (JSON.stringify(projected()) !== saved) schedule();
             }
             break;
           }
+          acknowledgePaneOpens(hostId, layout);
           saved = serialized;
           pending.delete(hostId);
           if (active) setFailedHost(null);
@@ -68,7 +69,6 @@ export function usePanePersistence(hostId: string) {
     };
     const schedule = () => {
       if (!active || applying || revision === null) return;
-      takePendingOpens(hostId);
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { timer = undefined; void flush(); }, 75);
     };
@@ -85,7 +85,7 @@ export function usePanePersistence(hostId: string) {
       pending.delete(hostId);
       if (queued?.revision === result.revision) {
         applying = true;
-        applyHostLayout(hostId, queued.layout);
+        applyHostLayout(hostId, queued.layout, false);
         applying = false;
         saved = result.layout === null ? "" : JSON.stringify(result.layout);
       } else if (result.layout !== null) {
@@ -93,10 +93,8 @@ export function usePanePersistence(hostId: string) {
         applyHostLayout(hostId, result.layout);
         applying = false;
         saved = JSON.stringify(result.layout);
-      } else {
-        // Only an absent state migrates browser data; a saved empty layout is authoritative.
-        takePendingOpens(hostId);
       }
+      // Only an absent state migrates browser data; a saved empty layout is authoritative.
       setLoadedHost(hostId);
       schedule();
     }).catch(() => {

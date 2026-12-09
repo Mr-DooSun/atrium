@@ -284,7 +284,7 @@ export function ProjectMenu({ name, rename, fallback, group, onProjectGroup, onR
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, padding: 10,
         borderRadius: 8, backgroundColor: pressed ? p.pressed : "transparent", opacity: rename.pending ? 0.45 : 1 })}>
       <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
-      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14 }}>{label}</Text>
+      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14, flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
   return <Modal title={name} icon={<Icon name="Folder" size={16} color={p.foreground} />}
@@ -387,9 +387,9 @@ export function SessionMenu({
   name: string;
   open: boolean;
   onClose(): void;
-  /** Compact-only fallback for the removed desktop hover button. */
+  /** Keyboard-, touch-, and mouse-accessible alternative to dragging a session. */
   onOpenInPanes?: () => void;
-  /** Workspace rows only: compact layouts have no hover button to rename with. */
+  /** Workspace rows only: always offer the accessible rename action. */
   onRename?: () => void;
   /** Put the session in a group, or take it out. */
   onGroup?: () => void;
@@ -420,7 +420,7 @@ export function SessionMenu({
       })}
     >
       <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
-      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14 }}>{label}</Text>
+      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14, flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
   return (

@@ -2183,7 +2183,7 @@ function WorkspaceRow({
       name={label}
       open={menu}
       onClose={() => setMenu(false)}
-      onOpenInPanes={ctx.compact && payload ? () => openInPanes(payload) : undefined}
+      onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
       onRename={rename.begin}
       onGroup={() => ctx.pickGroup(node.key, label)}
       onCreateTeam={createTeam}
@@ -2236,7 +2236,7 @@ function WorkspaceRow({
                   <Text style={{ color: p.danger }}> -{ws.deletions}</Text>
                 </Text>
               ) : null}
-              {hovered && !archive.confirming && !del.confirming && !rename.editing ? (
+              {!archive.confirming && !del.confirming && !rename.editing ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
                   <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
                   <StatusMark bucket={bucket} p={p} />
@@ -2350,7 +2350,7 @@ function AgentRow({
       name={agent.label}
       open={menu}
       onClose={() => setMenu(false)}
-      onOpenInPanes={ctx.compact && payload ? () => openInPanes(payload) : undefined}
+      onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
       onGroup={() => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
       onArchive={canArchive ? archive.begin : undefined}
@@ -2386,7 +2386,7 @@ function AgentRow({
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE }}>
                 {hidden > 0 ? t("collapsedBelow", { n: hidden }) : ""}
               </Text>
-              {hovered && !archive.confirming && !del.confirming ? (
+              {!archive.confirming && !del.confirming ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
                   <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
                   <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />

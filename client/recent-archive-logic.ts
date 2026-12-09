@@ -38,7 +38,9 @@ export function recentArchived(
   { limit = RECENT_LIMIT, windowMs = RECENT_WINDOW_MS }: { limit?: number; windowMs?: number } = {},
 ): RecentArchived[] {
   const archived = candidates.filter((c) => {
-    if (!c.archivedAt || c.background || c.internal) return false;
+    // Team lifecycle archives are deliberate, not accidental tab closures. Reopening a team
+    // session outside its approved lifecycle would leave its team record out of sync.
+    if (!c.archivedAt || c.background || c.internal || c.labels?.["atrium.team-id"]) return false;
     const at = Date.parse(c.archivedAt);
     return Number.isFinite(at) && now - at <= windowMs && at - now <= JUST_NOW_MS;
   });

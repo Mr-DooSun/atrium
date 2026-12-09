@@ -79,10 +79,13 @@ const listeners = new Set<() => void>();
 /** Explicit opens that happened before the daemon layout finished loading. */
 const pendingOpens = new Map<string, PaneRef>();
 export function noteOpen(ref: PaneRef) { pendingOpens.set(ref.key, ref); }
-export function takePendingOpens(hostId: string): PaneRef[] {
-  const result = [...pendingOpens.values()].filter(p => p.hostId === hostId);
-  for (const p of result) pendingOpens.delete(p.key);
-  return result;
+function pendingForHost(hostId: string): PaneRef[] {
+  return [...pendingOpens.values()].filter(p => p.hostId === hostId);
+}
+/** A requested pane stays pending until the daemon confirms a layout containing it. */
+export function acknowledgePaneOpens(hostId: string, layout: PaneLayout) {
+  const savedKeys = new Set(parsePanes(layout.panes).filter(p => p.hostId === hostId).map(p => p.key));
+  for (const ref of pendingForHost(hostId)) if (savedKeys.has(ref.key)) pendingOpens.delete(ref.key);
 }
 export function getFocusedKey() { return focusedKey; }
 export function useFocusedKey() { return useSyncExternalStore(subscribe, getFocusedKey, getFocusedKey); }
@@ -95,10 +98,11 @@ export function layoutSnapshot() {
   return { version: 1 as const, panes: serializePanes(panes, widths), tiles: serializeTiles(tiles), focusedKey };
 }
 /** Atomically replace the daemon-owned partition while leaving foreign panes local. */
-export function applyHostLayout(hostId: string, layout: ReturnType<typeof layoutSnapshot>) {
+export function applyHostLayout(hostId: string, layout: ReturnType<typeof layoutSnapshot>, confirmed = true) {
   const foreign = panes.filter(p => p.hostId !== hostId);
   const local = parsePanes(layout.panes).filter(p => p.hostId === hostId);
-  const pending = takePendingOpens(hostId);
+  const pending = pendingForHost(hostId);
+  if (confirmed) acknowledgePaneOpens(hostId, layout);
   const incoming = pending.filter(p => !local.some(q => q.key === p.key));
   const oldTree = tiles;
   panes = [...local, ...incoming, ...foreign];
@@ -147,6 +151,7 @@ export function setPanes(next: readonly PaneRef[] | ((prev: readonly PaneRef[]) 
   // A closed pane forgets its width, in memory as on disk (serializePanes only writes open
   // panes): otherwise reopening it would bring the old width back before a reload but not after.
   const open = new Set(value.map((p) => p.key));
+  for (const key of pendingOpens.keys()) if (!open.has(key)) pendingOpens.delete(key);
   if ([...widths.keys()].some((key) => !open.has(key))) {
     widths = new Map([...widths].filter(([key]) => open.has(key)));
   }

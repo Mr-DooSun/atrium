@@ -35,7 +35,7 @@ describe("recentArchived", () => {
   });
 
   test("leaves out background and internal helpers", () => {
-    const list = recentArchived([agent("bg", ago(1_000), { background: true }), agent("in", ago(1_000), { internal: true }), agent("ok", ago(1_000))], NOW);
+    const list = recentArchived([agent("bg", ago(1_000), { background: true }), agent("in", ago(1_000), { internal: true }), agent("team", ago(1_000), { labels: { "atrium.team-id": "t1" } }), agent("ok", ago(1_000))], NOW);
     assert.deepEqual(list.map((x) => x.id), ["ok"]);
   });
 
@@ -72,4 +72,40 @@ describe("archivedAge", () => {
     assert.equal(isJustArchived(ago(JUST_NOW_MS), NOW), false);
     assert.equal(isJustArchived("nope", NOW), false);
   });
+});
+
+test("restore reopens the original missing workspace before reloading and refuses a different identity", async () => {
+  const { restoreArchivedSession } = await import("../client/restore-archive.ts");
+  const calls: string[] = [];
+  let matching = true;
+  let sibling = false;
+  let archivedAt: string | null = ago(1000);
+  const agent = {
+    workspaceId: "workspace", cwd: "/fixture",
+    get archivedAt() { return archivedAt; },
+    async refresh() { calls.push("agent refresh"); return {}; },
+    async reload() { calls.push("agent reload"); archivedAt = null; return {}; },
+  };
+  const client = {
+    agents: { ref: () => agent, async list() { return { entries: sibling ? [{ agent: { id: "other", workspaceId: "workspace" } }] : [], pageInfo: { hasMore: false } }; } },
+    workspaces: {
+      ref: () => ({ async refresh() { calls.push("workspace refresh"); return null; } }),
+      async open(cwd: string) {
+        calls.push("open " + cwd);
+        return { id: matching ? "workspace" : "different", async refresh() { return {}; } };
+      },
+    },
+  } as unknown as Parameters<typeof restoreArchivedSession>[0];
+  await restoreArchivedSession(client, "agent");
+  assert.deepEqual(calls, ["agent refresh", "workspace refresh", "open /fixture", "agent reload"]);
+  calls.length = 0;
+  matching = false;
+  archivedAt = ago(1000);
+  await assert.rejects(restoreArchivedSession(client, "agent"));
+  assert.deepEqual(calls, ["agent refresh", "workspace refresh", "open /fixture"]);
+  assert.ok(archivedAt);
+  calls.length = 0;
+  sibling = true;
+  await assert.rejects(restoreArchivedSession(client, "agent"), { name: "Error" });
+  assert.deepEqual(calls, ["agent refresh", "workspace refresh"]);
 });

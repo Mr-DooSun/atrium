@@ -99,6 +99,7 @@ function NameInput({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <TextInput
+        accessibilityLabel={t("groupName")}
         autoFocus={autoFocus}
         value={value}
         onChangeText={onChange}
@@ -111,6 +112,7 @@ function NameInput({
         returnKeyType="done"
         style={{
           flex: 1,
+          minWidth: 0,
           color: p.foreground,
           fontSize: 14,
           paddingHorizontal: 10,
