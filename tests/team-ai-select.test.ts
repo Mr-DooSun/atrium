@@ -69,8 +69,8 @@ test("saved unavailable model, effort and mode cannot be silently used on anothe
   assert.equal(check({ modeId: "missing" }), false);
   assert.equal(check({ modelId: null }), true); // default model advertises "high"
   assert.equal(check({ modelId: "haiku", thinkingOptionId: "low" }), true);
-  // Providers that advertise no selectable model/mode/effort still permit their default settings.
-  assert.equal(selection.isTeamAiSelectionAvailable(providers, selection.selectTeamProvider("codex-profile-a")), true);
+  // A registered profile without an advertised default cannot launch until a model is resolved.
+  assert.equal(selection.isTeamAiSelectionAvailable(providers, selection.selectTeamProvider("codex-profile-a")), false);
 });
 
 test("old provider results from another host or worktree are not reused", () => {
@@ -224,4 +224,71 @@ test("catalog hook scopes provider discovery to the requested host and cwd and s
   assert.equal(hook.tree().state, "unavailable");
   hook.tree().refresh();
   assert.equal(refetches, 1);
+});
+
+test("default is valid exactly once and cannot resolve to a blank or ambiguous model ID", () => {
+  const entry = "profile";
+  const model = (id: string, isDefault = false, isSelectable = true, provider = entry) => ({ provider, id, label: id || "Blank", isDefault, isSelectable });
+  const catalog = (models: ReturnType<typeof model>[]) => selection.teamProviders([{ provider: entry, enabled: true, status: "ready", models }]);
+  const check = (models: ReturnType<typeof model>[], modelId: string | null = null) =>
+    selection.isTeamAiSelectionAvailable(catalog(models), { ...selection.selectTeamProvider(entry), modelId });
+
+  assert.equal(check([]), false);
+  assert.equal(check([model("one")]), false);
+  assert.equal(check([model("", true)]), false);
+  assert.equal(check([model("   ", true)]), false);
+  assert.equal(check([model("one", true, false)]), false);
+  assert.equal(check([model("one", true), model("two", true)]), false);
+  assert.equal(check([model("one", true), model("one", false)]), false);
+  assert.equal(check([model("one", true), model("one", true)]), false);
+  assert.equal(check([model("one", true), model("two", true), model("two")]), false);
+  assert.equal(check([model("one", true, true, "other-profile")]), false);
+
+  assert.equal(check([model("one", true), model("two")]), true);
+  assert.equal(check([model("one", true), model("one", false, false)]), true);
+  assert.equal(check([model("one", true), model("one", true, true, "other-profile")]), true);
+  assert.equal(check([model("one")], "one"), true);
+  assert.equal(check([model("one"), model("one")], "one"), false);
+  assert.equal(check([model("one", true, true, "other-profile")], "one"), false);
+  assert.deepEqual(selection.selectableTeamModels(catalog([model("one"), model("one"), model("two"), model("   "), model("three", false, true, "other-profile")])[0]!).map(({ id }) => id), ["two"]);
+});
+
+test("missing or ambiguous defaults offer only explicit unambiguous model IDs", () => {
+  const { mod, mount } = loadSelector();
+  const changed: AiSelection[] = [];
+  const profile = "claude-profile-b";
+  const catalog = { state: "ready" as const, providers, refresh() {} };
+  const value = selection.selectTeamProvider(profile);
+  const view = mount(mod.TeamAiSelect, { catalog, value, onChange: (next) => changed.push(next) });
+  const control = () => findAll(view.tree(), (el) => el.props.testID === "team-model")[0]!.props;
+  assert.deepEqual(plain(control().options), [
+    { label: "selectModel", value: "" }, { label: "Other model", value: "other-model" },
+  ]);
+  assert.equal(control().error, "modelRequired");
+  control().onValueChange("");
+  assert.equal(changed.length, 0);
+  control().onValueChange("other-model");
+  assert.deepEqual(plain(changed[0]), { ...value, modelId: "other-model" });
+  view.update({ catalog, value: changed[0]!, onChange: (next) => changed.push(next) });
+  assert.deepEqual(plain(control().options), [{ label: "Other model", value: "other-model" }]);
+  control().onValueChange("");
+  assert.equal(changed.length, 1);
+
+  const ambiguous = selection.teamProviders([{
+    provider: profile, status: "ready", enabled: true,
+    models: [
+      { provider: profile, id: "same", label: "Same 1", isDefault: true },
+      { provider: profile, id: "same", label: "Same 2" },
+      { provider: profile, id: "explicit", label: "Explicit" },
+      { provider: "other", id: "foreign", label: "Foreign" },
+    ],
+  }]);
+  view.update({ catalog: { ...catalog, providers: ambiguous }, value, onChange: (next) => changed.push(next) });
+  assert.deepEqual(Array.from(control().options, (option) => (option as { value: string }).value), ["", "explicit"]);
+  control().onValueChange("same");
+  control().onValueChange("foreign");
+  assert.equal(changed.length, 1);
+  view.update({ catalog, value: selection.selectTeamProvider("codex-profile-a"), onChange: (next) => changed.push(next) });
+  assert.equal(control().disabled, true);
+  assert.equal(control().error, "noModels");
 });

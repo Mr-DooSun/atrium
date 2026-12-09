@@ -80,6 +80,11 @@ export function TeamAiSelect({
   ];
   const model = provider && value ? selectedTeamModel(provider, value.modelId) : undefined;
   const models = provider ? selectableTeamModels(provider) : [];
+  const defaultModel = provider ? selectedTeamModel(provider, null) : undefined;
+  const modelOptions = [
+    ...(defaultModel ? [defaultOption] : value?.modelId == null ? [{ label: t("selectModel"), value: "" }] : []),
+    ...models.map(({ id, label }) => ({ value: id, label })),
+  ];
   const thinkingOptions = model?.thinkingOptions ?? [];
   const modes = provider?.modes ?? [];
   const invalid = value !== null && !isTeamAiSelectionAvailable(catalog.providers, value);
@@ -98,17 +103,19 @@ export function TeamAiSelect({
     />
     {available.length === 0 && <SettingsAction label={t("noProviders")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
     {provider && value && <>
-      {(models.length > 0 || value.modelId !== null) && <SettingsSelect
+      <SettingsSelect
         testID="team-model"
         label={t("model")}
         value={value.modelId ?? ""}
-        options={withRetained([defaultOption, ...models.map(({ id, label }) => ({ value: id, label }))], value.modelId ?? "", unavailable)}
+        options={withRetained(modelOptions, value.modelId ?? "", unavailable)}
         onValueChange={(next) => {
           if (disabled || next === (value.modelId ?? "")) return;
-          if (next === "" || models.some((entry) => entry.id === next)) onChange(selectTeamModel(value, next || null));
+          if ((next === "" && defaultModel) || models.some((entry) => entry.id === next)) onChange(selectTeamModel(value, next || null));
         }}
-        disabled={disabled}
-      />}
+        disabled={disabled || models.length === 0}
+        error={model ? undefined : t(models.length === 0 ? "noModels" : "modelRequired")}
+      />
+      {models.length === 0 && <SettingsAction label={t("noModels")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
       {(thinkingOptions.length > 0 || value.thinkingOptionId !== null) && <SettingsSelect
         testID="team-effort"
         label={t("reasoning")}

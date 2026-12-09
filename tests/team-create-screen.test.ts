@@ -98,7 +98,7 @@ const availableCatalog = {
   state: "ready",
   providers: aiSelection.teamProviders([
     { provider: "claude-profile", enabled: true, status: "ready", models: [{ provider: "claude-profile", id: "sonnet", label: "Sonnet", thinkingOptions: [{ id: "high", label: "High" }] }], modes: [{ id: "plan", label: "Plan" }] },
-    { provider: "codex-profile", enabled: true, status: "ready" },
+    { provider: "codex-profile", enabled: true, status: "ready", models: [{ provider: "codex-profile", id: "codex-model", label: "Codex model", isDefault: true }] },
   ]),
   refresh() {},
 };

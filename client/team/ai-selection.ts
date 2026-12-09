@@ -38,7 +38,7 @@ export function teamProviders(entries: readonly Entry[]): TeamProvider[] {
     // A custom profile may have an account email as its display label. Keep the public ID.
     label: entry.label && !entry.label.includes("@") ? entry.label : entry.provider,
     available: entry.enabled !== false && entry.status === "ready",
-    models: (entry.models ?? []).map((model) => ({
+    models: (entry.models ?? []).filter((model) => model.provider === entry.provider).map((model) => ({
       id: model.id,
       label: model.label || model.id,
       isDefault: model.isDefault === true,
@@ -64,16 +64,22 @@ export function selectTeamModel(selection: AiSelection, modelId: string | null):
   return { ...selection, modelId, thinkingOptionId: null };
 }
 
+/** The server resolves model IDs against the requested provider's selectable catalog.
+ * A duplicate ID is ambiguous even if only one of its records was marked default. */
 export function selectableTeamModels(provider: TeamProvider): Model[] {
-  return provider.models.filter((model) => model.isSelectable);
+  const selectable = provider.models.filter((model) => model.isSelectable);
+  const counts = new Map<string, number>();
+  for (const model of selectable) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+  return selectable.filter((model) => model.id.trim().length > 0 && counts.get(model.id) === 1);
 }
 
-/** With the provider's default selected, use advertised default-model options if available. */
+/** A default is usable only when exactly one selectable catalog entry is marked default,
+ * its ID is nonblank, and no other selectable entry has that same ID. */
 export function selectedTeamModel(provider: TeamProvider, modelId: string | null): Model | undefined {
   const models = selectableTeamModels(provider);
-  return modelId === null
-    ? models.find((model) => model.isDefault)
-    : models.find((model) => model.id === modelId);
+  if (modelId !== null) return models.find((model) => model.id === modelId);
+  const defaults = provider.models.filter((model) => model.isSelectable && model.isDefault);
+  return defaults.length === 1 ? models.find((model) => model.id === defaults[0].id) : undefined;
 }
 
 /** Do not silently substitute accounts or models when a saved selection no longer exists. */
@@ -82,7 +88,7 @@ export function isTeamAiSelectionAvailable(providers: readonly TeamProvider[], s
   const provider = providers.find((entry) => entry.id === selection.providerId);
   if (!provider?.available) return false;
   const model = selectedTeamModel(provider, selection.modelId);
-  if (selection.modelId !== null && !model) return false;
+  if (!model) return false;
   if (selection.thinkingOptionId !== null && !model?.thinkingOptions.some((option) => option.id === selection.thinkingOptionId)) return false;
   if (selection.modeId !== null && !provider.modes.some((mode) => mode.id === selection.modeId)) return false;
   return true;

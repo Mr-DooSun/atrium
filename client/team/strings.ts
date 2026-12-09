@@ -95,6 +95,9 @@ const en = {
   teamCount: "Teams: {{n}}",
   queuedCount: "Queued: {{n}}",
   preferencesSaveFailed: "The team was saved, but the device could not remember these AI choices for the next draft.",
+  selectModel: "Choose an AI model",
+  modelRequired: "An explicit supported model is required.",
+  noModels: "No unambiguous selectable AI models are available.",
 };
 
 const ko: typeof en = {
@@ -191,6 +194,9 @@ const ko: typeof en = {
   teamCount: "팀 {{n}}개",
   queuedCount: "대기 {{n}}명",
   preferencesSaveFailed: "팀은 저장했지만 이 기기에서 다음 초안을 위한 AI 선택을 기억하지 못했습니다.",
+  selectModel: "AI 모델 선택",
+  modelRequired: "지원되는 모델을 명시적으로 선택해야 합니다.",
+  noModels: "명확하게 선택할 수 있는 AI 모델이 없습니다.",
 };
 
 const ja: typeof en = {
@@ -287,6 +293,9 @@ const ja: typeof en = {
   teamCount: "チーム：{{n}}",
   queuedCount: "待機中：{{n}}",
   preferencesSaveFailed: "チームは保存されましたが、次の下書きのための AI 選択を端末に保存できませんでした。",
+  selectModel: "AI モデルを選択",
+  modelRequired: "対応するモデルを明示的に選択してください。",
+  noModels: "一意に選択できる AI モデルがありません。",
 };
 
 const zhCN: typeof en = {
@@ -383,6 +392,9 @@ const zhCN: typeof en = {
   teamCount: "团队：{{n}}",
   queuedCount: "排队：{{n}}",
   preferencesSaveFailed: "团队已保存，但无法在此设备上记住下次草稿的 AI 选项。",
+  selectModel: "选择 AI 模型",
+  modelRequired: "必须明确选择受支持的模型。",
+  noModels: "目前没有可明确选择的 AI 模型。",
 };
 
 const es: typeof en = {
@@ -479,6 +491,9 @@ const es: typeof en = {
   teamCount: "Equipos: {{n}}",
   queuedCount: "En cola: {{n}}",
   preferencesSaveFailed: "El equipo se guardó, pero el dispositivo no pudo recordar las opciones de IA para el siguiente borrador.",
+  selectModel: "Elegir un modelo de IA",
+  modelRequired: "Debes seleccionar explícitamente un modelo compatible.",
+  noModels: "No hay modelos de IA que se puedan seleccionar sin ambigüedad.",
 };
 
 const fr: typeof en = {
@@ -575,6 +590,9 @@ const fr: typeof en = {
   teamCount: "Équipes : {{n}}",
   queuedCount: "En file d’attente : {{n}}",
   preferencesSaveFailed: "L’équipe a été enregistrée, mais l’appareil n’a pas pu mémoriser ces choix d’IA pour le prochain brouillon.",
+  selectModel: "Choisir un modèle d’IA",
+  modelRequired: "Vous devez sélectionner explicitement un modèle compatible.",
+  noModels: "Aucun modèle d’IA ne peut être sélectionné sans ambiguïté.",
 };
 
 const ptBR: typeof en = {
@@ -671,6 +689,9 @@ const ptBR: typeof en = {
   teamCount: "Equipes: {{n}}",
   queuedCount: "Na fila: {{n}}",
   preferencesSaveFailed: "A equipe foi salva, mas o dispositivo não conseguiu lembrar essas opções de IA para o próximo rascunho.",
+  selectModel: "Escolher um modelo de IA",
+  modelRequired: "É necessário selecionar explicitamente um modelo compatível.",
+  noModels: "Não há modelos de IA que possam ser selecionados sem ambiguidade.",
 };
 
 const ru: typeof en = {
@@ -767,6 +788,9 @@ const ru: typeof en = {
   teamCount: "Команды: {{n}}",
   queuedCount: "В очереди: {{n}}",
   preferencesSaveFailed: "Команда сохранена, но устройство не смогло запомнить параметры ИИ для следующего черновика.",
+  selectModel: "Выберите модель ИИ",
+  modelRequired: "Необходимо явно выбрать поддерживаемую модель.",
+  noModels: "Нет моделей ИИ, которые можно однозначно выбрать.",
 };
 
 const ar: typeof en = {
@@ -863,6 +887,9 @@ const ar: typeof en = {
   teamCount: "الفرق: {{n}}",
   queuedCount: "في الانتظار: {{n}}",
   preferencesSaveFailed: "تم حفظ الفريق، لكن تعذّر حفظ خيارات الذكاء الاصطناعي على الجهاز للمسودة التالية.",
+  selectModel: "اختيار نموذج الذكاء الاصطناعي",
+  modelRequired: "يجب اختيار نموذج مدعوم بشكل صريح.",
+  noModels: "لا توجد نماذج ذكاء اصطناعي متاحة للاختيار دون التباس.",
 };
 
 export const teamText = defineTranslations({
