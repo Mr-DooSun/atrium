@@ -69,7 +69,7 @@ export const TeamStatusSchema = z.enum([
 export type TeamStatus = z.infer<typeof TeamStatusSchema>;
 
 export const TeamSessionStatusSchema = z.enum([
-  "creating", "creation-failed", "idle", "running", "blocked", "failed", "missing", "archived",
+  "creating", "creation-failed", "idle", "running", "blocked", "failed", "missing", "archived", "cancelled",
 ]);
 export type TeamSessionStatus = z.infer<typeof TeamSessionStatusSchema>;
 
@@ -84,7 +84,11 @@ const sessionFields = {
 };
 
 export const TeamSessionSchema = z.strictObject(sessionFields).superRefine((session, ctx) => {
-  const needsAgent = session.status !== "creating" && session.status !== "creation-failed";
+  // Cancel only when reconciliation established that the reserved session was never created.
+  if (session.status === "cancelled" && session.agentId !== null) {
+    ctx.addIssue({ code: "custom", path: ["agentId"], message: "cancelled-session-has-agent" });
+  }
+  const needsAgent = session.status !== "creating" && session.status !== "creation-failed" && session.status !== "cancelled";
   if (needsAgent && session.agentId === null) {
     ctx.addIssue({ code: "custom", path: ["agentId"], message: "missing-session-agent-id" });
   }
@@ -95,7 +99,7 @@ export const TeamSessionSchema = z.strictObject(sessionFields).superRefine((sess
 export type TeamSession = z.infer<typeof TeamSessionSchema>;
 
 export const TeamMemberStatusSchema = z.enum([
-  "queued", ...TeamSessionStatusSchema.options, "cancelled",
+  "queued", ...TeamSessionStatusSchema.options,
 ]);
 export type TeamMemberStatus = z.infer<typeof TeamMemberStatusSchema>;
 
@@ -124,8 +128,12 @@ export const TeamWorktreeSchema = z.strictObject({
   path: scopedIdSchema.nullable(),
   branch: scopedIdSchema,
   baseRef: scopedIdSchema,
-  status: z.enum(["creating", "created", "creation-failed", "retained", "deleted"]),
+  status: z.enum(["creating", "created", "creation-failed", "retained", "deleted", "cancelled"]),
 }).superRefine((worktree, ctx) => {
+  // A cancelled reservation has no actual worktree. Uncertain failures stay reserved.
+  if (worktree.status === "cancelled" && (worktree.workspaceId !== null || worktree.path !== null)) {
+    ctx.addIssue({ code: "custom", path: ["status"], message: "cancelled-worktree-has-location" });
+  }
   if ((worktree.status === "created" || worktree.status === "retained" || worktree.status === "deleted")
     && (worktree.workspaceId === null || worktree.path === null)) {
     ctx.addIssue({ code: "custom", path: ["workspaceId"], message: "missing-worktree-location" });
@@ -218,7 +226,7 @@ export const TeamRecordSchema = z.strictObject({
     if (sessions.some((session) => session.status !== "archived" && session.status !== "cancelled")) {
       ctx.addIssue({ code: "custom", path: ["status"], message: "team-sessions-not-archived" });
     }
-    if (team.worktrees.some((worktree) => worktree.status !== "retained" && worktree.status !== "deleted")) {
+    if (team.worktrees.some((worktree) => worktree.status !== "retained" && worktree.status !== "deleted" && worktree.status !== "cancelled")) {
       ctx.addIssue({ code: "custom", path: ["status"], message: "team-worktrees-not-finalized" });
     }
   }

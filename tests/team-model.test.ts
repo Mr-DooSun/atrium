@@ -213,7 +213,10 @@ test("team transitions are explicit; approval starts a leader, idle doesn't comp
   assert.throws(() => transitionTeam(team, "completion-pending", later));
   const reported = transitionTeam(team, "completion-pending", later, "Implementation and tests complete");
   assert.equal(reported.completionReport, "Implementation and tests complete");
-  assert.equal(transitionTeam(reported, "active", later).status, "active");
+  const resumed = transitionTeam(reported, "active", later);
+  assert.equal(resumed.status, "active");
+  assert.equal(resumed.completionReport, null);
+  assert.equal(transitionTeam(reported, "paused", later).completionReport, null);
   const closing = transitionTeam(reported, "closing", later);
   assert.throws(() => transitionTeam(closing, "closed", later));
   const closed = transitionTeam({ ...closing, leader: { ...closing.leader!, status: "archived" } }, "closed", later);
@@ -239,4 +242,39 @@ test("cloning a prior team retains configuration only and starts independent cou
   assert.throws(() => cloneTeamDraft(source, {
     id: source.id, projectId: source.projectId, workspaceId: source.workspaceId, createdAt: now,
   }));
+});
+
+
+test("terminal transitions preserve cancelled records only once failed creations are reconciled as absent", () => {
+  const failedSession = {
+    id: "reservation", ai, createdAt: now, agentId: null, workspaceId: null, status: "creation-failed" as const,
+  };
+  const drafting = { ...draft(), planner: failedSession };
+  assert.throws(() => transitionTeam(drafting, "cancelled", later));
+  const cancelled = transitionTeam({
+    ...drafting, planner: { ...failedSession, status: "cancelled" },
+  }, "cancelled", later);
+  assert.equal(cancelled.planner?.status, "cancelled");
+  assert.equal(TeamRecordSchema.safeParse({
+    ...cancelled, planner: { ...cancelled.planner!, agentId: "actual-agent" },
+  }).success, false);
+
+  const starting = {
+    ...transitionTeam(draft(), "starting", later), leader: failedSession,
+    worktrees: [{
+      id: "reserved-worktree", workspaceId: null, path: null,
+      branch: "feat/example", baseRef: "main", status: "creation-failed" as const,
+    }],
+  };
+  const closing = transitionTeam(starting, "closing", later);
+  assert.throws(() => transitionTeam(closing, "closed", later));
+  const closed = transitionTeam({
+    ...closing, leader: { ...failedSession, status: "cancelled" },
+    worktrees: [{ ...closing.worktrees[0], status: "cancelled" }],
+  }, "closed", later);
+  assert.equal(closed.leader?.status, "cancelled");
+  assert.equal(closed.worktrees[0].status, "cancelled");
+  assert.equal(TeamWorktreeSchema.safeParse({
+    ...closed.worktrees[0], path: "/example/actual-worktree",
+  }).success, false);
 });

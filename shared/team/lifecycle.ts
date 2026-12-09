@@ -26,7 +26,9 @@ export function transitionTeam(
   return TeamRecordSchema.parse({
     ...team,
     status: to,
-    completionReport: to === "completion-pending" ? completionReport ?? null : team.completionReport,
+    completionReport: to === "completion-pending"
+      ? completionReport ?? null
+      : to === "active" || to === "paused" ? null : team.completionReport,
     updatedAt,
     revision: team.revision + 1,
   });
