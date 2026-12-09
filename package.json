@@ -1,6 +1,6 @@
 {
   "name": "atrium",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "private": true,
   "description": "AI agent teams and a multi-agent sidebar for Paseo. Plan and approve teams, choose Claude Code, Codex or other registered profiles for each role, delegate across Git worktrees, track nested agents, organize project and session groups, and monitor parallel chats in split-view panes.",
   "license": "MIT",
