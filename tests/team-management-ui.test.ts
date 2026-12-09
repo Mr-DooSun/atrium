@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createTeamDraft } from "../shared/team/lifecycle.ts";
+import { DEFAULT_TEAM_LIMITS, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
+import * as operations from "../shared/team/operations-rpc.ts";
+import * as rpc from "../shared/team/rpc.ts";
+import * as logic from "../client/team/management-logic.ts";
+import * as status from "../client/team/status.ts";
+import * as form from "../client/team/form.ts";
+import * as panelBus from "../client/team/panel-bus.ts";
+import * as openBus from "../client/team/open-bus.ts";
+import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox.ts";
+import type { Palette } from "../client/theme.ts";
+
+const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
+const now = "2026-12-09T00:00:00.000Z";
+const role = { id: "review", name: "Reviewer", instructions: "Review the change", ai, permissions: { canDelegate: false, canCreateWorktree: false } };
+const session = (id: string, workspaceId = "workspace-a"): TeamSession => ({
+  id, workspaceId, agentId: "agent-" + id, status: "idle", ai, createdAt: now,
+});
+const member = (id = "member"): TeamMember => ({
+  ...session(id, "workspace-b"), roleId: role.id, task: "Review application changes", parentMemberId: null,
+});
+function team(id = "team-a", hostId = "host-a"): TeamRecord {
+  return { ...createTeamDraft({
+    id, hostId, workspaceId: "workspace-a", projectId: "project-a", createdAt: now,
+    composition: { name: "Same name", goal: "Build an application", plannerAi: ai, leaderAi: ai, leaderInstructions: "Coordinate review", limits: { ...DEFAULT_TEAM_LIMITS }, roles: [role] },
+  }), status: "active", leader: session("lead-" + id), members: [member("member-" + id)] };
+}
+const queued = (): TeamMember => ({ ...member("queued"), status: "queued", agentId: null, workspaceId: null });
+const p: Palette = {
+  foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", pressed: "#333",
+  selected: "#444", running: "#0af", warning: "#fa0", danger: "#f00", success: "#0f0", worktrees: [], projects: [],
+};
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("management identity requires the exact host, real workspace and agent session; shared names and workspaces won't create membership", () => {
+  const first = team();
+  const second = team("team-b");
+  const foreign = team("team-a", "host-b");
+  const list = [first, second, foreign];
+  assert.equal(logic.findManagementTeam(list, "host-a", "workspace-a", "agent-lead-team-a"), first);
+  assert.equal(logic.findManagementTeam(list, "host-a", "workspace-a", "agent-lead-team-b"), second);
+  assert.equal(logic.findManagementTeam(list, "host-b", "workspace-a", "agent-lead-team-a"), foreign);
+  assert.equal(logic.findManagementTeam(list, "host-a", "workspace-a", "agent-member-team-a"), null);
+  assert.equal(logic.findManagementTeam(list, "host-a", "workspace-b", "agent-member-team-a"), first);
+  assert.equal(logic.findManagementTeam(list, "host-a", "workspace-a", "ordinary-agent"), null);
+  assert.equal(logic.findManagementTeam([first, { ...second, leader: first.leader }], "host-a", "workspace-a", "agent-lead-team-a"), null);
+});
+
+test("team and session action availability distinguishes queueing, closing, completed and terminal sessions", () => {
+  const active = team();
+  assert.deepEqual(logic.teamControlAvailability(active), { pause: true, resume: false, replace: true, close: true, edit: true });
+  const paused = { ...active, status: "paused" as const };
+  assert.equal(logic.teamControlAvailability(paused).resume, true);
+  assert.equal(logic.teamControlAvailability(paused).pause, false);
+  assert.equal(logic.teamControlAvailability({ ...paused, leader: { ...paused.leader!, status: "missing" } }).resume, false);
+  assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending" }).edit, false);
+  assert.equal(logic.teamControlAvailability({ ...active, status: "closing" }).close, true);
+  assert.deepEqual(logic.teamControlAvailability({ ...active, status: "closed" }), { pause: false, resume: false, replace: false, close: false, edit: false });
+
+  const queuedEntry: logic.TeamSessionEntry = { kind: "member", session: queued() };
+  assert.equal(logic.sessionControlAvailability(active, queuedEntry).cancelQueued, true);
+  assert.equal(logic.sessionControlAvailability(active, queuedEntry).send, false);
+  assert.equal(logic.sessionControlAvailability(active, queuedEntry).retry, true);
+  const entry: logic.TeamSessionEntry = { kind: "member", session: member() };
+  assert.equal(logic.sessionControlAvailability(active, entry).send, true);
+  assert.equal(logic.sessionControlAvailability(paused, entry).send, false);
+  const archived: logic.TeamSessionEntry = { kind: "member", session: { ...entry.session, status: "archived" } };
+  assert.deepEqual(logic.sessionControlAvailability(active, archived), { open: false, send: false, stop: false, archive: false, cancelQueued: false, retry: false });
+  // The cleanup branch adds this terminal state to the schema when merged.
+  const removed = { kind: "member", session: { ...entry.session, status: "removed" } } as unknown as logic.TeamSessionEntry;
+  assert.deepEqual(logic.sessionControlAvailability(active, removed), { open: false, send: false, stop: false, archive: false, cancelQueued: false, retry: false });
+  assert.equal(status.TEAM_SESSION_STATUS.removed, "sessionRemoved");
+  assert.equal(logic.sessionControlAvailability(active, { kind: "leader", session: active.leader! }).archive, false);
+  assert.equal(logic.sessionControlAvailability(active, { kind: "previous-leader", session: session("old") }).send, false);
+});
+
+test("opening the separate panel verifies RPC host and exact membership, and ignores stale requests/cleanup", async () => {
+  const calls: unknown[] = [];
+  const pending: { resolve(value: rpc.TeamListResult): void }[] = [];
+  const { registerTeam } = loadClient<typeof import("../client/team/index.tsx")>("client/team/index.tsx", [], {
+    modules: {
+      "./open-bus": openBus, "./panel-bus": panelBus, "./screen": { TeamScreen: () => null },
+      "./management-panel": { TeamManagementPanel: () => null },
+      "./strings": { teamText: { message: (key: string) => key } },
+      "../../shared/team/rpc": rpc, "./management-logic": logic,
+    },
+  });
+  const cleanup = registerTeam({
+    addScreen: () => () => undefined,
+    addAgentPanel: (panel: { id: string }) => { assert.equal(panel.id, "team-management"); return () => undefined; },
+    rpc: (_contract: unknown, input: unknown) => {
+      calls.push(plain(input));
+      return new Promise<rpc.TeamListResult>((resolve) => pending.push({ resolve }));
+    },
+    openPanel: (id: string, options: unknown) => calls.push([id, plain(options)]),
+  } as unknown as Parameters<typeof registerTeam>[0]);
+  const ready = (hostId = "host-a") => ({ status: "ready" as const, collection: { version: 1 as const, hostId, teams: [team("team-a", hostId)] } });
+  panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
+  pending[0].resolve(ready("host-b"));
+  await flush();
+  assert.equal(calls.length, 1);
+
+  panelBus.openTeamPanel("host-a", "workspace-a", "ordinary-agent");
+  pending[1].resolve(ready());
+  await flush();
+  assert.equal(calls.length, 2);
+
+  panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
+  panelBus.openTeamPanel("host-a", "workspace-b", "agent-member-team-a");
+  pending[2].resolve(ready());
+  pending[3].resolve(ready());
+  await flush();
+  assert.deepEqual(calls.at(-1), ["team-management", { workspaceId: "workspace-b", agentId: "agent-member-team-a", location: "workspace" }]);
+  assert.equal(calls.filter(Array.isArray).length, 1);
+
+  panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
+  cleanup();
+  pending[4].resolve(ready());
+  await flush();
+  panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
+  assert.equal(calls.filter(Array.isArray).length, 1);
+  assert.equal(pending.length, 5);
+});
+
+type ManagementModule = typeof import("../client/team/management-panel.tsx") & {
+  SessionCard: (props: any) => unknown;
+  ActualWorkspace: (props: any) => unknown;
+  TeamPanelBody: (props: any) => unknown;
+};
+function setup(teamData = team()) {
+  const { react, mount } = createReact();
+  let response: unknown = { status: "error", code: "sdk-failed" };
+  const calls: { name: string; input: any }[] = [];
+  const saved: TeamRecord[] = [];
+  const opened: unknown[] = [];
+  const mod = loadClient<ManagementModule>("client/team/management-panel.tsx", ["SessionCard", "ActualWorkspace", "TeamPanelBody"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string, values?: object) => values ? key + JSON.stringify(values) : key }),
+        useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return response; },
+        useWorkspaces: ({ where }: { where: (snapshot: unknown) => boolean }) => where({ ref: { hostId: "host-a" }, id: "workspace-b", projectId: "project-a" }) ? [{ key: "workspace-key" }] : [],
+        useWorkspace: (key: string) => key === "workspace-key" ? { id: "workspace-b", hostId: "host-a", projectId: "project-a", name: "Actual member workspace", branch: "feature/review" } : null,
+      },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsCard: "SettingsCard", SettingsSection: "SettingsSection", ScrollView: "ScrollView" },
+      "../../shared/team/operations-rpc": operations,
+      "../../shared/team/model": { teamMemberCounts },
+      "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
+      "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
+    },
+  });
+  const props = { team: teamData, p, navigation: { openAgent: (value: unknown) => opened.push(plain(value)), openWorkspace() {} }, onRecord: (value: TeamRecord) => saved.push(value) };
+  const view = mount(mod.TeamManagementView, props);
+  const actions = (label: string) => findAll(view.tree(), (el) => typeName(el) === "Action" && el.props.label === label);
+  const action = (label: string) => actions(label)[0]!.props;
+  const confirm = (label: string) => actions(label).at(-1)!.props;
+  return { mod, mount, props, view, actions, action, confirm, calls, saved, opened, setResponse: (next: unknown) => { response = next; } };
+}
+
+test("team controls use the exact record revision, and completion requires explicit current approval", async () => {
+  const active = team();
+  const h = setup(active);
+  h.action("pauseTeam").onPress();
+  await flush();
+  assert.deepEqual(h.calls[0], { name: "team.command", input: { hostId: active.hostId, id: active.id, expectedRevision: 0, command: "pause" } });
+  h.view.update({ ...h.props, team: { ...active, status: "paused", revision: 1 } });
+  h.action("resumeTeam").onPress();
+  await flush();
+  assert.equal(h.calls[1].input.expectedRevision, 1);
+  assert.equal(h.calls[1].input.command, "resume");
+
+  const completed: TeamRecord = { ...active, status: "completion-pending", completionReport: "Reviewed and ready", revision: 2 };
+  h.view.update({ ...h.props, team: completed });
+  h.action("confirmCompletion").onPress();
+  assert.equal(h.calls.length, 2);
+  h.view.update({ ...h.props, team: { ...completed, revision: 3 } });
+  assert.equal(h.confirm("confirmCompletion").disabled, true);
+  h.confirm("confirmCompletion").onPress();
+  await flush();
+  assert.equal(h.calls.length, 2);
+  h.action("confirmCompletion").onPress();
+  h.confirm("confirmCompletion").onPress();
+  await flush();
+  assert.deepEqual(h.calls[2], { name: "team.command", input: { hostId: active.hostId, id: active.id, expectedRevision: 3, command: "close" } });
+  h.view.update({ ...h.props, team: { ...completed, status: "closing", revision: 4 } });
+  h.action("retryClosing").onPress();
+  await flush();
+  assert.equal(h.calls[3].input.expectedRevision, 4);
+  assert.equal(h.calls[3].input.command, "close");
+});
+
+test("replacement and abort are separate explicit confirmations; a queued cancel targets its exact session ID", async () => {
+  const active = { ...team(), members: [queued()] };
+  const h = setup(active);
+  h.action("replaceLeader").onPress();
+  assert.equal(h.calls.length, 0);
+  h.confirm("replaceLeader").onPress();
+  await flush();
+  assert.equal(h.calls[0].input.command, "replace-leader");
+
+  const card = findAll(h.view.tree(), (el) => typeName(el) === "SessionCard" && el.props.entry.session.id === "queued")[0]!;
+  card.props.onArchive(card.props.entry);
+  h.confirm("cancelQueued").onPress();
+  await flush();
+  assert.deepEqual(h.calls[1], { name: "team.session.command", input: { hostId: active.hostId, id: active.id, sessionId: "queued", command: "archive" } });
+
+  h.action("abortTeam").onPress();
+  assert.equal(h.calls.length, 2);
+  h.confirm("abortTeam").onPress();
+  await flush();
+  assert.equal(h.calls[2].input.command, "close");
+});
+
+test("individual session messaging preserves its retry ID and native navigation uses the selected host", async () => {
+  const active = team();
+  const h = setup(active);
+  const cardEntry: logic.TeamSessionEntry = { kind: "member", session: active.members[0] };
+  // A separate hook runtime mounts the card with the run action that delegates to the fake RPC.
+  const card = h.mount(h.mod.SessionCard, {
+    team: active, entry: cardEntry, p, navigation: h.props.navigation, disabled: false,
+    run: async (action: () => Promise<unknown>) => { await action(); }, onArchive() {},
+  });
+  const action = (label: string) => findAll(card.tree(), (el) => typeName(el) === "Action" && el.props.label === label)[0]!.props;
+  const message = findAll(card.tree(), (el) => typeName(el) === "Field" && el.props.label === "sessionMessage")[0]!;
+  action("openConversation").onPress();
+  assert.deepEqual(h.opened, [{ agentId: cardEntry.session.agentId, serverId: active.hostId }]);
+  message.props.onChange("Please review the local diff.");
+  action("sendMessage").onPress();
+  await flush();
+  action("sendMessage").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.message.send");
+  assert.deepEqual(h.calls[0], h.calls[1]);
+  assert.equal(h.calls[0].input.sessionId, cardEntry.session.id);
+  const next = findAll(card.tree(), (el) => typeName(el) === "Field" && el.props.label === "sessionMessage")[0]!;
+  next.props.onChange("Review again.");
+  action("sendMessage").onPress();
+  await flush();
+  assert.notEqual(h.calls[0].input.messageId, h.calls[2].input.messageId);
+});
+
+test("workspace presentation uses the actual member workspace/branch and ordinary sessions render no team controls", () => {
+  const active = team();
+  const h = setup(active);
+  const details = h.mount(h.mod.ActualWorkspace, { team: active, workspaceId: "workspace-b", p });
+  assert.deepEqual(plain(findAll(details.tree(), (el) => typeName(el) === "Detail").map((el) => [el.props.label, el.props.value])), [
+    ["workspace", "Actual member workspace"], ["branch", "feature/review"],
+  ]);
+  const panel = h.mount(h.mod.TeamPanelBody, { props: { host: { id: active.hostId }, workspaceId: "workspace-a", params: { agentId: "ordinary-agent" }, theme: { colors: {} } } });
+  assert.equal(findAll(panel.tree(), (el) => typeName(el) === "TeamManagementView").length, 0);
+  assert.equal(findAll(panel.tree(), (el) => typeName(el) === "Note")[0]!.props.children, "noTeamForSession");
+});

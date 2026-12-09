@@ -8,6 +8,8 @@ import * as aiSelection from "../client/team/ai-selection.ts";
 import * as form from "../client/team/form.ts";
 import * as openBus from "../client/team/open-bus.ts";
 import * as status from "../client/team/status.ts";
+import * as managementLogic from "../client/team/management-logic.ts";
+import * as panelBus from "../client/team/panel-bus.ts";
 import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox.ts";
 import type { Palette } from "../client/theme.ts";
 
@@ -74,6 +76,8 @@ test("screen registration passes only host, project, workspace and exact selecte
   const { registerTeam } = loadClient<typeof import("../client/team/index.tsx")>("client/team/index.tsx", [], {
     modules: {
       "./open-bus": openBus,
+      "./panel-bus": panelBus,
+      "./management-panel": { TeamManagementPanel: () => null },
       "./screen": { TeamScreen: () => null },
       "./strings": { teamText: { message: (key: string) => key } },
     },
@@ -81,6 +85,7 @@ test("screen registration passes only host, project, workspace and exact selecte
   const cleanup = registerTeam({
     addScreen: (value: unknown) => { assert.equal((value as { id: string }).id, "team-create"); return () => { disposed++; }; },
     openScreen: (value: unknown) => received.push(plain(value)),
+    addAgentPanel: () => () => { disposed++; },
   } as unknown as Parameters<typeof registerTeam>[0]);
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-2");
   openBus.openTeamScreen("host-1", "project-1");
@@ -91,7 +96,7 @@ test("screen registration passes only host, project, workspace and exact selecte
   cleanup();
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-1");
   assert.equal(received.length, 2);
-  assert.equal(disposed, 1);
+  assert.equal(disposed, 2);
 });
 
 const availableCatalog = {
@@ -129,6 +134,7 @@ function setup(record: TeamRecord | null) {
       "../theme": { palette: () => palette }, "./status": status,
       "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => availableCatalog },
       "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {},
+      "./management-logic": managementLogic, "./management-panel": { TeamManagementView: () => null }, "./panel-bus": panelBus,
     },
   });
   const props = {
@@ -303,4 +309,61 @@ test("the live record hook refuses foreign snapshots and never exposes old-host 
   callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
   assert.equal(view.tree().records.length, 1);
   assert.equal(view.tree().records[0].hostId, "host-2");
+});
+
+test("active configuration changes require explicit approval and referenced roles cannot be removed", async () => {
+  const plan = planned();
+  const runningTeam: TeamRecord = { ...plan, status: "active", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" },
+    members: [{ id: "member-1", roleId: "review", parentMemberId: null, agentId: "agent-member", workspaceId: "workspace-1", ai, status: "idle", task: "Review", createdAt: now }] };
+  const h = setup(runningTeam);
+  assert.equal(h.action("removeRole").disabled, true);
+  h.action("removeRole").onPress();
+  assert.equal(h.action("removeRole").disabled, true);
+  h.el("SettingsSwitch", (params) => params.label === "maxConcurrent · unlimited")!.onValueChange(true);
+  assert.equal(h.action("approveChanges").disabled, false);
+  h.action("approveChanges").onPress();
+  assert.equal(h.calls.length, 0);
+  h.confirm("approveChanges");
+  await flush();
+  assert.equal(h.calls[0].name, "team.composition.update");
+  assert.equal(h.calls[0].input.expectedRevision, runningTeam.revision);
+  assert.equal(h.calls[0].input.composition.limits.concurrentMembers, null);
+  assert.equal(h.calls[0].input.composition.roles.length, 1);
+});
+
+test("active configuration confirmation is invalidated by a newer revision or edits after opening the dialog", async () => {
+  const plan = planned();
+  const runningTeam: TeamRecord = { ...plan, status: "active", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" } };
+  const h = setup(runningTeam);
+  h.field("goal").onChange("Revised goal");
+  h.action("approveChanges").onPress();
+  h.field("goal").onChange("Further revision");
+  h.confirm("approveChanges");
+  await flush();
+  assert.equal(h.calls.length, 0);
+  h.action("approveChanges").onPress();
+  h.component.update({ ...h.props, record: { ...runningTeam, revision: 1 } });
+  h.confirm("approveChanges");
+  await flush();
+  assert.equal(h.calls.length, 0);
+});
+
+test("completion review is read-only until resumed, preserving the report's approved goal", () => {
+  const plan = planned();
+  const review: TeamRecord = { ...plan, status: "completion-pending", completionReport: "Ready to review", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" } };
+  const h = setup(review);
+  assert.equal(h.field("goal").disabled, true);
+  assert.equal(h.action("approveChanges"), undefined);
+});
+
+test("a remote completion report shows the saved goal rather than unsaved local edits", () => {
+  const plan = planned();
+  const running: TeamRecord = { ...plan, status: "active", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" } };
+  const h = setup(running);
+  h.field("goal").onChange("Unapproved local goal");
+  assert.equal(h.field("goal").value, "Unapproved local goal");
+  h.component.update({ ...h.props, record: { ...running, status: "completion-pending", completionReport: "Completed saved goal", revision: 1 } });
+  assert.equal(h.field("goal").value, running.composition.goal);
+  assert.equal(h.field("goal").disabled, true);
+  assert.ok(h.action("discardChanges"));
 });
