@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-09
+
 ### Added
 
 - Named project groups: organize project folders on the same host under a colored, collapsible header. Choose a color, check or uncheck folders with immediate saving, rename the group, and drag folders onto another group header to move them. Drag group headers and member folders to reorder; each project retains its session tree and new-workspace action.
@@ -259,7 +261,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.17.0
 [0.16.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.16.0
 [0.15.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.15.0
 [0.14.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.14.0
