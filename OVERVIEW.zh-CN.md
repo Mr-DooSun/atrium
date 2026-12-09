@@ -70,6 +70,8 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 
 **在守护进程主机上运行的命令**
 
+- 用户确认团队完成后，仅检查该团队创建的工作树是否可以清理。守护进程枚举相关代理和工作区并解析规范路径，在预期项目或工作树中通过只读 `git rev-parse`、`worktree list`、`symbolic-ref`、`show-ref`、`check-ref-format`、`ls-files`、`merge-base` 和 `status` 检查归属、分支、基准、洁净状态及目标分支是否已包含 HEAD。如有不确定性、未合并工作、忽略或未追踪文件、特殊索引标记、子模块、其他会话占用或归属不匹配，则保留工作树。仅通过 Paseo SDK 归档符合条件的工作区，不强制删除 Git 工作树。SDK 目前没有原子归档前置条件，最终检查后的外部变更仍是限制。
+
 - 停止团队会话时，适配器通过本地 Paseo CLI 验证准确的代理 ID，并对该代理执行 `stop <agent> --json`。
 
 - 在会话目录运行只读 Git 命令 `rev-parse`、`worktree list`、`symbolic-ref`、`for-each-ref` 以读取工作树和默认分支。忽略守护进程的 `GIT_DIR` 等变量，结果短时缓存。

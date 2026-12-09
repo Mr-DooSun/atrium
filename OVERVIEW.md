@@ -73,6 +73,8 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 **Commands it runs on the daemon host** (separate processes, no shell, each name, source and option value passed as its own argument)
 
+- After the user confirms team completion, only a team-owned worktree is considered for cleanup. The daemon enumerates all relevant agents and workspaces, resolves canonical paths and checks Git ownership, branch, base, cleanliness and whether HEAD is already included in the target branch, using read-only `git rev-parse`, `worktree list`, `symbolic-ref`, `show-ref`, `check-ref-format`, `ls-files`, `merge-base` and `status` in the expected project/worktree. The worktree is retained on uncertainty, unmerged work, ignored/untracked files, unusual index flags, submodules, foreign usage or ownership mismatch. Eligible workspaces are archived through the Paseo SDK; no forced Git removal is performed. Paseo does not supply an atomic archive precondition, so external changes after the final check remain an SDK limitation.
+
 - When a team session is stopped, the adapter verifies the exact agent ID with the daemon-local Paseo CLI and invokes `stop <agent> --json` for that agent.
 
 - Read-only `git` (`rev-parse`, `worktree list`, `symbolic-ref`, `for-each-ref`) in each session's folder for worktree badges and the default branch. It runs against the session's folder, not any `GIT_DIR` or similar variables set for the daemon, and each folder's answer is reused for a few seconds.

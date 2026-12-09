@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type ProjectRef } from "@getpaseo/plugin/client";
+import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Modal, ScrollView, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { cloneTeam, createTeam, saveTeamDraft } from "../../shared/team/rpc";
 import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTeam, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
@@ -23,7 +23,7 @@ const LIMIT_LABEL = {
   concurrentMembers: "maxConcurrent", totalMembers: "maxTotal", delegationDepth: "maxDepth",
 } as const;
 
-type WorkspaceOption = { id: string; key: string; label: string };
+type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
 type Scope = { hostId: string; projectId: string; workspaceId: string | null; teamId: string | null };
 
 function WorkspaceSelect({ workspaces, value, onChange, p, disabled }: {
@@ -76,7 +76,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     groupBy: (w) => w.branch ? `${w.title || w.name} · ${w.branch}` : w.title || w.name,
   });
   const workspaces = useMemo(() => workspaceGroups.flatMap(({ key, items }) => items.map((ref) => ({
-    id: ref.id, key: ref.key, label: String(key),
+    id: ref.id, ref, label: String(key),
   }))), [workspaceGroups]);
   const teams = teamsInScope(records.records, scope.hostId, scope.projectId, scope.workspaceId);
   const [selectedId, setSelectedId] = useState<string | null>(scope.teamId);
@@ -229,7 +229,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [chosenWorkspace, setChosenWorkspace] = useState<string | null>(scope.workspaceId);
   const workspaceId = record?.workspaceId ?? chosenWorkspace;
   const workspaceOption = workspaces.find((ws) => ws.id === workspaceId);
-  const workspace = useWorkspace(workspaceOption?.key ?? "__atrium-team-no-workspace__", (w) => ({ directory: w.directory, id: w.id, hostId: w.ref.hostId, projectId: w.projectId }));
+  const workspace = useWorkspace(workspaceOption?.ref ?? "__atrium-team-no-workspace__", (w) => ({ directory: w.directory, id: w.id, hostId: w.ref.hostId, projectId: w.projectId }));
   const workspaceReady = workspaceId !== null && workspaceOption !== undefined && workspace?.id === workspaceId &&
     workspace.hostId === scope.hostId && workspace.projectId === scope.projectId;
   const catalog = useTeamProviderCatalog(scope.hostId, workspaceReady ? workspace.directory : rootPath);

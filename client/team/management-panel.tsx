@@ -61,7 +61,7 @@ function ActualWorkspace({ team, workspaceId, p }: { team: TeamRecord; workspace
   const { t } = useTranslation(teamText);
   const refs = useWorkspaces({ where: (workspace) => workspaceId !== null && workspace.ref.hostId === team.hostId &&
     workspace.id === workspaceId && workspace.projectId === team.projectId });
-  const actual = useWorkspace(refs.length === 1 ? refs[0]!.key : "__atrium-team-no-session-workspace__", (workspace) => ({
+  const actual = useWorkspace(refs.length === 1 ? refs[0]! : "__atrium-team-no-session-workspace__", (workspace) => ({
     id: workspace.id, hostId: workspace.ref.hostId, projectId: workspace.projectId,
     name: workspace.title || workspace.name, branch: workspace.branch,
   }));

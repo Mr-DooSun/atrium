@@ -24,7 +24,7 @@ const composition: TeamComposition = {
 function draft(id = "team-1", hostId = "host-1", projectId = "project-1", workspaceId: string | null = "workspace-1"): TeamRecord {
   return createTeamDraft({ id, hostId, projectId, workspaceId, composition, createdAt: now });
 }
-const workspace = { id: "workspace-1", key: "workspace-key", label: "main" };
+const workspace = { id: "workspace-1", ref: { kind: "workspace" as const, id: "workspace-1", key: "workspace-key", hostId: "host-1" }, label: "main" };
 const scope = { hostId: "host-1", projectId: "project-1", workspaceId: null, teamId: null };
 
 test("draft form requires name, goal and profile, defaults only the lead until separate selection", () => {
@@ -126,7 +126,7 @@ function setup(record: TeamRecord | null) {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string) => key }),
         useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return result; },
-        useWorkspace: (key: string) => key === workspace.key ? { directory: "/example/root", id: workspace.id, hostId: scope.hostId, projectId: scope.projectId } : null,
+        useWorkspace: (ref: { id?: string; hostId?: string } | string) => typeof ref === "object" && ref.id === workspace.id && ref.hostId === scope.hostId ? { directory: "/example/root", id: workspace.id, hostId: scope.hostId, projectId: scope.projectId } : null,
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch" },
       "../../shared/team/rpc": rpc, "../../shared/team/operations-rpc": operations,

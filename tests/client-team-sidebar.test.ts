@@ -24,7 +24,7 @@ const p = { muted: "#777", danger: "#f00", running: "#00f", warning: "#fa0", pre
 function client() {
   const { react } = createReact();
   return loadClient<{
-    TeamAnnotation: (props: { view: TeamAgentView; p: typeof p }) => unknown;
+    TeamAnnotation: (props: { view: TeamAgentView; rowTitle?: string; p: typeof p }) => unknown;
     TeamWaitingRows: (props: { team: typeof team; indent: number; p: typeof p }) => unknown;
     TeamSidebarButton: (props: { action: "create" | "manage"; onPress(): void; p: typeof p }) => unknown;
   }>("client/team/sidebar.tsx", [], {
@@ -44,6 +44,7 @@ test("leader annotation displays explicit team, role and aggregate state", () =>
   const membership = indexTeamViews([team]).byAgent("host", "lead-agent")!;
   const rendered = TeamAnnotation({ view: membership, p });
   assert.equal(textOf(rendered), "Independent team · leader · waitingRole");
+  assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "Independent team", p})), "leader · waitingRole");
   assert.equal(findAll(rendered, el => typeName(el) === "Icon")[0]?.props.name, "Crown");
 });
 

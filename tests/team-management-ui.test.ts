@@ -95,6 +95,7 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
       return new Promise<rpc.TeamListResult>((resolve) => pending.push({ resolve }));
     },
     openPanel: (id: string, options: unknown) => calls.push([id, plain(options)]),
+    openScreen: (value: unknown) => calls.push({ screen: plain(value) }),
   } as unknown as Parameters<typeof registerTeam>[0]);
   const ready = (hostId = "host-a") => ({ status: "ready" as const, collection: { version: 1 as const, hostId, teams: [team("team-a", hostId)] } });
   panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
@@ -115,13 +116,18 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
   assert.deepEqual(calls.at(-1), ["team-management", { workspaceId: "workspace-b", agentId: "agent-member-team-a", location: "workspace" }]);
   assert.equal(calls.filter(Array.isArray).length, 1);
 
+  panelBus.openTeamPanel("host-a", "workspace-a", "missing-agent", { projectId: "project-a", workspaceId: "workspace-a", teamId: "team-a" });
+  pending[4].resolve(ready());
+  await flush();
+  assert.deepEqual(calls.at(-1), { screen: { screenId: "team-create", params: { hostId: "host-a", projectId: "project-a", teamId: "team-a", workspaceId: "workspace-a" } } });
+
   panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
   cleanup();
-  pending[4].resolve(ready());
+  pending[5].resolve(ready());
   await flush();
   panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
   assert.equal(calls.filter(Array.isArray).length, 1);
-  assert.equal(pending.length, 5);
+  assert.equal(pending.length, 6);
 });
 
 type ManagementModule = typeof import("../client/team/management-panel.tsx") & {
@@ -141,8 +147,8 @@ function setup(teamData = team()) {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string, values?: object) => values ? key + JSON.stringify(values) : key }),
         useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return response; },
-        useWorkspaces: ({ where }: { where: (snapshot: unknown) => boolean }) => where({ ref: { hostId: "host-a" }, id: "workspace-b", projectId: "project-a" }) ? [{ key: "workspace-key" }] : [],
-        useWorkspace: (key: string) => key === "workspace-key" ? { id: "workspace-b", hostId: "host-a", projectId: "project-a", name: "Actual member workspace", branch: "feature/review" } : null,
+        useWorkspaces: ({ where }: { where: (snapshot: unknown) => boolean }) => where({ ref: { hostId: "host-a" }, id: "workspace-b", projectId: "project-a" }) ? [{ kind: "workspace", id: "workspace-b", key: "workspace-key", hostId: "host-a" }] : [],
+        useWorkspace: (ref: { id?: string; hostId?: string } | string) => typeof ref === "object" && ref.id === "workspace-b" ? { id: "workspace-b", hostId: "host-a", projectId: "project-a", name: "Actual member workspace", branch: "feature/review" } : null,
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsCard: "SettingsCard", SettingsSection: "SettingsSection", ScrollView: "ScrollView" },
       "../../shared/team/operations-rpc": operations,
