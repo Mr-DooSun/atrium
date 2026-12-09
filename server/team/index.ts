@@ -56,6 +56,18 @@ export function registerTeam(server: PluginServerContext) {
     catch (error) { return operationFailure(error); }
   }
   const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  async function refreshKnownTeams(context: PluginHandlerContext, hostId: string) {
+    const { store, operations } = await teamOperationsFor(context, hostId);
+    const collection = await store.list();
+    for (const team of collection.teams) {
+      if (["active", "paused", "starting", "completion-pending", "closing"].includes(team.status) || (team.status === "draft" && team.planner)) {
+        // A list or reconnect restores observed status only. It never re-creates a missing
+        // leader or launches queued work; lifecycle notifications and explicit refresh admit work.
+        await operations.refreshTeam(team.id, false);
+      }
+    }
+    return store;
+  }
   server.handle(startTeamPlanner, ({ hostId, id, expectedRevision, workspaceId }, context) =>
     perform(hostId, context, operations => operations.startPlanner(id, expectedRevision, workspaceId)));
   server.handle(approveTeam, ({ hostId, id, expectedRevision, workspaceId }, context) =>
@@ -71,7 +83,7 @@ export function registerTeam(server: PluginServerContext) {
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
-    try { return { status: "ready", collection: await (await teamStoreFor(context, hostId)).list() }; }
+    try { return { status: "ready", collection: await (await refreshKnownTeams(context, hostId)).list() }; }
     catch (error) { return failure(error); }
   });
   server.handle(getTeam, async ({ hostId, id }, context): Promise<TeamGetResult> => {
@@ -110,7 +122,7 @@ export function registerTeam(server: PluginServerContext) {
     // Return synchronously: Paseo keeps the subscription open until its signal aborts.
     void (async () => {
       try {
-        const store = await teamStoreFor(context, hostId);
+        const store = await refreshKnownTeams(context, hostId);
         await store.subscribe(collection => {
           if (!signal.aborted) void push({ status: "ready", collection }).catch(() => {});
         }, signal);

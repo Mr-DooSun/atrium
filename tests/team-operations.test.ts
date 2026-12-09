@@ -48,6 +48,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
   const worktreeRequests: TeamWorktreeCreate[] = [];
   let failCreate = false;
   let failAfterCreate = false;
+  const failReconcile = new Set<string>();
   let failSend = false;
   let delaySendObservation = false;
   let ids = 0;
@@ -66,7 +67,10 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
       if (failAfterCreate) throw new TeamSdkError("sdk-failed");
       return observation;
     },
-    async reconcileSession(target: TeamSessionTarget) { return agents.get(target.sessionId) ?? null; },
+    async reconcileSession(target: TeamSessionTarget) {
+      if (failReconcile.has(target.sessionId)) throw new TeamSdkError("ownership-mismatch");
+      return agents.get(target.sessionId) ?? null;
+    },
     async createWorktree(request: TeamWorktreeCreate) {
       const record = (await store.get(request.teamId))!.worktrees.find(candidate => candidate.id === request.worktreeId);
       assert.equal(record?.status, "creating", "worktree ownership reserved before create");
@@ -109,6 +113,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
     failCreate: (value: boolean) => { failCreate = value; },
     failAfterCreate: (value: boolean) => { failAfterCreate = value; },
     failSend: (value: boolean) => { failSend = value; },
+    failReconcile: (id: string) => failReconcile.add(id),
     delaySendObservation: (value: boolean) => { delaySendObservation = value; },
   };
 }
@@ -231,7 +236,7 @@ test("pause blocks queued creation, resume admits approved members, replacement 
   assert.equal((await f.operations.completion(oldLeader, "Old result")).status, "error");
 });
 
-test("managed send reserves a slot until an acknowledged turn is observed or manually refreshed", async t => {
+test("delayed send keeps capacity through explicit refresh and stale turn events until execution is observed", async t => {
   const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
   let team = await f.start();
   const leader = f.actor(team, "leader");
@@ -243,8 +248,30 @@ test("managed send reserves a slot until an acknowledged turn is observed or man
   assert.equal(team.members[0].status, "running");
   team = saved(await f.operations.requestMember(leader, { requestId: "two", roleId: role.id, task: "Review", placement: { kind: "team" } }));
   assert.equal(team.members[1].status, "queued");
-  team = saved(await f.operations.refreshTeam(teamId, "one", false));
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[0].status, "running");
+  assert.equal(team.members[1].status, "queued");
+  // A delayed notification for an older turn cannot release this reservation.
+  const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
+  const dispose = registerTeamAgentTools({
+    addHook(name: string, handler: (payload: never, context: never) => Promise<unknown>) {
+      hooks.set(name, handler); return () => { hooks.delete(name); };
+    },
+  } as never, async () => ({ store: f.store, operations: f.operations }));
+  const member = team.members[0];
+  const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: member.id, kind: "member" } };
+  await hooks.get("agent.turn.after")!({ agent: { id: member.agentId, workspaceId, metadata }, turnId: "old-turn" } as never, {} as never);
+  team = await f.read();
+  assert.equal(team.members[0].pendingMessage?.acknowledged, true);
+  assert.equal(team.members[1].status, "queued");
+  f.agents.set("one", { ...f.agents.get("one")!, status: "running" });
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[0].pendingMessage, null);
+  assert.equal(team.members[1].status, "queued");
+  f.idle("one");
+  team = saved(await f.operations.refreshTeam(teamId));
   assert.equal(team.members[1].status, "running");
+  dispose();
 });
 
 test("agent-open tools are scoped to persisted identity and recheck callers at execution", async t => {
@@ -281,4 +308,107 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   assert.equal(running.members.length, 0);
   dispose();
   assert.equal(hooks.size, 0);
+});
+
+test("confirmed stop clears a delayed send reservation and permits a different continuation", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  team = saved(await f.operations.requestMember(leader, { requestId: "one", roleId: role.id, task: "Implement", placement: { kind: "team" } }));
+  f.idle("one");
+  f.delaySendObservation(true);
+  team = saved(await f.operations.send(teamId, "one", "Continue", "message-one"));
+  assert.equal(team.members[0].pendingMessage?.acknowledged, true);
+  assert.deepEqual(await f.operations.send(teamId, "one", "Different", "message-two"), { status: "error", code: "request-conflict" });
+  team = saved(await f.operations.sessionCommand(teamId, "one", "stop"));
+  assert.equal(team.members[0].pendingMessage, null);
+  assert.equal(team.members[0].status, "idle");
+  f.delaySendObservation(false);
+  team = saved(await f.operations.send(teamId, "one", "Different", "message-two"));
+  assert.equal(team.members[0].status, "running");
+  assert.equal(f.dispatched.at(-1)?.messageId, "message-two");
+});
+
+test("a confirmed absent leader can be replaced; pausing still stops members despite missing prior leader", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  const oldLeader = f.actor(team, "leader");
+  team = saved(await f.operations.requestMember(oldLeader, { requestId: "worker", roleId: role.id, task: "Implement", placement: { kind: "team" } }));
+  const leaderId = team.leader!.id;
+  f.agents.delete(leaderId);
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  assert.equal(team.previousLeaders[0].id, leaderId);
+  assert.equal(team.previousLeaders[0].status, "missing");
+  assert.equal(team.previousLeaders[0].agentId, oldLeader.agentId);
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  assert.equal(team.status, "active");
+  const result = await f.operations.command(teamId, team.revision, "pause");
+  assert.deepEqual(result, { status: "error", code: "agent-unavailable" });
+  team = await f.read();
+  assert.equal(team.status, "paused");
+  assert.equal(team.previousLeaders[0].status, "missing");
+  assert.equal(team.members[0].status, "idle");
+  assert.ok(f.stopped.includes("worker"));
+});
+
+test("same request ID retries a failed reservation and a queued request after fresh capacity checks", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const first = { requestId: "first", roleId: role.id, task: "Implement approved feature", placement: { kind: "team" as const } };
+  f.failCreate(true);
+  assert.deepEqual(await f.operations.requestMember(leader, first), { status: "error", code: "sdk-failed" });
+  team = await f.read();
+  assert.equal(team.members[0].status, "creation-failed");
+  f.failCreate(false);
+  team = saved(await f.operations.requestMember(leader, first));
+  assert.equal(team.members[0].status, "running");
+  assert.equal(team.members.length, 1);
+  const second = { ...first, requestId: "second", task: "Review" };
+  team = saved(await f.operations.requestMember(leader, second));
+  assert.equal(team.members[1].status, "queued");
+  const repeated = saved(await f.operations.requestMember(leader, second));
+  assert.equal(repeated.members[1].status, "queued");
+  f.idle("first");
+  team = saved(await f.operations.sessionCommand(teamId, "second", "retry"));
+  assert.equal(team.members[1].status, "running");
+  assert.equal(f.agents.size, 3);
+});
+
+test("queued work from a prior leader cannot silently acquire a new parent; user cancels and new leader reassigns", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const request = { requestId: "first", roleId: role.id, task: "Implement", placement: { kind: "team" as const } };
+  team = saved(await f.operations.requestMember(leader, request));
+  team = saved(await f.operations.requestMember(leader, { ...request, requestId: "queued", task: "Review" }));
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  const replacement = f.actor(team, "leader");
+  f.idle("first");
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  assert.equal(team.members[1].status, "queued");
+  assert.deepEqual(await f.operations.sessionCommand(teamId, "queued", "retry"), { status: "error", code: "parent-unavailable" });
+  team = saved(await f.operations.sessionCommand(teamId, "queued", "archive"));
+  assert.equal(team.members[1].status, "cancelled");
+  team = saved(await f.operations.requestMember(replacement, { ...request, requestId: "reassigned", task: "Review" }));
+  assert.equal(team.members[2].status, "running");
+  assert.equal(team.members[2].parentAgentId, replacement.agentId);
+});
+
+test("uncertain leader identity blocks replacement but pause still stops other verified sessions", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  team = saved(await f.operations.requestMember(leader, { requestId: "worker", roleId: role.id, task: "Implement", placement: { kind: "team" } }));
+  f.failReconcile(leader.sessionId);
+  assert.deepEqual(await f.operations.command(teamId, team.revision, "replace-leader"), { status: "error", code: "ownership-mismatch" });
+  team = await f.read();
+  assert.equal(team.leader?.id, leader.sessionId);
+  assert.equal(team.previousLeaders.length, 0);
+  assert.deepEqual(await f.operations.command(teamId, team.revision, "pause"), { status: "error", code: "ownership-mismatch" });
+  team = await f.read();
+  assert.equal(team.status, "paused");
+  assert.equal(team.members[0].status, "idle");
+  assert.ok(f.stopped.includes("worker"));
+  assert.equal(f.launched.length, 2);
 });

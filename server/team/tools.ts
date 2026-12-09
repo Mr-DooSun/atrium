@@ -138,7 +138,7 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
       }
     }),
   ];
-  async function onChange(agent: { id: string; workspaceId: string | null; metadata: Metadata }, context: PluginHandlerContext, settled = false) {
+  async function onChange(agent: { id: string; workspaceId: string | null; metadata: Metadata }, context: PluginHandlerContext) {
     if (!agent.metadata["atrium.team.session"]) return;
     try {
       const { store, operations } = await resolveOperations(context);
@@ -152,15 +152,15 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
       if (!session || session.workspaceId !== agent.workspaceId || (session.agentId !== null && session.agentId !== agent.id)) return;
       // A stale observation never admits queued work when identity cannot be independently verified.
       if (plannedAgentId(team.hostId, team.id, session.id) !== agent.id) return;
-      await operations.refreshTeam(team.id, settled ? session.id : undefined, false);
+      await operations.refreshTeam(team.id);
     } catch { /* Lifecycle notifications are best-effort; explicit refresh is always available. */ }
   }
   remove.push(server.addHook("agent.create.after", async ({ agent }, context) => onChange(agent, context)));
   remove.push(server.addHook("agent.turn.before", async ({ agent }, context) => onChange(agent, context)));
-  remove.push(server.addHook("agent.turn.after", async ({ agent }, context) => onChange(agent, context, true)));
+  remove.push(server.addHook("agent.turn.after", async ({ agent }, context) => onChange(agent, context)));
   remove.push(server.addHook("agent.permission.before", async ({ agent }, context) => onChange(agent, context)));
   remove.push(server.addHook("agent.permission.after", async ({ agent }, context) => onChange(agent, context)));
-  remove.push(server.addHook("agent.archive.after", async ({ agent }, context) => onChange(agent, context, true)));
-  remove.push(server.addHook("agent.close.after", async ({ agent }, context) => onChange(agent, context, true)));
+  remove.push(server.addHook("agent.archive.after", async ({ agent }, context) => onChange(agent, context)));
+  remove.push(server.addHook("agent.close.after", async ({ agent }, context) => onChange(agent, context)));
   return () => { for (const dispose of remove) dispose(); };
 }

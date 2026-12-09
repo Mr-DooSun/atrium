@@ -165,7 +165,7 @@ export function createTeamOperations(deps: {
     return team.workspaceId ? team : save(team, current => ({ ...current, workspaceId }));
   }
 
-  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, settled = false): Promise<TeamRecord> {
+  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
     if (session.status === "cancelled" || session.status === "queued" || session.status === "archived") return team;
     if (!session.workspaceId) return team;
     const actual = await adapter.reconcileSession(target(team, kind, session));
@@ -176,7 +176,12 @@ export function createTeamOperations(deps: {
       }
       return team;
     }
-    if (session.pendingMessage && actual.status === "idle" && !settled) return team;
+    // An acknowledged send is not proof that its turn has started. A stale idle snapshot
+    // (including one triggered by an earlier turn.after) must keep its capacity reservation.
+    // Clear only after observing active execution after acknowledgement, or archive.
+    // An uncertain send stays reserved until retried or stopped explicitly.
+    if (session.pendingMessage && actual.status !== "archived" &&
+        (!session.pendingMessage.acknowledged || !["running", "blocked"].includes(actual.status))) return team;
     if (!session.pendingMessage && actual.status === session.status && actual.agentId === session.agentId && actual.workspaceId === session.workspaceId) return team;
     return save(team, current => setSession(current, { ...observed(session, actual), pendingMessage: null }));
   }
@@ -220,16 +225,20 @@ export function createTeamOperations(deps: {
       return save(team, current => setSession(current, { ...session, status: "cancelled" }));
     }
     const result = actual.status === "archived" ? actual : await adapter.archive(target(team, kind, session));
-    return save(team, current => setSession(current, observed(session, result)));
+    return save(team, current => setSession(current, { ...observed(session, result), pendingMessage: null }));
   }
 
   async function stopOne(team: TeamRecord, kind: SessionKind, session: Session): Promise<TeamRecord> {
     if (session.status === "queued" || session.status === "cancelled" || session.status === "archived") return team;
     if (!session.workspaceId) return refuse("workspace-unavailable");
     const actual = await adapter.reconcileSession(target(team, kind, session));
-    if (!actual) return session.agentId ? refuse("agent-unavailable") : team;
+    if (!actual) {
+      if (!session.agentId || session.status === "missing") return team;
+      return save(team, current => setSession(current, { ...session, status: "missing" }));
+    }
     const result = actual.status === "archived" || actual.status === "idle" ? actual : await adapter.stop(target(team, kind, session));
-    return save(team, current => setSession(current, observed(session, result)));
+    const stopped = result.status === "idle" || result.status === "archived" || result.status === "failed";
+    return save(team, current => setSession(current, { ...observed(session, result), ...(stopped ? { pendingMessage: null } : {}) }));
   }
 
   async function finishStart(team: TeamRecord): Promise<TeamRecord> {
@@ -323,14 +332,13 @@ export function createTeamOperations(deps: {
     return launch(team, "member", member);
   }
 
-  async function refresh(team: TeamRecord, admitQueued = true, settledSessionId?: string, explicit = false): Promise<TeamRecord> {
+  async function refresh(team: TeamRecord, admitQueued = true): Promise<TeamRecord> {
     if (team.status === "closed" || team.status === "cancelled") return team;
     for (const old of sessionEntries(team)) {
       // Queued members and members waiting for a worktree are not yet agents.
       if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived") continue;
       // Fail closed: no member admission if any observation is uncertain.
-      team = await reconcileOne(team, old.kind, old.session,
-        old.session.id === settledSessionId || (explicit && old.session.pendingMessage?.acknowledged === true));
+      team = await reconcileOne(team, old.kind, old.session);
     }
     if (admitQueued && team.status === "active") {
       for (const member of team.members.filter(candidate => candidate.status === "queued")) {
@@ -345,8 +353,8 @@ export function createTeamOperations(deps: {
     return team;
   }
 
-  function refreshTeam(id: string, settledSessionId?: string, explicit = true): OperationResult {
-    return operation(id, null, team => refresh(team, true, settledSessionId, explicit));
+  function refreshTeam(id: string, admitQueued = true): OperationResult {
+    return operation(id, null, team => refresh(team, admitQueued));
   }
 
   function verifyActor(team: TeamRecord, actor: TeamActor): { kind: SessionKind; session: Session } {
@@ -400,6 +408,13 @@ export function createTeamOperations(deps: {
             existing.workspaceId !== requestedWorkspace || (request.placement.kind === "new-worktree"
               ? priorWorktree?.branch !== request.placement.branch || priorWorktree.baseRef !== request.placement.baseRef
               : !!priorWorktree)) return refuse("request-conflict");
+        if (["queued", "creation-failed", "creating"].includes(existing.status)) {
+          try { return await spawnMember(team, existing); }
+          catch (error) {
+            if (existing.status === "queued" && error instanceof TeamOperationError && error.code === "concurrent-limit") return team;
+            throw error;
+          }
+        }
         return team;
       }
       if (sessionEntries(team).some(entry => entry.session.id === request.requestId)) return refuse("request-conflict");
@@ -490,7 +505,13 @@ export function createTeamOperations(deps: {
       const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
       if (!entry) return refuse("session-unavailable");
       const { kind, session } = entry;
-      if (command === "stop") return stopOne(team, kind, session);
+      if (command === "stop") {
+        team = await stopOne(team, kind, session);
+        const result = sessionEntries(team).find(candidate => candidate.session.id === session.id)!.session;
+        if (result.status === "missing") return refuse("agent-unavailable");
+        if (["running", "blocked"].includes(result.status)) return refuse("cli-failed");
+        return team;
+      }
       if (command === "archive") {
         if (kind === "leader" && team.leader?.id === session.id && !["closing", "starting"].includes(team.status))
           return refuse("invalid-state");
@@ -499,7 +520,10 @@ export function createTeamOperations(deps: {
       if (kind === "planner" && team.status === "draft") return launch(team, kind, session);
       if (kind === "leader" && team.status === "starting" && team.leader?.id === session.id) return finishStart(team);
       if (kind === "leader" && team.status === "paused" && team.leader?.id === session.id) return launch(team, kind, session);
-      if (kind === "member" && "roleId" in session && team.status === "active") return spawnMember(team, session);
+      if (kind === "member" && "roleId" in session && team.status === "active") {
+        team = await refresh(team, false);
+        return spawnMember(team, team.members.find(candidate => candidate.id === session.id)!);
+      }
       return refuse("invalid-state");
     });
   }
@@ -509,7 +533,10 @@ export function createTeamOperations(deps: {
     if (!team.leader || !team.workspaceId) return refuse("invalid-state");
     if (team.status !== "paused") team = await save(team, current => ({ ...current, status: "paused", completionReport: null }));
     if (!team.leader?.agentId && ["creating", "creation-failed"].includes(team.leader!.status)) return launch(team, "leader", team.leader!);
+    // stopOne performs an authoritative reconcile. A confirmed absent old leader remains
+    // in history as missing; an ownership mismatch or uncertain query throws and blocks replacement.
     team = await stopOne(team, "leader", team.leader!);
+    if (!team.leader || ["running", "blocked"].includes(team.leader.status)) return refuse("cli-failed");
     const leader = { ...reserve(team.composition.leaderAi, team.workspaceId!, team.composition.name,
       leaderPrompt(team.composition) + "\n\nResume coordination of the existing team. Inspect the team roster and confirm the remaining work."), deferLaunchPrompt: true };
     team = await save(team, current => ({ ...current, previousLeaders: [...current.previousLeaders, current.leader!], leader }));
@@ -533,9 +560,22 @@ export function createTeamOperations(deps: {
       if (action === "pause") {
         if (!["active", "completion-pending", "paused"].includes(team.status)) return refuse("invalid-state");
         if (team.status !== "paused") team = await save(team, current => ({ ...current, status: "paused", completionReport: null }));
+        let unresolved: TeamOperationErrorCode | undefined;
         for (const { kind, session } of sessionEntries(team)) {
-          team = await stopOne(team, kind, session);
+          try {
+            team = await stopOne(team, kind, session);
+            const result = sessionEntries(team).find(candidate => candidate.session.id === session.id)!.session;
+            if (result.status === "missing") unresolved ??= "agent-unavailable";
+            else if (["running", "blocked", "creation-failed", "creating"].includes(result.status)) unresolved ??= "cli-failed";
+          } catch (error) {
+            const result = operationFailure(error);
+            unresolved ??= result.status === "error" ? result.code : "invalid-team";
+            // An error may follow a successful persisted update. Continue with the latest record
+            // so a missing or unavailable session cannot prevent stopping the remaining team.
+            team = await store.get(team.id) ?? team;
+          }
         }
+        if (unresolved) return refuse(unresolved);
         return team;
       }
       if (team.status !== "paused" && team.status !== "completion-pending" &&
