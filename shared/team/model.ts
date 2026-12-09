@@ -81,6 +81,13 @@ const sessionFields = {
   status: TeamSessionStatusSchema,
   createdAt: timestampSchema,
   ai: AiSelectionSchema,
+  // A launch reservation retains its exact inputs across retries and configuration edits.
+  launchTitle: z.string().optional(),
+  launchPrompt: z.string().optional(),
+  parentAgentId: scopedIdSchema.nullable().optional(),
+  deferLaunchPrompt: z.boolean().optional(),
+  // A sent message may not appear in the daemon's active-turn snapshot immediately.
+  pendingMessage: z.strictObject({ id: TeamIdSchema, digest: z.string().regex(/^[0-9a-f]{64}$/), acknowledged: z.boolean() }).nullable().optional(),
 };
 
 export const TeamSessionSchema = z.strictObject(sessionFields).superRefine((session, ctx) => {
@@ -128,7 +135,9 @@ export const TeamWorktreeSchema = z.strictObject({
   path: scopedIdSchema.nullable(),
   branch: scopedIdSchema,
   baseRef: scopedIdSchema,
-  status: z.enum(["creating", "created", "creation-failed", "retained", "deleted", "cancelled"]),
+  status: z.enum(["queued", "creating", "created", "creation-failed", "retained", "deleted", "cancelled"]),
+  sourceWorkspaceId: scopedIdSchema.optional(),
+  callerAgentId: scopedIdSchema.optional(),
 }).superRefine((worktree, ctx) => {
   // A cancelled reservation has no actual worktree. Uncertain failures stay reserved.
   if (worktree.status === "cancelled" && (worktree.workspaceId !== null || worktree.path !== null)) {
@@ -211,7 +220,9 @@ export const TeamRecordSchema = z.strictObject({
   }
 
   if (team.status === "active" || team.status === "paused" || team.status === "completion-pending") {
-    if (team.leader?.agentId == null || team.workspaceId === null) {
+    const pendingReplacement = team.status === "paused" && team.previousLeaders.length > 0
+      && (team.leader?.status === "creating" || team.leader?.status === "creation-failed");
+    if ((!pendingReplacement && team.leader?.agentId == null) || team.workspaceId === null) {
       ctx.addIssue({ code: "custom", path: ["leader"], message: "team-has-no-active-leader" });
     }
   }

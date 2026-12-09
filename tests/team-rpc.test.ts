@@ -33,7 +33,7 @@ test("registered team handlers enforce exact daemon, project, and workspace befo
   clearOwnHostId();
   try {
     const handlers = new Map<string, (input: never, context: never) => Promise<unknown>>();
-    registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); } } as never);
+    registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); }, addHook() { return () => {}; } } as never);
     let projectReads = 0;
     let projectExists = true;
     let workspaceExists = true;

@@ -1,0 +1,63 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+import { TeamCompositionSchema, TeamIdSchema, TeamRecordSchema } from "./model";
+import { TeamRpcErrorCodeSchema } from "./rpc";
+
+const hostId = z.string().min(1).max(256).regex(/^\S+$/);
+const workspaceId = z.string().min(1).max(4096);
+const revision = z.number().int().nonnegative();
+const scope = { hostId, id: TeamIdSchema };
+const withRevision = { ...scope, expectedRevision: revision };
+
+export const TeamOperationErrorCodeSchema = z.enum([
+  ...TeamRpcErrorCodeSchema.options,
+  "other-host", "invalid-target", "workspace-unavailable", "agent-unavailable", "ownership-mismatch",
+  "provider-unavailable", "invalid-model", "invalid-parent", "has-descendants", "cli-failed", "sdk-failed",
+  "invalid-state", "session-unavailable", "team-not-active", "unknown-role", "parent-unavailable",
+  "delegation-denied", "worktree-denied", "invalid-hierarchy", "depth-limit", "concurrent-limit",
+  "total-limit", "member-unavailable", "request-conflict", "not-current-leader", "role-in-use",
+]);
+export type TeamOperationErrorCode = z.infer<typeof TeamOperationErrorCodeSchema>;
+export const TeamOperationResultSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("saved"), team: TeamRecordSchema }),
+  z.strictObject({ status: z.literal("conflict"), team: TeamRecordSchema }),
+  z.strictObject({ status: z.literal("not-found") }),
+  z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+]);
+export type TeamOperationResult = z.infer<typeof TeamOperationResultSchema>;
+
+export const startTeamPlanner = defineRpc({
+  name: "team.planner.start",
+  input: z.strictObject({ ...withRevision, workspaceId }),
+  output: TeamOperationResultSchema,
+});
+export const approveTeam = defineRpc({
+  name: "team.approve",
+  input: z.strictObject({ ...withRevision, workspaceId }),
+  output: TeamOperationResultSchema,
+});
+export const updateTeamComposition = defineRpc({
+  name: "team.composition.update",
+  input: z.strictObject({ ...withRevision, composition: TeamCompositionSchema }),
+  output: TeamOperationResultSchema,
+});
+export const teamCommand = defineRpc({
+  name: "team.command",
+  input: z.strictObject({ ...withRevision, command: z.enum(["cancel", "pause", "resume", "close", "replace-leader"]) }),
+  output: TeamOperationResultSchema,
+});
+export const teamSessionCommand = defineRpc({
+  name: "team.session.command",
+  input: z.strictObject({ ...scope, sessionId: TeamIdSchema, command: z.enum(["stop", "archive", "retry"]) }),
+  output: TeamOperationResultSchema,
+});
+export const sendTeamMessage = defineRpc({
+  name: "team.message.send",
+  input: z.strictObject({ ...scope, sessionId: TeamIdSchema, message: z.string().trim().min(1), messageId: TeamIdSchema }),
+  output: TeamOperationResultSchema,
+});
+export const refreshTeam = defineRpc({
+  name: "team.refresh",
+  input: z.strictObject(scope),
+  output: TeamOperationResultSchema,
+});

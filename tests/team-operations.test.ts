@@ -1,0 +1,284 @@
+import "./helpers/isolated-home.ts";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { createTeamOperations, findTeamActor, type TeamActor } from "../server/team/operations.ts";
+import {
+  createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
+  type TeamSessionObservation, type TeamSessionCreate, type TeamSessionTarget,
+  type TeamWorktreeCreate, type TeamWorktreeTarget, type TeamWorktreeObservation,
+} from "../server/team/sessions.ts";
+import { createTeamStore } from "../server/team/store.ts";
+import { registerTeamAgentTools } from "../server/team/tools.ts";
+import type { AgentToolDefinition } from "@getpaseo/plugin/server";
+import { DEFAULT_TEAM_LIMITS, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
+import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
+
+const hostId = "test-host";
+const projectId = "project";
+const workspaceId = "workspace";
+const teamId = "team";
+const ai = { providerId: "example-profile", modelId: "example-model", thinkingOptionId: null, modeId: null };
+const role = { id: "developer", name: "Developer", instructions: "Implement approved application features.", ai, permissions: { canDelegate: false, canCreateWorktree: false } };
+const composition: TeamComposition = {
+  name: "Project team", goal: "Build the approved application features.",
+  plannerAi: ai, leaderAi: ai, leaderInstructions: "Coordinate work.", limits: { ...DEFAULT_TEAM_LIMITS },
+  roles: [role],
+};
+
+function saved(result: TeamOperationResult): TeamRecord {
+  assert.equal(result.status, "saved", JSON.stringify(result));
+  assert.ok(result.status === "saved");
+  return result.team;
+}
+
+async function fixture(t: TestContext, config: TeamComposition = composition) {
+  const folder = await mkdtemp(join(tmpdir(), "atrium-operations-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const store = createTeamStore(join(folder, "teams.json"), hostId);
+  await store.create({ id: teamId, projectId, workspaceId: null, composition: config });
+  const agents = new Map<string, TeamSessionObservation>();
+  const worktrees = new Map<string, TeamWorktreeObservation>();
+  const launched: TeamSessionCreate[] = [];
+  const dispatched: { target: TeamSessionTarget; message: string; messageId: string }[] = [];
+  const archived: string[] = [];
+  const stopped: string[] = [];
+  const worktreeRequests: TeamWorktreeCreate[] = [];
+  let failCreate = false;
+  let failAfterCreate = false;
+  let failSend = false;
+  let delaySendObservation = false;
+  let ids = 0;
+  const adapter = {
+    async createSession(request: TeamSessionCreate) {
+      const persisted = (await store.get(request.teamId))!;
+      const reservation = [persisted.planner, persisted.leader, ...persisted.previousLeaders, ...persisted.members].find(s => s?.id === request.sessionId);
+      assert.equal(reservation?.status, "creating", "reservation committed before create");
+      assert.equal(reservation?.agentId, null);
+      launched.push(request);
+      const found = agents.get(request.sessionId);
+      if (found) return found;
+      if (failCreate) throw new TeamSdkError("sdk-failed");
+      const observation: TeamSessionObservation = { agentId: plannedAgentId(hostId, request.teamId, request.sessionId), workspaceId: request.workspaceId, status: request.prompt ? "running" : "idle" };
+      agents.set(request.sessionId, observation);
+      if (failAfterCreate) throw new TeamSdkError("sdk-failed");
+      return observation;
+    },
+    async reconcileSession(target: TeamSessionTarget) { return agents.get(target.sessionId) ?? null; },
+    async createWorktree(request: TeamWorktreeCreate) {
+      const record = (await store.get(request.teamId))!.worktrees.find(candidate => candidate.id === request.worktreeId);
+      assert.equal(record?.status, "creating", "worktree ownership reserved before create");
+      worktreeRequests.push(request);
+      const created = { workspaceId: plannedWorktreeWorkspaceId(hostId, request.teamId, request.worktreeId), path: "/test-worktree/" + request.worktreeId };
+      worktrees.set(request.worktreeId, created);
+      return created;
+    },
+    async reconcileWorktree(target: TeamWorktreeTarget) { return worktrees.get(target.worktreeId) ?? null; },
+    async send(target: TeamSessionTarget, message: string, options: { messageId: string }) {
+      dispatched.push({ target, message, messageId: options.messageId });
+      if (failSend) throw new TeamSdkError("sdk-failed");
+      if (!delaySendObservation) agents.set(target.sessionId, { ...agents.get(target.sessionId)!, status: "running" });
+    },
+    async stop(target: TeamSessionTarget) {
+      stopped.push(target.sessionId);
+      const observation = { ...agents.get(target.sessionId)!, status: "idle" as const };
+      agents.set(target.sessionId, observation);
+      return observation;
+    },
+    async archive(target: TeamSessionTarget) {
+      archived.push(target.sessionId);
+      const observation = { ...agents.get(target.sessionId)!, status: "archived" as const };
+      agents.set(target.sessionId, observation);
+      return observation;
+    },
+  } as ReturnType<typeof createTeamSessionAdapter>;
+  const operations = createTeamOperations({ hostId, store, adapter,
+    async validateScope(project, workspace) { assert.equal(project, projectId); assert.equal(workspace, workspaceId); },
+    newId: () => "reservation-" + ++ids,
+  });
+  function actor(team: TeamRecord, kind: "planner" | "leader" | "member", memberId?: string): TeamActor {
+    const session = kind === "planner" ? team.planner! : kind === "leader" ? team.leader! : team.members.find(m => m.id === memberId)!;
+    return { teamId: team.id, sessionId: session.id, kind, agentId: plannedAgentId(hostId, team.id, session.id) };
+  }
+  const read = async () => (await store.get(teamId))!;
+  const start = async () => saved(await operations.approve(teamId, (await read()).revision, workspaceId));
+  const idle = (id: string) => agents.set(id, { ...agents.get(id)!, status: "idle" });
+  return { store, operations, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
+    failCreate: (value: boolean) => { failCreate = value; },
+    failAfterCreate: (value: boolean) => { failAfterCreate = value; },
+    failSend: (value: boolean) => { failSend = value; },
+    delaySendObservation: (value: boolean) => { delaySendObservation = value; },
+  };
+}
+
+test("planner proposes only a draft, approval archives planner and starts only leader", async t => {
+  const f = await fixture(t);
+  const planner = saved(await f.operations.startPlanner(teamId, 0, workspaceId));
+  assert.equal(planner.status, "draft");
+  assert.equal(f.launched.length, 1);
+  assert.equal(planner.leader, null);
+  const actor = f.actor(planner, "planner");
+  assert.equal(findTeamActor([planner], actor.agentId, workspaceId)?.kind, "planner");
+  assert.equal(findTeamActor([planner], actor.agentId, "foreign-workspace"), null);
+  const proposal = saved(await f.operations.propose(actor, { leaderInstructions: "Lead carefully.", roles: [role] }));
+  assert.equal(proposal.composition.goal, composition.goal);
+  assert.equal(proposal.composition.leaderInstructions, "Lead carefully.");
+  const leader = saved(await f.operations.approve(teamId, proposal.revision, workspaceId));
+  assert.equal(leader.status, "active");
+  assert.equal(f.launched.length, 2);
+  assert.equal(leader.members.length, 0);
+  assert.deepEqual(f.archived, [planner.planner!.id]);
+  assert.equal((await f.operations.propose(actor, { leaderInstructions: "", roles: [] })).status, "error");
+});
+
+test("ambiguous leader create keeps reservation and retries same ID without duplicate creation", async t => {
+  const f = await fixture(t);
+  f.failAfterCreate(true);
+  assert.deepEqual(await f.operations.approve(teamId, 0, workspaceId), { status: "error", code: "sdk-failed" });
+  const failed = await f.read();
+  assert.equal(failed.status, "starting");
+  assert.equal(failed.leader?.status, "creation-failed");
+  assert.equal(failed.leader?.agentId, null);
+  f.failAfterCreate(false);
+  const recovered = saved(await f.operations.approve(teamId, failed.revision, workspaceId));
+  assert.equal(recovered.status, "active");
+  assert.equal(recovered.leader?.id, failed.leader?.id);
+  assert.equal(f.agents.size, 1);
+  assert.equal(f.launched[0].sessionId, f.launched[1].sessionId);
+});
+
+test("planner cancellation reconciles unused reservation before cancelling", async t => {
+  const f = await fixture(t);
+  f.failCreate(true);
+  assert.deepEqual(await f.operations.startPlanner(teamId, 0, workspaceId), { status: "error", code: "sdk-failed" });
+  const before = await f.read();
+  const cancelled = saved(await f.operations.command(teamId, before.revision, "cancel"));
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.planner?.status, "cancelled");
+  assert.equal(f.archived.length, 0);
+});
+
+test("managed concurrency queues members, worktrees reserve first, duplicate request is idempotent", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1, totalMembers: 2 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const first = { requestId: "first", roleId: role.id, task: "Implement the first feature", placement: { kind: "new-worktree" as const, branch: "feat/first", baseRef: "main" } };
+  team = saved(await f.operations.requestMember(leader, first));
+  assert.equal(team.members[0].status, "running");
+  assert.equal(team.worktrees[0].status, "created");
+  assert.equal(team.members[0].workspaceId, team.worktrees[0].workspaceId);
+  assert.equal(f.worktreeRequests.length, 1);
+  team = saved(await f.operations.requestMember(leader, first));
+  assert.equal(team.members.length, 1);
+  assert.equal(f.worktreeRequests.length, 1);
+  assert.deepEqual(await f.operations.requestMember(leader, { ...first, task: "Different task" }), { status: "error", code: "request-conflict" });
+  const second = { requestId: "second", roleId: role.id, task: "Implement second feature", placement: { kind: "team" as const } };
+  team = saved(await f.operations.requestMember(leader, second));
+  assert.equal(team.members[1].status, "queued");
+  assert.equal(f.launched.length, 2);
+  assert.deepEqual(await f.operations.requestMember(leader, { ...second, requestId: "third" }), { status: "error", code: "total-limit" });
+  f.idle("first");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[1].status, "running");
+  assert.equal(f.launched.length, 3);
+  assert.equal(f.launched[2].parentAgentId, leader.agentId);
+});
+
+test("foreign actors, delegated role restrictions, and cross-team message targets are refused", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const request = { requestId: "member", roleId: role.id, task: "Implement feature", placement: { kind: "inherit" as const } };
+  assert.deepEqual(await f.operations.requestMember({ ...leader, agentId: "foreign" }, request), { status: "error", code: "session-unavailable" });
+  team = saved(await f.operations.requestMember(leader, request));
+  const member = f.actor(team, "member", "member");
+  assert.deepEqual(await f.operations.requestMember(member, { ...request, requestId: "child" }), { status: "error", code: "delegation-denied" });
+  assert.deepEqual(await f.operations.communicate(member, "foreign-session", "Hello", "message"), { status: "error", code: "session-unavailable" });
+  assert.deepEqual(await f.operations.completion(member, "Done"), { status: "error", code: "not-current-leader" });
+  team = saved(await f.operations.completion(leader, "Completed the feature."));
+  assert.equal(team.status, "completion-pending");
+  assert.equal(team.completionReport, "Completed the feature.");
+  assert.equal(f.archived.length, 0);
+  const closed = saved(await f.operations.command(teamId, team.revision, "close"));
+  assert.equal(closed.status, "closing");
+});
+
+test("pause blocks queued creation, resume admits approved members, replacement requires explicit resume", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const oldLeader = f.actor(team, "leader");
+  const request = { requestId: "one", roleId: role.id, task: "Implement approved feature", placement: { kind: "team" as const } };
+  team = saved(await f.operations.requestMember(oldLeader, request));
+  team = saved(await f.operations.requestMember(oldLeader, { ...request, requestId: "two" }));
+  team = saved(await f.operations.command(teamId, team.revision, "pause"));
+  assert.equal(team.status, "paused");
+  assert.equal(team.members[1].status, "queued");
+  assert.ok(f.stopped.includes(team.members[0].id));
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[1].status, "queued");
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  assert.equal(team.members[1].status, "running");
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  assert.equal(team.status, "paused");
+  assert.equal(team.previousLeaders.length, 1);
+  assert.notEqual(team.leader?.id, oldLeader.sessionId);
+  assert.equal(f.launched.at(-1)?.prompt, undefined);
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  assert.equal(team.status, "active");
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, team.leader?.id);
+  assert.equal((await f.operations.completion(oldLeader, "Old result")).status, "error");
+});
+
+test("managed send reserves a slot until an acknowledged turn is observed or manually refreshed", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  team = saved(await f.operations.requestMember(leader, { requestId: "one", roleId: role.id, task: "Implement", placement: { kind: "team" } }));
+  f.idle("one");
+  f.delaySendObservation(true);
+  team = saved(await f.operations.send(teamId, "one", "Continue", "message-one"));
+  assert.equal(team.members[0].pendingMessage?.acknowledged, true);
+  assert.equal(team.members[0].status, "running");
+  team = saved(await f.operations.requestMember(leader, { requestId: "two", roleId: role.id, task: "Review", placement: { kind: "team" } }));
+  assert.equal(team.members[1].status, "queued");
+  team = saved(await f.operations.refreshTeam(teamId, "one", false));
+  assert.equal(team.members[1].status, "running");
+});
+
+test("agent-open tools are scoped to persisted identity and recheck callers at execution", async t => {
+  const f = await fixture(t);
+  const team = saved(await f.operations.startPlanner(teamId, 0, workspaceId));
+  const actor = f.actor(team, "planner");
+  const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
+  const dispose = registerTeamAgentTools({
+    addHook(name: string, handler: (payload: never, context: never) => Promise<unknown>) {
+      hooks.set(name, handler);
+      return () => { hooks.delete(name); };
+    },
+  } as never, async () => ({ store: f.store, operations: f.operations }));
+  const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: actor.sessionId, kind: actor.kind } };
+  const request = { agentId: actor.agentId, workspaceId, metadata, purpose: "interactive", tools: [] };
+  const open = (input: unknown) => hooks.get("agent.open.before")!({ request: input } as never, {} as never);
+  assert.equal(await open({ ...request, agentId: "foreign" }), undefined);
+  assert.equal(await open({ ...request, metadata: { "atrium.team.session": { ...metadata["atrium.team.session"], hostId: "foreign" } } }), undefined);
+  assert.equal(await open({ ...request, purpose: "history" }), undefined);
+  const result = await open(request) as { tools: AgentToolDefinition[] };
+  assert.deepEqual(result.tools.map(tool => tool.name), ["team_roster", "team_propose"]);
+  const propose = result.tools.find(tool => tool.name === "team_propose")!;
+  const context = { agent: { id: actor.agentId, workspaceId, metadata }, signal: new AbortController().signal };
+  const unauthorized = await propose.execute({ leaderInstructions: "x", roles: [] }, { ...context, agent: { ...context.agent, id: "foreign" } } as never);
+  assert.equal(unauthorized.isError, true);
+  const ok = await propose.execute({ leaderInstructions: "Approved draft.", roles: [role] }, context as never);
+  assert.equal(ok.isError, undefined);
+  const current = await f.read();
+  assert.equal(current.composition.leaderInstructions, "Approved draft.");
+  const running = saved(await f.operations.approve(teamId, current.revision, workspaceId));
+  const stale = await propose.execute({ leaderInstructions: "Stale", roles: [] }, context as never);
+  assert.equal(stale.isError, true);
+  assert.equal((await f.read()).status, "active");
+  assert.equal(running.members.length, 0);
+  dispose();
+  assert.equal(hooks.size, 0);
+});

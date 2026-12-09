@@ -59,6 +59,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 **Network requests the plugin makes**
 
+- Team operations reserve session and worktree IDs in the local team store before making SDK creation requests. Planner proposals update the draft only; starting the coordinator requires explicit user approval. The coordinator and approved roles can read their own team roster, request approved members within the configured limits and send messages within the team. Agent lifecycle events refresh the stored status and may admit an already requested team member when there is capacity. Paused, completion-pending and closing teams do not admit queued work. Limits apply to Atrium-managed collaboration; ordinary Paseo sessions and direct messages are outside the managed queue.
 - The team session adapter uses the selected host’s Paseo SDK to resolve provider models, create sessions and workspaces, verify team ownership, send messages and archive sessions. Session metadata carries the team, project, session and role identifiers.
 - Team draft RPCs check project and workspace ownership against the selected Paseo daemon before saving, and send stored team snapshots only to the connected Paseo app on request.
 
@@ -80,7 +81,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 **Files it writes**
 
-- `$PASEO_HOME/atrium/team/<host-hash>.json` stores the daemon’s team records, including names, goals, role instructions, selected provider/profile IDs, model and reasoning options, execution limits and permissions. Writes are revision-checked and atomic. No authentication credentials are read or stored.
+- `$PASEO_HOME/atrium/team/<host-hash>.json` stores the daemon’s team records, including names, goals, role instructions, task and launch reservations, selected provider/profile IDs, model and reasoning options, execution limits and permissions. Writes are revision-checked and atomic. No authentication credentials are read or stored.
 
 - `~/.paseo/atrium/project-order.json` (or under `$PASEO_HOME`) stores project and session order, `hiddenProjects`, a list of host and project IDs, `groups`, each a name you chose with the session IDs in it, and `projectGroups`, containing each group’s ID, display name, host ID, member project root paths and optional color choice. Deleting a project removes its entries and group membership for that host. If the file does not exist yet, an earlier version’s `nested-agents/project-order.json` in the same daemon home is copied once.
 - The daemon stores its own open agent references, pane dimensions, tile arrangement and focused pane in `$PASEO_HOME/atrium/pane-layout/<host-hash>.json` (under `~/.paseo` by default). The client reads and saves this through the pane layout RPCs. On first use it can initialize the layout from the existing device state.
