@@ -59,6 +59,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 **Network requests the plugin makes**
 
+- The team session adapter uses the selected host’s Paseo SDK to resolve provider models, create sessions and workspaces, verify team ownership, send messages and archive sessions. Session metadata carries the team, project, session and role identifiers.
 - Team draft RPCs check project and workspace ownership against the selected Paseo daemon before saving, and send stored team snapshots only to the connected Paseo app on request.
 
 - Panes reads timelines, parent links and open permission requests through the Paseo daemon. Answering a request in a pane sends your choice (the picked options or typed answer, or the selected action) to the agent through Paseo's agent API, the same answer Paseo's own chat sends. The `chat.send` RPC passes message text and the host and agent IDs to the daemon. It checks the target host, agent, workspace and project before sending the text through Paseo’s agent API. On the server, pane sends are text only and steer active turns.
@@ -67,6 +68,8 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 - Recently archived lists up to 50 closed agents per online host, archived ones included, through the app's connection to that host, and keeps the list live while the sidebar is open: each agent's ID, title, archive time and labels. Nothing is stored. Restore, only when you press it, reloads that agent through Paseo's agent API, which takes it out of the archive.
 
 **Commands it runs on the daemon host** (separate processes, no shell, each name, source and option value passed as its own argument)
+
+- When a team session is stopped, the adapter verifies the exact agent ID with the daemon-local Paseo CLI and invokes `stop <agent> --json` for that agent.
 
 - Read-only `git` (`rev-parse`, `worktree list`, `symbolic-ref`, `for-each-ref`) in each session's folder for worktree badges and the default branch. It runs against the session's folder, not any `GIT_DIR` or similar variables set for the daemon, and each folder's answer is reused for a few seconds.
 - Only after you confirm a delete in the sidebar: the Paseo CLI with the daemon's own home (`paseo --home $PASEO_HOME`). It reads `inspect <agent> --json`, `project ls --json` and, when a workspace folder is unknown, `workspace ls --background --json`, then runs `delete <agent> --json` for the session and each sub-session, or `project delete <project> --json`. After a session delete it archives each workspace left without a session through the daemon API, first running the same `git status` in a worktree's folder. Before a project delete it runs `git status --porcelain --untracked-files=all --ignore-submodules=none` in each workspace folder, without taking optional locks. The daemon API also lists agents and workspaces, archived and background ones included, to check that nothing is running.

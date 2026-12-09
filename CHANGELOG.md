@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Team session and worktree SDK adapters with explicit provider profiles, parent links and idempotent creation.
 - Host-scoped team draft storage with revision checks, configuration cloning, and live snapshots.
 - Internal team domain model for multiple teams per workspace, role instances, role permissions, delegation and configurable concurrent, lifetime and depth limits.
 
