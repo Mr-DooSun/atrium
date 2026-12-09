@@ -1,0 +1,10 @@
+import type { TeamSessionStatus, TeamStatus } from "../../shared/team/model";
+
+export const TEAM_STATUS = {
+  draft: "statusDraft", starting: "statusStarting", active: "statusActive", paused: "statusPaused", "completion-pending": "statusCompletionPending",
+  closing: "statusClosing", closed: "statusClosed", cancelled: "statusCancelled",
+} as const satisfies Record<TeamStatus, string>;
+export const TEAM_SESSION_STATUS = {
+  creating: "sessionCreating", "creation-failed": "sessionCreationFailed", idle: "sessionIdle", running: "sessionRunning",
+  blocked: "sessionBlocked", failed: "sessionFailed", missing: "sessionMissing", archived: "sessionArchived", cancelled: "sessionCancelled",
+} as const satisfies Record<TeamSessionStatus, string>;

@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatText, panesText } from "../client/chat-strings.ts";
 import { sidebarText } from "../client/sidebar-strings.ts";
+import { teamText } from "../client/team/strings.ts";
 
 type Table = Readonly<Record<string, Readonly<Record<string, string>>>>;
 const tables: Record<string, Table> = {
   sidebarText: sidebarText.resources as Table,
   chatText: chatText.resources as Table,
   panesText: panesText.resources as Table,
+  teamText: teamText.resources as Table,
 };
 
 // The languages the sidebar table supports, region-less zh and pt included.
