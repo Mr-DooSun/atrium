@@ -16,6 +16,17 @@ Turn it on under Settings, Sidebar, Sidebar view, Atrium. Sub-agents show under 
 - Delete a session for good from its row, or delete a project from Paseo from its header. Both ask first and say the delete can't be undone. Deleting a session removes it and its sub-sessions, with their conversation history, and leaves their files on disk. A workspace the delete leaves without a session is archived too, so it doesn't linger in Paseo's sidebar; an empty worktree goes with its folder unless it has uncommitted changes, in which case it stays. Deleting a project removes it from Paseo, archives its workspaces and sessions and stops their terminals; its folders stay on disk. Atrium refuses either delete while a session in it is running, refuses a project delete while one of its checkouts has uncommitted changes, and only deletes on the host its daemon runs on.
 - Chats that belong to no project live in a General section pinned at the bottom. General shows three recent chats by default. Use its gear to change the preview count or Show more to see the rest. Filter by host to narrow the list. A chat can be deleted for good from its row, the same way as a session in the tree. An empty host offers to start a chat; on a remote host its chat folder must already exist. Collapsed workspaces show how many sessions they hide. On web and desktop, folded rows and sections stay folded across reloads.
 
+## Agent teams
+
+From a project or workspace in Atrium's sidebar, select Create Team. Describe the goal, choose the planning assistant and the lead, and configure the proposed roles. Each can use a different registered Paseo provider/profile, model, reasoning option and execution mode, where available. The optional planning conversation revises the draft; it never starts the lead or members before your explicit approval.
+
+- A workspace can contain multiple independent teams. Each team has its own identity, approval scope and limits. A member can delegate to other approved roles within the same team, using the existing Paseo parent-child tree. Teams and worktree locations are separate: approved work can share a workspace or use new worktrees.
+- Default managed limits are five concurrent members, 20 members created in total and three delegation levels below the lead. You can approve other limits, including unlimited, and role permissions. These are constraints on Atrium-managed team operations, not a security boundary over direct Paseo commands or provider-internal subagents.
+- Open the lead's team management panel to see the goal, roles, status, assignments and real workspace/branch locations. Open conversations, send messages, pause or resume the team, stop or archive individual members, edit role instructions or execution settings for future launches, and copy a configuration to start a separate team. Existing sessions are not reused by a copy.
+- The lead reports completion and you decide whether to close the team; idle agents alone do not signal completion. Team records are preserved and sessions archived. Atrium considers only team-owned worktrees for cleanup and retains dirty, unmerged, occupied or uncertain worktrees. Paseo's archive operation lacks an atomic precondition, so concurrent external edits after the final checks cannot be ruled out.
+- Team records are host-local. Existing ordinary sessions and provider-internal subagents are not automatically enrolled, and no data is migrated from paseo-agent-team. Teams do not depend on that plugin or Atrium Toolbox.
+- Account selection uses profiles available in Paseo. Automatic credit-exhaustion detection, profile switching and automatic resumption are deferred; use manual continuation with the existing session and worktree.
+
 ## Built-in subagents
 
 Claude Code's Agent tool and Codex's subagents run inside the agent that started them, so Paseo does not show them as sessions of their own. Atrium lists them as small rows right under their parent, both in the agent tree and under chats in General, with the subagent's type and task and a mark for running or failed. Several parallel subagents show as several rows, up to six per parent, and any beyond that count as "more running".
@@ -49,9 +60,10 @@ The `/mcp` and `/plugins` screens and the usage cards for additional Claude and 
 Requires Paseo 0.16.1 or later. Only the tree needs to be turned on (see above); panes work right away.
 
 - Worktree badges need `git` on the daemon host and are left out without it.
-- Deleting sessions and projects uses the `paseo` CLI on the daemon host.
+- Stopping team sessions and deleting sessions and projects uses the `paseo` CLI on the daemon host.
+- Team planning and execution require a configured Paseo provider/profile; creating and cleaning up Git worktrees also requires `git` on the daemon host.
 
-The sidebar and panes are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic, following the app language.
+The sidebar, panes and team controls are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic, following the app language.
 
 ## Data access and limits
 

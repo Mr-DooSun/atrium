@@ -1,7 +1,7 @@
 # Atrium Team 1판 구현 계획
 
 기준: [요구사항](agent-team-requirements.md), [SDK 정적 검증](agent-team-sdk-check.md).
-상태: 사용자 승인 대기. 기능 코드는 아직 변경하지 않는다.
+상태: 사용자 승인 이후 구현·통합 검증 진행. 출시 승인 전 중단점과 PR 현황은 [출시 준비 초안](agent-team-release-checklist.md)을 참조한다.
 
 ## 목표와 범위
 
