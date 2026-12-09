@@ -1,0 +1,134 @@
+import { useQuery } from "@tanstack/react-query";
+import { getPaseoClient, useTranslation } from "@getpaseo/plugin/client";
+import { SettingsRow, SettingsSelect, SettingsAction } from "@getpaseo/plugin/client/ui";
+import type { AiSelection } from "../../shared/team/model";
+import {
+  providersForScope,
+  isTeamAiSelectionAvailable,
+  selectTeamProvider,
+  selectTeamModel,
+  selectedTeamModel,
+  selectableTeamModels,
+  teamProviders,
+  type ScopedProviderCatalog,
+  type TeamProvider,
+} from "./ai-selection";
+import { teamText } from "./strings";
+
+export interface TeamProviderCatalog {
+  state: "loading" | "ready" | "unavailable";
+  providers: TeamProvider[];
+  refresh(): void;
+}
+
+const EMPTY: TeamProvider[] = [];
+
+/** Share one catalog across the planner, team lead and all roles. The query never reads raw daemon
+ * config; the public provider snapshot is scoped to the host and workspace's working directory. */
+export function useTeamProviderCatalog(hostId: string | null, cwd?: string): TeamProviderCatalog {
+  const query = useQuery({
+    queryKey: ["atrium", "team", "providers", hostId, cwd],
+    enabled: hostId !== null,
+    queryFn: async (): Promise<ScopedProviderCatalog> => {
+      if (hostId === null) throw new Error("Provider catalog host is unavailable");
+      const snapshot = await getPaseoClient(hostId).providers.waitForReady({ cwd });
+      return { scope: { hostId, cwd }, providers: teamProviders(snapshot.entries) };
+    },
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
+  const providers = hostId !== null && query.isSuccess
+    ? providersForScope(query.data, { hostId, cwd }) : null;
+  return {
+    state: providers !== null ? "ready" : hostId !== null && query.isPending ? "loading" : "unavailable",
+    providers: providers ?? EMPTY,
+    refresh: () => { if (hostId !== null) void query.refetch(); },
+  };
+}
+
+type SelectOption = { label: string; value: string };
+function withRetained(options: SelectOption[], value: string, label: (id: string) => string): SelectOption[] {
+  return value !== "" && !options.some((option) => option.value === value)
+    ? [{ value, label: label(value) }, ...options] : options;
+}
+
+export function TeamAiSelect({
+  catalog, value, onChange, disabled = false,
+}: {
+  catalog: TeamProviderCatalog;
+  value: AiSelection | null;
+  onChange: (selection: AiSelection) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation(teamText);
+  if (catalog.state !== "ready") {
+    return catalog.state === "loading"
+      ? <SettingsRow label={t("loadingProviders")} />
+      : <SettingsAction label={t("providersFailed")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />;
+  }
+
+  const available = catalog.providers.filter((entry) => entry.available);
+  const providerId = value?.providerId ?? "";
+  const provider = available.find((entry) => entry.id === providerId);
+  const unavailable = (id: string) => t("unavailableChoice", { name: id });
+  const defaultOption = { label: t("providerDefault"), value: "" };
+  const providerOptions = [
+    ...(providerId === "" ? [{ value: "", label: t("selectProvider") }] : []),
+    ...available.map((entry) => ({ value: entry.id, label: entry.label })),
+  ];
+  const model = provider && value ? selectedTeamModel(provider, value.modelId) : undefined;
+  const models = provider ? selectableTeamModels(provider) : [];
+  const thinkingOptions = model?.thinkingOptions ?? [];
+  const modes = provider?.modes ?? [];
+  const invalid = value !== null && !isTeamAiSelectionAvailable(catalog.providers, value);
+
+  return <>
+    <SettingsSelect
+      testID="team-provider"
+      label={t("provider")}
+      value={providerId}
+      options={withRetained(providerOptions, providerId, unavailable)}
+      onValueChange={(next) => {
+        if (!disabled && next !== providerId && available.some((entry) => entry.id === next)) onChange(selectTeamProvider(next));
+      }}
+      disabled={disabled || available.length === 0}
+      error={invalid ? t("selectedUnavailable") : undefined}
+    />
+    {available.length === 0 && <SettingsAction label={t("noProviders")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
+    {provider && value && <>
+      {(models.length > 0 || value.modelId !== null) && <SettingsSelect
+        testID="team-model"
+        label={t("model")}
+        value={value.modelId ?? ""}
+        options={withRetained([defaultOption, ...models.map(({ id, label }) => ({ value: id, label }))], value.modelId ?? "", unavailable)}
+        onValueChange={(next) => {
+          if (disabled || next === (value.modelId ?? "")) return;
+          if (next === "" || models.some((entry) => entry.id === next)) onChange(selectTeamModel(value, next || null));
+        }}
+        disabled={disabled}
+      />}
+      {(thinkingOptions.length > 0 || value.thinkingOptionId !== null) && <SettingsSelect
+        testID="team-effort"
+        label={t("reasoning")}
+        value={value.thinkingOptionId ?? ""}
+        options={withRetained([defaultOption, ...thinkingOptions.map(({ id, label }) => ({ value: id, label }))], value.thinkingOptionId ?? "", unavailable)}
+        onValueChange={(next) => {
+          if (!disabled && (next === "" || thinkingOptions.some((entry) => entry.id === next))) onChange({ ...value, thinkingOptionId: next || null });
+        }}
+        disabled={disabled}
+      />}
+      {(modes.length > 0 || value.modeId !== null) && <SettingsSelect
+        testID="team-mode"
+        label={t("mode")}
+        value={value.modeId ?? ""}
+        options={withRetained([defaultOption, ...modes.map(({ id, label }) => ({ value: id, label }))], value.modeId ?? "", unavailable)}
+        onValueChange={(next) => {
+          if (!disabled && (next === "" || modes.some((entry) => entry.id === next))) onChange({ ...value, modeId: next || null });
+        }}
+        disabled={disabled}
+      />}
+    </>}
+  </>;
+}

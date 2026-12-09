@@ -7,7 +7,7 @@ import { pluginId, pluginRoot } from "./helpers/plugin-root.ts";
 
 // client/ of the plugin under test (ATRIUM_PLUGIN); Atrium is the repository root.
 const root = join(pluginRoot, "client");
-const resources = new Set(["sidebar-strings.ts", "chat-strings.ts"]);
+const resources = new Set(["sidebar-strings.ts", "chat-strings.ts", "team/strings.ts"]);
 const aliases = new Set(["서버", "플러그인", "마켓플레이스"]);
 
 async function files(dir: string): Promise<string[]> {
