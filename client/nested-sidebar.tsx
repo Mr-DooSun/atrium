@@ -38,6 +38,8 @@ import { RenameButton, RenameModal, renameFallback, useRename } from "./rename";
 import { DeleteButton, DeleteSessionModal, DeleteWorkspaceModal, useDelete } from "./delete";
 import { canDeleteProject, canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
+import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
+import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { ProjectTile } from "./project-tile";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import { RecentlyArchived } from "./recent-archive";
@@ -86,7 +88,7 @@ import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
 import { ToolboxMovedNotice } from "./toolbox-moved";
-import { displayedOrder, hiddenKeySet, isHiddenProject, reorderSection, sectionSaved, visibleProjectBlocks } from "./sidebar-visibility";
+import { displayedOrder, hiddenKeySet, reorderGroupMembers, reorderProjectUnits, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentRows } from "./subagent-rows";
@@ -130,6 +132,7 @@ interface DragTarget {
 const DragTargetContext = createContext<DragTarget | null>(null);
 interface Drag extends DragTarget {
   readonly dy: number;
+  readonly intoGroup?: string;
 }
 /** Where the dragged item would land: on this item's top or bottom edge. */
 interface DropMark extends DragTarget {
@@ -183,7 +186,7 @@ interface Ctx {
   drag: Drag | null;
   dropMark: DropMark | null;
   /** `dy`: how far the pointer moved since the press; `pageY`: where it is now on the page. */
-  dragMove(target: DragTarget, dy: number, pageY: number): void;
+  dragMove(target: DragTarget, dy: number, pageY: number, pageX: number): void;
   /** Drops the dragged item where it is, or cancels the drag when `dy` is null. */
   dragEnd(target: DragTarget, dy: number | null): void;
   /** Keeps the item's view (its whole block) or its head (its own row) for measuring. */
@@ -207,6 +210,8 @@ interface Ctx {
   subagentRunning(agentKey: string): boolean;
   /** Opens the dialog that puts a session (by node key) in a group. */
   pickGroup(key: string, name: string): void;
+  pickProjectGroup(key: string): void;
+  folderLabel(key: string): string | undefined;
 }
 
 /** Group keys → member keys, plus a key → ref lookup. */
@@ -325,6 +330,22 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     return map;
   }, [byRoot]);
   const order = useProjectOrder();
+  const [projectGroupPick, setProjectGroupPick] = useState<ProjectGroupPick | null>(null);
+  const projectGroupOf = useCallback((key: string) => {
+    const ref = projectRefs.get(key);
+    const root = projectRoot.get(key)?.root;
+    return ref && root ? findProjectGroup(order.projectGroups, ref.hostId, root) : undefined;
+  }, [projectRefs, projectRoot, order.projectGroups]);
+  const pickProjectGroup = useCallback((key: string) => {
+    const ref = projectRefs.get(key);
+    const root = projectRoot.get(key)?.root;
+    if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root });
+  }, [projectRefs, projectRoot]);
+  const folderLabel = useCallback((key: string) => {
+    if (!projectGroupOf(key)) return undefined;
+    const root = projectRoot.get(key)?.root;
+    return root?.split(/[\\/]/).filter(Boolean).pop() ?? root;
+  }, [projectGroupOf, projectRoot]);
   const rootOf = useCallback((key: string) => projectRoot.get(key)?.orderKey ?? key, [projectRoot]);
   // An order saved before hosts were told apart names root folders: each such entry stands for
   // that folder's projects on every host until the order is saved again.
@@ -352,11 +373,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [hostSections, projectRefs],
   );
   const hiddenKeys = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
-  // Order keys of hidden projects: their place in the saved order survives reordering the rest.
-  const hiddenRoots = useMemo(
-    () => new Set(projects.filter((r) => isHiddenProject(r, hiddenKeys)).map((r) => rootOf(r.key))),
-    [projects, hiddenKeys, rootOf],
-  );
 
   // Projects with sessions in tree order (most recent work first), then empty ones by name.
   const allBlocks = useMemo(() => {
@@ -388,6 +404,12 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Sessions put in a group by hand leave their project's tree and show in the group.
   const split = useMemo(() => splitGroups(blocks, order.groups), [blocks, order.groups]);
   const treeBlocks = split.blocks;
+  const projectUnits = useMemo(() => groupProjectBlocks(treeBlocks, projectGroupOf), [treeBlocks, projectGroupOf]);
+  const unitMap = useMemo(() => new Map(projectUnits.map((unit) => [unit.key, unit])), [projectUnits]);
+  const unitHost = useCallback((key: string) => {
+    const unit = unitMap.get(key);
+    return hostSections && unit?.group ? unit.group.hostId : hostOf(key);
+  }, [unitMap, hostSections, hostOf]);
   const groupLists = useMemo(
     () => order.groups.map((group) => ({ group, nodes: split.groups.get(group.id) ?? [] })),
     [order.groups, split],
@@ -396,28 +418,39 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pickGroup = useCallback((key: string, name: string) => setPicking({ key, name }), []);
 
   const [reordering, setReordering] = useState(false);
-  // A project moves among its own host's projects: a place in another host's section would not show.
-  const sectionOf = useCallback(
-    (key: string) => blocks.filter((b) => hostOf(b.projectKey) === hostOf(key)),
-    [blocks, hostOf],
-  );
+  // Top-level groups and ungrouped folders move among the host's visible units. Member folders
+  // move only among their own group's children; the flat saved order remains backward compatible.
+  const siblingKeys = useCallback((key: string) => {
+    const group = projectGroupOf(key);
+    if (group) return unitMap.get(projectGroupKey(group.id))?.blocks.map((block) => block.projectKey) ?? [];
+    return projectUnits.filter((unit) => unitHost(unit.key) === unitHost(key)).map((unit) => unit.key);
+  }, [projectGroupOf, unitMap, projectUnits, unitHost]);
   const projectIndex = useMemo(() => {
     const map = new Map<string, { index: number; last: number }>();
-    for (const b of blocks) {
-      const section = sectionOf(b.projectKey);
-      map.set(b.projectKey, { index: section.indexOf(b), last: section.length - 1 });
+    for (const key of [...projectUnits.map((unit) => unit.key), ...blocks.map((block) => block.projectKey)]) {
+      const siblings = siblingKeys(key);
+      map.set(key, { index: siblings.indexOf(key), last: siblings.length - 1 });
     }
     return map;
-  }, [blocks, sectionOf]);
-  const moveProject = useCallback(
-    (key: string, delta: -1 | 1) => {
-      const shown = sectionOf(key).map((b) => rootOf(b.projectKey));
-      const host = hostOf(key);
-      order.save(reorderSection(baseOrder, move(shown, sectionSaved(baseOrder, host), rootOf(key), delta), host, hiddenRoots));
-    },
-    [sectionOf, hostOf, order, baseOrder, rootOf, hiddenRoots],
-  );
-  const projectsGroupOf = useCallback((projectKey: string) => projectsGroup(hostOf(projectKey)), [hostOf]);
+  }, [projectUnits, blocks, siblingKeys]);
+  const saveProjectSiblings = useCallback((key: string, next: readonly string[]) => {
+    const group = projectGroupOf(key);
+    if (group) {
+      order.save(reorderGroupMembers(baseOrder, next.map(rootOf)));
+      return;
+    }
+    const host = unitHost(key);
+    const roots = next.flatMap((unitKey) => unitMap.get(unitKey)?.blocks.map((block) => rootOf(block.projectKey)) ?? []);
+    order.save(reorderProjectUnits(baseOrder, roots, host));
+  }, [projectGroupOf, rootOf, order, baseOrder, unitHost, unitMap]);
+  const moveProject = useCallback((key: string, delta: -1 | 1) => {
+    const siblings = siblingKeys(key);
+    saveProjectSiblings(key, move(siblings, [], key, delta));
+  }, [siblingKeys, saveProjectSiblings]);
+  const projectsGroupOf = useCallback((key: string) => {
+    const group = projectGroupOf(key);
+    return group ? `${PROJECTS}\u0000members:${group.id}` : projectsGroup(unitHost(key));
+  }, [projectGroupOf, unitHost]);
 
   // Desktop drag. The pressed item's siblings are measured when the press begins, on the page, so
   // the measures are fresh (react-native-web reports layout only when a size changes, not when a
@@ -463,7 +496,27 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   /** The scroll view's frame, measured for where its edges are on the page. */
   const frameRef = useRef<View>(null);
   const scroll = useRef({ y: 0, top: 0, height: 0, content: 0 });
-  const active = useRef<{ target: DragTarget; dy: number; pageY: number; startScroll: number } | null>(null);
+  const active = useRef<{ target: DragTarget; dy: number; pageY: number; pageX: number; startScroll: number } | null>(null);
+  const measuredGroups = useRef<{ zones: ProjectGroupDropZone[]; scrollY: number }>({ zones: [], scrollY: 0 });
+  const measureGroupTargets = useCallback((target: DragTarget) => {
+    const measurement = { zones: [] as ProjectGroupDropZone[], scrollY: scroll.current.y };
+    measuredGroups.current = measurement;
+    const project = projectRefs.get(target.key);
+    if (!project || reordering || !isProjectsGroup(target.group)) return;
+    const current = projectGroupOf(target.key);
+    for (const unit of projectUnits) {
+      const group = unit.group;
+      if (!group || group.hostId !== project.hostId || group.id === current?.id || group.members.length >= 1000) continue;
+      const header = registry.current.get(projectsGroupOf(unit.key))?.get(unit.key)?.head;
+      header?.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) measurement.zones.push({ id: group.id, x, y, width, height });
+      });
+    }
+  }, [projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf]);
+  const groupAtPointer = (x: number, y: number) => {
+    const { zones, scrollY } = measuredGroups.current;
+    return projectGroupDropAt(zones, x, y + scroll.current.y - scrollY);
+  };
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopTimer = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
@@ -484,7 +537,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (next === y) return;
     scroll.current.y = next;
     scrollRef.current?.scrollTo({ y: next, animated: false });
-    setDrag({ group: a.target.group, key: a.target.key, dy: offset(a) });
+    setDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(a.pageX, a.pageY) });
   }, []);
   const pressedRef = useRef<DragTarget | null>(null);
   // Pane drag: a session dragged out of the sidebar toward the panes screen. While it lasts the
@@ -531,15 +584,18 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pressed = useCallback(
     (target: DragTarget) => {
       pressedRef.current = target;
-      if (!compactRef.current) measureGroup(target.group);
+      if (!compactRef.current) {
+        measureGroup(target.group);
+        measureGroupTargets(target);
+      }
     },
-    [measureGroup],
+    [measureGroup, measureGroupTargets],
   );
   const dragMove = useCallback(
-    (target: DragTarget, dy: number, pageY: number) => {
+    (target: DragTarget, dy: number, pageY: number, pageX: number) => {
       const a = active.current;
       if (!a || a.target.group !== target.group || a.target.key !== target.key) {
-        active.current = { target, dy, pageY, startScroll: scroll.current.y };
+        active.current = { target, dy, pageY, pageX, startScroll: scroll.current.y };
         frameRef.current?.measureInWindow((_x, top, _w, height) => {
           scroll.current.top = top;
           scroll.current.height = height;
@@ -549,8 +605,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       } else {
         a.dy = dy;
         a.pageY = pageY;
+        a.pageX = pageX;
       }
-      setDrag({ group: target.group, key: target.key, dy: offset(active.current!) });
+      setDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(pageX, pageY) });
     },
     [stopTimer, tick],
   );
@@ -572,15 +629,22 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       setDrag(null);
       dragEndedAt.current = Date.now();
       if (rawDy === null) return;
+      if (a && isProjectsGroup(target.group) && !reordering) {
+        const destination = groupAtPointer(a.pageX, a.pageY);
+        const ref = projectRefs.get(target.key);
+        const root = projectRoot.get(target.key)?.root;
+        if (destination && ref && root) {
+          order.saveProjectGroups((groups) => moveProjectToGroup(groups, destination, ref.hostId, root));
+          return;
+        }
+      }
       const dy = a ? rawDy + scroll.current.y - a.startScroll : rawDy;
       const land = landing(target, dy);
       if (!land) return;
       const shown = land.all.map((b) => b.key);
       if (isProjectsGroup(target.group)) {
         // Within the dragged project's host section; other hosts' places are left as they are.
-        const host = hostOf(target.key);
-        const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
-        order.save(reorderSection(baseOrder, next, host, hiddenRoots));
+        saveProjectSiblings(target.key, placeAt(shown, [], target.key, land.at));
       } else if (sessionGroupId(target.group) !== null) {
         // A group's own rows: their order is the group's member order.
         order.saveGroups(orderMembers(order.groups, sessionGroupId(target.group)!, placeAt(shown, [], target.key, land.at)));
@@ -589,10 +653,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
       }
     },
-    [landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer],
+    [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot],
   );
   const dropMark = useMemo((): DropMark | null => {
-    if (!drag) return null;
+    if (!drag || drag.intoGroup) return null;
     const land = landing(drag, drag.dy);
     if (!land) return null;
     const others = land.all.filter((b) => b.key !== drag.key);
@@ -674,7 +738,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         return;
       }
     }
-    dragMove(target, lastY.current - pressY.current, lastY.current);
+    dragMove(target, lastY.current - pressY.current, lastY.current, lastX.current);
   };
   const stepRef = useRef(step);
   stepRef.current = step;
@@ -793,10 +857,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // group are left as they are.
   const openRoots = useMemo(
     () => [
-      ...treeBlocks.filter((b) => !shown.has(b.projectKey)).flatMap((b) => b.roots),
+      ...treeBlocks.filter((b) => !shown.has(b.projectKey) && !shown.has(projectGroupKey(projectGroupOf(b.projectKey)?.id ?? ""))).flatMap((b) => b.roots),
       ...groupLists.filter((g) => !shown.has(sessionGroupKey(g.group.id))).flatMap((g) => g.nodes.map((n) => n.node)),
     ],
-    [treeBlocks, groupLists, shown],
+    [treeBlocks, groupLists, shown, projectGroupOf],
   );
   const bulkRows = useMemo(() => parentRowKeys(openRoots, hasSubagents), [openRoots, hasSubagents]);
   const anyOpen = useMemo(() => openParentRows(openRoots, hasSubagents, shown).length > 0, [openRoots, hasSubagents, shown]);
@@ -886,6 +950,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     subagents: subagentsOf,
     subagentRunning,
     pickGroup,
+    pickProjectGroup,
+    folderLabel,
   };
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
@@ -965,13 +1031,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
               ctx={ctx}
             />
           ))}
-      {treeBlocks.map((project, i) => {
-        const host = hostOf(project.projectKey);
-        const first = host !== null && (i === 0 || hostOf(treeBlocks[i - 1].projectKey) !== host);
+      {projectUnits.map((unit, i) => {
+        const host = unitHost(unit.key);
+        const first = host !== null && (i === 0 || unitHost(projectUnits[i - 1].key) !== host);
         return (
-          <Fragment key={project.projectKey}>
+          <Fragment key={unit.key}>
             {first ? <HostHeader hostId={host} first={i === 0} ctx={ctx} /> : null}
-            <ProjectBlock project={project} ctx={ctx} />
+            {unit.group ? <ProjectFolderGroup unit={unit} onEdit={() => setProjectGroupPick({ hostId: unit.group!.hostId, group: unit.group! })} ctx={ctx} /> : <ProjectBlock project={unit.blocks[0]} ctx={ctx} />}
           </Fragment>
         );
       })}
@@ -980,6 +1046,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </ScrollView>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
+    {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
+      folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
+      onClose={() => setProjectGroupPick(null)} onChange={order.saveProjectGroups} p={p} /> : null}
     <GroupPicker
       pick={picking}
       groups={order.groups}
@@ -1155,6 +1224,80 @@ function HostHeader({ hostId, first, ctx }: { hostId: string; first: boolean; ct
         {label}
       </Text>
     </View>
+  );
+}
+
+/** The named group sits above the existing project blocks, retaining their individual controls. */
+function ProjectFolderGroup({ unit, onEdit, ctx }: {
+  unit: ProjectUnit<{ projectKey: string; roots: readonly TreeNode[]; grouped?: number }>;
+  onEdit(): void;
+  ctx: Ctx;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const { p } = ctx;
+  const [hovered, setHovered] = useState(false);
+  const group = unit.group!;
+  const open = !ctx.collapsed.has(unit.key);
+  const accent = groupAccent(p, group);
+  const dropping = ctx.drag?.intoGroup === group.id;
+  const target = useMemo(() => ({ group: ctx.projectsGroup(unit.key), key: unit.key }), [ctx.projectsGroup, unit.key]);
+  const source = useDragSource(target, ctx);
+  const keys = useMemo(() => new Set(unit.blocks.map((block) => block.projectKey)), [unit.blocks]);
+  const urgency = useUrgentInProjects(keys, !open);
+  const agents = new Set<string>();
+  if (!open) for (const block of unit.blocks) for (const node of block.roots) {
+    const agent = nodeAgentKey(node);
+    if (agent) agents.add(agent);
+    descendantAgents(node, agents);
+  }
+  const pending = [...agents].some((key) => {
+    const ref = ctx.agentRefs.get(key);
+    return ref && ctx.hasPendingPermission(ref);
+  });
+  const status = pending ? "needs_input" : mostUrgent(urgency, [...agents].some(ctx.subagentRunning) ? "running" : null);
+  const { index, last } = ctx.projectIndex.get(unit.key) ?? { index: 0, last: 0 };
+  const count = unit.blocks.reduce((sum, block) => sum + topLevelSessions(block.roots), 0);
+  const activeKey = ctx.view.active.workspace?.key ?? null;
+  const active = useWorkspaces({ where: (w) => !open && w.ref.key === activeKey && keys.has(w.project.key) }).length > 0;
+  return (
+    <DragItem target={target} inset={0} paddingBottom={PROJECT.blockGap} ctx={ctx}>
+      <View style={{ borderWidth: 1, borderColor: dropping ? accent : `${accent}85`, borderRadius: 10, backgroundColor: `${accent}12` }}>
+        <View {...source} onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+          <Pressable accessibilityRole="button" accessibilityLabel={group.name} accessibilityState={{ expanded: open, selected: active }}
+            onPress={ctx.guard(() => { if (!ctx.reordering) ctx.toggle(unit.key); })}
+            onLongPress={ctx.compact && !ctx.reordering ? onEdit : undefined}
+            style={({ pressed }) => ({
+              minHeight: 44, borderTopLeftRadius: 9, borderTopRightRadius: 9, borderBottomLeftRadius: open || ctx.reordering ? 0 : 9, borderBottomRightRadius: open || ctx.reordering ? 0 : 9, paddingHorizontal: 8, paddingRight: ctx.reordering ? 64 : 38,
+              flexDirection: "row", alignItems: "center", gap: 7,
+              backgroundColor: dropping ? `${accent}65` : pressed || hovered ? `${accent}35` : `${accent}25`,
+            })}>
+            <Icon name={ctx.reordering ? "GripVertical" : open ? "ChevronDown" : "ChevronRight"} size={15} color={accent} />
+            <View style={{ width: 25, height: 25, borderRadius: 6, backgroundColor: `${accent}35`, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="Layers" size={16} color={accent} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 14, fontWeight: "700" }}>{group.name}</Text>
+              {dropping ? <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 11, fontWeight: "600" }}>{t("projectGroupDrop")}</Text> : null}
+            </View>
+            {!open && count > 0 ? <Text style={{ fontSize: 12, color: p.foreground }}>{count}</Text> : null}
+            {!open && status !== "done" ? <StatusMark bucket={status} p={p} /> : null}
+            <View style={{ backgroundColor: `${accent}35`, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 2 }}>
+              <Text style={{ color: p.foreground, fontSize: 11, fontWeight: "600" }}>{unit.blocks.length}</Text>
+            </View>
+          </Pressable>
+          {ctx.reordering ? <View style={{ position: "absolute", right: 5, top: 10, flexDirection: "row", gap: 2 }}>
+            <MoveButton up disabled={index === 0} onPress={() => ctx.moveProject(unit.key, -1)} p={p} />
+            <MoveButton up={false} disabled={index >= last} onPress={() => ctx.moveProject(unit.key, 1)} p={p} />
+          </View> : <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupEdit")} onPress={ctx.guard(onEdit)} hitSlop={6}
+            style={({ pressed }) => ({ position: "absolute", top: 8, right: 5, width: 28, height: 28, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? `${accent}50` : "transparent" })}>
+            <Icon name="Ellipsis" size={18} color={p.foreground} />
+          </Pressable>}
+        </View>
+        {open || ctx.reordering ? <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
+          {unit.blocks.map((block) => <ProjectBlock key={block.projectKey} project={block} ctx={ctx} />)}
+        </View> : null}
+      </View>
+    </DragItem>
   );
 }
 
@@ -1534,7 +1677,7 @@ function DragItem({
           ? {
               transform: [{ translateY: dragged.dy }],
               zIndex: 10,
-              opacity: 0.85,
+              opacity: dragged.intoGroup ? 0.35 : 0.85,
               borderRadius: 8,
               backgroundColor: ctx.p.background,
             }
@@ -1790,12 +1933,16 @@ function useUrgentBelow(node: TreeNode, folded: boolean, ctx: Ctx): Bucket {
 
 /** The same for a folded project: Paseo's own state of each of its workspaces. */
 function useUrgentInProject(reference: ProjectRef, folded: boolean): Bucket {
+  return useUrgentInProjects(new Set([reference.key]), folded);
+}
+
+function useUrgentInProjects(keys: ReadonlySet<string>, folded: boolean): Bucket {
   const counts = URGENT.map(
     (level) =>
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
         where: (w) =>
-          folded && w.project.key === reference.key && !w.background && !w.archivingAt && w.indicator === level,
+          folded && keys.has(w.project.key) && !w.background && !w.archivingAt && w.indicator === level,
       }).length,
   );
   return URGENT[counts.findIndex((n) => n > 0)] ?? "done";
@@ -2283,7 +2430,9 @@ function ProjectRow({
   ctx: Ctx;
 }) {
   const { t } = useTranslation(sidebarText);
-  const displayName = useProject(reference, (pr) => pr.displayName);
+  const projectName = useProject(reference, (pr) => pr.displayName);
+  const folder = ctx.folderLabel(reference.key);
+  const displayName = folder ?? projectName;
   const host = ctx.hostLabel(reference.hostId);
   // Menus and the hide dialog name the host too, so the right one of two same-named projects is meant.
   const name = displayName && host ? `${displayName} · ${host}` : displayName;
@@ -2320,6 +2469,7 @@ function ProjectRow({
       onClose={() => setMenu(false)}
       onReorder={ctx.startReorder}
       onHide={hide.begin}
+      onProjectGroup={() => ctx.pickProjectGroup(reference.key)}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
@@ -2342,7 +2492,7 @@ function ProjectRow({
           minHeight: ROW.minHeight,
           paddingVertical: ROW.paddingVertical,
           paddingLeft: 8,
-          paddingRight: canDelete ? 92 : 64,
+          paddingRight: ctx.reordering ? 64 : hovered ? (canDelete ? 120 : 92) : !open && urgent !== "done" ? 88 : 64,
           borderRadius: 8,
           flexDirection: "row",
           alignItems: "center",
@@ -2363,9 +2513,9 @@ function ProjectRow({
         <ProjectTile project={reference} p={p} size={16} />
         {/* Not selectable, so dragging the header never selects its name. */}
         <Text
-          numberOfLines={1}
+          numberOfLines={folder ? 2 : 1}
           selectable={false}
-          style={{ flexShrink: 1, color: holdsActive ? p.foreground : p.muted, fontSize: 14, fontWeight: holdsActive ? "600" : "400", textAlign: "left" }}
+          style={{ flexShrink: 1, minWidth: 0, color: holdsActive || folder ? p.foreground : p.muted, fontSize: 14, lineHeight: 18, fontWeight: holdsActive ? "600" : "400", textAlign: "left" }}
         >
           {displayName}
         </Text>
@@ -2402,8 +2552,8 @@ function ProjectRow({
         <Icon name="Plus" size={14} color={p.muted} />
       </Pressable>
       {!open && !ctx.reordering && urgent !== "done" && !(hovered && !hide.confirming && !del.confirming) ? (
-        // Same slot as the hide button, which takes it over on hover, as rows do with archive.
-        <View pointerEvents="none" style={{ position: "absolute", right: 38, top: ROW.paddingVertical }}>
+        // Same slot as the hide button, which takes it over on hover.
+        <View pointerEvents="none" style={{ position: "absolute", right: 66, top: ROW.paddingVertical }}>
           <StatusMark bucket={urgent} p={p} />
         </View>
       ) : null}
@@ -2415,7 +2565,7 @@ function ProjectRow({
           onPress={ctx.guard(hide.begin)}
           style={({ pressed }) => ({
             position: "absolute",
-            right: 34,
+            right: 62,
             top: 6,
             width: 24,
             height: 24,
@@ -2428,6 +2578,13 @@ function ProjectRow({
           <Icon name="EyeOff" size={14} color={p.muted} />
         </Pressable>
       ) : null}
+      {!hide.confirming && !del.confirming ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupOptions")} hitSlop={6}
+          onPress={ctx.guard(() => ctx.pickProjectGroup(reference.key))}
+          style={({ pressed }) => ({ position: "absolute", right: 34, top: 6, width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}>
+          <Icon name="Layers" size={15} color={hovered ? p.foreground : p.muted} />
+        </Pressable>
+      ) : null}
       {hovered && canDelete && !hide.confirming && !del.confirming ? (
         <Pressable
           accessibilityRole="button"
@@ -2436,7 +2593,7 @@ function ProjectRow({
           onPress={ctx.guard(del.begin)}
           style={({ pressed }) => ({
             position: "absolute",
-            right: 62,
+            right: 90,
             top: 6,
             width: 24,
             height: 24,
