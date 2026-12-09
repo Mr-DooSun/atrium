@@ -23,6 +23,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- Edit project names and see the current group directly in project settings; use the project + menu to choose a new chat or agent team.
 - Consolidate sidebar row actions into a single ellipsis menu; bring hidden projects back and remove the send-to-panes row button.
 
 ### Fixed

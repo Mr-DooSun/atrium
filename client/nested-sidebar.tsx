@@ -37,9 +37,10 @@ import { RenameModal, renameFallback, useRename, useProjectRename } from "./rena
 import { DeleteSessionModal, DeleteWorkspaceModal, useDelete } from "./delete";
 import { canDeleteProject, canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
-import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
+import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { RecentlyArchived } from "./recent-archive";
+import { ProjectAddButton } from "./project-add-button";
 import { MoveButton, RowMenuButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
   beginSessionDrag,
@@ -213,6 +214,7 @@ interface Ctx {
   /** Opens the dialog that puts a session (by node key) in a group. */
   pickGroup(key: string, name: string): void;
   pickProjectGroup(key: string): void;
+  projectGroupOf(key: string): ProjectGroup | undefined;
   folderLabel(key: string): string | undefined;
   projectAlias(key: string): string | undefined;
   saveProjectAlias(key: string, name: string | null): Promise<void>;
@@ -967,6 +969,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     subagentRunning,
     pickGroup,
     pickProjectGroup,
+    projectGroupOf,
     folderLabel,
     projectAlias: (key) => {
       const orderKey = projectRoot.get(key)?.orderKey;
@@ -2499,7 +2502,6 @@ function ProjectRow({
   );
   const del = useDelete(deleteTarget, null, ctx.view.navigation.openProject);
   const canDelete = canDeleteProject({ ownHost, hostId: reference.hostId });
-  const [menu, setMenu] = useState(false);
   const { index, last } = ctx.projectIndex.get(reference.key) ?? { index: 0, last: 0 };
   const dragTarget = useContext(DragTargetContext);
   const dragSource = useDragSource(dragTarget, ctx);
@@ -2516,16 +2518,14 @@ function ProjectRow({
   if (!name) return null;
   return (
     <>
-    <RenameModal state={rename} fallback={{ kind: "project", name: folder ?? project?.name ?? actualFolder ?? "" }} p={p} />
     <DeleteWorkspaceModal name={name} state={del} p={p} />
     <ProjectMenu
       name={name}
-      open={menu}
-      onClose={() => setMenu(false)}
-      onReorder={ctx.startReorder}
-      onRename={project?.root ? rename.begin : undefined}
+      rename={rename}
+      fallback={folder ?? project?.name ?? actualFolder ?? ""}
+      group={ctx.projectGroupOf(reference.key)}
+      onReorder={ctx.compact ? ctx.startReorder : undefined}
       onProjectGroup={() => ctx.pickProjectGroup(reference.key)}
-      onCreateTeam={createTeam}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
@@ -2543,7 +2543,7 @@ function ProjectRow({
         onPress={ctx.guard(() => (ctx.reordering ? undefined : ctx.toggle(reference.key)))}
         // Desktop reorders by dragging, so a long press does nothing there. Compact layouts have no
         // hover or drag: a long press opens a menu with reordering and removing the project.
-        onLongPress={ctx.compact && !ctx.reordering ? () => setMenu(true) : undefined}
+        onLongPress={ctx.compact && !ctx.reordering && project?.root ? rename.begin : undefined}
         style={({ pressed }) => ({
           minHeight: ROW.minHeight,
           paddingVertical: ROW.paddingVertical,
@@ -2585,33 +2585,17 @@ function ProjectRow({
         </View>
       ) : (
       <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("newWorkspaceIn", { name })}
-        hitSlop={6}
-        onPress={ctx.guard(() => ctx.view.navigation.openProject(reference))}
-        style={({ pressed }) => ({
-          position: "absolute",
-          right: 6,
-          top: 6,
-          width: 24,
-          height: 24,
-          borderRadius: 6,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: pressed ? p.pressed : "transparent",
-        })}
-      >
-        <Icon name="Plus" size={14} color={p.muted} />
-      </Pressable>
+      <ProjectAddButton name={name} p={p} compact={ctx.compact} guard={ctx.guard}
+        onChat={() => ctx.view.navigation.openProject(reference)}
+        onTeam={createTeam} />
       {!open && urgent !== "done" ? (
         <View pointerEvents="none" style={{ position: "absolute", right: 66, top: ROW.paddingVertical }}>
           <StatusMark bucket={urgent} p={p} />
         </View>
       ) : null}
-      {!del.confirming && !rename.editing ? (
+      {!del.confirming && !rename.editing && project?.root ? (
         <View style={{ position: "absolute", right: 34, top: 6 }}>
-          <RowMenuButton onPress={ctx.guard(() => setMenu(true))} p={p} />
+          <RowMenuButton onPress={ctx.guard(rename.begin)} p={p} />
         </View>
       ) : null}
       </>

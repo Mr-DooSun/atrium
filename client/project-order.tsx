@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { getProjectOrder, setNodeOrder, setProjectOrder, setProjectName, projectOrderKey, type NodeOrders } from "../shared/project-order";
 import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import type { HiddenProject } from "../shared/project-rpc";
@@ -12,6 +12,7 @@ import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
+import { MAX_NAME_LENGTH, type RenameState } from "./rename";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
 const KEY = PROJECT_ORDER_KEY;
@@ -259,71 +260,69 @@ export function MoveButton({ up, disabled, onPress, p }: { up: boolean; disabled
   );
 }
 
-/** Compact layouts have no hover: a long press on a project header offers these two. */
-export function ProjectMenu({
-  name,
-  open,
-  onClose,
-  onReorder,
-  onRename,
-  onProjectGroup,
-  onCreateTeam,
-  onDelete,
-  p,
-}: {
+/** Project settings directly edit the alias and show current membership. */
+export function ProjectMenu({ name, rename, fallback, group, onProjectGroup, onReorder, onDelete, p }: {
   name: string;
-  open: boolean;
-  onClose(): void;
-  onReorder(): void;
-  onRename?: () => void;
+  rename: RenameState;
+  fallback: string;
+  group?: ProjectGroup;
   onProjectGroup?: () => void;
-  onCreateTeam?: () => void;
-  /** Remove the Paseo project; absent when it can't work from here (another host). */
+  /** Compact layouts still need an accessible alternative to drag-and-drop. */
+  onReorder?: () => void;
   onDelete?: () => void;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const { t: teamT } = useTranslation(teamText);
-  const item = (icon: string, label: string, onPress: () => void, danger = false) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={() => {
-        onClose();
-        onPress();
-      }}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 10,
-        borderRadius: 8,
-        backgroundColor: pressed ? p.pressed : "transparent",
-      })}
-    >
+  const run = (action: () => void) => {
+    if (rename.pending) return;
+    rename.cancel();
+    action();
+  };
+  const action = (icon: string, label: string, onPress: () => void, danger = false) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={rename.pending}
+      onPress={() => run(onPress)}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, padding: 10,
+        borderRadius: 8, backgroundColor: pressed ? p.pressed : "transparent", opacity: rename.pending ? 0.45 : 1 })}>
       <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
       <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14 }}>{label}</Text>
     </Pressable>
   );
-  return (
-    <Modal
-      title={name}
-      icon={<Icon name="Folder" size={16} color={p.foreground} />}
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <Modal.Content>
-        {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
-        {onProjectGroup ? item("Layers", t("projectGroupOptions"), onProjectGroup) : null}
-        {item("ArrowUpDown", t("reorder"), onReorder)}
-        {onRename ? item("Pencil", t("rename"), onRename) : null}
-        {onDelete ? item("Trash2", t("deleteWorkspace"), onDelete, true) : null}
-      </Modal.Content>
-    </Modal>
-  );
+  return <Modal title={name} icon={<Icon name="Folder" size={16} color={p.foreground} />}
+    open={rename.editing} onOpenChange={(next) => { if (!next && !rename.pending) rename.cancel(); }}>
+    <Modal.Content contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <View style={{ gap: 7 }}>
+        <Text style={{ color: p.muted, fontSize: 12, fontWeight: "600" }}>{t("displayName")}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TextInput accessibilityLabel={t("displayName")} value={rename.draft} onChangeText={rename.setDraft}
+            placeholder={fallback} placeholderTextColor={p.muted} editable={!rename.pending}
+            maxLength={MAX_NAME_LENGTH} onSubmitEditing={rename.save} returnKeyType="done"
+            style={{ flex: 1, minWidth: 0, borderWidth: 1, borderColor: p.guide, borderRadius: 8,
+              paddingHorizontal: 10, paddingVertical: 9, color: p.foreground, fontSize: 14 }} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t("save")} disabled={rename.pending}
+            onPress={rename.save} style={({ pressed }) => ({ paddingHorizontal: 14, paddingVertical: 10,
+              borderRadius: 8, backgroundColor: pressed ? p.pressed : p.selected, opacity: rename.pending ? 0.5 : 1 })}>
+            <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13 }}>{t(rename.pending ? "saving" : "save")}</Text>
+          </Pressable>
+        </View>
+        <Text style={{ color: p.muted, fontSize: 12 }}>{t("renameFallbackProject", { name: fallback })}</Text>
+      </View>
+      {onProjectGroup ? <View style={{ gap: 7 }}>
+        <Text style={{ color: p.muted, fontSize: 12, fontWeight: "600" }}>{t("projectGroupOptions")}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${t("projectGroupOptions")}: ${group?.name ?? t("noProjectGroup")}`}
+          disabled={rename.pending} onPress={() => run(onProjectGroup)}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, padding: 10,
+            borderWidth: 1, borderColor: p.guide, borderRadius: 8, backgroundColor: pressed ? p.pressed : p.hover })}>
+          <Icon name="Layers" size={16} color={group?.color === undefined ? p.muted : p.projects[group.color] ?? p.muted} />
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: 14 }}>{group?.name ?? t("noProjectGroup")}</Text>
+          <Icon name="ChevronRight" size={15} color={p.muted} />
+        </Pressable>
+      </View> : null}
+      {onReorder ? action("ArrowUpDown", t("reorder"), onReorder) : null}
+      {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 5 }}>
+        {action("Trash2", t("deleteWorkspace"), onDelete, true)}
+      </View> : null}
+    </Modal.Content>
+  </Modal>;
 }
 
 // ── Session → pane drag ────────────────────────────────────────────────
