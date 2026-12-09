@@ -1,6 +1,6 @@
 # Atrium
 
-A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named session groups, restore for recently archived sessions and worktree badges.
+A Paseo plugin for working with many agents at once: an agent tree sidebar that also shows Claude Code and Codex subagents under their parent, with Collapse all and an option to start parent rows collapsed, split-view panes, named session groups, restore for recently archived sessions, worktree badges and built-in agent team management.
 
 > **MCP, plugins and usage limits moved to [Atrium Toolbox](https://github.com/Mr-DooSun/atrium/blob/main/plugins/atrium-toolbox/README.md).** The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts are now a separate plugin, `mr-doosun/atrium-toolbox`. Update Atrium first, then install Atrium Toolbox (see [Install](#install)).
 
@@ -13,6 +13,7 @@ A Paseo plugin for working with many agents at once: an agent tree sidebar that 
 ## Features
 
 - **Agent tree sidebar.** Workspaces and agents as a tree built from Paseo's parent agent records; sub-agents in their own worktrees show under the agent that started them. Drag projects and sessions to reorder them (long-press menu on mobile), rename workspaces, archive sessions, remove projects, and keep project-less chats in a pinned General section.
+- **Agent teams.** Create independent teams from a project or workspace, with an AI-assisted plan, your explicit approval, and a choice of Paseo provider, profile and model for each role. Teams can share a workspace or delegate across worktrees; manage their roles, execution limits, messages and completion from Atrium. See [OVERVIEW.md](OVERVIEW.md#agent-teams).
 - **Collapse all.** One press folds every row that has sub-sessions or built-in subagents, and a device setting starts such rows collapsed, so a long orchestration tree stays short. Rows you open by hand stay open, and opening a session under a folded row opens the rows above it.
 - **Project groups.** Bundle project folders on the same host under a named, colored header. Add or remove folders with checkboxes, drag folders into groups, and change names or colors immediately.
 - **Session groups.** Put the sessions you pick, from any project, under names of your own at the top of the sidebar; every client sees the same groups.
@@ -20,15 +21,15 @@ A Paseo plugin for working with many agents at once: an agent tree sidebar that 
 - **Built-in subagents.** Claude Code Agent-tool and Codex subagents appear as small rows under the agent that started them, with their type, task and running or failed state; finished ones fold into one "Subagents done: N" line. See [OVERVIEW.md](OVERVIEW.md#built-in-subagents).
 - **Worktree badges.** On session rows and single-agent workspace rows, a session in a linked git worktree shows its branch, the worktree's folder name and a colored bar, one color per worktree; a session in the main checkout shows its branch only when it is off the default branch. When you split work across several `git worktree` checkouts you can see at a glance which session runs where.
 
-The sidebar and panes are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic.
+The sidebar, panes and team controls are available in English, Korean, Japanese, Simplified Chinese, Spanish, French, Portuguese (Brazil), Russian and Arabic.
 
 See [OVERVIEW.md](OVERVIEW.md) for the full description.
 
 ## Requirements
 
 - Paseo 0.16.1 or later.
-- For deleting sessions and projects: the `paseo` CLI installed on the daemon host.
-- For worktree badges: `git` installed on the daemon host. Without it the sidebar works as usual, just without badges.
+- For stopping team sessions and deleting sessions and projects: the `paseo` CLI installed on the daemon host.
+- For team-owned worktree cleanup and worktree badges: `git` installed on the daemon host. Without it the sidebar works as usual, just without badges.
 
 ## Install
 
@@ -61,8 +62,8 @@ Or from Git: `paseo plugin add git:Mr-DooSun/atrium:plugins/atrium-toolbox`.
 Atrium runs on the daemon host with your user's permissions and sends no telemetry. In short:
 
 - It talks only to the Paseo daemon and the Paseo hosts the app is connected to.
-- It runs read-only `git` in session folders for worktree badges, and the `paseo` CLI only after you confirm a delete.
-- It reads only `$PASEO_HOME/server-id`, when the daemon API does not give the host ID. It writes the sidebar order file, the pane layout file and the `~/.paseo-chat` folder.
+- It runs read-only `git` for worktree badges and team cleanup checks, and uses the `paseo` CLI for requested team stops and confirmed deletes. Eligible team-owned workspaces are archived through Paseo, never forcibly removed by Atrium.
+- It reads `$PASEO_HOME/server-id` when needed for the host ID, and persists team records under `$PASEO_HOME/atrium/team/` alongside its existing sidebar, pane and chat data. It uses registered Paseo provider/profile identifiers, not authentication credentials.
 
 The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). What Atrium Toolbox reads and runs is in [its overview](plugins/atrium-toolbox/OVERVIEW.md#data-access-and-limits).
 

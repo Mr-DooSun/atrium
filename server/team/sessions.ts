@@ -321,6 +321,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     const candidates = models.filter((item) => ai.modelId === null ? item.isDefault : item.id === ai.modelId);
     if (candidates.length !== 1 || !candidates[0].id) refuse("invalid-model");
     const resolvedModelId = candidates[0].id;
+    if (!resolvedModelId.trim() || models.filter((item) => item.id === resolvedModelId).length !== 1) refuse("invalid-model");
     return {
       resolvedModelId,
       config: {

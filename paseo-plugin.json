@@ -1,32 +1,32 @@
 {
   "id": "atrium",
   "name": "Atrium",
-  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, Collapse all and start-collapsed parent rows for long orchestration trees, split-view panes, named project and session groups, one-click restore for recently archived sessions and worktree badges.",
+  "description": "Multi-agent sidebar for Paseo: an agent tree with Claude Code and Codex subagents (sub-agents) under their parent, Collapse all and start-collapsed parent rows for long orchestration trees, split-view panes, named project and session groups, one-click restore for recently archived sessions and worktree badges. Create and manage agent teams with AI-assisted planning, per-role profile selection and worktree delegation.",
   "translations": {
     "ko": {
-      "description": "Paseo용 멀티 에이전트 사이드바: 에이전트 트리에서 Claude Code와 Codex 서브에이전트(하위 에이전트)를 부모 아래에 보여 주고, 긴 오케스트레이션 트리를 위한 모두 접기와 상위 세션 처음부터 접기, 분할 보기 패널, 이름 붙인 프로젝트 그룹과 세션 그룹, 최근 보관한 세션 되살리기, worktree 배지를 제공합니다."
+      "description": "Paseo용 멀티 에이전트 사이드바: 에이전트 트리에서 Claude Code와 Codex 서브에이전트(하위 에이전트)를 부모 아래에 보여 주고, 긴 오케스트레이션 트리를 위한 모두 접기와 상위 세션 처음부터 접기, 분할 보기 패널, 이름 붙인 프로젝트 그룹과 세션 그룹, 최근 보관한 세션 되살리기, worktree 배지를 제공합니다. AI 구성 제안, 역할별 프로필 선택, worktree 위임을 통한 에이전트 팀 생성과 관리를 지원합니다."
     },
     "ja": {
-      "description": "Paseo向けのマルチエージェント用サイドバー: エージェントツリーでClaude CodeとCodexのサブエージェントを親の下にまとめ、長いオーケストレーションのツリー向けにすべて折りたたむ機能と親セッションを最初から折りたたむ設定、分割ビューのペイン、名前付きのプロジェクトグループとセッショングループ、最近アーカイブしたセッションの復元、worktreeバッジを備えます。"
+      "description": "Paseo向けのマルチエージェント用サイドバー: エージェントツリーでClaude CodeとCodexのサブエージェントを親の下にまとめ、長いオーケストレーションのツリー向けにすべて折りたたむ機能と親セッションを最初から折りたたむ設定、分割ビューのペイン、名前付きのプロジェクトグループとセッショングループ、最近アーカイブしたセッションの復元、worktreeバッジを備えます。 AIによる構成提案、役割別のプロファイル選択、worktreeへの委任によるエージェントチームの作成と管理にも対応します。"
     },
     "zh-CN": {
       "name": "Atrium",
-      "description": "Paseo 多代理侧边栏：代理树把 Claude Code 和 Codex 的子代理（subagent）显示在父代理下方，并提供适合长编排树的全部折叠和默认折叠上级会话、分屏面板、可命名的项目分组与会话分组、一键恢复最近归档的会话和工作树（worktree）徽标。"
+      "description": "Paseo 多代理侧边栏：代理树把 Claude Code 和 Codex 的子代理（subagent）显示在父代理下方，并提供适合长编排树的全部折叠和默认折叠上级会话、分屏面板、可命名的项目分组与会话分组、一键恢复最近归档的会话和工作树（worktree）徽标。 支持通过 AI 辅助规划、按角色选择配置文件和工作树委派来创建和管理代理团队。"
     },
     "es": {
-      "description": "Barra lateral multiagente para Paseo: árbol de agentes con los subagentes de Claude Code y Codex bajo su agente principal, Contraer todo y sesiones principales contraídas desde el inicio para árboles de orquestación largos, paneles en vista dividida, grupos de proyectos y sesiones con nombre, restauración de sesiones archivadas recientemente e insignias de worktree."
+      "description": "Barra lateral multiagente para Paseo: árbol de agentes con los subagentes de Claude Code y Codex bajo su agente principal, Contraer todo y sesiones principales contraídas desde el inicio para árboles de orquestación largos, paneles en vista dividida, grupos de proyectos y sesiones con nombre, restauración de sesiones archivadas recientemente e insignias de worktree. Crea y gestiona equipos de agentes con planificación asistida por IA, selección de perfiles por rol y delegación en worktrees."
     },
     "fr": {
-      "description": "Barre latérale multi-agents pour Paseo : arbre d'agents avec les sous-agents de Claude Code et Codex sous leur parent, Tout replier et sessions parentes repliées au départ pour les longs arbres d'orchestration, volets en vue partagée, groupes de projets et de sessions nommés, restauration des sessions récemment archivées et badges de worktree."
+      "description": "Barre latérale multi-agents pour Paseo : arbre d'agents avec les sous-agents de Claude Code et Codex sous leur parent, Tout replier et sessions parentes repliées au départ pour les longs arbres d'orchestration, volets en vue partagée, groupes de projets et de sessions nommés, restauration des sessions récemment archivées et badges de worktree. Création et gestion d’équipes d’agents avec planification assistée par IA, choix du profil par rôle et délégation dans des worktrees."
     },
     "pt-BR": {
-      "description": "Barra lateral multiagente para Paseo: árvore de agentes com os subagentes do Claude Code e do Codex abaixo do agente pai, Recolher tudo e sessões principais recolhidas desde o início para árvores de orquestração longas, painéis em visão dividida, grupos de projetos e sessões com nome, restauração de sessões arquivadas recentemente e selos de worktree."
+      "description": "Barra lateral multiagente para Paseo: árvore de agentes com os subagentes do Claude Code e do Codex abaixo do agente pai, Recolher tudo e sessões principais recolhidas desde o início para árvores de orquestração longas, painéis em visão dividida, grupos de projetos e sessões com nome, restauração de sessões arquivadas recentemente e selos de worktree. Crie e gerencie equipes de agentes com planejamento assistido por IA, seleção de perfil por função e delegação em worktrees."
     },
     "ru": {
-      "description": "Боковая панель для нескольких агентов в Paseo: дерево агентов с субагентами Claude Code и Codex под родительским агентом, «Свернуть всё» и свёрнутые по умолчанию родительские сеансы для длинных деревьев оркестрации, панели в разделённом виде, именованные группы проектов и сеансов, восстановление недавно архивированных сеансов и значки worktree."
+      "description": "Боковая панель для нескольких агентов в Paseo: дерево агентов с субагентами Claude Code и Codex под родительским агентом, «Свернуть всё» и свёрнутые по умолчанию родительские сеансы для длинных деревьев оркестрации, панели в разделённом виде, именованные группы проектов и сеансов, восстановление недавно архивированных сеансов и значки worktree. Создание и управление командами агентов с планированием при помощи ИИ, выбором профиля для каждой роли и делегированием в worktree."
     },
     "ar": {
-      "description": "شريط جانبي لتعدد الوكلاء في Paseo: شجرة وكلاء تعرض الوكلاء الفرعيين (subagents) في Claude Code وCodex تحت الوكيل الأصلي، مع طي الكل وطي الجلسات الرئيسية افتراضيًا لأشجار التنسيق الطويلة، ولوحات بعرض مقسّم ومجموعات مشاريع وجلسات مسمّاة واستعادة الجلسات المؤرشفة مؤخرًا وشارات worktree."
+      "description": "شريط جانبي لتعدد الوكلاء في Paseo: شجرة وكلاء تعرض الوكلاء الفرعيين (subagents) في Claude Code وCodex تحت الوكيل الأصلي، مع طي الكل وطي الجلسات الرئيسية افتراضيًا لأشجار التنسيق الطويلة، ولوحات بعرض مقسّم ومجموعات مشاريع وجلسات مسمّاة واستعادة الجلسات المؤرشفة مؤخرًا وشارات worktree. يدعم أيضًا إنشاء فرق الوكلاء وإدارتها بالتخطيط بمساعدة الذكاء الاصطناعي واختيار الملف التعريفي لكل دور والتفويض في أشجار العمل."
     }
   },
   "icon": "assets/icon.png",
