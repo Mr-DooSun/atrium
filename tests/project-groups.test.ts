@@ -117,6 +117,7 @@ test("project group edit applies each checkbox and color immediately and closing
     p: { projects: Array.from({ length: 8 }, () => "#111111") },
   });
   const view = mount(ProjectGroupDialog, props());
+  assert.equal(view.tree().props.icon.props.name, "Layers");
   const checkbox = (path: string) => findAll(view.tree(), (el) => typeName(el) === "GroupChoice" && el.props.detail === path)[0];
   assert.equal(checkbox("/three").props.checked, false);
   checkbox("/three").props.onPress();
@@ -170,7 +171,13 @@ test("project group picker Back returns to settings, new group Back returns to t
     p: { projects: Array.from({ length: 8 }, () => "#111111") },
   });
   const view = mount(ProjectGroupDialog, props());
-  const pressBack = () => findAll(view.tree(), (el) => el.props.accessibilityLabel === "projectGroupBack")[0].props.onPress();
+  const pressBack = () => {
+    const button = view.tree().props.icon;
+    assert.equal(button.props.accessibilityLabel, "projectGroupBack");
+    assert.equal(button.props.children.props.name, "ChevronLeft");
+    assert.equal(findAll(view.tree(), (el) => el.props.accessibilityLabel === "projectGroupBack").length, 0);
+    button.props.onPress();
+  };
   pressBack();
   assert.equal(back, 1);
   assert.equal(closed, 0);

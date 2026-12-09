@@ -136,15 +136,15 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
   const title = editing ? t(existing ? "projectGroupEdit" : "projectGroupCreate") : t("projectGroupOptions");
   const labelStyle = { color: p.foreground, fontSize: 13, fontWeight: "600" as const };
   return (
-    <Modal title={title} icon={<Icon name="Layers" size={18} color={accent} />} open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Modal title={title} icon={onBack ? (
+      <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupBack")} onPress={goBack} hitSlop={8}
+        style={({ pressed }) => ({ width: 26, height: 28, borderRadius: 6, alignItems: "center",
+          justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}>
+        <Icon name="ChevronLeft" size={20} color={p.foreground} />
+      </Pressable>
+    ) : <Icon name="Layers" size={18} color={accent} />} open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
         <View style={{ gap: 14 }}>
-          {onBack ? <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupBack")} onPress={goBack}
-            style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6,
-              paddingHorizontal: 8, paddingVertical: 6, borderRadius: 6, backgroundColor: pressed ? p.pressed : "transparent" })}>
-            <Icon name="ChevronLeft" size={17} color={p.muted} />
-            <Text style={{ color: p.foreground, fontSize: 13 }}>{t("projectGroupBack")}</Text>
-          </Pressable> : null}
           {editing ? <>
             <View style={{ gap: 7 }}>
               <Text style={labelStyle}>{t("groupName")}</Text>
