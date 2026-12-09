@@ -136,6 +136,7 @@ function fake(actualHost = hostId) {
     clearHome: () => { homeArgs = []; },
     setInspectId: (id: string) => { inspectId = id; },
     clearModels: () => { models = []; },
+    duplicateDefaultModel: () => { models.push({ provider: "claude-work", id: "default-model", isDefault: false }); },
     setProviderError: () => { providerError = "provider unavailable"; },
   };
 }
@@ -204,6 +205,13 @@ test("default model comes only from the exact provider profile; unavailable/defa
     ...leader, sessionId: "other", ai: { ...leader.ai, modelId: null },
   }), errorCode("invalid-model"));
   assert.equal(f.agentCreates.length, 1);
+});
+
+test("ambiguous default model identity fails before agent creation", async () => {
+  const f = fake();
+  f.duplicateDefaultModel();
+  await assert.rejects(f.adapter.createSession({ ...leader, ai: { ...leader.ai, modelId: null } }), errorCode("invalid-model"));
+  assert.equal(f.agentCreates.length, 0);
 });
 
 test("worktree creation retains exact project, base and new branch, caller and ownership metadata", async () => {
