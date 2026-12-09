@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { ExecResult } from "../server/core/exec";
 import {
-  createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, teamSessionStatus, TeamSdkError,
+  createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, plannedWorktreeSlug, teamSessionStatus, TeamSdkError,
   type TeamSessionCreate, type TeamWorktreeCreate,
 } from "../server/team/sessions";
 
@@ -104,7 +104,7 @@ function fake(actualHost = hostId) {
         workspaces.set(options.workspaceId, workspace({
           id: options.workspaceId, workspaceDirectory: "/test/other-tree", metadata: options.metadata,
           projectId: options.source.projectId, workspaceKind: "worktree",
-          worktreeSlug: options.source.worktreeSlug,
+          worktreeSlug: options.source.worktreeSlug.replaceAll("_", "-"),
           gitRuntime: { currentBranch: options.source.branchName, isPaseoOwnedWorktree: true },
           ...createdWorkspaceFields,
         }));
@@ -216,7 +216,7 @@ test("worktree creation retains exact project, base and new branch, caller and o
   assert.equal(options.callerAgentId, worktree.callerAgentId);
   assert.deepEqual(options.source, {
     kind: "worktree", action: "branch-off", projectId: "project-A", cwd: "/test/project",
-    refName: "origin/main", baseBranch: "origin/main", branchName: "feat/task-A", worktreeSlug: result.workspaceId,
+    refName: "origin/main", baseBranch: "origin/main", branchName: "feat/task-A", worktreeSlug: plannedWorktreeSlug(hostId, "team-A", "worktree-A"),
   });
   assert.deepEqual(options.metadata?.["atrium.team.worktree"], {
     version: 1, hostId, teamId: "team-A", projectId: "project-A", worktreeId: "worktree-A",

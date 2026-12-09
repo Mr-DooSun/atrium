@@ -88,6 +88,11 @@ export function plannedWorktreeWorkspaceId(hostId: string, teamId: string, workt
   return "wks_" + hash(hostId, teamId, "worktree", worktreeId).slice(0, 16);
 }
 
+/** Paseo normalizes worktree slugs independently of workspace IDs. Its path uses hyphens. */
+export function plannedWorktreeSlug(hostId: string, teamId: string, worktreeId: string): string {
+  return plannedWorktreeWorkspaceId(hostId, teamId, worktreeId).replace("_", "-");
+}
+
 const sessionMetadataKey = "atrium.team.session";
 const worktreeMetadataKey = "atrium.team.worktree";
 const teamLabelKey = "atrium.team-id";
@@ -220,7 +225,7 @@ function verifyWorktree(hostId: string, target: TeamWorktreeTarget, workspace: W
       workspace.projectId !== target.projectId || workspace.workspaceKind !== "worktree" ||
       !workspace.workspaceDirectory || workspace.archivingAt ||
       workspace.gitRuntime?.isPaseoOwnedWorktree !== true ||
-      workspace.gitRuntime.currentBranch !== target.branch || workspace.worktreeSlug !== workspace.id ||
+      workspace.gitRuntime.currentBranch !== target.branch || workspace.worktreeSlug !== plannedWorktreeSlug(hostId, target.teamId, target.worktreeId) ||
       !actual.success || Object.keys(expected).some((key) =>
         actual.data[key as keyof typeof expected] !== expected[key as keyof typeof expected])) {
     refuse("ownership-mismatch");
@@ -395,7 +400,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
         refName: target.baseRef,
         baseBranch: target.baseRef,
         branchName: target.branch,
-        worktreeSlug: id,
+        worktreeSlug: plannedWorktreeSlug(hostId, target.teamId, target.worktreeId),
       },
     }));
     if (created.id !== id) refuse("ownership-mismatch");
