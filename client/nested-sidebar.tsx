@@ -39,7 +39,6 @@ import { canDeleteProject, canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
-import { ProjectTile } from "./project-tile";
 import { RecentlyArchived } from "./recent-archive";
 import { MoveButton, RowMenuButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
@@ -2564,10 +2563,6 @@ function ProjectRow({
             color={hovered ? p.foreground : p.muted}
           />
         </View>
-        {/* The project's color, matched by the tile on each of its panes. It stays in reorder mode so
-            the projects being moved are still recognizable, and it sits in the depth-0 status
-            column, so the name lines up with the session titles below. */}
-        <ProjectTile project={reference} p={p} size={16} />
         {/* Not selectable, so dragging the header never selects its name. */}
         <View style={{ flexShrink: 1, minWidth: 0, gap: 2 }}>
           <Text numberOfLines={1} selectable={false}
