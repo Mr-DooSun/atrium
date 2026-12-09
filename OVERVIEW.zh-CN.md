@@ -56,6 +56,7 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 
 **网络请求**
 
+- 团队会话适配器通过所选主机的 Paseo SDK 查询模型、创建会话及工作区、验证团队归属、发送消息并归档会话。会话元数据包含团队、项目、会话及角色标识符。
 - 团队草稿 RPC 在保存前通过选定的 Paseo 守护进程验证项目与工作区的归属，并按请求仅向已连接的 Paseo 应用发送保存的团队快照。
 
 - 分屏通过 Paseo 守护进程读取时间线和代理的父子关系。`chat.send` RPC 将消息文本、主机 ID 和代理 ID 传给守护进程。它在调用 Paseo 代理 API 前验证目标主机、代理、工作区和项目。分屏发送限于文本，运行中的轮次会接收追加消息。
@@ -64,6 +65,8 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 - 「最近归档」通过应用与各在线主机的连接，在每台主机上列出最多 50 个已关闭的代理（包括已归档的），并在侧边栏打开期间保持实时更新：每个代理的 ID、标题、归档时间和标签。不保存任何内容。只有在你点击「恢复」时，才会通过 Paseo 的代理 API 重新加载该代理，使其退出归档。
 
 **在守护进程主机上运行的命令**
+
+- 停止团队会话时，适配器通过本地 Paseo CLI 验证准确的代理 ID，并对该代理执行 `stop <agent> --json`。
 
 - 在会话目录运行只读 Git 命令 `rev-parse`、`worktree list`、`symbolic-ref`、`for-each-ref` 以读取工作树和默认分支。忽略守护进程的 `GIT_DIR` 等变量，结果短时缓存。
 - 仅在你于侧边栏确认删除之后：使用守护进程自身目录运行 Paseo CLI（`paseo --home $PASEO_HOME`）。它会读取 `inspect <agent> --json`、`project ls --json`，在工作区文件夹未知时读取 `workspace ls --background --json`，然后对会话及每个子会话运行 `delete <agent> --json`，或运行 `project delete <project> --json`。删除会话后，会通过守护进程 API 归档每个不再有会话的工作区，对工作树会先在其文件夹中运行同样的 `git status`。删除项目前，会在每个工作区文件夹中运行 `git status --porcelain --untracked-files=all --ignore-submodules=none`，且不获取可选锁。守护进程 API 还会列出代理和工作区（包括已归档和后台的），以确认没有正在运行的内容。
