@@ -110,3 +110,18 @@ export function displayedOrder(keys: readonly string[], saved: readonly string[]
   const fresh = [...new Set(keys)].filter((key) => !named.has(key));
   return [...fresh, ...named];
 }
+
+/** Reorder only the provided member folders, preserving every other project's slot. */
+export function reorderGroupMembers(saved: readonly string[], members: readonly string[]): string[] {
+  const memberSet = new Set(members);
+  let index = 0;
+  return saved.map((key) => memberSet.has(key) ? members[index++] : key);
+}
+
+/** Flatten the visible top-level units into the regular project order. Hidden and offline
+ * folders retain their own slots, including ones belonging to the reordered groups. */
+export function reorderProjectUnits(saved: readonly string[], visibleRoots: readonly string[], host: string | null): string[] {
+  const visible = new Set(visibleRoots);
+  const untouched = new Set(saved.filter((key) => !visible.has(key)));
+  return reorderSection(saved, visibleRoots, host, untouched);
+}

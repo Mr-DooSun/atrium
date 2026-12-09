@@ -3,6 +3,13 @@
 import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
+  projectGroupOptions: "Project group",
+  projectGroupCreate: "New project group",
+  projectGroupEdit: "Edit project group",
+  projectGroupDissolve: "Ungroup projects",
+  projectGroupFolders: "Project folders",
+  projectGroupColor: "Group color",
+  projectGroupDrop: "Drop to add to group",
   startChat: "Start a new chat",
   cancel: "Cancel",
   reorder: "Reorder projects",
@@ -125,6 +132,13 @@ const en = {
 };
 
 const zhCN = {
+  projectGroupOptions: "项目分组",
+  projectGroupCreate: "新建项目分组",
+  projectGroupEdit: "编辑项目分组",
+  projectGroupDissolve: "解散项目分组",
+  projectGroupFolders: "项目文件夹",
+  projectGroupColor: "分组颜色",
+  projectGroupDrop: "松开以加入分组",
   startChat: "开始新对话",
   cancel: "取消",
   reorder: "调整项目顺序",
@@ -247,6 +261,13 @@ const zhCN = {
 };
 
 const ptBR = {
+  projectGroupOptions: "Grupo de projetos",
+  projectGroupCreate: "Novo grupo de projetos",
+  projectGroupEdit: "Editar grupo de projetos",
+  projectGroupDissolve: "Desagrupar projetos",
+  projectGroupFolders: "Pastas de projetos",
+  projectGroupColor: "Cor do grupo",
+  projectGroupDrop: "Solte para adicionar ao grupo",
   startChat: "Iniciar novo chat",
   cancel: "Cancelar",
   reorder: "Reordenar projetos",
@@ -372,6 +393,13 @@ export const sidebarText = defineTranslations({
   resources: {
     en,
     ko: {
+      projectGroupOptions: "프로젝트 그룹",
+      projectGroupCreate: "새 프로젝트 그룹",
+      projectGroupEdit: "프로젝트 그룹 수정",
+      projectGroupDissolve: "프로젝트 그룹 해제",
+      projectGroupFolders: "프로젝트 폴더",
+      projectGroupColor: "그룹 색상",
+      projectGroupDrop: "놓아서 그룹에 추가",
       startChat: "새 대화 시작",
       cancel: "취소",
       reorder: "프로젝트 순서 바꾸기",
@@ -493,6 +521,13 @@ export const sidebarText = defineTranslations({
       toolboxMovedDismiss: "닫기",
     },
     ja: {
+      projectGroupOptions: "プロジェクトグループ",
+      projectGroupCreate: "新しいプロジェクトグループ",
+      projectGroupEdit: "プロジェクトグループを編集",
+      projectGroupDissolve: "プロジェクトのグループ解除",
+      projectGroupFolders: "プロジェクトフォルダー",
+      projectGroupColor: "グループの色",
+      projectGroupDrop: "ドロップしてグループに追加",
       startChat: "新しいチャットを開始",
       cancel: "キャンセル",
       reorder: "プロジェクトを並べ替え",
@@ -616,6 +651,13 @@ export const sidebarText = defineTranslations({
     "zh-CN": zhCN,
     zh: zhCN,
     es: {
+      projectGroupOptions: "Grupo de proyectos",
+      projectGroupCreate: "Nuevo grupo de proyectos",
+      projectGroupEdit: "Editar grupo de proyectos",
+      projectGroupDissolve: "Desagrupar proyectos",
+      projectGroupFolders: "Carpetas de proyectos",
+      projectGroupColor: "Color del grupo",
+      projectGroupDrop: "Suelta para añadir al grupo",
       startChat: "Iniciar un chat nuevo",
       cancel: "Cancelar",
       reorder: "Reordenar proyectos",
@@ -737,6 +779,13 @@ export const sidebarText = defineTranslations({
       toolboxMovedDismiss: "Cerrar",
     },
     fr: {
+      projectGroupOptions: "Groupe de projets",
+      projectGroupCreate: "Nouveau groupe de projets",
+      projectGroupEdit: "Modifier le groupe de projets",
+      projectGroupDissolve: "Dissocier les projets",
+      projectGroupFolders: "Dossiers de projets",
+      projectGroupColor: "Couleur du groupe",
+      projectGroupDrop: "Déposez pour ajouter au groupe",
       startChat: "Démarrer une discussion",
       cancel: "Annuler",
       reorder: "Réordonner les projets",
@@ -860,6 +909,13 @@ export const sidebarText = defineTranslations({
     "pt-BR": ptBR,
     pt: ptBR,
     ru: {
+      projectGroupOptions: "Группа проектов",
+      projectGroupCreate: "Новая группа проектов",
+      projectGroupEdit: "Изменить группу проектов",
+      projectGroupDissolve: "Разгруппировать проекты",
+      projectGroupFolders: "Папки проектов",
+      projectGroupColor: "Цвет группы",
+      projectGroupDrop: "Отпустите, чтобы добавить в группу",
       startChat: "Начать новый чат",
       cancel: "Отмена",
       reorder: "Изменить порядок проектов",
@@ -981,6 +1037,13 @@ export const sidebarText = defineTranslations({
       toolboxMovedDismiss: "Закрыть",
     },
     ar: {
+      projectGroupOptions: "مجموعة المشاريع",
+      projectGroupCreate: "مجموعة مشاريع جديدة",
+      projectGroupEdit: "تعديل مجموعة المشاريع",
+      projectGroupDissolve: "إلغاء تجميع المشاريع",
+      projectGroupFolders: "مجلدات المشاريع",
+      projectGroupColor: "لون المجموعة",
+      projectGroupDrop: "أفلت لإضافة المشروع إلى المجموعة",
       startChat: "بدء محادثة جديدة",
       cancel: "إلغاء",
       reorder: "إعادة ترتيب المشاريع",

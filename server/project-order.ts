@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getProjectOrder, projectOrderKey, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
+import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import { cleanGroups, setSessionGroups, type SessionGroup } from "../shared/session-groups";
 
 /** Beside the daemon's own data, so a second daemon home keeps its own order. */
@@ -16,6 +17,7 @@ interface Stored {
   nodes: Record<string, string[]>;
   hiddenProjects: HiddenProject[];
   groups: SessionGroup[];
+  projectGroups: ProjectGroup[];
 }
 
 const strings = (value: unknown): string[] =>
@@ -55,7 +57,7 @@ async function read(strict = false): Promise<Stored> {
   });
   await migration;
   try {
-    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown; groups?: unknown };
+    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown; groups?: unknown; projectGroups?: unknown };
     const nodes: Record<string, string[]> = {};
     if (value.nodes && typeof value.nodes === "object") {
       for (const [group, list] of Object.entries(value.nodes)) {
@@ -68,12 +70,12 @@ async function read(strict = false): Promise<Stored> {
       const parsed = hiddenProjectSchema.safeParse(entry);
       if (parsed.success) hidden.set(hiddenProjectKey(parsed.data.hostId, parsed.data.projectId), parsed.data);
     }
-    return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()], groups: cleanGroups(value.groups) };
+    return { order: strings(value.order), nodes, hiddenProjects: [...hidden.values()], groups: cleanGroups(value.groups), projectGroups: cleanProjectGroups(value.projectGroups) };
   } catch (error) {
     // Best-effort delete cleanup must not overwrite a preference file it couldn't read.
     if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     // No file yet, or a broken one: the default order.
-    return { order: [], nodes: {}, hiddenProjects: [], groups: [] };
+    return { order: [], nodes: {}, hiddenProjects: [], groups: [], projectGroups: [] };
   }
 }
 
@@ -118,7 +120,13 @@ export async function pruneDeletedProject(hostId: string, projectId: string, roo
   await update((stored) => {
     const hiddenProjects = stored.hiddenProjects.filter((entry) => hiddenProjectKey(entry.hostId, entry.projectId) !== hiddenKey);
     const order = stored.order.filter((key) => key !== orderKey);
-    const changed = hiddenProjects.length !== stored.hiddenProjects.length || order.length !== stored.order.length;
+    const projectGroups = rootPath ? cleanProjectGroups(stored.projectGroups.map((group) => group.hostId === hostId
+      ? { ...group, members: group.members.filter((root) => root !== rootPath) }
+      : group)) : stored.projectGroups;
+    const changed = hiddenProjects.length !== stored.hiddenProjects.length || order.length !== stored.order.length
+      || projectGroups.length !== stored.projectGroups.length
+      || projectGroups.some((group, index) => group.members.length !== stored.projectGroups[index]?.members.length);
+    stored.projectGroups = projectGroups;
     stored.hiddenProjects = hiddenProjects;
     stored.order = order;
     return changed;
@@ -138,6 +146,10 @@ export function registerProjectOrder(server: PluginServerContext) {
       if (order.length > 0) stored.nodes[group] = order;
       else delete stored.nodes[group];
     });
+    return { ok: true as const };
+  });
+  server.handle(setProjectGroups, async ({ groups }) => {
+    await update((stored) => { stored.projectGroups = cleanProjectGroups(groups); });
     return { ok: true as const };
   });
   server.handle(setSessionGroups, async ({ groups }) => {

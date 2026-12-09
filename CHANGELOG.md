@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Named project groups: organize project folders on the same host under a colored, collapsible header. Choose a color, check or uncheck folders with immediate saving, rename the group, and drag folders onto another group header to move them. Drag group headers and member folders to reorder; each project retains its session tree and new-workspace action.
+
 ## [0.16.0] - 2026-12-07
 
 ### Changed

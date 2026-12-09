@@ -1,6 +1,7 @@
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
+import * as projectGroupsRpc from "../shared/project-groups.ts";
 import * as orderRpc from "../shared/project-order.ts";
 import { createReact, loadClient, plain } from "./helpers/client-sandbox.ts";
 
@@ -20,7 +21,8 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     const { react, mount } = createReact();
     const queryClient = {
       getQueryData: () => cache,
-      setQueryData: (_key: unknown, value: Any) => { cache = value; },
+      setQueryData: (_key: unknown, value: Any) => { cache = typeof value === "function" ? value(cache) : value; },
+      cancelQueries: async () => {},
       invalidateQueries: async (filter: { queryKey: unknown }) => { invalidated.push(filter.queryKey); },
     };
     const send = (rpc: string) => (input: Any) => new Promise<void>((resolve, reject) => {
@@ -37,6 +39,7 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: "Modal", useToast: () => ({ error: (m: string) => toasts.push(m) }) },
         "../shared/project-order": orderRpc,
+        "../shared/project-groups": projectGroupsRpc,
         "./look": { ROW: {}, TITLE_LINE: 1 },
         "./sidebar-strings": { sidebarText: {} },
       },
@@ -133,4 +136,41 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     assert.deepEqual(plain(cache.nodes), { g: ["y", "x"] });
     assert.equal(toasts.length, 1);
   });
+
+  test("immediate project group changes use the latest cache and serialize rapid writes", async () => {
+    const group = { id: "g", name: "Old", hostId: "h1", members: ["/a"] };
+    cache.projectGroups = [group];
+    const view = hook();
+    const save = view.tree().saveProjectGroups;
+    save((groups: Any[]) => groups.map((g) => ({ ...g, name: "New" })));
+    save((groups: Any[]) => groups.map((g) => ({ ...g, members: [...g.members, "/b"] })));
+    save((groups: Any[]) => groups.map((g) => ({ ...g, color: 4 })));
+    const latest = [{ ...group, name: "New", members: ["/a", "/b"], color: 4 }];
+    assert.deepEqual(plain(cache.projectGroups), latest);
+    assert.equal(sends.length, 1);
+    sends[0].resolve();
+    await flush();
+    assert.deepEqual(plain(sends[1].input), { groups: latest });
+    sends[1].resolve();
+    await flush();
+    assert.deepEqual(plain(cache.projectGroups), latest);
+    assert.deepEqual(toasts, []);
+  });
+
+  test("a failed latest group write restores the last confirmed snapshot only", async () => {
+    const group = { id: "g", name: "Old", hostId: "h1", members: ["/a"] };
+    cache.projectGroups = [group];
+    const save = hook().tree().saveProjectGroups;
+    save((groups: Any[]) => groups.map((g) => ({ ...g, name: "New" })));
+    save((groups: Any[]) => groups.map((g) => ({ ...g, color: 4 })));
+    sends[0].resolve();
+    await flush();
+    cache = { ...cache, hiddenProjects: [H1] };
+    sends[1].reject();
+    await flush();
+    assert.deepEqual(plain(cache.projectGroups), [{ ...group, name: "New" }]);
+    assert.deepEqual(cache.hiddenProjects, [H1]);
+    assert.deepEqual(toasts, ["groupsFailed"]);
+  });
+
 });

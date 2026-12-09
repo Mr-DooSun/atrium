@@ -6,6 +6,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { TreeNode } from "./tree";
 import { hiddenProjectSchema } from "./project-rpc";
+import { projectGroupsSchema } from "./project-groups";
 import { sessionGroupsSchema } from "./session-groups";
 
 const Order = z.array(z.string().min(1)).max(1000);
@@ -22,6 +23,7 @@ export const getProjectOrder = defineRpc({
     hiddenProjects: z.array(hiddenProjectSchema).default([]),
     // Absent from servers before session groups.
     groups: sessionGroupsSchema.default([]),
+    projectGroups: projectGroupsSchema.default([]),
   }),
 });
 

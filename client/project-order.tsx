@@ -1,11 +1,12 @@
 // Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { getProjectOrder, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
+import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import type { HiddenProject } from "../shared/project-rpc";
 import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
 import { ROW, TITLE_LINE, type Palette } from "./look";
@@ -17,6 +18,7 @@ const NONE: readonly string[] = [];
 const NO_NODES: NodeOrders = {};
 const NO_HIDDEN: readonly HiddenProject[] = [];
 const NO_GROUPS: readonly SessionGroup[] = [];
+const NO_PROJECT_GROUPS: readonly ProjectGroup[] = [];
 
 export interface Saved {
   order: readonly string[];
@@ -25,7 +27,10 @@ export interface Saved {
   hiddenProjects?: readonly HiddenProject[];
   /** Session groups, in sidebar order. Absent from older servers. */
   groups?: readonly SessionGroup[];
+  projectGroups?: readonly ProjectGroup[];
 }
+
+export type ProjectGroupChange = (groups: readonly ProjectGroup[]) => readonly ProjectGroup[] | null;
 
 export interface ProjectOrder {
   /** Project root paths in the saved order; empty for the default order. */
@@ -39,6 +44,8 @@ export interface ProjectOrder {
   /** Session groups made by hand, kept by the daemon with the order. */
   groups: readonly SessionGroup[];
   saveGroups(groups: readonly SessionGroup[]): void;
+  projectGroups: readonly ProjectGroup[];
+  saveProjectGroups(change: ProjectGroupChange): void;
 }
 
 export function useProjectOrder(): ProjectOrder {
@@ -46,6 +53,7 @@ export function useProjectOrder(): ProjectOrder {
   const set = useRpc(setProjectOrder);
   const setNodes = useRpc(setNodeOrder);
   const setGroups = useRpc(setSessionGroups);
+  const setFolderGroups = useRpc(setProjectGroups);
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
@@ -104,7 +112,44 @@ export function useProjectOrder(): ProjectOrder {
       ),
     [optimistic, setGroups],
   );
+  // Group edits are immediate. Read each update from the cache and serialize the writes so a
+  // quick series of checks, color changes or name edits cannot overwrite a more recent choice.
+  const groupWrites = useRef<{ pending: ProjectGroup[] | null; running: boolean }>({ pending: null, running: false });
+  const saveProjectGroups = useCallback((change: ProjectGroupChange) => {
+    const previous = queryClient.getQueryData<Saved>(KEY) ?? { order: NONE, nodes: NO_NODES };
+    const before = previous.projectGroups ?? NO_PROJECT_GROUPS;
+    const result = change(before);
+    if (!result) return;
+    const next = cleanProjectGroups(result);
+    void queryClient.cancelQueries({ queryKey: KEY });
+    queryClient.setQueryData<Saved>(KEY, { ...previous, projectGroups: next });
+    const writes = groupWrites.current;
+    writes.pending = next;
+    if (writes.running) return;
+    writes.running = true;
+    void (async () => {
+      let confirmed = before;
+      while (writes.pending) {
+        const groups = writes.pending;
+        writes.pending = null;
+        try {
+          await setFolderGroups({ groups });
+          confirmed = groups;
+        } catch {
+          // A queued snapshot already includes prior changes. Only roll back if the latest save fails.
+          if (!writes.pending) {
+            queryClient.setQueryData<Saved>(KEY, (current) => current && { ...current, projectGroups: confirmed });
+            toast.error(t("groupsFailed"));
+          }
+        }
+      }
+      writes.running = false;
+      void queryClient.invalidateQueries({ queryKey: KEY });
+    })();
+  }, [queryClient, setFolderGroups, toast, t]);
   return {
+    projectGroups: query.data?.projectGroups ?? NO_PROJECT_GROUPS,
+    saveProjectGroups,
     saved: query.data?.order ?? NONE,
     nodes: query.data?.nodes ?? NO_NODES,
     hidden: query.data?.hiddenProjects ?? NO_HIDDEN,
@@ -201,6 +246,7 @@ export function ProjectMenu({
   onClose,
   onReorder,
   onHide,
+  onProjectGroup,
   onDelete,
   p,
 }: {
@@ -209,6 +255,7 @@ export function ProjectMenu({
   onClose(): void;
   onReorder(): void;
   onHide(): void;
+  onProjectGroup?: () => void;
   /** Remove the Paseo project; absent when it can't work from here (another host). */
   onDelete?: () => void;
   p: Palette;
@@ -246,6 +293,7 @@ export function ProjectMenu({
       }}
     >
       <Modal.Content>
+        {onProjectGroup ? item("Layers", t("projectGroupOptions"), onProjectGroup) : null}
         {item("ArrowUpDown", t("reorder"), onReorder)}
         {item("EyeOff", t("hide"), onHide)}
         {onDelete ? item("Trash2", t("deleteWorkspace"), onDelete, true) : null}
