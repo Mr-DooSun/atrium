@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { createTeamDraft } from "../shared/team/lifecycle";
+import { TeamRecordSchema, type TeamRecord, type TeamSession, type TeamWorktree } from "../shared/team/model";
+import { finalizeTeamClosure, type TeamClosureOptions } from "../server/team/cleanup";
+import { plannedAgentId, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
+
+const hostId = "host";
+const teamId = "team";
+const projectId = "project";
+const workspaceId = "home";
+const now = "2026-12-09T00:00:00.000Z";
+const ai = { providerId: "codex", modelId: "model", thinkingOptionId: null, modeId: null };
+const worktreeId = "worktree";
+const ownedWorkspaceId = plannedWorktreeWorkspaceId(hostId, teamId, worktreeId);
+const agentId = (id: string) => plannedAgentId(hostId, teamId, id);
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+type TestAgent = {
+  id: string; workspaceId: string; cwd: string; status: string; archivedAt: string | null;
+  activeTurn: null; pendingPermissions: []; labels: Record<string, string>;
+};
+type TestWorkspace = {
+  id: string; projectId: string; workspaceDirectory: string; projectRootPath: string; status: string; archivingAt: null;
+};
+function session(id: string, workspace: string, status: TeamSession["status"] = "idle"): TeamSession {
+  return { id, agentId: agentId(id), workspaceId: workspace, status, createdAt: now, ai };
+}
+
+function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), "atrium-team-cleanup-")));
+  const source = join(temp, "source");
+  git(temp, "init", "-b", "main", source);
+  // Local test-only identities, no access to real Git user configuration.
+  git(source, "config", "user.name", "Synthetic Test");
+  git(source, "config", "user.email", "test@example.invalid");
+  git(source, "config", "commit.gpgsign", "false");
+  writeFileSync(join(source, "base.txt"), "base");
+  git(source, "add", "base.txt");
+  git(source, "commit", "-m", "base");
+  const worktree = join(temp, plannedWorktreeSlug(hostId, teamId, worktreeId));
+  git(source, "worktree", "add", "-b", "task", worktree);
+  const owned: TeamWorktree = { id: worktreeId, workspaceId: ownedWorkspaceId, path: worktree, branch: "task", baseRef: "main", status: "created" };
+  let team = TeamRecordSchema.parse({
+    ...createTeamDraft({ id: teamId, hostId, projectId, workspaceId, createdAt: now, composition: {
+      name: "Demo", goal: "Build software", plannerAi: ai, leaderAi: ai, leaderInstructions: "",
+      limits: { concurrentMembers: 5, totalMembers: 20, delegationDepth: 3 },
+      roles: [{ id: "role", name: "Developer", ai, instructions: "", permissions: { canDelegate: true, canCreateWorktree: true } }],
+    } }),
+    status: "closing", completionReport: options.report === false ? null : "Completed",
+    leader: session("lead", workspaceId),
+    members: [
+      { ...session("worker", ownedWorkspaceId), roleId: "role", parentMemberId: null, task: "Work" },
+      { ...session("child", ownedWorkspaceId), roleId: "role", parentMemberId: "worker", task: "Test" },
+    ],
+    worktrees: options.withWorktree === false ? [] : [owned],
+  });
+  const agents = new Map<string, TestAgent>();
+  const workspaces = new Map<string, TestWorkspace>();
+  for (const [id, workspace, parent] of [["lead", workspaceId, null], ["worker", ownedWorkspaceId, "lead"], ["child", ownedWorkspaceId, "worker"]] as const) {
+    agents.set(agentId(id), {
+      id: agentId(id), workspaceId: workspace, cwd: workspace === workspaceId ? source : worktree,
+      status: "idle", archivedAt: null, activeTurn: null, pendingPermissions: [],
+      labels: parent ? { "paseo.parent-agent-id": agentId(parent) } : {},
+    });
+  }
+  workspaces.set(workspaceId, { id: workspaceId, projectId, workspaceDirectory: source, projectRootPath: source, status: "done", archivingAt: null });
+  workspaces.set(ownedWorkspaceId, { id: ownedWorkspaceId, projectId, workspaceDirectory: worktree, projectRootPath: source, status: "done", archivingAt: null });
+  const archived: string[] = [];
+  const workspaceArchives: string[] = [];
+  let failArchive = false;
+  let loseArchiveResponse = false;
+  let badPage = false;
+  let foreignTeam: TeamRecord | null = null;
+  const store = {
+    get: async () => structuredClone(team),
+    list: async () => ({ version: 1 as const, hostId, teams: [structuredClone(team), ...(foreignTeam ? [foreignTeam] : [])] }),
+    mutate: async (_id: string, revision: number | null, change: (team: TeamRecord) => TeamRecord) => {
+      if (revision !== team.revision) return { status: "conflict" as const, team: structuredClone(team) };
+      team = TeamRecordSchema.parse({ ...change(structuredClone(team)), revision: team.revision + 1 });
+      return { status: "saved" as const, team: structuredClone(team) };
+    },
+  };
+  const listAgents = async () => ({
+    entries: [...agents.values()].map(agent => ({ agent })),
+    pageInfo: badPage ? { hasMore: true, nextCursor: null } : { hasMore: false, nextCursor: null },
+  });
+  const paseo = {
+    agents: { list: listAgents },
+    workspaces: {
+      list: async () => ({ entries: [...workspaces.values()], pageInfo: { hasMore: false, nextCursor: null } }),
+      ref: (id: string) => ({ refresh: async () => workspaces.get(id) ?? null }),
+      archive: async (id: string) => {
+        workspaceArchives.push(id);
+        if (failArchive) throw new Error("Synthetic failure");
+        assert.equal(id, ownedWorkspaceId);
+        git(source, "worktree", "remove", worktree);
+        workspaces.delete(id);
+        if (loseArchiveResponse) throw new Error("Synthetic disconnected acknowledgment");
+        return { workspaceId: id, archivedAt: now, error: null };
+      },
+    },
+  } as unknown as PluginHandlerContext["paseo"];
+  const adapter: TeamClosureOptions["adapter"] = {
+    reconcileSession: async target => {
+      const agent = agents.get(agentId(target.sessionId));
+      if (!agent) return null;
+      return { agentId: agent.id, workspaceId: agent.workspaceId, status: agent.archivedAt ? "archived" : "idle" };
+    },
+    archive: async target => {
+      const agent = agents.get(agentId(target.sessionId));
+      assert.ok(agent);
+      assert.equal(agent.workspaceId, target.workspaceId);
+      // Simulate the adapter's leaf-only archive.
+      assert.ok(![...agents.values()].some(other => !other.archivedAt && other.labels["paseo.parent-agent-id"] === agent.id));
+      archived.push(target.sessionId);
+      agent.archivedAt = now;
+      return { agentId: agent.id, workspaceId: agent.workspaceId, status: "archived" };
+    },
+    reconcileWorktree: async target => {
+      assert.equal(target.teamId, teamId);
+      const workspace = workspaces.get(plannedWorktreeWorkspaceId(hostId, teamId, target.worktreeId));
+      return workspace ? { workspaceId: workspace.id, path: workspace.workspaceDirectory } : null;
+    },
+  };
+  const close = async (calledHost = hostId) => finalizeTeamClosure({ store, adapter, paseo, hostId: calledHost, teamId, overrides: {
+    getOwnHostId: async () => hostId,
+  } });
+  const foreign = (cwd: string, parent?: string, workspace = workspaceId, isArchived = false): TestAgent => ({
+    id: "foreign", workspaceId: workspace, cwd, status: "idle", archivedAt: isArchived ? now : null, activeTurn: null,
+    pendingPermissions: [], labels: parent ? { "paseo.parent-agent-id": agentId(parent) } : {},
+  });
+  return {
+    source, worktree, agents, workspaces, archived, workspaceArchives, close, foreign, adapter, get team() { return team; },
+    edit(change: (team: TeamRecord) => TeamRecord) { team = TeamRecordSchema.parse(change(team)); },
+    fail() { failArchive = true; },
+    lostResponse() { loseArchiveResponse = true; },
+    badPage() { badPage = true; },
+    otherTeam(other: TeamRecord) { foreignTeam = other; },
+    dispose() { rmSync(temp, { recursive: true, force: true }); },
+  };
+}
+
+test("closure archives owned real descendants leaf-first, deletes an integrated clean worktree, and is idempotent", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "work.txt"), "finished");
+  git(f.worktree, "add", "work.txt");
+  git(f.worktree, "commit", "-m", "finished");
+  git(f.source, "merge", "--ff-only", "task");
+
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.deepEqual(f.archived, ["child", "worker", "lead"]);
+  assert.equal(closed.worktrees[0].status, "deleted");
+  assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
+  const retried = await f.close();
+  assert.deepEqual(retried, closed);
+  assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
+});
+
+for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked"] as const) {
+  test(`closure retains the ${scenario} worktree`, async t => {
+    const f = fixture();
+    t.after(f.dispose);
+    if (scenario === "dirty") writeFileSync(join(f.worktree, "untracked"), "preserve");
+    if (scenario === "ignored") {
+      writeFileSync(join(f.source, ".gitignore"), "ignored\n");
+      git(f.source, "add", ".gitignore");
+      git(f.source, "commit", "-m", "ignore");
+      git(f.worktree, "merge", "--ff-only", "main");
+      writeFileSync(join(f.worktree, "ignored"), "preserve");
+    }
+    if (scenario === "unmerged") {
+      writeFileSync(join(f.worktree, "unmerged"), "preserve");
+      git(f.worktree, "add", "unmerged");
+      git(f.worktree, "commit", "-m", "unmerged");
+    }
+    if (scenario === "self-base") f.edit(team => ({ ...team, worktrees: team.worktrees.map(w => ({ ...w, baseRef: "task" })) }));
+    if (scenario === "locked") git(f.source, "worktree", "lock", f.worktree);
+    const closed = await f.close();
+    assert.equal(closed.status, "closed");
+    assert.equal(closed.worktrees[0].status, "retained");
+    assert.equal(closed.worktrees[0].path, f.worktree);
+    assert.deepEqual(f.workspaceArchives, []);
+  });
+}
+
+test("early termination archives team sessions but retains all worktree directories", async t => {
+  const f = fixture({ report: false });
+  t.after(f.dispose);
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.equal(f.workspaceArchives.length, 0);
+});
+
+test("foreign actual descendants stop parent archive without accidentally archiving the descendant", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.agents.set("foreign", f.foreign(f.source, "worker"));
+  const partial = await f.close();
+  assert.equal(partial.status, "closing");
+  assert.deepEqual(f.archived, ["child"]);
+  assert.equal(partial.members[0].status, "idle");
+  assert.equal(f.workspaceArchives.length, 0);
+  assert.equal(f.agents.get("foreign")?.archivedAt, null);
+});
+
+test("foreign historical agent on the same directory under a different workspace ID preserves worktree", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.agents.set("foreign", f.foreign(f.worktree, undefined, "different-workspace", true));
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("another workspace using the same path prevents worktree archive", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.workspaces.set("foreign", { id: "foreign", projectId: "other-project", workspaceDirectory: f.worktree, projectRootPath: f.source, status: "done", archivingAt: null });
+  const closed = await f.close();
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("a missing known session remains unresolved; uncreated reservations cancel only after deterministic reconciliation", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.agents.delete(agentId("worker"));
+  f.edit(team => ({ ...team, members: [...team.members, {
+    ...session("failed", workspaceId, "creation-failed"), agentId: null, roleId: "role", parentMemberId: null, task: "Work",
+  }] }));
+  const partial = await f.close();
+  assert.equal(partial.status, "closing");
+  assert.equal(partial.members.find(m => m.id === "failed")?.status, "cancelled");
+  assert.notEqual(partial.members.find(m => m.id === "worker")?.status, "cancelled");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("workspace archive uncertainty retains the known path; a lost success response reconciles observed absence", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.fail();
+  const retained = await f.close();
+  assert.equal(retained.worktrees[0].status, "retained");
+  const other = fixture();
+  t.after(other.dispose);
+  other.lostResponse();
+  const removed = await other.close();
+  assert.equal(removed.status, "closed");
+  assert.equal(removed.worktrees[0].status, "deleted");
+});
+
+test("incomplete global pagination refuses all archive side effects", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.badPage();
+  const partial = await f.close();
+  assert.equal(partial.status, "closing");
+  assert.deepEqual(f.archived, []);
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("unknown-host closure fails before touching sessions or worktrees", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  await assert.rejects(f.close("other"), /other-host/);
+  assert.deepEqual(f.archived, []);
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("failed worktree reservation without a descriptor or Git registration cancels; orphaned registration stays unresolved", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.workspaces.delete(ownedWorkspaceId);
+  f.edit(team => ({ ...team, worktrees: team.worktrees.map(w => ({ ...w, workspaceId: null, path: null, status: "creation-failed" })) }));
+  const orphaned = await f.close();
+  assert.equal(orphaned.status, "closing");
+  assert.equal(orphaned.worktrees[0].status, "creation-failed");
+  git(f.source, "worktree", "remove", f.worktree);
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.worktrees[0].status, "cancelled");
+  assert.deepEqual(f.workspaceArchives, []);
+});
