@@ -2,6 +2,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { NestedSidebar } from "./client/nested-sidebar";
 import { sidebarText } from "./client/sidebar-strings";
 import { registerPanes } from "./client/panes";
+import { registerTeam } from "./client/team";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
 import { devLabel } from "./client/dev-label";
 
@@ -13,11 +14,13 @@ export default function contribute(client: PluginClientContext) {
     Component: NestedSidebar,
   });
   const removePanes = registerPanes(client);
+  const removeTeam = registerTeam(client);
   // Paseo's own sidebar rows get the worktree badge too; a toggle in its Show menu.
   const removeWorktreeBadge = registerWorktreeBadge(client);
   return () => {
     void removeSidebar();
     removePanes();
+    removeTeam();
     removeWorktreeBadge();
   };
 }

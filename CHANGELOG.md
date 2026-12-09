@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Team creation and configuration screen with registered provider profiles, a separate conversational planner, role permissions, execution limits, saved drafts and cloning, and explicit user approval.
 - Approved team lifecycle, planner proposals, role-scoped collaboration tools, persisted delegation queues, and team session controls.
 - Team session and worktree SDK adapters with explicit provider profiles, parent links and idempotent creation.
 - Host-scoped team draft storage with revision checks, configuration cloning, and live snapshots.

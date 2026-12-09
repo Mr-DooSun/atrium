@@ -22,12 +22,17 @@ function loadEntry(warnings: unknown[][] = []) {
     },
   });
   const badge = loadClient<Any>("client/worktree-badge-item.tsx", [], { react, globals, modules: { "./sidebar-strings": { sidebarText: message } } });
+  const team = loadClient<Any>("client/team/index.tsx", [], {
+    react, globals,
+    modules: { "./strings": { teamText: message }, "./screen": { TeamScreen: () => null }, "./open-bus": { onOpenTeamScreen: () => () => undefined } },
+  });
   const entry = loadClient<Any>("index.client.tsx", [], {
     react, globals,
     modules: {
       "./client/nested-sidebar": { NestedSidebar: () => null },
       "./client/sidebar-strings": { sidebarText: message },
       "./client/panes": panes,
+      "./client/team": team,
       "./client/worktree-badge-item": badge,
     },
   });
@@ -54,7 +59,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     loadEntry()(client);
     const idsOf = (method: string) => contributions.filter((c) => c.method === method).map((c) => c.value).sort();
     assert.deepEqual(idsOf("addSidebarView"), ["atrium"]);
-    assert.deepEqual(idsOf("addScreen"), ["panes"]);
+    assert.deepEqual(idsOf("addScreen"), ["panes", "team-create"]);
     assert.deepEqual(idsOf("addSidebarHeaderItem"), ["panes"]);
     assert.deepEqual(idsOf("addSlashCommand"), []);
     assert.deepEqual(idsOf("addWorkspaceRowBadgeItem"), ["worktree"]);
@@ -107,7 +112,7 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const kinds = new Set(contributions.map((c) => c.method));
     for (const kept of ["addSidebarView", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 5, "the sidebar and panes contributions are all there");
+    assert.equal(contributions.length, 6, "the sidebar, panes and team contributions are all there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });

@@ -1,0 +1,306 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createTeamDraft } from "../shared/team/lifecycle.ts";
+import { DEFAULT_TEAM_LIMITS, type AiSelection, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
+import * as rpc from "../shared/team/rpc.ts";
+import * as operations from "../shared/team/operations-rpc.ts";
+import * as aiSelection from "../client/team/ai-selection.ts";
+import * as form from "../client/team/form.ts";
+import * as openBus from "../client/team/open-bus.ts";
+import * as status from "../client/team/status.ts";
+import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox.ts";
+import type { Palette } from "../client/theme.ts";
+
+const ai: AiSelection = { providerId: "claude-profile", modelId: "sonnet", thinkingOptionId: "high", modeId: "plan" };
+const codex: AiSelection = { providerId: "codex-profile", modelId: null, thinkingOptionId: null, modeId: null };
+const now = "2026-12-09T00:00:00.000Z";
+const composition: TeamComposition = {
+  name: "Build team", goal: "Add a local application feature", plannerAi: ai, leaderAi: codex,
+  leaderInstructions: "", limits: { ...DEFAULT_TEAM_LIMITS },
+  roles: [{ id: "review", name: "Reviewer", instructions: "Review the diff", ai, permissions: { canDelegate: false, canCreateWorktree: false } }],
+};
+function draft(id = "team-1", hostId = "host-1", projectId = "project-1", workspaceId: string | null = "workspace-1"): TeamRecord {
+  return createTeamDraft({ id, hostId, projectId, workspaceId, composition, createdAt: now });
+}
+const workspace = { id: "workspace-1", key: "workspace-key", label: "main" };
+const scope = { hostId: "host-1", projectId: "project-1", workspaceId: null, teamId: null };
+
+test("draft form requires name, goal and profile, defaults only the lead until separate selection", () => {
+  const blank = form.blankTeamForm();
+  assert.equal(form.buildTeamComposition(blank), null);
+  const filled = { ...blank, name: "  Team  ", goal: "  Goal  ", plannerAi: ai };
+  const parsed = form.buildTeamComposition(filled)!;
+  assert.equal(parsed.name, "Team");
+  assert.equal(parsed.goal, "Goal");
+  assert.deepEqual(parsed.plannerAi, ai);
+  assert.deepEqual(parsed.leaderAi, ai);
+  assert.deepEqual(form.buildTeamComposition({ ...filled, leaderAi: codex })?.leaderAi, codex);
+  assert.deepEqual(form.blankTeamForm({ plannerAi: ai, leaderAi: codex, roleAi: ai }).leaderAi, codex);
+});
+
+test("form supports unlimited per-limit, rejects malformed numbers and preserves independent role choices", () => {
+  const initial = form.editTeamForm(composition);
+  assert.deepEqual(form.buildTeamComposition(initial), composition);
+  for (const value of ["", "-1", "1.5", "1e3", "9007199254740992", "Infinity"]) {
+    assert.equal(form.buildTeamComposition({ ...initial, limits: { ...initial.limits, concurrentMembers: value } }), null, value);
+  }
+  const unlimited = form.buildTeamComposition({
+    ...initial, limits: { concurrentMembers: null, totalMembers: "0", delegationDepth: "100" },
+    roles: [initial.roles[0], { ...form.roleForm(codex), name: "Reviewer" }],
+  })!;
+  assert.deepEqual(unlimited.limits, { concurrentMembers: null, totalMembers: 0, delegationDepth: 100 });
+  assert.deepEqual(unlimited.roles[1].ai, codex);
+  assert.notEqual(unlimited.roles[0].id, unlimited.roles[1].id);
+  assert.equal(form.buildTeamComposition({ ...initial, roles: [...initial.roles, initial.roles[0]] }), null);
+});
+
+test("snapshot merge retains newer revisions and scopes same-named teams by explicit host/project/workspace", () => {
+  const a = draft();
+  const newer = { ...a, revision: 5, composition: { ...a.composition, name: "Proposal" } };
+  const sameWorkspace = draft("team-2");
+  const otherWorkspace = draft("team-3", "host-1", "project-1", "workspace-2");
+  const foreign = draft("team-1", "host-2");
+  const otherProject = draft("team-4", "host-1", "project-2");
+  const merged = form.mergeTeamRecords([newer], [a, sameWorkspace, otherWorkspace, foreign, otherProject], "host-1");
+  assert.equal(merged.length, 4);
+  assert.equal(merged.find((team) => team.id === a.id)?.revision, 5);
+  assert.deepEqual(form.teamsInScope(merged, "host-1", "project-1", "workspace-1").map((team) => team.id).sort(), ["team-1", "team-2"]);
+  assert.equal(form.teamsInScope(merged, "host-1", "project-1", null).length, 3);
+});
+
+test("screen registration passes only host, project, workspace and exact selected team IDs to navigation and cleans up", () => {
+  const received: unknown[] = [];
+  let disposed = 0;
+  const { registerTeam } = loadClient<typeof import("../client/team/index.tsx")>("client/team/index.tsx", [], {
+    modules: {
+      "./open-bus": openBus,
+      "./screen": { TeamScreen: () => null },
+      "./strings": { teamText: { message: (key: string) => key } },
+    },
+  });
+  const cleanup = registerTeam({
+    addScreen: (value: unknown) => { assert.equal((value as { id: string }).id, "team-create"); return () => { disposed++; }; },
+    openScreen: (value: unknown) => received.push(plain(value)),
+  } as unknown as Parameters<typeof registerTeam>[0]);
+  openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-2");
+  openBus.openTeamScreen("host-1", "project-1");
+  assert.deepEqual(received, [
+    { screenId: "team-create", params: { hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1", teamId: "team-2" } },
+    { screenId: "team-create", params: { hostId: "host-1", projectId: "project-1" } },
+  ]);
+  cleanup();
+  openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-1");
+  assert.equal(received.length, 2);
+  assert.equal(disposed, 1);
+});
+
+const availableCatalog = {
+  state: "ready",
+  providers: aiSelection.teamProviders([
+    { provider: "claude-profile", enabled: true, status: "ready", models: [{ provider: "claude-profile", id: "sonnet", label: "Sonnet", thinkingOptions: [{ id: "high", label: "High" }] }], modes: [{ id: "plan", label: "Plan" }] },
+    { provider: "codex-profile", enabled: true, status: "ready" },
+  ]),
+  refresh() {},
+};
+const palette: Palette = {
+  foreground: "#ffffff", background: "#111111", muted: "#888888", idle: "#777777", guide: "#555555", hover: "#222222",
+  pressed: "#333333", selected: "#444444", running: "#00aaff", warning: "#ffaa00", danger: "#ff0000", success: "#00ff00", worktrees: [], projects: [],
+};
+
+type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (props: unknown) => unknown };
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+function setup(record: TeamRecord | null) {
+  const { react, mount } = createReact();
+  const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
+  const saved: TeamRecord[] = [];
+  const remembered: TeamComposition[] = [];
+  let result: unknown = { status: "error", code: "sdk-failed" };
+  const mod = loadClient<ScreenModule>("client/team/screen.tsx", ["TeamEditor"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return result; },
+        useWorkspace: (key: string) => key === workspace.key ? { directory: "/example/root", id: workspace.id, hostId: scope.hostId, projectId: scope.projectId } : null,
+      },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch" },
+      "../../shared/team/rpc": rpc, "../../shared/team/operations-rpc": operations,
+      "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
+      "../theme": { palette: () => palette }, "./status": status,
+      "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => availableCatalog },
+      "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {},
+    },
+  });
+  const props = {
+    record, draftId: "stable-draft", scope, rootPath: "/example/root", workspaces: [workspace],
+    defaults: null, p: palette, disabled: false, onDirty() {}, onBusy() {},
+    navigation: undefined, onRecord: (team: TeamRecord) => saved.push(team), onRemember: (value: TeamComposition) => remembered.push(value),
+  };
+  const component = mount(mod.TeamEditor, props);
+  const el = (name: string, filter: (props: Record<string, any>) => boolean) =>
+    findAll(component.tree(), (item) => typeName(item) === name && filter(item.props))[0]?.props;
+  const action = (label: string) => el("Action", (params) => params.label === label)!;
+  const field = (label: string) => el("Field", (params) => params.label === label)!;
+  const confirm = (label: string) => {
+    const choices = findAll(component.tree(), (item) => typeName(item) === "Action" && item.props.label === label);
+    assert.ok(choices.length >= 2);
+    choices.at(-1)!.props.onPress();
+  };
+  return { calls, saved, remembered, action, field, el, component, props, confirm, setResult: (value: unknown) => { result = value; } };
+}
+
+function planned(team = draft()): TeamRecord {
+  return { ...team, planner: { id: "planner-1", agentId: "agent-1", workspaceId: "workspace-1", ai, status: "idle", createdAt: now } };
+}
+
+test("creating the draft is separate from starting any session; first creation retains its retry ID", async () => {
+  const h = setup(null);
+  assert.equal(h.action("saveDraft").disabled, true);
+  h.field("teamName").onChange("Draft");
+  h.field("goal").onChange("Implement a feature");
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  assert.equal(h.action("saveDraft").disabled, false);
+  h.action("saveDraft").onPress();
+  await flush();
+  h.action("saveDraft").onPress();
+  await flush();
+  assert.deepEqual(h.calls.map((call) => call.name), ["team.create", "team.create"]);
+  assert.equal(h.calls[0].input.id, "stable-draft");
+  assert.deepEqual(h.calls[0], h.calls[1]);
+  assert.equal(h.calls[0].input.composition.leaderAi.providerId, "claude-profile");
+  assert.deepEqual(h.calls[0].input.composition.roles, []);
+});
+
+test("the planner has a separate start action; only a confirmed start action approves the team", async () => {
+  const h = setup(draft());
+  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.action("startPlanner").disabled, false);
+  h.action("startPlanner").onPress();
+  await flush();
+  assert.deepEqual(h.calls[0], { name: "team.planner.start", input: { hostId: "host-1", id: "team-1", expectedRevision: 0, workspaceId: "workspace-1" } });
+
+  const plan = planned();
+  h.component.update({ ...h.props, record: plan });
+  assert.equal(h.action("startTeam").disabled, false);
+  h.action("startTeam").onPress();
+  assert.equal(h.calls.length, 1, "opening confirmation alone must not start anything");
+  h.confirm("startTeam");
+  await flush();
+  assert.deepEqual(h.calls[1], { name: "team.approve", input: { hostId: "host-1", id: "team-1", expectedRevision: 0, workspaceId: "workspace-1" } });
+});
+
+test("planner conversations use the explicit planner session ID and keep the same message ID for retry", async () => {
+  const h = setup(planned());
+  h.field("plannerMessage").onChange("Add a separate reviewer role.");
+  h.action("sendMessage").onPress();
+  await flush();
+  h.action("sendMessage").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.message.send");
+  assert.deepEqual(h.calls[0], h.calls[1]);
+  assert.equal(h.calls[0].input.sessionId, "planner-1");
+  assert.equal(h.calls[0].input.id, "team-1");
+  h.setResult({ status: "saved", team: planned() });
+  h.action("sendMessage").onPress();
+  await flush();
+  assert.equal(h.field("plannerMessage").value, "");
+  h.field("plannerMessage").onChange("Review the limits.");
+  h.action("sendMessage").onPress();
+  await flush();
+  assert.notEqual(h.calls[0].input.messageId, h.calls.at(-1)!.input.messageId);
+});
+
+test("unsaved role and limit edits prevent approval and remote proposals require explicit review", async () => {
+  const plan = planned();
+  const h = setup(plan);
+  h.el("SettingsSwitch", (params) => params.label === "maxConcurrent · unlimited")!.onValueChange(true);
+  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.action("saveDraft").disabled, false);
+  const remote = { ...plan, revision: 2, composition: { ...plan.composition, leaderInstructions: "New proposal" } };
+  h.component.update({ ...h.props, record: remote });
+  assert.equal(h.action("saveDraft").disabled, true);
+  h.action("keepMyEdits").onPress();
+  assert.equal(h.action("saveDraft").disabled, false);
+  h.action("saveDraft").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.draft.save");
+  assert.equal(h.calls[0].input.expectedRevision, 2);
+  assert.equal(h.calls[0].input.composition.limits.concurrentMembers, null);
+});
+
+test("a later configuration revision invalidates the open approval confirmation", async () => {
+  const plan = planned();
+  const h = setup(plan);
+  h.action("startTeam").onPress();
+  const updated = { ...plan, revision: 1, composition: { ...plan.composition, goal: "A changed goal" } };
+  h.component.update({ ...h.props, record: updated });
+  const confirm = findAll(h.component.tree(), (el) => typeName(el) === "Action" && el.props.label === "startTeam").at(-1)!;
+  assert.equal(confirm.props.disabled, true);
+  confirm.props.onPress();
+  await flush();
+  assert.equal(h.calls.length, 0);
+});
+
+test("a reserved planner cannot be silently changed; a failed start can be retried against the same team", async () => {
+  const plan = planned();
+  const reserved = { ...plan, planner: { ...plan.planner!, status: "creation-failed" as const, agentId: null } };
+  const h = setup(reserved);
+  assert.equal(h.el("TeamAiSelect", () => true)!.disabled, true);
+  assert.equal(h.action("startPlanner").disabled, false);
+  h.action("startPlanner").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.planner.start");
+  assert.equal(h.calls[0].input.id, "team-1");
+});
+
+test("workspace screen refuses a host mismatch before constructing the project-scoped screen", () => {
+  const { mount, react } = createReact();
+  const { TeamScreen } = loadClient<typeof import("../client/team/screen.tsx")>("client/team/screen.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, TeamIdSchema: { safeParse: () => ({ success: true }) } },
+      "../theme": { palette: () => palette }, "./strings": { teamText: {} }, "./status": status,
+    },
+  });
+  const props = { host: { id: "host-1", label: "Example host" }, theme: { colors: {} }, params: { hostId: "host-2", projectId: "project-1", workspaceId: "workspace-1", teamId: "team-1" } } as unknown as Parameters<typeof TeamScreen>[0];
+  const screen = mount(TeamScreen, props);
+  assert.equal(findAll(screen.tree(), (el) => typeName(el) === "TeamProjectGate").length, 0);
+  assert.equal(findAll(screen.tree(), (el) => typeName(el) === "Note")[0]!.props.children, "scopeUnavailable");
+  screen.update({ ...props, params: { ...props.params, hostId: "host-1" } });
+  assert.deepEqual(plain(findAll(screen.tree(), (el) => typeName(el) === "TeamProjectGate")[0]!.props.scope), {
+    hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1", teamId: "team-1",
+  });
+});
+
+test("the live record hook refuses foreign snapshots and never exposes old-host teams after a route change", () => {
+  const { mount, react } = createReact();
+  let callback: (result: rpc.TeamListResult) => void = () => { throw new Error("no subscription"); };
+  const mod = loadClient<typeof import("../client/team/use-team-records.ts")>("client/team/use-team-records.ts", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useRpc: () => async () => ({ status: "error" }),
+        useSubscription: (_contract: unknown, _input: unknown, receive: typeof callback) => {
+          callback = receive;
+          return { status: "live" };
+        },
+      },
+      "../../shared/team/rpc": rpc, "./form": form,
+    },
+  });
+  const view = mount<string>(mod.useTeamRecords, "host-1");
+  callback({ status: "ready", collection: { version: 1, hostId: "host-1", teams: [draft()] } });
+  assert.equal(view.tree().records.length, 1);
+  callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
+  assert.equal(view.tree().status, "error");
+  assert.equal(view.tree().records[0].hostId, "host-1");
+  const oldCallback = callback;
+  view.update("host-2");
+  assert.equal(view.tree().records.length, 0);
+  oldCallback({ status: "ready", collection: { version: 1, hostId: "host-1", teams: [draft()] } });
+  assert.equal(view.tree().records.length, 0);
+  callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
+  assert.equal(view.tree().records.length, 1);
+  assert.equal(view.tree().records[0].hostId, "host-2");
+});
