@@ -41,11 +41,25 @@ export interface Mounted<P> {
   renders(): number;
 }
 
-/** A synchronous hook runtime: state setters re-render at once; effects are recorded, never run. */
-export function createReact() {
+/** A synchronous hook runtime: state setters re-render at once; effects run only when explicitly opted in. */
+export function createReact({ runEffects = false } = {}) {
   let slots: unknown[] = [];
   let index = 0;
   let rerender: (() => void) | null = null;
+  const effects = new Map<number, { deps?: readonly unknown[]; cleanup?: () => void }>();
+  const pendingEffects = new Map<number, () => void>();
+  let flushing = false;
+  const flushEffects = () => {
+    if (!runEffects || flushing) return;
+    flushing = true;
+    try {
+      while (pendingEffects.size) {
+        const next = [...pendingEffects.values()];
+        pendingEffects.clear();
+        for (const effect of next) effect();
+      }
+    } finally { flushing = false; }
+  };
   const react = {
     useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] {
       const i = index++;
@@ -65,7 +79,18 @@ export function createReact() {
     },
     useMemo<T>(factory: () => T) { index++; return factory(); },
     useCallback<T>(fn: T) { index++; return fn; },
-    useEffect() { index++; },
+    useEffect(effect?: () => void | (() => void), deps?: readonly unknown[]) {
+      const i = index++;
+      if (!runEffects || !effect) return;
+      const previous = effects.get(i);
+      if (deps && previous?.deps && deps.length === previous.deps.length && deps.every((dep, pos) => Object.is(dep, previous.deps![pos]))) return;
+      effects.set(i, { deps, cleanup: previous?.cleanup });
+      pendingEffects.set(i, () => {
+        previous?.cleanup?.();
+        const cleanup = effect();
+        effects.set(i, { deps, cleanup: typeof cleanup === "function" ? cleanup : undefined });
+      });
+    },
     useLayoutEffect() { index++; },
     useSyncExternalStore<T>(_subscribe: unknown, getSnapshot: () => T) { index++; return getSnapshot(); },
     createContext: () => ({ Provider: "Provider" }),
@@ -79,8 +104,10 @@ export function createReact() {
       index = 0;
       renders++;
       tree = component(current);
+      flushEffects();
     };
     slots = [];
+    effects.clear(); pendingEffects.clear();
     rerender = render;
     render();
     return { tree: () => tree, update: (next) => { current = next; render(); return tree; }, renders: () => renders };

@@ -1,7 +1,8 @@
 // Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
 import { useCallback, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { projectAddPosition, type PopupAnchor } from "./project-add-position";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
@@ -261,10 +262,11 @@ export function MoveButton({ up, disabled, onPress, p }: { up: boolean; disabled
 }
 
 /** Project settings directly edit the alias and show current membership. */
-export function ProjectMenu({ name, rename, fallback, group, onProjectGroup, onReorder, onDelete, p }: {
+export function ProjectMenu({ name, rename, fallback, currentAlias, group, onProjectGroup, onReorder, onDelete, p }: {
   name: string;
   rename: RenameState;
   fallback: string;
+  currentAlias: string | null;
   group?: ProjectGroup;
   onProjectGroup?: () => void;
   /** Compact layouts still need an accessible alternative to drag-and-drop. */
@@ -273,53 +275,74 @@ export function ProjectMenu({ name, rename, fallback, group, onProjectGroup, onR
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
+  const dirty = (rename.draft.trim() || null) !== currentAlias;
+  const canSave = dirty && !rename.pending;
   const run = (action: () => void) => {
     if (rename.pending) return;
     rename.cancel();
     action();
   };
-  const action = (icon: string, label: string, onPress: () => void, danger = false) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={rename.pending}
-      onPress={() => run(onPress)}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, padding: 10,
-        borderRadius: 8, backgroundColor: pressed ? p.pressed : "transparent", opacity: rename.pending ? 0.45 : 1 })}>
-      <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
-      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14, flexShrink: 1 }}>{label}</Text>
-    </Pressable>
+  const section = { backgroundColor: p.hover, borderWidth: 1, borderColor: p.guide, borderRadius: 10, padding: 12, gap: 10 };
+  const heading = (icon: string, label: string, color = p.foreground) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+      <Icon name={icon} size={15} color={color} />
+      <Text accessibilityRole="header" style={{ color, fontSize: 14, fontWeight: "600" }}>{label}</Text>
+    </View>
   );
-  return <Modal title={name} icon={<Icon name="Folder" size={16} color={p.foreground} />}
+  return <Modal title={t("projectSettingsTitle", { name })} icon={<Icon name="Settings2" size={17} color={p.foreground} />}
     open={rename.editing} onOpenChange={(next) => { if (!next && !rename.pending) rename.cancel(); }}>
-    <Modal.Content contentContainerStyle={{ padding: 16, gap: 16 }}>
-      <View style={{ gap: 7 }}>
-        <Text style={{ color: p.muted, fontSize: 12, fontWeight: "600" }}>{t("displayName")}</Text>
+    <Modal.Content contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <View style={section}>
+        {heading("Pencil", t("displayName"))}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <TextInput accessibilityLabel={t("displayName")} value={rename.draft} onChangeText={rename.setDraft}
             placeholder={fallback} placeholderTextColor={p.muted} editable={!rename.pending}
-            maxLength={MAX_NAME_LENGTH} onSubmitEditing={rename.save} returnKeyType="done"
-            style={{ flex: 1, minWidth: 0, borderWidth: 1, borderColor: p.guide, borderRadius: 8,
-              paddingHorizontal: 10, paddingVertical: 9, color: p.foreground, fontSize: 14 }} />
-          <Pressable accessibilityRole="button" accessibilityLabel={t("save")} disabled={rename.pending}
-            onPress={rename.save} style={({ pressed }) => ({ paddingHorizontal: 14, paddingVertical: 10,
-              borderRadius: 8, backgroundColor: pressed ? p.pressed : p.selected, opacity: rename.pending ? 0.5 : 1 })}>
-            <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13 }}>{t(rename.pending ? "saving" : "save")}</Text>
+            maxLength={MAX_NAME_LENGTH} onSubmitEditing={() => { if (canSave) rename.save(); }} returnKeyType="done"
+            style={{ flex: 1, minWidth: 0, minHeight: 40, backgroundColor: p.background, borderWidth: 1,
+              borderColor: dirty ? p.running : p.guide, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 9,
+              color: p.foreground, fontSize: 14 }} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t("save")} accessibilityState={{ disabled: !canSave }}
+            disabled={!canSave} onPress={rename.save}
+            style={({ pressed }) => ({ minHeight: 40, justifyContent: "center", paddingHorizontal: 16, borderRadius: 7,
+              borderWidth: 1, borderColor: canSave ? p.running : p.guide,
+              backgroundColor: pressed ? p.pressed : canSave ? p.selected : p.background, opacity: canSave ? 1 : 0.6 })}>
+            <Text style={{ color: canSave ? p.foreground : p.muted, fontWeight: "600", fontSize: 13 }}>{t(rename.pending ? "saving" : "save")}</Text>
           </Pressable>
         </View>
-        <Text style={{ color: p.muted, fontSize: 12 }}>{t("renameFallbackProject", { name: fallback })}</Text>
+        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{t("renameFallbackProject", { name: fallback })}</Text>
       </View>
-      {onProjectGroup ? <View style={{ gap: 7 }}>
-        <Text style={{ color: p.muted, fontSize: 12, fontWeight: "600" }}>{t("projectGroupOptions")}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={`${t("projectGroupOptions")}: ${group?.name ?? t("noProjectGroup")}`}
-          disabled={rename.pending} onPress={() => run(onProjectGroup)}
-          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, padding: 10,
-            borderWidth: 1, borderColor: p.guide, borderRadius: 8, backgroundColor: pressed ? p.pressed : p.hover })}>
-          <Icon name="Layers" size={16} color={group?.color === undefined ? p.muted : p.projects[group.color] ?? p.muted} />
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: 14 }}>{group?.name ?? t("noProjectGroup")}</Text>
-          <Icon name="ChevronRight" size={15} color={p.muted} />
-        </Pressable>
+      {onProjectGroup || onReorder ? <View style={section}>
+        {heading("Folder", t("projectGroupOptions"))}
+        {onProjectGroup ? <>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${t("projectGroupOptions")}: ${group?.name ?? t("noProjectGroup")}`}
+            disabled={rename.pending} onPress={() => run(onProjectGroup)}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 9, minHeight: 44, paddingHorizontal: 11, paddingVertical: 9,
+              borderWidth: 1, borderColor: p.guide, borderRadius: 7, backgroundColor: pressed ? p.pressed : p.background })}>
+            <Icon name="Folder" size={17} color={group?.color === undefined ? p.muted : p.projects[group.color] ?? p.muted} />
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: 14, fontWeight: "500" }}>{group?.name ?? t("noProjectGroup")}</Text>
+            <Icon name="ChevronRight" size={16} color={p.muted} />
+          </Pressable>
+          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{t("projectGroupHint")}</Text>
+        </> : null}
+        {onReorder ? <Pressable accessibilityRole="button" accessibilityLabel={t("reorder")} disabled={rename.pending}
+          onPress={() => run(onReorder)} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 9, minHeight: 40,
+            paddingHorizontal: 11, borderRadius: 7, borderWidth: 1, borderColor: p.guide, backgroundColor: pressed ? p.pressed : p.background })}>
+          <Icon name="ArrowUpDown" size={16} color={p.muted} />
+          <Text style={{ flex: 1, color: p.foreground, fontSize: 14 }}>{t("reorder")}</Text>
+          <Icon name="ChevronRight" size={16} color={p.muted} />
+        </Pressable> : null}
       </View> : null}
-      {onReorder ? action("ArrowUpDown", t("reorder"), onReorder) : null}
-      {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 5 }}>
-        {action("Trash2", t("deleteWorkspace"), onDelete, true)}
+      {onDelete ? <View style={{ ...section, borderColor: `${p.danger}70`, backgroundColor: `${p.danger}08`, marginTop: 4 }}>
+        {heading("AlertTriangle", t("dangerZone"), p.danger)}
+        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{t("removeProjectHint")}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("removeProjectRegistration")} disabled={rename.pending}
+          onPress={() => run(onDelete)} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 9,
+            paddingHorizontal: 11, paddingVertical: 10, minHeight: 42, borderRadius: 7, borderWidth: 1, borderColor: `${p.danger}85`,
+            backgroundColor: pressed ? `${p.danger}20` : "transparent", opacity: rename.pending ? 0.45 : 1 })}>
+          <Icon name="Trash2" size={16} color={p.danger} />
+          <Text style={{ flex: 1, color: p.danger, fontSize: 14, fontWeight: "600" }}>{t("removeProjectRegistration")}</Text>
+          <Icon name="ChevronRight" size={16} color={p.danger} />
+        </Pressable>
       </View> : null}
     </Modal.Content>
   </Modal>;
@@ -360,10 +383,11 @@ export function isPaneDrag(args: {
 }
 
 /** A single row-actions entry replaces the separate hover buttons. */
-export function RowMenuButton({ onPress, p }: { onPress: () => void; p: Palette }) {
+export function RowMenuButton({ onPress, p }: { onPress: (anchor: PopupAnchor) => void; p: Palette }) {
   const { t } = useTranslation(sidebarText);
-  return <Pressable accessibilityRole="button" accessibilityLabel={t("rowOptions")}
-    hitSlop={6} onPress={onPress}
+  const button = useRef<View>(null);
+  return <Pressable ref={button} accessibilityRole="button" accessibilityLabel={t("rowOptions")}
+    hitSlop={6} onPress={() => button.current?.measureInWindow((x, y, width, height) => onPress({ x, y, width, height }))}
     style={({ pressed }) => ({ width: 22, height: TITLE_LINE, borderRadius: 5, alignItems: "center",
       justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}>
     <Icon name="Ellipsis" size={15} color={p.muted} />
@@ -372,19 +396,18 @@ export function RowMenuButton({ onPress, p }: { onPress: () => void; p: Palette 
 
 /** Compact layouts have no hover: a long press on a session row offers these. */
 export function SessionMenu({
-  name,
+  anchor,
   open,
   onClose,
   onOpenInPanes,
   onRename,
   onGroup,
-  onCreateTeam,
   onManageTeam,
   onArchive,
   onDelete,
   p,
 }: {
-  name: string;
+  anchor: PopupAnchor | null;
   open: boolean;
   onClose(): void;
   /** Keyboard-, touch-, and mouse-accessible alternative to dragging a session. */
@@ -393,7 +416,6 @@ export function SessionMenu({
   onRename?: () => void;
   /** Put the session in a group, or take it out. */
   onGroup?: () => void;
-  onCreateTeam?: () => void;
   onManageTeam?: () => void;
   onArchive?: () => void;
   onDelete?: () => void;
@@ -401,6 +423,8 @@ export function SessionMenu({
 }) {
   const { t } = useTranslation(sidebarText);
   const { t: teamT } = useTranslation(teamText);
+  const { width, height } = useWindowDimensions();
+  const [measuredHeight, setMeasuredHeight] = useState(240);
   const item = (icon: string, label: string, onPress: () => void, danger = false) => (
     <Pressable
       accessibilityRole="button"
@@ -413,34 +437,33 @@ export function SessionMenu({
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 10,
-        borderRadius: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 8,
+        borderRadius: 5,
         backgroundColor: pressed ? p.pressed : "transparent",
       })}
     >
       <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
-      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14, flexShrink: 1 }}>{label}</Text>
+      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 13, flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
   return (
-    <Modal
-      title={name}
-      icon={<Icon name="MessageSquare" size={16} color={p.foreground} />}
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <Modal.Content>
-        {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
+    open ? <NativeModal visible transparent animationType="none" onRequestClose={onClose}>
+      <View style={{ flex: 1 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("close")} onPress={onClose}
+          style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
+        <View accessibilityViewIsModal onLayout={({ nativeEvent }) => setMeasuredHeight(Math.ceil(nativeEvent.layout.height))}
+          style={{ position: "absolute", ...projectAddPosition(anchor, width, height, measuredHeight),
+            padding: 4, gap: 1, backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 7,
+            shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 7, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
         {onManageTeam ? item("Settings2", teamT("manageTeam"), onManageTeam) : null}
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
-        {onGroup ? item("Layers", t("addToGroup"), onGroup) : null}
+        {onGroup ? item("MessagesSquare", t("addToGroup"), onGroup) : null}
         {onArchive ? item("Archive", t("archive"), onArchive) : null}
-        {onDelete ? item("Trash2", t("deleteSession"), onDelete, true) : null}
-      </Modal.Content>
-    </Modal>
+        {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 3 }}>{item("Trash2", t("deleteSession"), onDelete, true)}</View> : null}
+        </View>
+      </View>
+    </NativeModal> : null
   );
 }

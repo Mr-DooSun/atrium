@@ -8,6 +8,21 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Generate a project-aware team proposal in one action from a feature description; derive an optional team name and keep proposed roles editable before approval.
+- Create a child Paseo session from its parent row using the parent's provider and model.
+- Reopen and delete saved drafts, with a visible proposal status, retry action and review of individual role profiles before team execution.
+
+### Changed
+
+- Use anchored session menus, consistent add/menu controls, distinct project and session grouping labels, and clearer project settings with separate destructive actions.
+- Prioritize the selected team's proposal, hide empty configuration sections while it is being generated, and prevent conflicting edits or duplicate requests during planning.
+
+### Fixed
+
+- Display independent root sessions sharing a workspace as siblings, not a synthetic parent chat; share workspace actions only when the represented session owns the workspace.
+
 ## [0.19.1] - 2026-12-09
 
 ### Changed

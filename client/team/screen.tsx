@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Modal, ScrollView, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { cloneTeam, createTeam, saveTeamDraft } from "../../shared/team/rpc";
@@ -8,7 +8,7 @@ import { DEFAULT_TEAM_LIMITS, TeamIdSchema, type TeamComposition, type TeamRecor
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
 import { isTeamAiSelectionAvailable } from "./ai-selection";
-import { blankTeamForm, buildTeamComposition, editTeamForm, LIMIT_FIELDS, newTeamId, roleForm, sameComposition, teamsInScope, type LastAiSelections, type TeamForm } from "./form";
+import { blankTeamForm, buildTeamComposition, editTeamForm, LIMIT_FIELDS, newTeamId, proposalState, roleForm, sameComposition, teamsInScope, type LastAiSelections, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
@@ -92,6 +92,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const project = useProject(projectRef);
   const records = useTeamRecords(scope.hostId);
   const clone = useRpc(cloneTeam);
+  const cancelDraft = useRpc(teamCommand);
   const preferences = useSettings(teamAiSettings);
   const defaults = preferences.status === "ready" && preferences.values.last?.hostId === scope.hostId
     ? preferences.values.last : null;
@@ -102,8 +103,11 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const workspaces = useMemo(() => workspaceGroups.flatMap(({ key, items }) => items.map((ref) => ({
     id: ref.id, ref, label: String(key),
   }))), [workspaceGroups]);
-  const teams = teamsInScope(records.records, scope.hostId, scope.projectId, scope.workspaceId);
+  const scopedTeams = teamsInScope(records.records, scope.hostId, scope.projectId, scope.workspaceId);
+  const teams = scopedTeams.filter(team => team.status !== "cancelled");
   const [selectedId, setSelectedId] = useState<string | null>(scope.teamId);
+  const scrollRef = useRef<NativeScrollView>(null);
+  useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
   const [view, setView] = useState<"management" | "configuration">(props.params.view === "configuration" ? "configuration" : "management");
   const [draftId, setDraftId] = useState(newTeamId);
   const selected = teams.find((team) => team.id === selectedId) ?? null;
@@ -118,15 +122,49 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const [editorBusy, setEditorBusy] = useState(false);
   const [managementBusy, setManagementBusy] = useState(false);
   const [preferencesFailed, setPreferencesFailed] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<TeamRecord | null>(null);
+  const deleteBusyRef = useRef(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState(false);
+  const resetSelection = () => {
+    setSelectedId(null);
+    setDraftId(newTeamId());
+    setView("management");
+    setDirty(false);
+  };
+  useEffect(() => {
+    if (scopedTeams.some(team => team.id === selectedId && team.status === "cancelled")) resetSelection();
+  }, [records.records, selectedId]);
+  const deleteCurrent = async () => {
+    const target = deleteTarget;
+    if (!target || deleteBusyRef.current || editorBusy || managementBusy || cloneBusy || records.status !== "ready") return;
+    deleteBusyRef.current = true;
+    setDeleteBusy(true);
+    setDeleteError(false);
+    try {
+      const result = await cancelDraft({ hostId: scope.hostId, id: target.id, expectedRevision: target.revision, command: "cancel" });
+      if ((result.status === "saved" || result.status === "conflict") && result.team.id === target.id &&
+          result.team.hostId === target.hostId && result.team.projectId === target.projectId) {
+        records.applyRecord(result.team);
+        if (result.team.status === "cancelled") {
+          setDeleteTarget(null);
+          if (selectedId === target.id) resetSelection();
+          return;
+        }
+      }
+      setDeleteError(true);
+    } catch { setDeleteError(true); }
+    finally { deleteBusyRef.current = false; setDeleteBusy(false); }
+  };
   const operational = !!selected && selected.status !== "draft";
   const showEditor = !operational || view === "configuration";
   const editingConfiguration = !!selected && canEditTeamConfiguration(selected.status) && dirty;
   const tab = props.tab;
   useEffect(() => {
-    tab?.setModified(dirty || editorBusy || managementBusy || cloneBusy);
-  }, [tab, dirty, editorBusy, managementBusy, cloneBusy]);
+    tab?.setModified(dirty || editorBusy || managementBusy || cloneBusy || deleteBusy);
+  }, [tab, dirty, editorBusy, managementBusy, cloneBusy, deleteBusy]);
   const switchTo = (id: string | null) => {
-    if (editorBusy || managementBusy || cloneBusyRef.current || (id === selectedId && id !== null)) return;
+    if (editorBusy || managementBusy || cloneBusyRef.current || deleteBusyRef.current || (id === selectedId && id !== null)) return;
     const proceed = () => {
       setDirty(false);
       setPending(null);
@@ -183,48 +221,59 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     } }, preferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
   };
 
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: 24, gap: 24, maxWidth: 760, width: "100%", alignSelf: "center" }}>
-    <View style={{ gap: 4 }}>
-      <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 24, fontWeight: "700", lineHeight: 32 }}>{t(selected ? "manageTeam" : "createTeam")}</Text>
-      {project?.displayName && <Note p={p}>{project.displayName}</Note>}
-    </View>
-    {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
-    {(teams.length > 0 || records.status !== "ready" || records.stream === "error" || records.stream === "closed") && <TeamSection p={p} title={t("savedTeams")}>
+  const savedTeamList = (teams.length > 0 || records.status !== "ready" || records.stream === "error" || records.stream === "closed") && <TeamSection p={p} title={t("savedTeams")}>
       <TeamCard p={p}>
         {records.status === "error" ? <Note p={p} error>{t("teamsLoadFailed")}</Note> : null}
         {records.status === "loading" ? <Note p={p}>{t("loadingTeams")}</Note> : null}
         {records.status === "ready" && teams.length === 0 ? <Note p={p}>{t("noTeams")}</Note> : null}
         {teams.map((team) => <View key={team.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 4 }}>
-          <Pressable testID={`team-record-${team.id}`} accessibilityRole="button" accessibilityState={{ selected: selectedId === team.id }} disabled={editorBusy || managementBusy || cloneBusy}
+          <Pressable testID={`team-record-${team.id}`} accessibilityRole="button" accessibilityState={{ selected: selectedId === team.id }} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy}
             onPress={() => switchTo(team.id)} style={({ pressed }) => ({ flexGrow: 1, flexBasis: 180, minWidth: 0, padding: 8, borderRadius: 6, backgroundColor: selectedId === team.id ? p.selected : pressed ? p.pressed : p.background })}>
             <Text numberOfLines={2} style={{ color: p.foreground, fontWeight: "600" }}>{team.composition.name}</Text>
-            <Note p={p}>{t(TEAM_STATUS[team.status])}</Note>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {["proposalStarting", "proposalAnalyzing"].includes(proposalState(team) ?? "") && <ActivityIndicator size="small" color={p.running} />}
+              <Text style={{ color: proposalState(team) === "proposalReady" ? p.success : ["proposalStarting", "proposalAnalyzing"].includes(proposalState(team) ?? "") ? p.running : p.muted, fontSize: 12, fontWeight: "600", flexShrink: 1 }}>{t(proposalState(team) ?? TEAM_STATUS[team.status])}</Text>
+            </View>
           </Pressable>
-          <Action label={t("cloneTeam")} p={p} disabled={editorBusy || managementBusy || cloneBusy || records.status !== "ready"} onPress={() => {
+          {team.status === "draft" && <>
+            <Action label={t("editConfiguration")} p={p} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} onPress={() => switchTo(team.id)} />
+            <Action label={t("cancelDraft")} p={p} danger disabled={editorBusy || managementBusy || cloneBusy || deleteBusy || records.status !== "ready"} onPress={() => {
+              setDeleteError(false); setDeleteTarget(team);
+            }} />
+          </>}
+          <Action label={t("cloneTeam")} p={p} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy || records.status !== "ready"} onPress={() => {
             if (dirty) setPending({ run: () => { setPending(null); openClone(team); } });
             else openClone(team);
           }} />
         </View>)}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
-          <Action label={t("newTeam")} p={p} onPress={() => switchTo(null)} disabled={editorBusy || managementBusy || cloneBusy} />
-          <Action label={t("refreshTeams")} p={p} onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />
+          <Action label={t("newTeam")} p={p} onPress={() => switchTo(null)} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} />
+          <Action label={t("refreshTeams")} p={p} onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} />
         </View>
         {records.stream === "error" || records.stream === "closed" ? <Note p={p}>{t("updatesUnavailable")}</Note> : null}
       </TeamCard>
-    </TeamSection>}
+    </TeamSection>;
+
+  return <ScrollView ref={scrollRef} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: 24, gap: 24, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+    <View style={{ gap: 4 }}>
+      <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 24, fontWeight: "700", lineHeight: 32 }}>{t(selected ? "manageTeam" : "createTeam")}</Text>
+      {project?.displayName && <Note p={p}>{project.displayName}</Note>}
+    </View>
+    {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
+    {!selected && savedTeamList}
     {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-      {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
-        disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
+      {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy || deleteBusy }}
+        disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} onPress={() => setView(item)}
         style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
         <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "manageTeam" : "teamConfiguration")}</Text>
       </Pressable>)}
     </View>}
     {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", gap: 24 }}>
       {selected.leader?.agentId && selected.leader.workspaceId && !["missing", "removed", "archived", "cancelled"].includes(selected.leader.status) &&
-        <Action label={t("openManagementPanel")} p={p} disabled={editorBusy || managementBusy || cloneBusy || editingConfiguration}
+        <Action label={t("openManagementPanel")} p={p} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy || editingConfiguration}
           onPress={() => openTeamPanel(selected.hostId, selected.leader!.workspaceId!, selected.leader!.agentId!)} />}
       {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
-      <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
+      <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || deleteBusy || editingConfiguration}
         onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} />
     </View>}
     {selectedId !== null && selected === null
@@ -233,14 +282,27 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
         ? <Note p={p}>{t("loadingTeams")}</Note>
         : <View style={{ display: showEditor ? "flex" : "none", gap: 24 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={scope}
           rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation}
-          disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
-          onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
+          disabled={records.status !== "ready" || cloneBusy || managementBusy || deleteBusy} onDirty={setDirty} onBusy={setEditorBusy}
+          onRecord={(team) => { records.applyRecord(team); if (team.status === "cancelled") resetSelection(); else setSelectedId(team.id); }} onRemember={remember} /></View>}
+    {selected && savedTeamList}
     <Modal title={t("discardChanges")} open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
       <Modal.Content>
         <Note p={p}>{t("discardChangesHint")}</Note>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
           <Action label={t("discardChanges")} p={p} danger onPress={() => pending?.run()} />
           <Action label={t("keepEditing")} p={p} onPress={() => setPending(null)} />
+        </View>
+      </Modal.Content>
+    </Modal>
+    <Modal title={t("cancelDraft")} open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !deleteBusyRef.current) setDeleteTarget(null); }}>
+      <Modal.Content>
+        {deleteTarget && <Text style={{ color: p.foreground, fontWeight: "600" }}>{deleteTarget.composition.name}</Text>}
+        <Note p={p}>{t("cancelDraftHint")}</Note>
+        {deleteError && <Note p={p} error>{t("operationFailed")}</Note>}
+        {deleteTarget && !teams.some(team => team.id === deleteTarget.id && team.status === "draft" && team.revision === deleteTarget.revision) && <Note p={p} error>{t("conflict")}</Note>}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+          <Action label={t("cancelDraft")} p={p} danger disabled={deleteBusy || !deleteTarget || !teams.some(team => team.id === deleteTarget.id && team.status === "draft" && team.revision === deleteTarget.revision)} onPress={() => void deleteCurrent()} />
+          <Action label={t("cancel")} p={p} disabled={deleteBusy} onPress={() => setDeleteTarget(null)} />
         </View>
       </Modal.Content>
     </Modal>
@@ -269,7 +331,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [form, setForm] = useState(() => record ? editTeamForm(record.composition) : blankTeamForm(defaults));
   const [baseline, setBaseline] = useState(() => record?.composition ?? null);
   const initialForm = useRef(JSON.stringify(form));
-  const [chosenWorkspace, setChosenWorkspace] = useState<string | null>(scope.workspaceId);
+  const [chosenWorkspace, setChosenWorkspace] = useState<string | null>(scope.workspaceId ?? (workspaces.length === 1 ? workspaces[0].id : null));
   const workspaceId = record?.workspaceId ?? chosenWorkspace;
   const workspaceOption = workspaces.find((ws) => ws.id === workspaceId);
   const workspace = useWorkspace(workspaceOption?.ref ?? "__atrium-team-no-workspace__", (w) => ({ directory: w.directory, id: w.id, hostId: w.ref.hostId, projectId: w.projectId }));
@@ -288,6 +350,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | null>(null);
   const [message, setMessage] = useState("");
+  const [requestingProposal, setRequestingProposal] = useState(false);
+  const retryProposalId = useRef(newTeamId());
   const messageId = useRef(newTeamId());
   const [confirm, setConfirm] = useState<{ action: "approve" | "cancel" | "update"; revision: number; composition?: TeamComposition } | null>(null);
   const draft = record === null || record.status === "draft";
@@ -311,7 +375,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const allAvailable = composition !== null && catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, composition.leaderAi) &&
     composition.roles.every((role) => isTeamAiSelectionAvailable(catalog.providers, role.ai));
   const locked = disabled || busy;
-  const editable = configurable && !locked;
+  const proposal = requestingProposal ? "proposalStarting" : proposalState(record);
+  const proposalInProgress = proposal === "proposalStarting" || proposal === "proposalAnalyzing";
+  const waitingForFirstProposal = proposalInProgress && !record?.composition.roles.length && !record?.composition.leaderInstructions.trim();
+  const editable = configurable && !locked && !proposalInProgress;
   const shownForm = configurable || !record ? form : editTeamForm(record.composition);
   const usedRolesRetained = record === null || allUsedRolesRetained(record, form.roles);
   const canUpdate = canEditActive && composition !== null && allAvailable && dirty && !conflict && usedRolesRetained;
@@ -342,7 +409,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
 
   const saveForm = () => {
-    if (!composition || conflict || !draft || (record === null && (!plannerAvailable || (workspaceId !== null && !workspaceReady)))) return;
+    if (!composition || conflict || !draft || proposalInProgress || (record === null && (!plannerAvailable || (workspaceId !== null && !workspaceReady)))) return;
     const values = composition;
     void perform(
       () => record === null
@@ -352,15 +419,38 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       record === null ? values : undefined,
     );
   };
+  const proposeNewTeam = () => {
+    if (record || !composition || !workspaceReady || !workspaceId || !plannerAvailable) return;
+    const values = composition;
+    setRequestingProposal(true);
+    void perform(async () => {
+      const created = await create({ hostId: scope.hostId, projectId: scope.projectId, workspaceId, id: draftId, composition: values });
+      if ((created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
+          created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
+      onRecord(created.team);
+      setBaseline(created.team.composition);
+      setForm(editTeamForm(created.team.composition));
+      onRemember(created.team.composition);
+      return startPlanner({ hostId: scope.hostId, id: created.team.id, expectedRevision: created.team.revision, workspaceId });
+    }).finally(() => setRequestingProposal(false));
+  };
   const start = () => {
     if (!record || !workspaceReady || !workspaceId || dirty || changedRemotely || !plannerAvailable || !draft) return;
-    void perform(() => startPlanner({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, workspaceId }));
+    setRequestingProposal(true);
+    void perform(() => startPlanner({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, workspaceId })).finally(() => setRequestingProposal(false));
   };
   const planner = record?.planner;
   const hasPlanner = Boolean(planner?.agentId);
+  const retryProposal = () => {
+    if (!record || !planner?.agentId || !canSend || proposalInProgress || locked) return;
+    const request = "Review the saved feature goal and submit a concrete team composition using team_propose now. Only inspect additional project context if necessary. Do not implement the feature.";
+    const id = retryProposalId.current;
+    setRequestingProposal(true);
+    void perform(() => sendMessage({ hostId: scope.hostId, id: record.id, sessionId: planner.id, message: request, messageId: id }), () => { retryProposalId.current = newTeamId(); }).finally(() => setRequestingProposal(false));
+  };
   const canSend = !!planner?.agentId && ["idle", "running", "blocked", "failed"].includes(planner.status);
   const plannerMayStart = !planner || planner.status === "creating" || planner.status === "creation-failed";
-  const canApprove = !!record && draft && workspaceReady && !dirty && !changedRemotely && !conflict && allAvailable && hasPlanner;
+  const canApprove = !!record && draft && workspaceReady && !dirty && !changedRemotely && !conflict && allAvailable && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
   // The dialog represents a particular reviewed record. A live proposal or any later revision
   // requires a fresh confirmation rather than silently authorizing the newer composition.
   const confirmationCurrent = confirm !== null && record?.revision === confirm.revision &&
@@ -387,19 +477,33 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const confirmationHint = confirm?.action === "cancel" ? t("cancelDraftHint") : confirm?.action === "update" ? t("approveChangesHint") : t("approveHint");
   const openAgent = (agentId: string) => navigation?.openAgent({ agentId, serverId: scope.hostId });
   const send = () => {
-    if (!record || !planner || !canSend || !message.trim()) return;
+    if (!record || !planner || !canSend || proposalInProgress || !message.trim()) return;
     void perform(() => sendMessage({ hostId: scope.hostId, id: record.id, sessionId: planner.id, message: message.trim(), messageId: messageId.current }), () => {
       setMessage(""); messageId.current = newTeamId();
     });
   };
 
   return <>
+    {draft && proposal && <View accessibilityRole="alert" style={{ padding: 16, gap: 10, borderWidth: 1, borderRadius: 10,
+      borderColor: proposalInProgress ? p.running : proposal === "proposalReady" ? p.success : p.warning, backgroundColor: p.hover }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        {proposalInProgress && <ActivityIndicator size="small" color={p.running} />}
+        <Text style={{ color: p.foreground, fontSize: 16, fontWeight: "700", flexShrink: 1 }}>{t(proposal)}</Text>
+      </View>
+      <Note p={p}>{t(proposalInProgress ? "proposalProgressHint" : proposal === "proposalReady" ? "proposalReadyHint" : proposal === "proposalBlocked" ? "proposalBlockedHint" : "proposalMissingHint")}</Note>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
+        {record && <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
+        {(proposal === "proposalMissing" || proposal === "proposalFailed") && canSend && <Action label={t("retry")} p={p} primary disabled={locked} onPress={retryProposal} />}
+        {record && proposal === "proposalReady" && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
+      </View>
+    </View>}
     <TeamSection p={p} title={record === null ? `1. ${t("teamConfiguration")}` : t("teamConfiguration")}>
       <TeamCard p={p}>
         <WorkspaceSelect workspaces={workspaces} value={workspaceId} onChange={setChosenWorkspace} p={p}
           disabled={!editable || !draft || scope.workspaceId !== null || record?.workspaceId != null} />
-        <Field label={t("teamName")} placeholder={t("nameRequired")} requiredMessage={t("nameRequired")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
         <Field label={t("goal")} placeholder={t("goalRequired")} requiredMessage={t("goalRequired")} p={p} value={shownForm.goal} onChange={(goal) => patch({ goal })} disabled={!editable} multiline />
+        <Field label={t("teamName")} placeholder={t("nameRequired")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
       </TeamCard>
     </TeamSection>
     <TeamSection p={p} title={record === null ? `2. ${t("planner")}` : t("planner")}>
@@ -408,16 +512,16 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {record !== null && <>
           {planner && <Note p={p}>{t(TEAM_SESSION_STATUS[planner.status])}</Note>}
           {draft && plannerMayStart && <Action label={t("startPlanner")} p={p} primary disabled={locked || dirty || changedRemotely || conflict || !workspaceReady || !plannerAvailable} onPress={start} />}
-          {hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
+          {!proposal && hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
           {draft && canSend && <>
             <Note p={p}>{t("plannerHint")}</Note>
             <Field label={t("plannerMessage")} value={message} p={p} onChange={(value) => { setMessage(value); messageId.current = newTeamId(); }} multiline disabled={locked} />
-            <Action label={t("sendMessage")} p={p} primary disabled={locked || !message.trim()} onPress={send} />
+            <Action label={t("sendMessage")} p={p} primary disabled={locked || proposalInProgress || !message.trim()} onPress={send} />
           </>}
         </>}
       </TeamCard>
     </TeamSection>
-    {record !== null && <>
+    {record !== null && !waitingForFirstProposal && <>
       <TeamSection p={p} title={t("leader")}>
         <TeamCard p={p}>
           <TeamAiSelect catalog={catalog} value={shownForm.leaderAi} onChange={(leaderAi) => patch({ leaderAi })} disabled={!editable} />
@@ -442,7 +546,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           </TeamCard>;
         })}
         {editable && <Action label={t("addRole")} p={p} onPress={() => patch({ roles: [...form.roles, roleForm(defaults?.roleAi ?? form.leaderAi ?? form.plannerAi)] })} />}
-        {shownForm.roles.length === 0 && <Note p={p}>{t("noRoles")}</Note>}
+        {shownForm.roles.length === 0 && <Note p={p}>{t(proposalInProgress ? "proposalProgressHint" : "noRoles")}</Note>}
       </TeamSection>
       <TeamSection p={p} title={t("limits")}>
         <TeamCard p={p}>
@@ -456,7 +560,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </TeamSection>
     </>}
     {configurable && <>
-      {record === null && <Note p={p}>{t(!form.name.trim() ? "nameRequired" : !form.goal.trim() ? "goalRequired" : !plannerAvailable ? "plannerRequired" : "draftHint")}</Note>}
+      {record === null && <Note p={p}>{t(!form.goal.trim() ? "goalRequired" : !plannerAvailable ? "plannerRequired" : "draftHint")}</Note>}
       {record !== null && dirty && composition === null && <Note p={p} error>{t("invalidForm")}</Note>}
       {record !== null && composition !== null && !allAvailable && catalog.state === "ready" && <Note p={p} error>{t("selectedUnavailable")}</Note>}
       {conflict && record && <View style={{ gap: 8 }}>
@@ -480,8 +584,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </>}
     </>}
     {draft && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action label={t("saveDraft")} p={p} primary disabled={locked || conflict || !composition || (record === null ? !plannerAvailable || (workspaceId !== null && !workspaceReady) : !dirty)} onPress={saveForm} />
-        {record && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
+        {record === null && <Action label={t("startPlanner")} p={p} primary disabled={locked || !composition || !plannerAvailable || !workspaceReady} onPress={proposeNewTeam} />}
+        <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || (workspaceId !== null && !workspaceReady) : !dirty)} onPress={saveForm} />
+        {record && proposal !== "proposalReady" && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
         {record && <Action label={t("cancelDraft")} p={p} disabled={locked} danger onPress={() => setConfirm({ action: "cancel", revision: record.revision })} />}
     </View>}
     {!draft && record && <>
@@ -498,10 +603,21 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         if (workspaceId) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, workspaceId }));
       }} />}
     </>}
-    {record && <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
+    {record && !proposal && <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
     <Modal title={confirmationTitle} open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
       <Modal.Content>
         <Note p={p}>{confirmationHint}</Note>
+        {confirm?.action === "approve" && record && <TeamCard p={p}>
+          <Text style={{ color: p.foreground, fontSize: 14, fontWeight: "700" }}>{record.composition.name}</Text>
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: p.foreground, fontWeight: "600" }}>{t("leader")}</Text>
+            <Note p={p}>{[record.composition.leaderAi.providerId, record.composition.leaderAi.modelId].filter(Boolean).join(" · ")}</Note>
+          </View>
+          {record.composition.roles.map(role => <View key={role.id} style={{ gap: 4 }}>
+            <Text style={{ color: p.foreground, fontWeight: "600" }}>{role.name}</Text>
+            <Note p={p}>{[role.ai.providerId, role.ai.modelId].filter(Boolean).join(" · ")}</Note>
+          </View>)}
+        </TeamCard>}
         {confirm !== null && !confirmationCurrent && <Note p={p} error>{t("conflict")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
           <Action label={confirmationTitle} p={p} primary danger={confirm?.action === "cancel"}

@@ -129,6 +129,8 @@ test("planner proposes only a draft, approval archives planner and starts only l
   assert.equal(planner.status, "draft");
   assert.equal(f.launched.length, 1);
   assert.equal(planner.leader, null);
+  assert.match(planner.planner!.launchPrompt!, /actually call team_propose before ending your turn/);
+  assert.ok(planner.planner!.launchPrompt!.includes(JSON.stringify(composition.leaderAi)));
   const actor = f.actor(planner, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, workspaceId)?.kind, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, "foreign-workspace"), null);

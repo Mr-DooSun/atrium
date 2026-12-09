@@ -100,7 +100,7 @@ test("depth follows parentage only, at any depth and across workspaces", () => {
   ]);
 });
 
-test("workspace with several root agents lists them; unknown parent counts as root", () => {
+test("independent roots in one workspace are siblings; unknown parent counts as root", () => {
   const tree = buildTree(
     input({
       workspaces: [["w", "p"]],
@@ -110,7 +110,8 @@ test("workspace with several root agents lists them; unknown parent counts as ro
       ],
     }),
   );
-  assert.deepEqual(shape(tree[0].roots), [{ "w:w": ["a:x", "a:y"] }]);
+  assert.deepEqual(shape(tree[0].roots), ["w:w", "a:y"]);
+  assert.equal(tree[0].roots[0].kind === "workspace" && tree[0].roots[0].sharedWorkspace, true);
 });
 
 test("empty workspace created by an agent sits under that agent", () => {
@@ -191,12 +192,24 @@ test("an agent row empties its own workspace only when it is the last one there"
   const spec = input({
     workspaces: [["w", "p"], ["side", "p"]],
     agents: [
-      ["x", "w"],
       ["y", "w"],
+      ["x", "w"],
       ["sub", "side", "x"],
     ],
   });
-  const row = buildTree(spec)[0].roots[0].children.find((n) => n.key === "x")!;
+  const row = buildTree(spec)[0].roots.find((n) => n.key === "x")!;
   // "y" keeps w alive; "side" only held x's sub-agent.
   assert.deepEqual(workspacesEmptiedBy(row, spec.agentWorkspace), ["side"]);
+});
+
+test("team planner and leader do not wrap existing chats or claim their descendants", () => {
+  const spec = input({
+    workspaces: [["w", "project"]],
+    agents: [["existing", "w"], ["existing-child", "w", "existing"], ["planner", "w"], ["leader", "w"], ["member", "w", "leader"]],
+  });
+  const roots = buildTree(spec)[0].roots;
+  assert.deepEqual(shape(roots), [{ "w:w": ["a:existing-child"] }, "a:planner", { "a:leader": ["a:member"] }]);
+  assert.deepEqual(workspacesEmptiedBy(roots[0], spec.agentWorkspace), []);
+  assert.deepEqual(workspacesEmptiedBy(roots[1], spec.agentWorkspace), []);
+  assert.deepEqual(workspacesEmptiedBy(roots[2], spec.agentWorkspace), []);
 });

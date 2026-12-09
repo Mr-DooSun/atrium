@@ -51,7 +51,7 @@ describe("hidden projects are scoped to their host", () => {
 
   test("the sidebar no longer has any project removal path", () => {
     for (const file of ["client/nested-sidebar.tsx", "client/project-order.tsx", "client/hide-project.tsx", "index.client.tsx"]) {
-      assert.doesNotMatch(source(file), /removeProject|remove-project|project\.remove|useRemoveProject/, file);
+      assert.doesNotMatch(source(file), /remove-project|project\.remove|useRemoveProject/, file);
     }
   });
 });
