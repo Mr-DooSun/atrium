@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Modal, ScrollView, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { cloneTeam, createTeam, saveTeamDraft } from "../../shared/team/rpc";
 import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTeam, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
@@ -42,7 +42,31 @@ function WorkspaceSelect({ workspaces, value, onChange, p, disabled }: {
   </>;
 }
 
-export function TeamScreen(props: PluginScreenProps) {
+type TeamScreenProps = PluginScreenProps & { tab?: PluginTab };
+
+/** Parameterless workspace panel appears in Paseo's native New tab (+) menu. */
+export function TeamWorkspacePanel(props: PluginWorkspacePanelProps) {
+  const { t } = useTranslation(teamText);
+  const p = palette(props.theme.colors);
+  const refs = useWorkspaces({ where: (workspace) => workspace.ref.hostId === props.host.id &&
+    workspace.id === props.workspaceId && !workspace.background && !workspace.archivingAt });
+  if (refs.length !== 1) return <View style={{ padding: 16 }}><Note p={p} error>{t("workspaceUnavailable")}</Note></View>;
+  return <WorkspaceTeamGate key={refs[0].key} workspaceRef={refs[0]} props={props} />;
+}
+
+function WorkspaceTeamGate({ workspaceRef, props }: { workspaceRef: WorkspaceRef; props: PluginWorkspacePanelProps }) {
+  const { t } = useTranslation(teamText);
+  const p = palette(props.theme.colors);
+  const workspace = useWorkspace(workspaceRef, (value) => ({
+    hostId: value.ref.hostId, workspaceId: value.id, projectId: value.projectId,
+  }));
+  if (!workspace || workspace.hostId !== props.host.id || workspace.workspaceId !== props.workspaceId || !workspace.projectId) {
+    return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
+  }
+  return <TeamScreen {...props} params={{ hostId: workspace.hostId, projectId: workspace.projectId, workspaceId: workspace.workspaceId }} />;
+}
+
+export function TeamScreen(props: TeamScreenProps) {
   const { t } = useTranslation(teamText);
   const p = palette(props.theme.colors);
   const { hostId, projectId, workspaceId, teamId } = props.params;
@@ -54,7 +78,7 @@ export function TeamScreen(props: PluginScreenProps) {
   return <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />;
 }
 
-function TeamProjectGate({ scope, props, p }: { scope: Scope; props: PluginScreenProps; p: Palette }) {
+function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenProps; p: Palette }) {
   const { t } = useTranslation(teamText);
   const projects = useProjects({ where: (project) => project.ref.hostId === scope.hostId && project.ref.id === scope.projectId });
   if (projects.length !== 1) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
@@ -62,7 +86,7 @@ function TeamProjectGate({ scope, props, p }: { scope: Scope; props: PluginScree
 }
 
 function TeamProjectScreen({ scope, props, p, projectRef }: {
-  scope: Scope; props: PluginScreenProps; p: Palette; projectRef: ProjectRef;
+  scope: Scope; props: TeamScreenProps; p: Palette; projectRef: ProjectRef;
 }) {
   const { t } = useTranslation(teamText);
   const project = useProject(projectRef);
@@ -94,6 +118,10 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const [managementBusy, setManagementBusy] = useState(false);
   const [preferencesFailed, setPreferencesFailed] = useState(false);
   const editingConfiguration = !!selected && canEditTeamConfiguration(selected.status) && dirty;
+  const tab = props.tab;
+  useEffect(() => {
+    tab?.setModified(dirty || editorBusy || managementBusy || cloneBusy);
+  }, [tab, dirty, editorBusy, managementBusy, cloneBusy]);
   const switchTo = (id: string | null) => {
     if (editorBusy || managementBusy || cloneBusyRef.current || (id === selectedId && id !== null)) return;
     const proceed = () => {
