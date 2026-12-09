@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Open team creation and management directly from Paseo’s workspace New tab (+) menu.
 - User-confirmed team closure archives owned sessions and checks team worktrees for clean, merged and unused state before automatic cleanup.
 - Team management panel with live team and session state, approved configuration edits, member controls, completion review and worktree history.
 - Team badges and waiting roles in the Atrium sidebar, with team creation and management actions from project and workspace rows.

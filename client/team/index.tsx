@@ -4,11 +4,12 @@ import { onOpenTeamPanel } from "./panel-bus";
 import { listTeams } from "../../shared/team/rpc";
 import { findManagementTeam } from "./management-logic";
 import { TeamManagementPanel } from "./management-panel";
-import { TeamScreen } from "./screen";
+import { TeamScreen, TeamWorkspacePanel } from "./screen";
 import { teamText } from "./strings";
 
 export const TEAM_SCREEN = "team-create";
 export const TEAM_PANEL = "team-management";
+export const TEAM_WORKSPACE_PANEL = "agent-team";
 
 export function registerTeam(client: PluginClientContext): () => void {
   const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: (params) => teamText.message(params.teamId ? "manageTeam" : "createTeam"), Component: TeamScreen });
@@ -19,6 +20,7 @@ export function registerTeam(client: PluginClientContext): () => void {
       ...(teamId ? { teamId } : {}),
     } });
   });
+  const removeWorkspacePanel = client.addWorkspacePanel({ id: TEAM_WORKSPACE_PANEL, title: teamText.message("agentTeam"), icon: "Users", locations: ["workspace"], Component: TeamWorkspacePanel });
   const removePanel = client.addAgentPanel({ id: TEAM_PANEL, title: teamText.message("manageTeam"), icon: "Users", Component: TeamManagementPanel });
   let alive = true;
   let generation = 0;
@@ -40,5 +42,5 @@ export function registerTeam(client: PluginClientContext): () => void {
       } else openFallback();
     }).catch(openFallback);
   });
-  return () => { alive = false; removeOpenPanel(); removeOpen(); void removePanel(); void removeScreen(); };
+  return () => { alive = false; removeOpenPanel(); removeOpen(); void removePanel(); void removeWorkspacePanel(); void removeScreen(); };
 }

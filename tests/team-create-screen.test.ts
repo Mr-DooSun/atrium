@@ -78,13 +78,14 @@ test("screen registration passes only host, project, workspace and exact selecte
       "./open-bus": openBus,
       "./panel-bus": panelBus,
       "./management-panel": { TeamManagementPanel: () => null },
-      "./screen": { TeamScreen: () => null },
+      "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
       "./strings": { teamText: { message: (key: string) => key } },
     },
   });
   const cleanup = registerTeam({
     addScreen: (value: unknown) => { assert.equal((value as { id: string }).id, "team-create"); return () => { disposed++; }; },
     openScreen: (value: unknown) => received.push(plain(value)),
+    addWorkspacePanel: (panel: { id: string; locations: readonly string[]; title: string; Component: unknown }) => { assert.equal(panel.id, "agent-team"); assert.deepEqual(plain(panel.locations), ["workspace"]); assert.equal(panel.title, "agentTeam"); assert.equal(typeof panel.Component, "function"); return () => { disposed++; }; },
     addAgentPanel: () => () => { disposed++; },
   } as unknown as Parameters<typeof registerTeam>[0]);
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-2");
@@ -96,7 +97,7 @@ test("screen registration passes only host, project, workspace and exact selecte
   cleanup();
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-1");
   assert.equal(received.length, 2);
-  assert.equal(disposed, 2);
+  assert.equal(disposed, 3);
 });
 
 const availableCatalog = {
@@ -277,6 +278,47 @@ test("workspace screen refuses a host mismatch before constructing the project-s
   assert.deepEqual(plain(findAll(screen.tree(), (el) => typeName(el) === "TeamProjectGate")[0]!.props.scope), {
     hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1", teamId: "team-1",
   });
+});
+
+test("native workspace panel scopes the team tab to the exact current host and workspace", () => {
+  const { mount, react } = createReact();
+  const local = { ref: workspace.ref, id: workspace.id, projectId: "project-1", background: false, archivingAt: null };
+  const foreign = { ...local, ref: { ...local.ref, hostId: "host-2", key: "foreign-key" } };
+  let snapshots = [foreign, local];
+  let actual: typeof local | typeof foreign = local;
+  const { TeamWorkspacePanel } = loadClient<typeof import("../client/team/screen.tsx")>("client/team/screen.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useWorkspaces: ({ where }: { where: (w: typeof local) => boolean }) => snapshots.filter(where).map((w) => w.ref),
+        useWorkspace: (ref: typeof local.ref, select: (w: typeof local) => unknown) => {
+          assert.equal(ref, local.ref);
+          return select(actual);
+        },
+      },
+      "../theme": { palette: () => palette }, "./strings": { teamText: {} }, "./status": status,
+    },
+  });
+  const tab = { setModified() {}, setState() {}, state: undefined };
+  const props = { host: { id: "host-1", label: "Example" }, theme: { colors: {} }, workspaceId: "workspace-1", tab } as unknown as Parameters<typeof TeamWorkspacePanel>[0];
+  const panel = mount(TeamWorkspacePanel, props);
+  const gate = findAll(panel.tree(), (el) => typeName(el) === "WorkspaceTeamGate")[0]!;
+  assert.ok(gate);
+  assert.equal(gate.props.workspaceRef, local.ref);
+  const content = mount(gate.type, gate.props);
+  const teamScreen = findAll(content.tree(), (el) => typeName(el) === "TeamScreen")[0]!;
+  assert.deepEqual(plain(teamScreen.props.params), { hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1" });
+  assert.equal(teamScreen.props.tab, tab);
+  actual = { ...local, projectId: "" };
+  content.update(gate.props);
+  assert.equal(findAll(content.tree(), (el) => typeName(el) === "TeamScreen").length, 0);
+  actual = foreign;
+  content.update(gate.props);
+  assert.equal(findAll(content.tree(), (el) => typeName(el) === "TeamScreen").length, 0);
+  snapshots = [foreign];
+  panel.update(props);
+  assert.equal(findAll(panel.tree(), (el) => typeName(el) === "WorkspaceTeamGate").length, 0);
 });
 
 test("the live record hook refuses foreign snapshots and never exposes old-host teams after a route change", () => {

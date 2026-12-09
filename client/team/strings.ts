@@ -2,6 +2,7 @@
 import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
+  agentTeam: "Agent team",
   createTeam: "Create team",
   manageTeam: "Manage team",
   teamName: "Team name",
@@ -148,6 +149,7 @@ const en = {
 };
 
 const ko: typeof en = {
+  agentTeam: "에이전트 팀",
   createTeam: "팀 만들기",
   manageTeam: "팀 관리",
   teamName: "팀 이름",
@@ -294,6 +296,7 @@ const ko: typeof en = {
 };
 
 const ja: typeof en = {
+  agentTeam: "エージェントチーム",
   createTeam: "チームを作成",
   manageTeam: "チームを管理",
   teamName: "チーム名",
@@ -440,6 +443,7 @@ const ja: typeof en = {
 };
 
 const zhCN: typeof en = {
+  agentTeam: "代理团队",
   createTeam: "创建团队",
   manageTeam: "管理团队",
   teamName: "团队名称",
@@ -586,6 +590,7 @@ const zhCN: typeof en = {
 };
 
 const es: typeof en = {
+  agentTeam: "Equipo de agentes",
   createTeam: "Crear equipo",
   manageTeam: "Gestionar equipo",
   teamName: "Nombre del equipo",
@@ -732,6 +737,7 @@ const es: typeof en = {
 };
 
 const fr: typeof en = {
+  agentTeam: "Équipe d’agents",
   createTeam: "Créer une équipe",
   manageTeam: "Gérer l’équipe",
   teamName: "Nom de l’équipe",
@@ -878,6 +884,7 @@ const fr: typeof en = {
 };
 
 const ptBR: typeof en = {
+  agentTeam: "Equipe de agentes",
   createTeam: "Criar equipe",
   manageTeam: "Gerenciar equipe",
   teamName: "Nome da equipe",
@@ -1024,6 +1031,7 @@ const ptBR: typeof en = {
 };
 
 const ru: typeof en = {
+  agentTeam: "Команда агентов",
   createTeam: "Создать команду",
   manageTeam: "Управлять командой",
   teamName: "Название команды",
@@ -1170,6 +1178,7 @@ const ru: typeof en = {
 };
 
 const ar: typeof en = {
+  agentTeam: "فريق الوكلاء",
   createTeam: "إنشاء فريق",
   manageTeam: "إدارة الفريق",
   teamName: "اسم الفريق",
