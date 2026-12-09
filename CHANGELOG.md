@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Internal team domain model for multiple teams per workspace, role instances, role permissions, delegation and configurable concurrent, lifetime and depth limits.
+
 ## [0.17.0] - 2026-12-09
 
 ### Added

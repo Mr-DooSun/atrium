@@ -1,0 +1,364 @@
+import { z } from "zod";
+
+export const TeamIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
+const scopedIdSchema = z.string().min(1);
+const hostIdSchema = z.string().min(1).max(256).regex(/^\S+$/);
+const timestampSchema = z.iso.datetime();
+const nameSchema = z.string().trim().min(1).max(200);
+const textSchema = z.string().refine((value) => value.trim().length > 0);
+
+/** A profile is a registered Paseo provider ID, never an account credential. */
+export const AiSelectionSchema = z.strictObject({
+  providerId: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  modelId: textSchema.nullable(),
+  thinkingOptionId: textSchema.nullable(),
+  modeId: textSchema.nullable(),
+});
+export type AiSelection = z.infer<typeof AiSelectionSchema>;
+
+export const TeamRolePermissionsSchema = z.strictObject({
+  canDelegate: z.boolean(),
+  canCreateWorktree: z.boolean(),
+});
+export type TeamRolePermissions = z.infer<typeof TeamRolePermissionsSchema>;
+
+export const TeamRoleSchema = z.strictObject({
+  id: TeamIdSchema,
+  name: nameSchema,
+  instructions: z.string(),
+  ai: AiSelectionSchema,
+  permissions: TeamRolePermissionsSchema,
+});
+export type TeamRole = z.infer<typeof TeamRoleSchema>;
+
+// JSON null is the explicit unlimited value. Infinity cannot survive a JSON round trip.
+const limitSchema = z.union([z.number().int().nonnegative(), z.null()]);
+export const TeamLimitsSchema = z.strictObject({
+  concurrentMembers: limitSchema,
+  totalMembers: limitSchema,
+  delegationDepth: limitSchema,
+});
+export type TeamLimits = z.infer<typeof TeamLimitsSchema>;
+export const DEFAULT_TEAM_LIMITS: Readonly<TeamLimits> = Object.freeze({
+  concurrentMembers: 5,
+  totalMembers: 20,
+  delegationDepth: 3,
+});
+
+export const TeamCompositionSchema = z.strictObject({
+  name: nameSchema,
+  goal: textSchema,
+  plannerAi: AiSelectionSchema,
+  leaderAi: AiSelectionSchema,
+  leaderInstructions: z.string(),
+  limits: TeamLimitsSchema,
+  roles: z.array(TeamRoleSchema),
+}).superRefine((composition, ctx) => {
+  const seen = new Set<string>();
+  for (const [index, role] of composition.roles.entries()) {
+    if (seen.has(role.id)) ctx.addIssue({ code: "custom", path: ["roles", index, "id"], message: "duplicate-role-id" });
+    seen.add(role.id);
+  }
+});
+export type TeamComposition = z.infer<typeof TeamCompositionSchema>;
+
+/** Team lifecycle is independent of the observed status of its sessions. */
+export const TeamStatusSchema = z.enum([
+  "draft", "starting", "active", "paused", "completion-pending", "closing", "closed", "cancelled",
+]);
+export type TeamStatus = z.infer<typeof TeamStatusSchema>;
+
+export const TeamSessionStatusSchema = z.enum([
+  "creating", "creation-failed", "idle", "running", "blocked", "failed", "missing", "archived",
+]);
+export type TeamSessionStatus = z.infer<typeof TeamSessionStatusSchema>;
+
+const sessionFields = {
+  // ID of the planned operation, assigned before touching the daemon, for retry/reconciliation.
+  id: TeamIdSchema,
+  agentId: scopedIdSchema.nullable(),
+  workspaceId: scopedIdSchema.nullable(),
+  status: TeamSessionStatusSchema,
+  createdAt: timestampSchema,
+  ai: AiSelectionSchema,
+};
+
+export const TeamSessionSchema = z.strictObject(sessionFields).superRefine((session, ctx) => {
+  const needsAgent = session.status !== "creating" && session.status !== "creation-failed";
+  if (needsAgent && session.agentId === null) {
+    ctx.addIssue({ code: "custom", path: ["agentId"], message: "missing-session-agent-id" });
+  }
+  if (needsAgent && session.workspaceId === null) {
+    ctx.addIssue({ code: "custom", path: ["workspaceId"], message: "missing-session-workspace-id" });
+  }
+});
+export type TeamSession = z.infer<typeof TeamSessionSchema>;
+
+export const TeamMemberStatusSchema = z.enum([
+  "queued", ...TeamSessionStatusSchema.options, "cancelled",
+]);
+export type TeamMemberStatus = z.infer<typeof TeamMemberStatusSchema>;
+
+export const TeamMemberSchema = z.strictObject({
+  ...sessionFields,
+  status: TeamMemberStatusSchema,
+  roleId: TeamIdSchema,
+  // A null parent denotes the logical team leader. This is not the Paseo 'parent' field.
+  parentMemberId: TeamIdSchema.nullable(),
+  task: textSchema,
+}).superRefine((member, ctx) => {
+  if (member.status === "queued" || member.status === "cancelled") {
+    if (member.agentId !== null) ctx.addIssue({ code: "custom", path: ["agentId"], message: "unstarted-member-has-agent" });
+  } else if (member.status !== "creating" && member.status !== "creation-failed") {
+    if (member.agentId === null) ctx.addIssue({ code: "custom", path: ["agentId"], message: "missing-member-agent-id" });
+    if (member.workspaceId === null) ctx.addIssue({ code: "custom", path: ["workspaceId"], message: "missing-member-workspace-id" });
+  }
+});
+export type TeamMember = z.infer<typeof TeamMemberSchema>;
+
+/** Ownership record for an Atrium-created worktree. Workspace membership is tracked independently. */
+export const TeamWorktreeSchema = z.strictObject({
+  id: TeamIdSchema,
+  // Available after Paseo has provisioned the workspace/path.
+  workspaceId: scopedIdSchema.nullable(),
+  path: scopedIdSchema.nullable(),
+  branch: scopedIdSchema,
+  baseRef: scopedIdSchema,
+  status: z.enum(["creating", "created", "creation-failed", "retained", "deleted"]),
+}).superRefine((worktree, ctx) => {
+  if ((worktree.status === "created" || worktree.status === "retained" || worktree.status === "deleted")
+    && (worktree.workspaceId === null || worktree.path === null)) {
+    ctx.addIssue({ code: "custom", path: ["workspaceId"], message: "missing-worktree-location" });
+  }
+});
+export type TeamWorktree = z.infer<typeof TeamWorktreeSchema>;
+
+export const TeamRecordSchema = z.strictObject({
+  id: TeamIdSchema,
+  hostId: hostIdSchema,
+  projectId: scopedIdSchema,
+  // A project-level draft can exist before a workspace is chosen.
+  workspaceId: scopedIdSchema.nullable(),
+  composition: TeamCompositionSchema,
+  status: TeamStatusSchema,
+  planner: TeamSessionSchema.nullable(),
+  leader: TeamSessionSchema.nullable(),
+  previousLeaders: z.array(TeamSessionSchema),
+  members: z.array(TeamMemberSchema),
+  worktrees: z.array(TeamWorktreeSchema),
+  completionReport: z.string().nullable(),
+  createdAt: timestampSchema,
+  updatedAt: timestampSchema,
+  revision: z.number().int().nonnegative(),
+}).superRefine((team, ctx) => {
+  const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members].filter(
+    (session): session is TeamSession | TeamMember => session !== null,
+  );
+  const sessionIds = new Set<string>();
+  const agentIds = new Set<string>();
+  for (const session of sessions) {
+    if (sessionIds.has(session.id)) {
+      ctx.addIssue({ code: "custom", path: ["members"], message: "duplicate-session-id" });
+    }
+    sessionIds.add(session.id);
+    if (session.agentId !== null) {
+      if (agentIds.has(session.agentId)) {
+        ctx.addIssue({ code: "custom", path: ["members"], message: "duplicate-agent-id" });
+      }
+      agentIds.add(session.agentId);
+    }
+  }
+
+  const roles = new Set(team.composition.roles.map((role) => role.id));
+  const members = new Map(team.members.map((member) => [member.id, member]));
+  for (const [index, member] of team.members.entries()) {
+    if (!roles.has(member.roleId)) {
+      ctx.addIssue({ code: "custom", path: ["members", index, "roleId"], message: "unknown-role-id" });
+    }
+    if (memberDepth(members, member.id) === null) {
+      ctx.addIssue({ code: "custom", path: ["members", index, "parentMemberId"], message: "invalid-member-hierarchy" });
+    }
+  }
+
+  const worktreeIds = new Set<string>();
+  const worktreeWorkspaces = new Set<string>();
+  const worktreePaths = new Set<string>();
+  for (const [index, worktree] of team.worktrees.entries()) {
+    if (worktreeIds.has(worktree.id)) {
+      ctx.addIssue({ code: "custom", path: ["worktrees", index, "id"], message: "duplicate-worktree-id" });
+    }
+    worktreeIds.add(worktree.id);
+    if (worktree.workspaceId !== null && worktree.status !== "deleted") {
+      if (worktreeWorkspaces.has(worktree.workspaceId)) {
+        ctx.addIssue({ code: "custom", path: ["worktrees", index, "workspaceId"], message: "duplicate-worktree-workspace" });
+      }
+      worktreeWorkspaces.add(worktree.workspaceId);
+    }
+    if (worktree.path !== null && worktree.status !== "deleted") {
+      if (worktreePaths.has(worktree.path)) {
+        ctx.addIssue({ code: "custom", path: ["worktrees", index, "path"], message: "duplicate-worktree-path" });
+      }
+      worktreePaths.add(worktree.path);
+    }
+  }
+
+  if (team.status === "active" || team.status === "paused" || team.status === "completion-pending") {
+    if (team.leader?.agentId == null || team.workspaceId === null) {
+      ctx.addIssue({ code: "custom", path: ["leader"], message: "team-has-no-active-leader" });
+    }
+  }
+  if ((team.status === "draft" || team.status === "cancelled")
+    && (team.leader !== null || team.previousLeaders.length > 0 || team.members.length > 0 || team.worktrees.length > 0)) {
+    ctx.addIssue({ code: "custom", path: ["status"], message: "draft-has-started-sessions" });
+  }
+  if (team.status === "completion-pending" && !team.completionReport?.trim()) {
+    ctx.addIssue({ code: "custom", path: ["completionReport"], message: "missing-completion-report" });
+  }
+  if (team.status === "closed" || team.status === "cancelled") {
+    if (sessions.some((session) => session.status !== "archived" && session.status !== "cancelled")) {
+      ctx.addIssue({ code: "custom", path: ["status"], message: "team-sessions-not-archived" });
+    }
+    if (team.worktrees.some((worktree) => worktree.status !== "retained" && worktree.status !== "deleted")) {
+      ctx.addIssue({ code: "custom", path: ["status"], message: "team-worktrees-not-finalized" });
+    }
+  }
+});
+export type TeamRecord = z.infer<typeof TeamRecordSchema>;
+
+/** A versioned, isolated store for one daemon host. Invalid records must not be silently dropped. */
+export const TeamCollectionSchema = z.strictObject({
+  version: z.literal(1),
+  hostId: hostIdSchema,
+  teams: z.array(TeamRecordSchema),
+}).superRefine((collection, ctx) => {
+  const teamIds = new Set<string>();
+  const agentIds = new Set<string>();
+  const worktreeIds = new Set<string>();
+  const worktreePaths = new Set<string>();
+  for (const [index, team] of collection.teams.entries()) {
+    if (team.hostId !== collection.hostId) ctx.addIssue({ code: "custom", path: ["teams", index, "hostId"], message: "foreign-host" });
+    if (teamIds.has(team.id)) ctx.addIssue({ code: "custom", path: ["teams", index, "id"], message: "duplicate-team-id" });
+    teamIds.add(team.id);
+    for (const session of [team.planner, team.leader, ...team.previousLeaders, ...team.members]) {
+      if (!session?.agentId) continue;
+      if (agentIds.has(session.agentId)) {
+        ctx.addIssue({ code: "custom", path: ["teams", index], message: "agent-belongs-to-another-team" });
+      }
+      agentIds.add(session.agentId);
+    }
+    for (const worktree of team.worktrees) {
+      if (worktree.status === "deleted") continue;
+      if (worktree.workspaceId !== null) {
+        if (worktreeIds.has(worktree.workspaceId)) {
+          ctx.addIssue({ code: "custom", path: ["teams", index, "worktrees"], message: "worktree-belongs-to-another-team" });
+        }
+        worktreeIds.add(worktree.workspaceId);
+      }
+      if (worktree.path !== null) {
+        if (worktreePaths.has(worktree.path)) {
+          ctx.addIssue({ code: "custom", path: ["teams", index, "worktrees"], message: "worktree-path-belongs-to-another-team" });
+        }
+        worktreePaths.add(worktree.path);
+      }
+    }
+  }
+});
+export type TeamCollection = z.infer<typeof TeamCollectionSchema>;
+
+/** Depth 0 is the leader; null signals a missing parent or a cycle in stored member records. */
+export function memberDepth(members: ReadonlyMap<string, Pick<TeamMember, "parentMemberId">>, memberId: string | null): number | null {
+  let depth = 0;
+  const seen = new Set<string>();
+  let current = memberId;
+  while (current !== null) {
+    const member = members.get(current);
+    if (!member || seen.has(current)) return null;
+    seen.add(current);
+    depth++;
+    current = member.parentMemberId;
+  }
+  return depth;
+}
+
+/** Names and actual workspace or Paseo parent links are not identity. */
+export function teamKey(hostId: string, teamId: string): string {
+  return JSON.stringify([hostId, teamId]);
+}
+
+export function teamsInWorkspace(teams: readonly TeamRecord[], hostId: string, workspaceId: string): TeamRecord[] {
+  return teams.filter((team) => team.hostId === hostId && team.workspaceId === workspaceId);
+}
+
+/** A queued request does not use capacity until its creation is reserved. */
+export function countsTowardConcurrentLimit(member: TeamMember): boolean {
+  return member.status === "creating" || member.status === "creation-failed" || member.status === "running"
+    || member.status === "blocked" || member.status === "missing";
+}
+
+/** Creation failures keep the reservation until reconciled, to prevent duplicate launches on retry. */
+export function countsTowardTotalLimit(member: TeamMember): boolean {
+  return member.status !== "queued" && member.status !== "cancelled";
+}
+
+export function teamMemberCounts(team: Pick<TeamRecord, "members">): { concurrent: number; total: number } {
+  let concurrent = 0;
+  let total = 0;
+  for (const member of team.members) {
+    if (countsTowardConcurrentLimit(member)) concurrent++;
+    if (countsTowardTotalLimit(member)) total++;
+  }
+  return { concurrent, total };
+}
+
+export type TeamCreationBlock =
+  | "team-not-active" | "unknown-role" | "parent-unavailable" | "delegation-denied" | "worktree-denied"
+  | "invalid-hierarchy" | "depth-limit" | "concurrent-limit" | "total-limit";
+
+export type TeamCreationDecision =
+  | { allowed: true; depth: number }
+  | { allowed: false; reason: TeamCreationBlock };
+
+const withinLimit = (count: number, limit: number | null) => limit === null || count <= limit;
+const availableParent = (session: TeamSession | TeamMember | null | undefined) =>
+  !!session?.agentId && (session.status === "running" || session.status === "idle");
+
+/** Evaluates a new member reservation against the user's approved team-wide limits and role rights. */
+export function evaluateMemberCreation(
+  team: TeamRecord,
+  request: { roleId: string; parentMemberId: string | null; requiresNewWorktree?: boolean },
+): TeamCreationDecision {
+  if (team.status !== "active") return { allowed: false, reason: "team-not-active" };
+  const roles = new Map(team.composition.roles.map((role) => [role.id, role]));
+  if (!roles.has(request.roleId)) return { allowed: false, reason: "unknown-role" };
+  const members = new Map(team.members.map((member) => [member.id, member]));
+  const parent = request.parentMemberId === null ? team.leader : members.get(request.parentMemberId);
+  if (!availableParent(parent)) return { allowed: false, reason: "parent-unavailable" };
+  if (request.parentMemberId !== null) {
+    const permissions = roles.get(members.get(request.parentMemberId)!.roleId)?.permissions;
+    if (!permissions?.canDelegate) return { allowed: false, reason: "delegation-denied" };
+    if (request.requiresNewWorktree && !permissions.canCreateWorktree) return { allowed: false, reason: "worktree-denied" };
+  }
+  const parentDepth = memberDepth(members, request.parentMemberId);
+  if (parentDepth === null) return { allowed: false, reason: "invalid-hierarchy" };
+  const depth = parentDepth + 1;
+  const limits = team.composition.limits;
+  if (!withinLimit(depth, limits.delegationDepth)) return { allowed: false, reason: "depth-limit" };
+  const counts = teamMemberCounts(team);
+  if (!withinLimit(counts.total + 1, limits.totalMembers)) return { allowed: false, reason: "total-limit" };
+  if (!withinLimit(counts.concurrent + 1, limits.concurrentMembers)) return { allowed: false, reason: "concurrent-limit" };
+  return { allowed: true, depth };
+}
+
+/** Resuming an existing idle/failed agent consumes concurrency but never increases lifetime creations. */
+export function evaluateMemberRun(team: TeamRecord, memberId: string):
+  { allowed: true } | { allowed: false; reason: "team-not-active" | "member-unavailable" | "concurrent-limit" } {
+  if (team.status !== "active") return { allowed: false, reason: "team-not-active" };
+  const member = team.members.find((candidate) => candidate.id === memberId);
+  if (!member?.agentId || !["idle", "failed", "running", "blocked"].includes(member.status)) {
+    return { allowed: false, reason: "member-unavailable" };
+  }
+  // Steering a turn already occupying a slot does not start a new concurrent run.
+  if (countsTowardConcurrentLimit(member)) return { allowed: true };
+  return withinLimit(teamMemberCounts(team).concurrent + 1, team.composition.limits.concurrentMembers)
+    ? { allowed: true } : { allowed: false, reason: "concurrent-limit" };
+}
