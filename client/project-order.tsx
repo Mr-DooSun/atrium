@@ -11,6 +11,7 @@ import type { HiddenProject } from "../shared/project-rpc";
 import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
+import { teamText } from "./team/strings";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
 const KEY = PROJECT_ORDER_KEY;
@@ -247,6 +248,7 @@ export function ProjectMenu({
   onReorder,
   onHide,
   onProjectGroup,
+  onCreateTeam,
   onDelete,
   p,
 }: {
@@ -256,11 +258,13 @@ export function ProjectMenu({
   onReorder(): void;
   onHide(): void;
   onProjectGroup?: () => void;
+  onCreateTeam?: () => void;
   /** Remove the Paseo project; absent when it can't work from here (another host). */
   onDelete?: () => void;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
+  const { t: teamT } = useTranslation(teamText);
   const item = (icon: string, label: string, onPress: () => void, danger = false) => (
     <Pressable
       accessibilityRole="button"
@@ -293,6 +297,7 @@ export function ProjectMenu({
       }}
     >
       <Modal.Content>
+        {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
         {onProjectGroup ? item("Layers", t("projectGroupOptions"), onProjectGroup) : null}
         {item("ArrowUpDown", t("reorder"), onReorder)}
         {item("EyeOff", t("hide"), onHide)}
@@ -376,6 +381,8 @@ export function SessionMenu({
   onOpenInPanes,
   onRename,
   onGroup,
+  onCreateTeam,
+  onManageTeam,
   onArchive,
   onDelete,
   p,
@@ -388,11 +395,14 @@ export function SessionMenu({
   onRename?: () => void;
   /** Put the session in a group, or take it out. */
   onGroup?: () => void;
+  onCreateTeam?: () => void;
+  onManageTeam?: () => void;
   onArchive?: () => void;
   onDelete?: () => void;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
+  const { t: teamT } = useTranslation(teamText);
   const item = (icon: string, label: string, onPress: () => void, danger = false) => (
     <Pressable
       accessibilityRole="button"
@@ -425,6 +435,8 @@ export function SessionMenu({
       }}
     >
       <Modal.Content>
+        {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
+        {onManageTeam ? item("Settings2", teamT("manageTeam"), onManageTeam) : null}
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onGroup ? item("Layers", t("addToGroup"), onGroup) : null}
