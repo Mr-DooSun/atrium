@@ -35,7 +35,7 @@ function saved(result: TeamOperationResult): TeamRecord {
   return result.team;
 }
 
-async function fixture(t: TestContext, config: TeamComposition = composition) {
+async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>) => Promise<TeamRecord>) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-operations-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const store = createTeamStore(join(folder, "teams.json"), hostId);
@@ -101,6 +101,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
     },
   } as ReturnType<typeof createTeamSessionAdapter>;
   const operations = createTeamOperations({ hostId, store, adapter,
+    ...(finalizeClosure ? { finalizeClosure: (id: string) => finalizeClosure(id, store) } : {}),
     async validateScope(project, workspace) { assert.equal(project, projectId); assert.equal(workspace, workspaceId); },
     confirmCompletedMessage: async (target, turnId, messageId) => completedMessages.get(JSON.stringify([target.sessionId, turnId])) === messageId,
     newId: () => "reservation-" + ++ids,
@@ -480,4 +481,51 @@ test("completed turn timeline proof checks exact agent, turn and user message ID
   assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "new", "new-message"), false);
   page = { ...page, gap: false, agentId: "foreign" };
   assert.equal(await completedTurnContainsMessage(paseo as never, hostId, target, "new", "new-message"), false);
+});
+
+test("close persists confirmation and invokes resource finalizer, including a closing retry", async t => {
+  const seen: string[] = [];
+  const f = await fixture(t, composition, async (id, store) => {
+    const record = (await store.get(id))!;
+    assert.equal(record.status, "closing", "user-confirmed closing is durable before any cleanup");
+    seen.push(record.completionReport ?? "");
+    return record;
+  });
+  let team = await f.start();
+  team = saved(await f.operations.completion(f.actor(team, "leader"), "Verified result"));
+  team = saved(await f.operations.command(team.id, team.revision, "close"));
+  assert.equal(team.status, "closing");
+  assert.equal(team.completionReport, "Verified result");
+  team = saved(await f.operations.command(team.id, team.revision, "close"));
+  assert.deepEqual(seen, ["Verified result", "Verified result"]);
+});
+
+test("a stale queued cancellation cannot archive a member launched after the confirmation", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const request = { requestId: "first", roleId: role.id, task: "Prepare the fixture", placement: { kind: "team" as const } };
+  team = saved(await f.operations.requestMember(leader, request));
+  team = saved(await f.operations.requestMember(leader, { ...request, requestId: "queued", task: "Review the fixture" }));
+  assert.equal(team.members[1].status, "queued");
+  const reviewedRevision = team.revision;
+  f.idle("first");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[1].status, "running");
+  assert.equal((await f.operations.sessionCommand(teamId, "queued", "archive", reviewedRevision)).status, "conflict");
+  assert.equal(f.archived.length, 0);
+});
+
+test("completion review rejects configuration changes until explicitly resumed", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  team = saved(await f.operations.completion(f.actor(team, "leader"), "Original goal completed"));
+  const changed = { ...team.composition, goal: "Different goal" };
+  assert.deepEqual(await f.operations.updateComposition(teamId, team.revision, changed), { status: "error", code: "invalid-state" });
+  assert.equal((await f.read()).completionReport, "Original goal completed");
+  assert.equal((await f.read()).composition.goal, composition.goal);
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  assert.equal(team.completionReport, null);
+  team = saved(await f.operations.updateComposition(teamId, team.revision, changed));
+  assert.equal(team.composition.goal, "Different goal");
 });

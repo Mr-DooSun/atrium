@@ -10,6 +10,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- User-confirmed team closure archives owned sessions and checks team worktrees for clean, merged and unused state before automatic cleanup.
+- Team management panel with live team and session state, approved configuration edits, member controls, completion review and worktree history.
 - Team badges and waiting roles in the Atrium sidebar, with team creation and management actions from project and workspace rows.
 - Team creation and configuration screen with registered provider profiles, a separate conversational planner, role permissions, execution limits, saved drafts and cloning, and explicit user approval.
 - Approved team lifecycle, planner proposals, role-scoped collaboration tools, persisted delegation queues, and team session controls.

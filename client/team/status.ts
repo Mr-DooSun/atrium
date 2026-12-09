@@ -1,4 +1,4 @@
-import type { TeamSessionStatus, TeamStatus } from "../../shared/team/model";
+import type { TeamMemberStatus, TeamSessionStatus, TeamStatus, TeamWorktree } from "../../shared/team/model";
 
 export const TEAM_STATUS = {
   draft: "statusDraft", starting: "statusStarting", active: "statusActive", paused: "statusPaused", "completion-pending": "statusCompletionPending",
@@ -7,4 +7,10 @@ export const TEAM_STATUS = {
 export const TEAM_SESSION_STATUS = {
   creating: "sessionCreating", "creation-failed": "sessionCreationFailed", idle: "sessionIdle", running: "sessionRunning",
   blocked: "sessionBlocked", failed: "sessionFailed", missing: "sessionMissing", archived: "sessionArchived", cancelled: "sessionCancelled",
-} as const satisfies Record<TeamSessionStatus, string>;
+  queued: "sessionQueued", removed: "sessionRemoved",
+} as const satisfies Record<TeamSessionStatus | TeamMemberStatus | "removed", string>;
+
+export const TEAM_WORKTREE_STATUS = {
+  queued: "sessionQueued", creating: "worktreeCreating", created: "worktreeCreated", "creation-failed": "sessionCreationFailed",
+  retained: "worktreeRetained", deleted: "worktreeDeleted", cancelled: "sessionCancelled",
+} as const satisfies Record<TeamWorktree["status"], string>;

@@ -24,7 +24,8 @@ function loadEntry(warnings: unknown[][] = []) {
   const badge = loadClient<Any>("client/worktree-badge-item.tsx", [], { react, globals, modules: { "./sidebar-strings": { sidebarText: message } } });
   const team = loadClient<Any>("client/team/index.tsx", [], {
     react, globals,
-    modules: { "./strings": { teamText: message }, "./screen": { TeamScreen: () => null }, "./open-bus": { onOpenTeamScreen: () => () => undefined } },
+    modules: { "./strings": { teamText: message }, "./screen": { TeamScreen: () => null }, "./open-bus": { onOpenTeamScreen: () => () => undefined },
+      "./management-panel": { TeamManagementPanel: () => null }, "./panel-bus": { onOpenTeamPanel: () => () => undefined } },
   });
   const entry = loadClient<Any>("index.client.tsx", [], {
     react, globals,
@@ -60,6 +61,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     const idsOf = (method: string) => contributions.filter((c) => c.method === method).map((c) => c.value).sort();
     assert.deepEqual(idsOf("addSidebarView"), ["atrium"]);
     assert.deepEqual(idsOf("addScreen"), ["panes", "team-create"]);
+    assert.deepEqual(idsOf("addAgentPanel"), ["team-management"]);
     assert.deepEqual(idsOf("addSidebarHeaderItem"), ["panes"]);
     assert.deepEqual(idsOf("addSlashCommand"), []);
     assert.deepEqual(idsOf("addWorkspaceRowBadgeItem"), ["worktree"]);
@@ -98,7 +100,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
   test("no contribution method outside the ones audited here slips in unchecked", () => {
     const { client, contributions } = fakeClient();
     loadEntry()(client);
-    const audited = new Set(["addSidebarView", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addWorkspaceRowBadgeItem", "addCommandCenterItem"]);
+    const audited = new Set(["addSidebarView", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addWorkspaceRowBadgeItem", "addCommandCenterItem", "addAgentPanel"]);
     for (const { method } of contributions) assert.ok(audited.has(method), `${method} is new: check its id rule`);
   });
 });
@@ -112,7 +114,7 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const kinds = new Set(contributions.map((c) => c.method));
     for (const kept of ["addSidebarView", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 6, "the sidebar, panes and team contributions are all there");
+    assert.equal(contributions.length, 7, "the sidebar, panes and team contributions are all there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });

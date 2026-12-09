@@ -48,7 +48,7 @@ export const teamCommand = defineRpc({
 });
 export const teamSessionCommand = defineRpc({
   name: "team.session.command",
-  input: z.strictObject({ ...scope, sessionId: TeamIdSchema, command: z.enum(["stop", "archive", "retry"]) }),
+  input: z.strictObject({ ...withRevision, sessionId: TeamIdSchema, command: z.enum(["stop", "archive", "retry"]) }),
   output: TeamOperationResultSchema,
 });
 export const sendTeamMessage = defineRpc({

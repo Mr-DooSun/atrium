@@ -71,6 +71,7 @@ import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexTeamViews, resetTeamSidebarHost, waitingRoles, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
 import { TeamAnnotation, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
+import { openTeamPanel } from "./team/panel-bus";
 import {
   addToGroup,
   createGroup,
@@ -2001,6 +2002,15 @@ function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
   return useMemo(() => ({ refs, worktrees }), [refs, worktrees]);
 }
 
+function openManagedTeam(team: TeamRecord) {
+  const leader = team.leader;
+  if (leader?.agentId && leader.workspaceId && !["archived", "missing", "removed", "cancelled"].includes(leader.status)) {
+    openTeamPanel(team.hostId, leader.workspaceId, leader.agentId, { projectId: team.projectId, workspaceId: team.workspaceId ?? undefined, teamId: team.id });
+  } else {
+    openTeamScreen(team.hostId, team.projectId, team.workspaceId ?? undefined, team.id);
+  }
+}
+
 function WorkspaceRow({
   node,
   depth,
@@ -2102,7 +2112,7 @@ function WorkspaceRow({
   const workspaceTeams = ctx.teams.inWorkspace(reference.hostId, reference.id);
   const canOpenTeam = ctx.teamHost === reference.hostId;
   const createTeam = canOpenTeam ? () => openTeamScreen(reference.hostId, ws.project.id, reference.id) : undefined;
-  const manageTeam = membership && canOpenTeam ? () => openTeamScreen(reference.hostId, membership.team.projectId, membership.team.workspaceId ?? undefined, membership.team.id) : undefined;
+  const manageTeam = membership && canOpenTeam ? () => openManagedTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : childAgents.size;
   const bucket = mostUrgent(ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
@@ -2215,7 +2225,7 @@ function WorkspaceRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
-            {membership ? <TeamAnnotation view={membership} p={p} /> : <TeamWorkspaceSummary teams={workspaceTeams} p={p} />}
+            {membership ? <TeamAnnotation view={membership} rowTitle={label} p={p} /> : <TeamWorkspaceSummary teams={workspaceTeams} p={p} />}
             {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
             {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={ws.branch} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
@@ -2282,7 +2292,7 @@ function AgentRow({
   const { p } = ctx;
   const membership = ctx.teams.byAgent(reference.hostId, reference.id);
   const manageTeam = membership && ctx.teamHost === reference.hostId
-    ? () => openTeamScreen(reference.hostId, membership.team.projectId, membership.team.workspaceId ?? undefined, membership.team.id)
+    ? () => openManagedTeam(membership.team)
     : undefined;
   const hidden = open ? 0 : countDescendants(node);
   const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
@@ -2368,7 +2378,7 @@ function AgentRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
-            {membership ? <TeamAnnotation view={membership} p={p} /> : null}
+            {membership ? <TeamAnnotation view={membership} rowTitle={agent.label} p={p} /> : null}
             {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
             {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={workspace?.branch ?? null} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
