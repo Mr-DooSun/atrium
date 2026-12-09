@@ -87,3 +87,19 @@ function append(map: Map<string, TeamRecord[]>, key: string, team: TeamRecord): 
   if (existing) existing.push(team);
   else map.set(key, [team]);
 }
+
+export interface TeamSidebarSnapshot {
+  hostId: string | null;
+  generation: number;
+  records: readonly TeamRecord[];
+}
+
+export function resetTeamSidebarHost(snapshot: TeamSidebarSnapshot, hostId: string | null): TeamSidebarSnapshot {
+  return snapshot.hostId === hostId ? snapshot : { hostId, generation: snapshot.generation + 1, records: [] };
+}
+
+/** A disconnected or replaced subscription cannot revive records from its old generation. */
+export function applyTeamSidebarSnapshot(snapshot: TeamSidebarSnapshot, generation: number, records: readonly TeamRecord[]): TeamSidebarSnapshot {
+  if (snapshot.generation !== generation || snapshot.hostId === null) return snapshot;
+  return { ...snapshot, records: records.filter(team => team.hostId === snapshot.hostId) };
+}

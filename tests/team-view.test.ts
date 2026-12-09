@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { type TeamComposition, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model";
-import { indexTeamViews, teamDisplayState, waitingRoles } from "../shared/team/view";
+import { applyTeamSidebarSnapshot, indexTeamViews, resetTeamSidebarHost, teamDisplayState, waitingRoles } from "../shared/team/view";
 
 const ai = { providerId: "claude", modelId: null, thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
@@ -57,4 +57,14 @@ test("closed teams and archived sessions do not tag ordinary sidebar rows", () =
   assert.equal(view.byAgent("host", "old-agent"), undefined);
   assert.equal(view.byAgent("host", "archived-agent"), undefined);
   assert.equal(view.byAgent("host", "two-lead-agent")?.kind, "leader");
+});
+
+test("a host switch clears snapshots and cannot resurrect a former stream on returning to the same host", () => {
+  const first = { hostId: "host", generation: 0, records: [team("one")] };
+  const offline = resetTeamSidebarHost(first, null);
+  const back = resetTeamSidebarHost(offline, "host");
+  assert.deepEqual(back.records, []);
+  assert.equal(applyTeamSidebarSnapshot(back, 0, first.records), back);
+  const fresh = applyTeamSidebarSnapshot(back, back.generation, [team("two"), team("remote", "other")]);
+  assert.deepEqual(fresh.records.map(t => t.id), ["two"]);
 });

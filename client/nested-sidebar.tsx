@@ -68,7 +68,7 @@ import {
 } from "../shared/project-order";
 import { sidebarText } from "./sidebar-strings";
 import type { TeamRecord } from "../shared/team/model";
-import { indexTeamViews, waitingRoles, type TeamViewIndex } from "../shared/team/view";
+import { applyTeamSidebarSnapshot, indexTeamViews, resetTeamSidebarHost, waitingRoles, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
 import { TeamAnnotation, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import {
@@ -814,9 +814,14 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
   const ownHost = useOwnHost();
-  const [teamRecords, setTeamRecords] = useState<readonly TeamRecord[]>([]);
-  const setTeams = useCallback((records: readonly TeamRecord[]) => setTeamRecords(records), []);
-  const teamViews = useMemo(() => indexTeamViews(teamRecords.filter(team => team.hostId === ownHost)), [teamRecords, ownHost]);
+  const [teamSnapshot, setTeamSnapshot] = useState<TeamSidebarSnapshot>(() => ({ hostId: ownHost, generation: 0, records: [] }));
+  // Reset before committing a render for a different host, including A → offline → A.
+  const currentTeamSnapshot = resetTeamSidebarHost(teamSnapshot, ownHost);
+  if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
+  const teamGeneration = currentTeamSnapshot.generation;
+  const setTeams = useCallback((records: readonly TeamRecord[]) =>
+    setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
+  const teamViews = useMemo(() => indexTeamViews(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
   const [subagentMap, setSubagentMap] = useState<SubagentMap>(() => new Map());
   const onSubagentEvent = useCallback((event: SubagentEvent) => setSubagentMap((prev) => applySubagentEvent(prev, event)), []);
   const clearSubagents = useCallback(() => setSubagentMap(new Map()), []);
@@ -971,7 +976,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   return (
     <View style={{ flex: 1 }}>
-    {ownHost !== null ? <TeamSidebarFeed key={ownHost} hostId={ownHost} onChange={setTeams} /> : null}
+    {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
     {ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
     {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
     {devLabel && reordering ? (
