@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import { editProjectGroup, moveProjectToGroup, type ProjectGroup } from "../shared/project-groups";
+import { editProjectGroup, toggleProjectGroupMembership, type ProjectGroup } from "../shared/project-groups";
 import { newGroupId } from "../shared/session-groups";
 import { projectColor, projectColorIndex, type Palette } from "./look";
 import { readableOn } from "./panes/layout";
@@ -185,11 +185,10 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
             </View> : null}
             <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 6 }}>
               {groups.filter((g) => g.hostId === pick.hostId).map((g) => <GroupChoice key={g.id} label={g.name}
-                detail={`${t("projectGroupFolders")} · ${g.members.length}`} icon="Layers" disabled={g.id !== current?.id && g.members.length >= 1000} accent={groupAccent(p, g)} checked={g.id === current?.id} p={p}
-                onPress={() => { if (root) onChange((latest) => moveProjectToGroup(latest, g.id, pick.hostId, root)); onClose(); }} />)}
+                detail={`${t("projectGroupFolders")} · ${g.members.length}`} icon="Layers" disabled={g.id !== current?.id && g.members.length >= 1000} accent={groupAccent(p, g)} checked={g.id === current?.id} checkbox p={p}
+                onPress={() => { if (root) onChange((latest) => toggleProjectGroupMembership(latest, g.id, pick.hostId, root)); }} />)}
             </ScrollView>
             <GroupChoice label={t("projectGroupCreate")} icon="Plus" accent={accent} onPress={createGroup} disabled={groups.length >= 100} p={p} />
-            {current ? <DialogAction label={t("removeFromGroup")} onPress={() => { onChange((latest) => latest.map((g) => g.id === current.id ? { ...g, members: g.members.filter((r) => r !== root) } : g)); onClose(); }} p={p} /> : null}
           </>}
         </View>
       </Modal.Content>

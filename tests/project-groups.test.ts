@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanProjectGroups, editProjectGroup, findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, setProjectGroups, type ProjectGroup } from "../shared/project-groups.ts";
+import { cleanProjectGroups, editProjectGroup, findProjectGroup, groupProjectBlocks, moveProjectToGroup, toggleProjectGroupMembership, projectGroupDropAt, projectGroupKey, setProjectGroups, type ProjectGroup } from "../shared/project-groups.ts";
 import { getProjectOrder, projectOrderKey, setProjectOrder } from "../shared/project-order.ts";
 import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox.ts";
 import { reorderGroupMembers, reorderProjectUnits } from "../client/sidebar-visibility.ts";
@@ -21,7 +21,7 @@ test("groups are host-scoped, moving folders removes their previous membership, 
   assert.equal(findProjectGroup(next, "h1", "/two")?.id, "new");
   assert.equal(findProjectGroup(next, "h2", "/two")?.id, "other");
   assert.deepEqual(cleanProjectGroups([{ ...group, members: ["/one", "/one"] }, { ...group, id: "duplicate" }, { ...other, members: [] }, null]), [
-    { ...group, members: ["/one"] }, { ...group, id: "duplicate", members: ["/two"] },
+    { ...group, members: ["/one"] }, { ...group, id: "duplicate", members: ["/two"] }, { ...other, members: [] },
   ]);
 });
 
@@ -60,6 +60,10 @@ test("group settings survive server reload, other preference writes and host-sco
     assert.deepEqual((await handlers.get(getProjectOrder)({})).projectGroups, [group, other]);
     await restarted.pruneDeletedProject("h1", "p", "/two");
     assert.deepEqual((await handlers.get(getProjectOrder)({})).projectGroups, [{ ...group, members: ["/one"] }, other]);
+    await handlers.get(setProjectGroups)({ groups: [{ ...group, members: [] }, other] });
+    assert.deepEqual((await handlers.get(getProjectOrder)({})).projectGroups, [{ ...group, members: [] }, other]);
+    const persisted = JSON.parse(await readFile(join(home, "atrium", "project-order.json"), "utf8"));
+    assert.deepEqual(persisted.projectGroups, [{ ...group, members: [] }, other]);
     await handlers.get(setProjectGroups)({ groups: [other] });
     assert.deepEqual((await handlers.get(getProjectOrder)({})).projectGroups, [other]);
   } finally {
@@ -99,7 +103,7 @@ test("project group edit applies each checkbox and color immediately and closing
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: { Content: "ModalContent" }, TextInput: "TextInput" },
-      "../shared/project-groups": { editProjectGroup, moveProjectToGroup },
+      "../shared/project-groups": { editProjectGroup, toggleProjectGroupMembership },
       "./look": { projectColorIndex: () => 0, projectColor: () => "#111111" },
     },
   });
@@ -132,7 +136,7 @@ test("project group edit applies each checkbox and color immediately and closing
   assert.deepEqual(findAll(view.tree(), (el) => typeName(el) === "DialogAction").map((el) => el.props.label), ["projectGroupDissolve"]);
   checkbox("/two").props.onPress();
   checkbox("/three").props.onPress();
-  assert.equal(groups.some((g) => g.id === group.id), false);
+  assert.deepEqual(groups.find((g) => g.id === group.id)?.members, []);
   checkbox("/three").props.onPress();
   assert.deepEqual(groups.find((g) => g.id === group.id)?.members, ["/three"]);
   assert.equal(groups.find((g) => g.id === group.id)?.name, "Renamed");
@@ -150,7 +154,7 @@ test("project group picker Back returns to settings, new group Back returns to t
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: { Content: "ModalContent" }, TextInput: "TextInput" },
-      "../shared/project-groups": { editProjectGroup, moveProjectToGroup },
+      "../shared/project-groups": { editProjectGroup, toggleProjectGroupMembership },
       "../shared/session-groups": { newGroupId: () => `fresh-${++nextId}` },
       "./look": { projectColorIndex: () => 0, projectColor: () => "#111111" },
     },
@@ -191,6 +195,57 @@ test("project group picker Back returns to settings, new group Back returns to t
   assert.equal(findProjectGroup(groups, "h1", "/three")?.id, created.id);
   pressBack();
   assert.equal(back, 2);
+  view.tree().props.onOpenChange(false);
+  assert.equal(closed, 1);
+});
+
+
+test("project group membership is an immediate checkbox toggle and the picker stays open", () => {
+  const { react, mount } = createReact();
+  const { ProjectGroupDialog } = loadClient("client/project-groups.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: { Content: "ModalContent" }, TextInput: "TextInput" },
+      "../shared/project-groups": { editProjectGroup, toggleProjectGroupMembership },
+      "../shared/session-groups": { newGroupId: () => "fresh" },
+      "./look": { projectColorIndex: () => 0, projectColor: () => "#111111" },
+    },
+  });
+  const single = { ...group, members: ["/one"] };
+  const destination = { id: "dest", name: "Destination", hostId: "h1", members: ["/two"] };
+  let groups = [single, destination, other];
+  let closed = 0;
+  const props = () => ({
+    pick: { hostId: "h1", root: "/one", projectKey: "project-one" }, groups,
+    folders: ["/one", "/two"],
+    onClose: () => closed++,
+    onChange: (change: (current: readonly ProjectGroup[]) => readonly ProjectGroup[] | null) => {
+      const next = change(groups);
+      if (next) groups = cleanProjectGroups(next);
+      view.update(props());
+    },
+    p: { projects: Array.from({ length: 8 }, () => "#111111") },
+  });
+  const view = mount(ProjectGroupDialog, props());
+  const choice = (name: string) => findAll(view.tree(), (el) => typeName(el) === "GroupChoice" && el.props.label === name)[0];
+  assert.equal(choice(single.name).props.checked, true);
+  assert.equal(choice(single.name).props.checkbox, true);
+  assert.equal(choice(destination.name).props.checked, false);
+  assert.equal(choice(other.name), undefined);
+  choice(single.name).props.onPress();
+  assert.equal(choice(single.name).props.checked, false);
+  assert.deepEqual(groups.find((g) => g.id === single.id)?.members, []);
+  const units = groupProjectBlocks([{ projectKey: "/one" }], (root) => findProjectGroup(groups, "h1", root), groups);
+  assert.deepEqual(units.find((unit) => unit.group?.id === single.id)?.blocks, []);
+  choice(single.name).props.onPress();
+  assert.equal(choice(single.name).props.checked, true);
+  choice(destination.name).props.onPress();
+  assert.equal(choice(single.name).props.checked, false);
+  assert.equal(choice(destination.name).props.checked, true);
+  assert.deepEqual(groups.find((g) => g.id === other.id)?.members, other.members);
+  assert.equal(closed, 0);
+  assert.equal(findAll(view.tree(), (el) => el.props.label === "removeFromGroup").length, 0);
   view.tree().props.onOpenChange(false);
   assert.equal(closed, 1);
 });

@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Toggle project group membership with one click, keep the dialog open, and retain empty groups for reassignment.
 - Add back navigation from the project group picker and new-group editor to project settings without undoing saved changes.
 
 ## [0.18.0] - 2026-12-09
