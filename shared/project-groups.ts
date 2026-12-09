@@ -35,7 +35,9 @@ export function cleanProjectGroups(value: unknown): ProjectGroup[] {
       placed.add(key);
       return true;
     });
-    if (members.length > 0) result.push({ ...group, members });
+    // Explicitly empty named groups remain available for reassignment; discard malformed
+    // duplicate-only membership records as before.
+    if (members.length > 0 || group.members.length === 0) result.push({ ...group, members });
     if (result.length === 100) break;
   }
   return result;
@@ -63,7 +65,7 @@ export interface ProjectUnit<B> {
 
 /** Keep the first visible member's position and preserve the order of all member folders. */
 export function groupProjectBlocks<B extends { projectKey: string }>(
-  blocks: readonly B[], groupOf: (key: string) => ProjectGroup | undefined,
+  blocks: readonly B[], groupOf: (key: string) => ProjectGroup | undefined, emptyGroups: readonly ProjectGroup[] = [],
 ): ProjectUnit<B>[] {
   const units = new Map<string, ProjectUnit<B>>();
   for (const block of blocks) {
@@ -73,6 +75,10 @@ export function groupProjectBlocks<B extends { projectKey: string }>(
     if (unit) unit.blocks.push(block);
     else units.set(key, { key, group, blocks: [block] });
   }
+  for (const group of emptyGroups) {
+    const key = projectGroupKey(group.id);
+    if (group.members.length === 0 && !units.has(key)) units.set(key, { key, group, blocks: [] });
+  }
   return [...units.values()];
 }
 
@@ -81,6 +87,14 @@ export function moveProjectToGroup(groups: readonly ProjectGroup[], id: string, 
   const group = groups.find((candidate) => candidate.id === id && candidate.hostId === hostId);
   if (!group || group.members.includes(root) || group.members.length >= 1000) return null;
   return editProjectGroup(groups, { ...group, members: [...group.members, root] });
+}
+
+/** Toggle one folder's membership using the latest snapshot, never a stale UI selection. */
+export function toggleProjectGroupMembership(groups: readonly ProjectGroup[], id: string, hostId: string, root: string): ProjectGroup[] | null {
+  const group = groups.find((candidate) => candidate.id === id && candidate.hostId === hostId);
+  if (!group) return null;
+  if (!group.members.includes(root)) return moveProjectToGroup(groups, id, hostId, root);
+  return editProjectGroup(groups, { ...group, members: group.members.filter((member) => member !== root) });
 }
 
 export interface ProjectGroupDropZone {

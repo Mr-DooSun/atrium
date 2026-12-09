@@ -214,6 +214,8 @@ interface Ctx {
   /** Opens the dialog that puts a session (by node key) in a group. */
   pickGroup(key: string, name: string): void;
   pickProjectGroup(key: string): void;
+  projectSettingsReturn: string | null;
+  consumeProjectSettingsReturn(): void;
   projectGroupOf(key: string): ProjectGroup | undefined;
   folderLabel(key: string): string | undefined;
   projectAlias(key: string): string | undefined;
@@ -339,6 +341,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, [byRoot]);
   const order = useProjectOrder();
   const [projectGroupPick, setProjectGroupPick] = useState<ProjectGroupPick | null>(null);
+  const [projectSettingsReturn, setProjectSettingsReturn] = useState<string | null>(null);
+  const consumeProjectSettingsReturn = useCallback(() => setProjectSettingsReturn(null), []);
   const projectGroupOf = useCallback((key: string) => {
     const ref = projectRefs.get(key);
     const root = projectRoot.get(key)?.root;
@@ -347,7 +351,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pickProjectGroup = useCallback((key: string) => {
     const ref = projectRefs.get(key);
     const root = projectRoot.get(key)?.root;
-    if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root });
+    if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root, projectKey: key });
   }, [projectRefs, projectRoot]);
   const folderLabel = useCallback((key: string) => {
     if (!projectGroupOf(key)) return undefined;
@@ -411,7 +415,11 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Sessions put in a group by hand leave their project's tree and show in the group.
   const split = useMemo(() => splitGroups(blocks, order.groups), [blocks, order.groups]);
   const treeBlocks = split.blocks;
-  const projectUnits = useMemo(() => groupProjectBlocks(treeBlocks, projectGroupOf), [treeBlocks, projectGroupOf]);
+  const projectUnits = useMemo(() => {
+    const knownHosts = new Set(hosts.map((host) => host.serverId));
+    const units = groupProjectBlocks(treeBlocks, projectGroupOf, order.projectGroups.filter((group) => knownHosts.has(group.hostId)));
+    return hostSections ? sectionByHost(units, (unit) => unit.group?.hostId ?? hostOf(unit.key), hosts.map((host) => host.serverId)) : units;
+  }, [treeBlocks, projectGroupOf, order.projectGroups, hosts, hostSections, hostOf]);
   const unitMap = useMemo(() => new Map(projectUnits.map((unit) => [unit.key, unit])), [projectUnits]);
   const unitHost = useCallback((key: string) => {
     const unit = unitMap.get(key);
@@ -430,7 +438,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const siblingKeys = useCallback((key: string) => {
     const group = projectGroupOf(key);
     if (group) return unitMap.get(projectGroupKey(group.id))?.blocks.map((block) => block.projectKey) ?? [];
-    return projectUnits.filter((unit) => unitHost(unit.key) === unitHost(key)).map((unit) => unit.key);
+    return projectUnits.filter((unit) => unit.blocks.length > 0 && unitHost(unit.key) === unitHost(key)).map((unit) => unit.key);
   }, [projectGroupOf, unitMap, projectUnits, unitHost]);
   const projectIndex = useMemo(() => {
     const map = new Map<string, { index: number; last: number }>();
@@ -491,9 +499,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const groupBlocks = useCallback(
     (group: string) =>
       measured.current?.group === group
-        ? [...measured.current.blocks.values()].filter((b) => b.height > 0).sort((x, y) => x.y - y.y)
+        ? [...measured.current.blocks.values()].filter((b) => b.height > 0 && unitMap.get(b.key)?.blocks.length !== 0).sort((x, y) => x.y - y.y)
         : [],
-    [],
+    [unitMap],
   );
 
   // Auto-scroll: while the pointer rests near the top or bottom edge of the list, the list scrolls,
@@ -969,6 +977,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     subagentRunning,
     pickGroup,
     pickProjectGroup,
+    projectSettingsReturn,
+    consumeProjectSettingsReturn,
     projectGroupOf,
     folderLabel,
     projectAlias: (key) => {
@@ -1079,7 +1089,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
-      onClose={() => setProjectGroupPick(null)} onChange={order.saveProjectGroups} p={p} /> : null}
+      onClose={() => setProjectGroupPick(null)}
+      onBack={"projectKey" in projectGroupPick ? () => {
+        const group = projectGroupOf(projectGroupPick.projectKey);
+        if (group && shown.has(projectGroupKey(group.id))) toggle(projectGroupKey(group.id));
+        setProjectSettingsReturn(projectGroupPick.projectKey);
+        setProjectGroupPick(null);
+      } : undefined} onChange={order.saveProjectGroups} p={p} /> : null}
     <GroupPicker
       pick={picking}
       groups={order.groups}
@@ -1268,7 +1284,8 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const { p } = ctx;
   const [hovered, setHovered] = useState(false);
   const group = unit.group!;
-  const open = !ctx.collapsed.has(unit.key);
+  const empty = unit.blocks.length === 0;
+  const open = !empty && !ctx.collapsed.has(unit.key);
   const accent = groupAccent(p, group);
   const dropping = ctx.drag?.intoGroup === group.id;
   const target = useMemo(() => ({ group: ctx.projectsGroup(unit.key), key: unit.key }), [ctx.projectsGroup, unit.key]);
@@ -1293,16 +1310,16 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   return (
     <DragItem target={target} inset={0} paddingBottom={PROJECT.blockGap} ctx={ctx}>
       <View style={{ borderWidth: 1, borderColor: dropping ? accent : `${accent}85`, borderRadius: 10, backgroundColor: `${accent}12` }}>
-        <View {...source} onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+        <View {...(empty ? { ref: source.ref } : source)} onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
           <Pressable accessibilityRole="button" accessibilityLabel={group.name} accessibilityState={{ expanded: open, selected: active }}
-            onPress={ctx.guard(() => { if (!ctx.reordering) ctx.toggle(unit.key); })}
+            onPress={ctx.guard(() => { if (!ctx.reordering) { if (empty) onEdit(); else ctx.toggle(unit.key); } })}
             onLongPress={ctx.compact && !ctx.reordering ? onEdit : undefined}
             style={({ pressed }) => ({
               minHeight: 44, borderTopLeftRadius: 9, borderTopRightRadius: 9, borderBottomLeftRadius: open || ctx.reordering ? 0 : 9, borderBottomRightRadius: open || ctx.reordering ? 0 : 9, paddingHorizontal: 8, paddingRight: ctx.reordering ? 64 : 38,
               flexDirection: "row", alignItems: "center", gap: 7,
               backgroundColor: dropping ? `${accent}65` : pressed || hovered ? `${accent}35` : `${accent}25`,
             })}>
-            <Icon name={ctx.reordering ? "GripVertical" : open ? "ChevronDown" : "ChevronRight"} size={15} color={accent} />
+            <Icon name={ctx.reordering && !empty ? "GripVertical" : open ? "ChevronDown" : "ChevronRight"} size={15} color={accent} />
             <View style={{ width: 25, height: 25, borderRadius: 6, backgroundColor: `${accent}35`, alignItems: "center", justifyContent: "center" }}>
               <Icon name="Layers" size={16} color={accent} />
             </View>
@@ -1317,14 +1334,14 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
             </View>
           </Pressable>
           {ctx.reordering ? <View style={{ position: "absolute", right: 5, top: 10, flexDirection: "row", gap: 2 }}>
-            <MoveButton up disabled={index === 0} onPress={() => ctx.moveProject(unit.key, -1)} p={p} />
-            <MoveButton up={false} disabled={index >= last} onPress={() => ctx.moveProject(unit.key, 1)} p={p} />
+            <MoveButton up disabled={empty || index === 0} onPress={() => ctx.moveProject(unit.key, -1)} p={p} />
+            <MoveButton up={false} disabled={empty || index >= last} onPress={() => ctx.moveProject(unit.key, 1)} p={p} />
           </View> : <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupEdit")} onPress={ctx.guard(onEdit)} hitSlop={6}
             style={({ pressed }) => ({ position: "absolute", top: 8, right: 5, width: 28, height: 28, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? `${accent}50` : "transparent" })}>
             <Icon name="Ellipsis" size={18} color={p.foreground} />
           </Pressable>}
         </View>
-        {open || ctx.reordering ? <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
+        {!empty && (open || ctx.reordering) ? <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
           {unit.blocks.map((block) => <ProjectBlock key={block.projectKey} project={block} ctx={ctx} />)}
         </View> : null}
       </View>
@@ -2491,6 +2508,11 @@ function ProjectRow({
   const actualFolder = project?.root.split(/[\\/]/).filter(Boolean).pop() ?? project?.root;
   const displayName = alias ?? folder ?? project?.name;
   const rename = useProjectRename(alias ?? null, (name) => ctx.saveProjectAlias(reference.key, name));
+  useEffect(() => {
+    if (ctx.projectSettingsReturn !== reference.key) return;
+    rename.begin();
+    ctx.consumeProjectSettingsReturn();
+  }, [ctx.projectSettingsReturn, reference.key, rename.begin, ctx.consumeProjectSettingsReturn]);
   const host = ctx.hostLabel(reference.hostId);
   // Menus and dialogs name the host too, so the right one of two same-named projects is meant.
   const name = displayName && host ? `${displayName} · ${host}` : displayName;
