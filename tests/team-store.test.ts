@@ -60,7 +60,7 @@ test("clone uses an explicit destination and copies configuration only, never se
   await store.mutate(input.id, 1, team => ({ ...team, status: "active", leader: {
     id: "leader", agentId: "leader-agent", workspaceId: "workspace-a", status: "idle", createdAt: now(), ai,
   } }));
-  const target = { id: "copy", sourceId: input.id, expectedRevision: 2, projectId: "project-b", workspaceId: null, name: "Clone" };
+  const target = { id: "copy", sourceId: input.id, expectedRevision: 2, projectId: "project-b", name: "Clone" };
   assert.equal((await store.clone({ ...target, expectedRevision: 0 })).status, "conflict");
   const result = await store.clone(target);
   assert.equal(result.status, "saved");

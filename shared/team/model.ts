@@ -150,12 +150,21 @@ export const TeamWorktreeSchema = z.strictObject({
 });
 export type TeamWorktree = z.infer<typeof TeamWorktreeSchema>;
 
+export const MAX_TEAM_ORIGIN_CONTEXT = 20_000;
+export const TeamOriginSchema = z.strictObject({
+  agentId: scopedIdSchema.max(4096),
+  context: z.string().max(MAX_TEAM_ORIGIN_CONTEXT),
+});
+export type TeamOrigin = z.infer<typeof TeamOriginSchema>;
+
 export const TeamRecordSchema = z.strictObject({
   id: TeamIdSchema,
   hostId: hostIdSchema,
   projectId: scopedIdSchema,
-  // A project-level draft can exist before a workspace is chosen.
+  // Execution workspace only; ownership is the project. Legacy bindings remain valid.
   workspaceId: scopedIdSchema.nullable(),
+  workspaceOwnership: z.literal("dedicated").optional(),
+  origin: TeamOriginSchema.optional(),
   composition: TeamCompositionSchema,
   status: TeamStatusSchema,
   planner: TeamSessionSchema.nullable(),
@@ -168,6 +177,9 @@ export const TeamRecordSchema = z.strictObject({
   updatedAt: timestampSchema,
   revision: z.number().int().nonnegative(),
 }).superRefine((team, ctx) => {
+  if (team.workspaceOwnership === "dedicated" && team.workspaceId === null) {
+    ctx.addIssue({ code: "custom", path: ["workspaceId"], message: "missing-dedicated-workspace-id" });
+  }
   const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members].filter(
     (session): session is TeamSession | TeamMember => session !== null,
   );

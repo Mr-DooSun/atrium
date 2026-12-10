@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { canTransitionTeam, cloneTeamDraft, createTeamDraft } from "../../shared/team/lifecycle";
-import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, type TeamCollection, type TeamComposition, type TeamRecord } from "../../shared/team/model";
+import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, type TeamCollection, type TeamComposition, type TeamRecord, type TeamOrigin } from "../../shared/team/model";
 import type { TeamMutationResult, TeamRpcErrorCode } from "../../shared/team/rpc";
 
 export class TeamStoreError extends Error {
@@ -11,8 +11,8 @@ export class TeamStoreError extends Error {
 
 type WriteResult = Exclude<TeamMutationResult, { status: "error" }>;
 type TeamListener = (collection: TeamCollection) => void;
-type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition };
-type CloneInput = { id: string; sourceId: string; expectedRevision: number; projectId: string; workspaceId: string | null; name?: string };
+type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition; origin?: TeamOrigin };
+type CloneInput = { id: string; sourceId: string; expectedRevision: number; projectId: string; name?: string };
 
 const queues = new Map<string, Promise<unknown>>();
 const listeners = new Map<string, Set<TeamListener>>();
@@ -121,7 +121,8 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
       const next = change(structuredClone(current));
       // A transaction cannot move records across teams or hosts, or bypass lifecycle transitions.
       if (next.id !== current.id || next.hostId !== current.hostId || next.projectId !== current.projectId ||
-          next.createdAt !== current.createdAt || (current.workspaceId !== null && next.workspaceId !== current.workspaceId) ||
+          next.createdAt !== current.createdAt || (current.workspaceId !== null && (next.workspaceId !== current.workspaceId || next.workspaceOwnership !== current.workspaceOwnership)) ||
+          JSON.stringify(next.origin) !== JSON.stringify(current.origin) ||
           (next.status !== current.status && !canTransitionTeam(current.status, next.status))) {
         throw new TeamStoreError("invalid-team");
       }

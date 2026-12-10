@@ -13,12 +13,13 @@ export const TEAM_WORKSPACE_PANEL = "agent-team";
 
 export function registerTeam(client: PluginClientContext): () => void {
   const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: (params) => teamText.message(params.teamId ? "manageTeam" : "createTeam"), Component: TeamScreen });
-  const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view }) => {
+  const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId }) => {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
       hostId, projectId,
       ...(workspaceId ? { workspaceId } : {}),
       ...(teamId ? { teamId } : {}),
       ...(view ? { view } : {}),
+      ...(originAgentId ? { originAgentId } : {}),
     } });
   });
   const removeWorkspacePanel = client.addWorkspacePanel({ id: TEAM_WORKSPACE_PANEL, title: teamText.message("agentTeam"), icon: "Users", locations: ["workspace"], Component: TeamWorkspacePanel });

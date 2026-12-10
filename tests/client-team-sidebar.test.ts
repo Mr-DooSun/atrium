@@ -26,6 +26,7 @@ function client() {
   return loadClient<{
     TeamAnnotation: (props: { view: TeamAgentView; rowTitle?: string; p: typeof p }) => unknown;
     TeamWaitingRows: (props: { team: typeof team; indent: number; p: typeof p }) => unknown;
+    TeamProjectHeading: (props: { team: typeof team; open: boolean; foldable: boolean; toggleLabel: string; onToggle(): void; p: typeof p }) => unknown;
     TeamSidebarButton: (props: { action: "create" | "manage"; onPress(): void; p: typeof p }) => unknown;
   }>("client/team/sidebar.tsx", [], {
     react,
@@ -65,4 +66,47 @@ test("create and manage buttons have independent accessible actions", () => {
     button.props.onPress();
   }
   assert.deepEqual(calls, ["create", "manage"]);
+});
+
+
+test("project team heading displays its own name and state and folds without navigation", () => {
+  let calls = 0;
+  const rendered = client().TeamProjectHeading({ team, open: true, foldable: true, toggleLabel: "Collapse", onToggle: () => calls++, p });
+  assert.equal(textOf(rendered), "Independent teamwaitingRole");
+  const button = findAll(rendered, el => el.props.accessibilityRole === "button")[0];
+  assert.equal(button.props.accessibilityLabel, "Collapse");
+  assert.equal(button.props.accessibilityState.expanded, true);
+  let stopped = false;
+  button.props.onPress({ stopPropagation: () => { stopped = true; } });
+  assert.equal(calls, 1);
+  assert.equal(stopped, true);
+});
+
+test("the ordinary session menu can create a team and team rows expose management instead", () => {
+  const { react } = createReact();
+  const { SessionMenu } = loadClient<typeof import("../client/project-order")>("client/project-order.tsx", [], {
+    react,
+    modules: {
+      "react-native": {
+        Modal: "Modal", Pressable: "Pressable", Text: "Text", View: "View",
+        useWindowDimensions: () => ({ width: 800, height: 600 }),
+      },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "./project-add-position": { projectAddPosition: () => ({}) },
+      "./sidebar-strings": { sidebarText: {} },
+      "./team/strings": { teamText: {} },
+    },
+  });
+  const calls: string[] = [];
+  const common = { anchor: null, open: true, onClose: () => calls.push("closed"), p: p as never };
+  const plain = SessionMenu({ ...common, onCreateTeam: () => calls.push("created") });
+  const create = findAll(plain, el => el.props.accessibilityLabel === "createTeam");
+  assert.equal(create.length, 1);
+  assert.equal(findAll(plain, el => el.props.accessibilityLabel === "manageTeam").length, 0);
+  create[0].props.onPress();
+  assert.deepEqual(calls, ["closed", "created"]);
+  const existing = SessionMenu({ ...common, onManageTeam: () => calls.push("managed") });
+  assert.equal(findAll(existing, el => el.props.accessibilityLabel === "manageTeam").length, 1);
+  assert.equal(findAll(existing, el => el.props.accessibilityLabel === "createTeam").length, 0);
 });

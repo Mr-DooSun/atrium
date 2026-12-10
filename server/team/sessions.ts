@@ -72,7 +72,7 @@ function refuse(code: TeamSdkErrorCode): never {
   throw new TeamSdkError(code);
 }
 
-function hash(hostId: string, teamId: string, kind: "session" | "worktree", reservationId: string): string {
+function hash(hostId: string, teamId: string, kind: "session" | "worktree" | "workspace", reservationId: string): string {
   return createHash("sha256").update(JSON.stringify(["atrium-team", 1, hostId, teamId, kind, reservationId])).digest("hex");
 }
 
@@ -84,6 +84,11 @@ export function plannedAgentId(hostId: string, teamId: string, sessionId: string
     variant + text.slice(17, 20), text.slice(20, 32)].join("-");
 }
 
+/** Team-owned execution workspace ID; independent of the creating session or worktree. */
+export function plannedTeamWorkspaceId(hostId: string, teamId: string): string {
+  return "wks_" + hash(hostId, teamId, "workspace", teamId).slice(0, 16);
+}
+
 export function plannedWorktreeWorkspaceId(hostId: string, teamId: string, worktreeId: string): string {
   return "wks_" + hash(hostId, teamId, "worktree", worktreeId).slice(0, 16);
 }
@@ -93,6 +98,7 @@ export function plannedWorktreeSlug(hostId: string, teamId: string, worktreeId: 
   return plannedWorktreeWorkspaceId(hostId, teamId, worktreeId).replace("_", "-");
 }
 
+const teamWorkspaceMetadataKey = "atrium.team.workspace";
 const sessionMetadataKey = "atrium.team.session";
 const worktreeMetadataKey = "atrium.team.worktree";
 const teamLabelKey = "atrium.team-id";
@@ -287,6 +293,46 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       refuse("workspace-unavailable");
     }
     return { handle, workspace };
+  }
+
+  /** The team ID is a persisted reservation. Reconcile exact ownership before using
+   * an existing workspace, including after an ambiguous create response or store failure. */
+  async function ensureTeamWorkspace(target: { teamId: string; projectId: string; title: string; existingWorkspaceId?: string }): Promise<string> {
+    await guardHost();
+    reservationId(target.teamId);
+    exactId(target.projectId);
+    const { projects } = await sdk(() => paseo.projects.list());
+    const project = projects.find(project => project.projectId === target.projectId);
+    if (!project?.projectRootPath) refuse("workspace-unavailable");
+    const id = plannedTeamWorkspaceId(hostId, target.teamId);
+    if (target.existingWorkspaceId !== undefined && target.existingWorkspaceId !== id) refuse("ownership-mismatch");
+    const expected = { version: 1, hostId, teamId: target.teamId, projectId: target.projectId };
+    function verify(workspace: WorkspaceSnapshot): string {
+      const metadata = z.strictObject({ version: z.literal(1), hostId: z.string(), teamId: z.string(), projectId: z.string() })
+        .safeParse(workspace.metadata?.[teamWorkspaceMetadataKey]);
+      if (!metadata.success || metadata.data.hostId !== hostId || metadata.data.teamId !== target.teamId ||
+          metadata.data.projectId !== target.projectId || workspace.id !== id || workspace.projectId !== target.projectId ||
+          workspace.archivingAt || workspace.background || workspace.internal ||
+          ("archivedAt" in workspace && workspace.archivedAt != null) ||
+          workspace.workspaceKind === "worktree" || workspace.workspaceDirectory !== project!.projectRootPath) {
+        refuse("ownership-mismatch");
+      }
+      return id;
+    }
+    const existing = await sdk(() => paseo.workspaces.ref(id).refresh());
+    if (existing) return verify(existing);
+    if (target.existingWorkspaceId !== undefined) refuse("workspace-unavailable");
+    const created = await sdk(() => paseo.workspaces.create({
+      workspaceId: id,
+      idempotencyKey: "atrium-team-workspace-" + hash(hostId, target.teamId, "workspace", target.teamId),
+      title: target.title,
+      source: { kind: "directory", projectId: target.projectId, path: project.projectRootPath },
+      metadata: { [teamWorkspaceMetadataKey]: expected },
+    }));
+    if (created.id !== id) refuse("ownership-mismatch");
+    const snapshot = await sdk(() => created.refresh());
+    if (!snapshot) refuse("sdk-failed");
+    return verify(snapshot);
   }
 
   async function readSession(target: TeamSessionTarget): Promise<{ handle: AgentHandle; observation: TeamSessionObservation } | null> {
@@ -497,5 +543,5 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return observed.observation;
   }
 
-  return { createSession, reconcileSession, createWorktree, reconcileWorktree, send, archive, stop };
+  return { ensureTeamWorkspace, createSession, reconcileSession, createWorktree, reconcileWorktree, send, archive, stop };
 }

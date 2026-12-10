@@ -93,9 +93,8 @@ export function mergeTeamRecords(previous: readonly TeamRecord[], incoming: read
   return [...records.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
-export function teamsInScope(teams: readonly TeamRecord[], hostId: string, projectId: string, workspaceId: string | null): TeamRecord[] {
-  return teams.filter((team) => team.hostId === hostId && team.projectId === projectId &&
-    (workspaceId === null || team.workspaceId === workspaceId));
+export function teamsInScope(teams: readonly TeamRecord[], hostId: string, projectId: string): TeamRecord[] {
+  return teams.filter((team) => team.hostId === hostId && team.projectId === projectId);
 }
 
 export function sameComposition(left: TeamComposition, right: TeamComposition): boolean {

@@ -1,4 +1,4 @@
-import { TeamRecordSchema, type TeamComposition, type TeamRecord, type TeamStatus } from "./model";
+import { TeamRecordSchema, type TeamComposition, type TeamRecord, type TeamOrigin, type TeamStatus } from "./model";
 
 const transitions: Readonly<Record<TeamStatus, readonly TeamStatus[]>> = {
   draft: ["starting", "cancelled"],
@@ -39,6 +39,7 @@ export function createTeamDraft(input: {
   hostId: string;
   projectId: string;
   workspaceId: string | null;
+  origin?: TeamOrigin;
   composition: TeamComposition;
   createdAt: string;
 }): TeamRecord {
@@ -59,14 +60,14 @@ export function createTeamDraft(input: {
 /** Configuration only: a clone starts without old sessions, reservations or worktree ownership. */
 export function cloneTeamDraft(
   source: TeamRecord,
-  target: { id: string; projectId: string; workspaceId: string | null; createdAt: string; name?: string },
+  target: { id: string; projectId: string; createdAt: string; name?: string },
 ): TeamRecord {
   if (target.id === source.id) throw new Error("duplicate-team-id");
   return createTeamDraft({
     id: target.id,
     hostId: source.hostId,
     projectId: target.projectId,
-    workspaceId: target.workspaceId,
+    workspaceId: null,
     composition: { ...source.composition, name: target.name ?? source.composition.name },
     createdAt: target.createdAt,
   });

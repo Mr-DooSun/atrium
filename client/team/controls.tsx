@@ -28,15 +28,15 @@ export function Action({ label, onPress, p, disabled = false, danger = false, pr
   </Pressable>;
 }
 
-export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage }: {
-  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string;
+export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage, maxLength }: {
+  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string; maxLength?: number;
 }) {
   const [focused, setFocused] = useState(false);
   const [touched, setTouched] = useState(false);
   const fieldError = error ?? (touched && !disabled && !value.trim() ? requiredMessage : undefined);
   return <View style={{ gap: 8, minWidth: 0 }}>
     <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600", lineHeight: 18 }}>{label}</Text>
-    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled} multiline={multiline}
+    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} maxLength={maxLength} editable={!disabled} multiline={multiline}
       placeholder={placeholder} placeholderTextColor={p.muted} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setTouched(true); }}
       keyboardType={numeric ? "numeric" : "default"} style={{
         borderColor: fieldError ? p.danger : focused ? p.running : p.guide, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 12,

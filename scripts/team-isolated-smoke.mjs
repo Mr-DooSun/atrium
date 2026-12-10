@@ -113,24 +113,26 @@ async function containedExistingPath(path) {
 }
 async function makeTeam(id, workspace) {
   const draft = (await rpc("team.create", {
-    id, workspaceId: workspace.id, projectId: workspace.projectId,
+    id, projectId: workspace.projectId,
     composition: {
       name: id, goal: "Review fixture source", plannerAi: ai("fixture-a"), leaderAi: ai("fixture-a"),
       leaderInstructions: "", roles: [], limits: { concurrentMembers: 1, totalMembers: 1, delegationDepth: 1 },
     },
   }, "saved")).team;
-  await rpc("team.planner.start", { id, expectedRevision: draft.revision, workspaceId: workspace.id }, "saved");
+  requireFact(draft.workspaceId === null, "Draft prematurely provisioned workspace");
+  await rpc("team.planner.start", { id, expectedRevision: draft.revision }, "saved");
   const planned = await waitTeam(id, "Planner idle", record => idle(record.planner));
   await assertAgent(planned.planner, "fixture-a");
   await send(id, planned.planner, "fixture propose");
   const proposed = await waitTeam(id, "Planner proposal", record =>
     idle(record.planner) && record.composition.leaderInstructions === "Coordinate fixture review" &&
     record.composition.roles.length === 1 && record.composition.roles[0].ai.providerId === "fixture-b");
-  await rpc("team.approve", { id, expectedRevision: proposed.revision, workspaceId: workspace.id }, "saved");
+  await rpc("team.approve", { id, expectedRevision: proposed.revision }, "saved");
   const active = await waitTeam(id, "Approved leader idle", record => record.status === "active" && idle(record.leader));
   requireFact(active.planner.status === "archived", "Planner was not archived on approval");
   await assertAgent(active.planner, "fixture-a", true);
   await assertAgent(active.leader, "fixture-a");
+  requireFact(active.workspaceOwnership === "dedicated" && active.workspaceId !== workspace.id && active.planner.workspaceId === active.leader.workspaceId, "Team workspace ownership/placement mismatch");
   return active;
 }
 async function requestMember(record, command) {
@@ -251,8 +253,8 @@ try {
   step = "planner proposals and user approvals";
   const clean = await makeTeam(ids[0], workspace);
   const dirty = await makeTeam(ids[1], workspace);
-  requireFact(clean.workspaceId === dirty.workspaceId && clean.leader.agentId !== dirty.leader.agentId, "Teams not independent");
-  console.log("PASS: two planned and approved teams share one workspace");
+  requireFact(clean.workspaceId !== dirty.workspaceId && clean.leader.agentId !== dirty.leader.agentId, "Teams not independent");
+  console.log("PASS: two planned and approved teams have independent project workspaces");
 
   step = "separate member profiles and owned worktrees";
   const cleanWithMember = await requestMember(await team(clean.id), "fixture request member");
