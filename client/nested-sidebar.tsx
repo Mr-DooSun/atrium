@@ -20,7 +20,7 @@ import {
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { devLabel } from "./dev-label";
-import { checkoutKey, worktreeKey, type WorktreeInfo } from "../shared/project-rpc";
+import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
@@ -1112,6 +1112,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         <FoldBar
           p={p}
           label={devLabel}
+          removedProjects={order.hidden}
           hasRows={bulkRows.length > 0}
           anyOpen={anyOpen}
           onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}
@@ -1156,10 +1157,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           </Fragment>
         );
       })}
-      {reordering ? null : <>
-        <RecentlyArchived view={view} p={p} />
-        <HiddenProjects hidden={order.hidden} p={p} />
-      </>}
+      {reordering ? null : <RecentlyArchived view={view} p={p} />}
     </ScrollView>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
@@ -1221,6 +1219,7 @@ function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEve
  */
 function FoldBar({
   label: devText,
+  removedProjects,
   hasRows,
   anyOpen,
   onFoldAll,
@@ -1231,6 +1230,8 @@ function FoldBar({
 }: {
   /** The dev build's name, left of the buttons; absent in production. */
   label?: string;
+  /** Projects removed from the list can be explicitly added again from list options. */
+  removedProjects: readonly HiddenProject[];
   /** False when no visible row has children or subagents: only the menu shows, at the same height. */
   hasRows: boolean;
   /** Some visible parent row is open, so the button folds; otherwise it opens them all. */
@@ -1316,6 +1317,7 @@ function FoldBar({
             <Text numberOfLines={2} style={{ flex: 1, color: p.foreground, fontSize: 14 }}>{t("collapseParentsByDefault")}</Text>
             {foldByDefault ? <Icon name="Check" size={16} color={p.foreground} /> : null}
           </Pressable>
+          <HiddenProjects hidden={removedProjects} p={p} />
         </Modal.Content>
       </Modal>
     </View>

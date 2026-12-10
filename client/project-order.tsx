@@ -311,7 +311,7 @@ export function ProjectMenu({ anchor, open, name, group, onClose, onRename, onPr
         {onProjectGroup ? item("Folder", t("projectGroupOptions"), onProjectGroup, group?.name ?? t("noProjectGroup")) : null}
         {onReorder ? item("ArrowUpDown", t("reorder"), onReorder) : null}
         <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 3, marginTop: 2 }}>
-          {item("EyeOff", t("hide"), onHide, undefined, true)}
+          {item("FolderMinus", t("hide"), onHide, undefined, true)}
         </View>
       </View>
     </View>
