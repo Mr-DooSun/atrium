@@ -101,6 +101,11 @@ async function prompt(text, servers) {
       requestId: "browser-fixture-" + role, roleId: role, task: "Verify the synthetic " + role + " task",
       placement: { kind: "inherit" },
     });
+  } else if (text === "fixture ui nested") {
+    await callMcp(servers, "team_request_member", {
+      requestId: "browser-fixture-nested", roleId: "reviewer", task: "Verify nested delegation",
+      placement: { kind: "inherit" },
+    });
   } else if (text === "fixture ui running") {
     await new Promise(resolve => setTimeout(resolve, 4500));
   } else if (text === "fixture complete") {
