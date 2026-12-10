@@ -45,7 +45,8 @@ page.on("console", message => { if (message.type() === "error") errors.push(mess
 const btn = name => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true });
 const exactText = name => page.getByText(name, { exact: true }).filter({ visible: true });
 const row = name => page.getByTestId("team-directory-row").filter({ hasText: name }).filter({ visible: true }).first();
-const graph = page.getByTestId("atrium-team-delegation-graph").filter({ visible: true }).last();
+const visibleTestId = id => page.getByTestId(id).filter({ visible: true }).last();
+const graph = visibleTestId("atrium-team-delegation-graph");
 const shot = async name => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, name + ".png") });
@@ -78,7 +79,7 @@ try {
   await page.goto(origin.href);
   await btn("허용").click({ timeout: 25_000 });
   await directory();
-  assert.equal(await row("Atrium UX browser fixture").count(), 0, "Use a fresh UI fixture, not an earlier smoke run");
+  const name = await row("Atrium UX browser fixture").count() ? "Atrium UX browser fixture " + Date.now().toString(36) : "Atrium UX browser fixture";
   await shot("01-directory");
   await page.getByRole("tab", { name: /종료됨/ }).click();
   await row("fixture-unmerged").getByRole("button", { name: /상세 보기/ }).click();
@@ -107,22 +108,27 @@ try {
   await page.getByRole("radio", { name: "fixture-repo", exact: true }).click();
   await shot("06-project-picker");
   await btn("팀 만들기").click();
-  await page.getByTestId("team-creation-progress").waitFor();
+  await visibleTestId("team-creation-progress").waitFor();
   await shot("07-goal");
   assert.equal(await btn("팀 구성 제안받기").isEnabled(), false);
   await page.getByRole("textbox", { name: "팀 목표", exact: true }).fill("Atrium UX browser fixture");
-  await page.getByTestId("team-provider").getByRole("button").click();
+  if (name !== "Atrium UX browser fixture") {
+    await btn("고급 설정").click();
+    await page.getByRole("textbox", { name: "팀 이름", exact: true }).fill(name);
+    await btn("고급 설정").click();
+  }
+  await visibleTestId("team-provider").getByRole("button").click();
   await exactText("fixture-a").click();
   await btn("팀 구성 제안받기").click();
   await shot("08-planning");
-  await page.getByTestId("team-proposal-overview").waitFor({ timeout: 45_000 });
+  await visibleTestId("team-proposal-overview").waitFor({ timeout: 45_000 });
   await exactText("Frontend engineer").waitFor();
-  const box = await page.getByTestId("team-creation-footer").boundingBox();
+  const box = await visibleTestId("team-creation-footer").boundingBox();
   assert.ok(box && box.y + box.height <= 1000.5);
   await shot("09-proposal");
   await page.setViewportSize({ width: 420, height: 900 });
   await page.waitForTimeout(500);
-  const compactBox = await page.getByTestId("team-creation-footer").boundingBox();
+  const compactBox = await visibleTestId("team-creation-footer").boundingBox();
   assert.ok(compactBox && compactBox.y + compactBox.height <= 900.5);
   await shot("10-proposal-compact");
   await btn(/Reviewer ·/).click();
