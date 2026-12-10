@@ -19,7 +19,7 @@ let stateFile: string;
 let logFile: string;
 let cleanDir: string;
 
-type Agent = { id: string; status: string; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null };
+type Agent = { id: string; status: string; labels?: Record<string, string>; metadata?: Record<string, unknown>; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null };
 type State = {
   agents: Agent[];
   projects: string[];
@@ -453,4 +453,12 @@ describe("pruneDeletedProject and project.delete", () => {
     } finally { console.warn = warn; }
     assert.equal(calls().filter((a) => a.includes("delete")).length, 1);
   });
+});
+
+
+test("hard-delete refuses team ownership hints on the target or real descendants", async () => {
+  setState({agents:[{id:"ordinary",status:"idle"},{id:"team-child",status:"idle",parentAgentId:"ordinary",labels:{"atrium.team-id":"team"}}], projects:[], workspaces:[]});
+  const result = await handleAgentDelete({hostId:"host-1",agentId:"ordinary"},ctx());
+  assert.equal(result.ok,false);
+  assert.deepEqual(destructive(),[]);
 });

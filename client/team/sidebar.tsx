@@ -8,7 +8,7 @@ import { teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplaySta
 import type { Palette } from "../look";
 import { teamText } from "./strings";
 import { TEAM_SESSION_STATUS } from "./status";
-import { teamSessionPresentation } from "./sidebar-logic";
+import { activeTeamMembers, teamSessionPresentation } from "./sidebar-logic";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
   const [attempt, setAttempt] = useState(0);
@@ -117,6 +117,7 @@ export function TeamLeaderDetails({ team, customName, checkout, p }: {
           <View style={{ flex: 1, minWidth: 0 }}>{checkout}</View>
         </View> : null}
       </View>
+      <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{t("teamMemberSummary", activeTeamMembers(team))}</Text>
       {customName ? <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{customName}</Text> : null}
     </>
   );
@@ -143,6 +144,7 @@ export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle
           {foldable ? <Icon name="Users" size={12} color={color} /> : null}
           <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(stateLabel[state])}</Text>
         </View>
+        <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{t("teamMemberSummary", activeTeamMembers(team))}</Text>
       </View>
     </>
   );

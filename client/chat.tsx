@@ -28,6 +28,7 @@ import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
+import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
 import { DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession, chatFamily } from "./delete-logic";
@@ -450,6 +451,7 @@ function ChatRow({
     requiresAttention: a.requiresAttention,
     attentionReason: a.attentionReason,
     workspace: a.workspace,
+    teamHint: hasTeamOwnershipHint(a),
   }));
   const [hovered, setHovered] = useState(false);
   const [menuOpen, setMenuOpen] = useState<PopupAnchor | null>(null);
@@ -459,11 +461,11 @@ function ChatRow({
   const target: ArchiveTarget | null = useMemo(
     () =>
       agent
-        ? alone
+        ? alone && !agent.teamHint
           ? { kind: "workspace", ref: agent.workspace, rootAgent: reference, worktree: false, hasChanges: false, emptied: NO_EMPTIED }
           : { kind: "agent", ref: reference, emptied: NO_EMPTIED }
         : null,
-    [agent?.workspace, reference, alone],
+    [agent?.workspace, agent?.teamHint, reference, alone],
   );
   const project = useWorkspace(agent?.workspace ?? reference.key, (w) => w.project);
   const archive = useArchive(target, project, view.navigation.openProject);
@@ -481,7 +483,7 @@ function ChatRow({
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
   const canArchive = !isAgentTurnActive(agent.status);
   const below = family(reference, agent.workspace.key);
-  const canDelete = canDeleteSession({
+  const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
     hasActiveDescendants: below.activeBelow,

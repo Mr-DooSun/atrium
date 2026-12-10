@@ -3,11 +3,15 @@
 // archived sessions with a Restore button, so a tab closed by mistake is one press away.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { getPaseoClient, useAgents, useHosts, useTranslation, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { getPaseoClient, useAgents, useHosts, useRpc, useTranslation, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { ROW, type Palette } from "./look";
+import { previewTeamArchive } from "../shared/team/archive-rpc";
+import { useOwnHost } from "./own-host";
+import { teamText } from "./team/strings";
+import type { TeamRecord } from "../shared/team/model";
 import { sidebarText } from "./sidebar-strings";
-import { restoreArchivedSession, WorkspaceRestoreRequired } from "./restore-archive";
+import { restoreArchivedSession, TeamRestoreUnavailable, WorkspaceRestoreRequired } from "./restore-archive";
 import {
   archivedAge,
   isJustArchived,
@@ -51,6 +55,7 @@ function useArchivedCandidates(): { candidates: Candidates; forget(hostId: strin
         title: string | null;
         archivedAt?: string | null;
         labels?: Record<string, string>;
+        metadata?: unknown;
         background?: boolean;
         internal?: boolean;
       }): ArchivedCandidate => ({
@@ -59,6 +64,7 @@ function useArchivedCandidates(): { candidates: Candidates; forget(hostId: strin
         title: agent.title,
         archivedAt: agent.archivedAt,
         labels: agent.labels,
+        metadata: agent.metadata,
         background: agent.background,
         internal: agent.internal,
       });
@@ -130,7 +136,7 @@ function useNow(): number {
   return now;
 }
 
-export function RecentlyArchived({ view, p }: { view: PluginSidebarViewProps; p: Palette }) {
+export function RecentlyArchived({ view, p, teams = [] }: { view: PluginSidebarViewProps; p: Palette; teams?: readonly TeamRecord[] }) {
   const { t } = useTranslation(sidebarText);
   const hosts = useHosts();
   const { candidates, forget } = useArchivedCandidates();
@@ -138,8 +144,10 @@ export function RecentlyArchived({ view, p }: { view: PluginSidebarViewProps; p:
   const items = useMemo(() => {
     const all: ArchivedCandidate[] = [];
     for (const byId of candidates.values()) all.push(...byId.values());
-    return recentArchived(all, now);
-  }, [candidates, now]);
+    const owned = new Set(teams.flatMap(team => [team.leader, team.planner, ...team.previousLeaders, ...team.members].flatMap(session =>
+      session?.agentId ? [JSON.stringify([team.hostId, session.agentId])] : [])));
+    return recentArchived(all.filter(agent => !owned.has(JSON.stringify([agent.hostId, agent.id]))), now);
+  }, [candidates, now, teams]);
   const [open, setOpen] = useState(false);
   // A session archived a moment ago was most likely a tab closed by mistake: show it unasked.
   const newest = items[0];
@@ -222,19 +230,33 @@ function ArchivedRow({
 }) {
   const { t } = useTranslation(sidebarText);
   const toast = useToast();
+  const { t: tt } = useTranslation(teamText);
+  const ownHost = useOwnHost();
+  const preview = useRpc(previewTeamArchive);
   const [pending, setPending] = useState(false);
   const age = archivedAge(item.archivedAt, now);
   const fresh = isJustArchived(item.archivedAt, now);
   const title = item.title?.trim() || t("archivedUntitled");
-  const restore = () => {
+  const restore = async () => {
     if (pending) return;
     setPending(true);
-    restoreArchivedSession(getPaseoClient(item.hostId), item.id)
+    try {
+      if (!ownHost) throw new Error("unavailable");
+      if (ownHost === item.hostId) {
+        const result = await preview({ hostId: item.hostId, kind: "agent", id: item.id });
+        if (result.status !== "ready") throw new Error("unavailable");
+        if (result.plan.kind !== "ordinary" || result.plan.blockedReason === "historical-session") throw new TeamRestoreUnavailable();
+        if (result.plan.blockedReason) throw new Error("unavailable");
+      }
+    } catch (error) {
+      toast.error(error instanceof TeamRestoreUnavailable ? tt("restoreTeamUnavailable") : t("restoreFailed")); setPending(false); return;
+    }
+    restoreArchivedSession(getPaseoClient(item.hostId), item.id, ownHost !== item.hostId)
       .then(() => {
         toast.show(t("restoreDone", { name: title }));
         onRestored();
       })
-      .catch((error: unknown) => toast.error(t(error instanceof WorkspaceRestoreRequired ? "restoreWorkspaceRequired" : "restoreFailed")))
+      .catch((error: unknown) => toast.error(error instanceof TeamRestoreUnavailable ? tt("restoreTeamUnavailable") : t(error instanceof WorkspaceRestoreRequired ? "restoreWorkspaceRequired" : "restoreFailed")))
       .finally(() => setPending(false));
   };
   return (

@@ -2,12 +2,15 @@
 // their age reads. Kept free of React so tests can load it.
 
 /** What the section needs from an agent the host lists, archived or not. */
+import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
+
 export interface ArchivedCandidate {
   readonly hostId: string;
   readonly id: string;
   readonly title: string | null;
   readonly archivedAt: string | null | undefined;
   readonly labels?: Readonly<Record<string, string>>;
+  readonly metadata?: unknown;
   readonly background?: boolean;
   readonly internal?: boolean;
 }
@@ -40,7 +43,7 @@ export function recentArchived(
   const archived = candidates.filter((c) => {
     // Team lifecycle archives are deliberate, not accidental tab closures. Reopening a team
     // session outside its approved lifecycle would leave its team record out of sync.
-    if (!c.archivedAt || c.background || c.internal || c.labels?.["atrium.team-id"]) return false;
+    if (!c.archivedAt || c.background || c.internal || hasTeamOwnershipHint(c)) return false;
     const at = Date.parse(c.archivedAt);
     return Number.isFinite(at) && now - at <= windowMs && at - now <= JUST_NOW_MS;
   });

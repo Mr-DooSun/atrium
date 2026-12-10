@@ -284,6 +284,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       : confirm.command === "close" ? controls.close && confirm.completion === completion : controls.replace);
   const confirmationLabel = confirm?.command === "archive" ? t(confirm.queued ? "cancelQueued" : "archiveSession")
     : confirm?.command === "replace-leader" ? t("replaceLeader") : t(confirm?.completion ? "confirmCompletion" : "abortTeam");
+  const closingTargets = sessions.filter(({ session }) => !["archived", "removed", "cancelled"].includes(session.status));
+  const closingAgentCount = closingTargets.filter(({ session }) => !!session.agentId).length;
+  const closingRunning = closingTargets.filter(({ session }) => ["running", "blocked", "creating"].includes(session.status)).length;
   const confirmationHint = confirm?.command === "archive" ? t(confirm.queued ? "cancelQueuedHint" : "archiveSessionHint")
     : confirm?.command === "replace-leader" ? t("replaceLeaderHint") : t(confirm?.completion ? "confirmCompletionHint" : "abortTeamHint");
   const finishConfirmation = () => {
@@ -312,6 +315,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         {team.status === "paused" && <Note p={p}>{t("pausedHint")}</Note>}
         {team.status === "closing" && <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />}
         {error && <Note p={p} error>{t(error)}</Note>}
+        {busy && <Note p={p}>{t("operationPending")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 6 }}>
           <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void run(() => refresh({ hostId: team.hostId, id: team.id }))} />
           {controls.edit && onEdit && <Action label={t("editConfiguration")} p={p} disabled={locked} onPress={onEdit} />}
@@ -347,6 +351,14 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     <Modal title={confirmationLabel} open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
       <Modal.Content>
         <Note p={p}>{confirmationHint}</Note>
+        {confirm?.command === "close" && <>
+          <Note p={p}>{t("archiveTeamHint", { n: String(closingAgentCount) })}</Note>
+          <Note p={p} error={closingRunning > 0}>{t("closeInterruptHint", { n: String(closingRunning) })}</Note>
+          <ScrollView style={{ maxHeight: 180 }}>
+            {closingTargets.map(({ session, kind }) => <Note p={p} key={session.id}>{(session.launchTitle ?? (kind === "member" ? team.composition.roles.find(role => role.id === ("roleId" in session ? session.roleId : ""))?.name : undefined) ?? session.id) + " · " + t(TEAM_SESSION_STATUS[session.status])}</Note>)}
+          </ScrollView>
+        </>}
+        {confirm?.command === "archive" && sessionForConfirmation && <Note p={p}>{(sessionForConfirmation.session.launchTitle ?? sessionForConfirmation.session.id) + " · " + t(TEAM_SESSION_STATUS[sessionForConfirmation.session.status])}</Note>}
         {confirm !== null && !confirmationCurrent && <Note p={p} error>{t("conflict")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
           <Action label={confirmationLabel} p={p} primary disabled={locked || !confirmationCurrent} danger={confirm?.command !== "replace-leader"} onPress={finishConfirmation} />

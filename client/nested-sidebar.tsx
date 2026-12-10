@@ -30,6 +30,7 @@ import { isChatFolder } from "../shared/chat/folder";
 import {
   ArchiveModal,
   useArchive,
+  NO_EMPTIED,
   type ArchiveTarget,
   type EmptiedWorkspaces,
 } from "./archive";
@@ -68,6 +69,8 @@ import {
   type BlockLayout,
 } from "../shared/project-order";
 import { sidebarText } from "./sidebar-strings";
+import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
+import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
 import { excludedTeamRows, hideTeamWorktreeFolder, projectTeamLeaderRoot, mergedTeamFoldNode } from "./team/sidebar-logic";
@@ -1157,7 +1160,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           </Fragment>
         );
       })}
-      {reordering ? null : <RecentlyArchived view={view} p={p} />}
+      {reordering ? null : <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} />}
     </ScrollView>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
@@ -1530,6 +1533,11 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   const pseudo: TreeNode = useMemo(() => ({ kind: "agent", key, ownsWorkspace: false, children: roots }), [key, roots]);
   const urgent = useUrgentBelow(pseudo, !open, ctx);
   const leader = projectTeamLeaderRoot(value, ctx.agentRefs, ctx.hideTeamRow);
+  const [menu, setMenu] = useState<PopupAnchor | null>(null);
+  const archive = useArchive({ kind: "team", ref: { hostId: team.hostId, id: team.id }, emptied: NO_EMPTIED }, null, ctx.view.navigation.openProject);
+  const { t: tt } = useTranslation(teamText);
+  const canArchive = !["closed", "cancelled"].includes(team.status);
+
   if (leader) return (
     <TeamTreeContext.Provider value={key}>
       <Node node={leader} group={key + ":leader"} depth={0} place={null} trail={{ continues: [], last }}
@@ -1538,10 +1546,12 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   );
   return (
     <View>
+      <ArchiveModal state={archive} title={team.composition.name} warning={tt("archiveChecking")} danger={true} p={ctx.p} />
+      <SessionMenu anchor={menu} open={menu !== null} onClose={() => setMenu(null)} onManageTeam={() => openManagedTeam(team)} archiveTeamKind="close" onArchive={canArchive ? archive.begin : undefined} p={ctx.p} />
       <TrailContext.Provider value={{ continues: [], last }}>
         <DragTargetContext.Provider value={null}>
-          <Row depth={0} active={false} label={team.composition.name} onPress={() => openManagedTeam(team)} ctx={ctx}>
-            {() => <TeamProjectHeading team={team} open={open} foldable={foldable} toggleLabel={t(open ? "collapse" : "expand")} onToggle={ctx.guard(() => ctx.toggle(key))} p={ctx.p} />}
+          <Row depth={0} active={false} label={team.composition.name} onPress={() => openManagedTeam(team)} onLongPress={event => setMenu(menuAnchor(event))} ctx={ctx}>
+            {() => <><TeamProjectHeading team={team} open={open} foldable={foldable} toggleLabel={t(open ? "collapse" : "expand")} onToggle={ctx.guard(() => ctx.toggle(key))} p={ctx.p} /><RowMenuButton onPress={ctx.guard(setMenu)} p={ctx.p} /></>}
           </Row>
         </DragTargetContext.Provider>
       </TrailContext.Provider>
@@ -2238,6 +2248,7 @@ function WorkspaceRow({
     title: a.title,
     activeTurn: isAgentTurnActive(a.status),
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
+    teamHint: hasTeamOwnershipHint(a),
   }));
   // A workspace drawn as one row with its only agent and no name of its own reads as that agent.
   const membership = rootAgent ? ctx.teams.byAgent(rootAgent.hostId, rootAgent.id) : undefined;
@@ -2253,7 +2264,7 @@ function WorkspaceRow({
   const target: ArchiveTarget | null = useMemo(
     () =>
       reference && ws && (!node.agentKey || rootAgent)
-        ? node.sharedWorkspace ? (rootAgent ? { kind: "agent", ref: rootAgent, emptied } : null) : {
+        ? (node.sharedWorkspace || membership || root?.teamHint || workspaceTeams.length > 0 && rootAgent) ? (rootAgent ? { kind: "agent", ref: rootAgent, emptied } : null) : {
             kind: "workspace",
             ref: reference,
             rootAgent: rootAgent ?? null,
@@ -2262,9 +2273,9 @@ function WorkspaceRow({
             emptied,
           }
         : null,
-    [reference, rootAgent, node.sharedWorkspace, ws?.kind, ws?.additions, ws?.deletions, emptied],
+    [reference, rootAgent, node.sharedWorkspace, membership, root?.teamHint, workspaceTeams.length, ws?.kind, ws?.additions, ws?.deletions, emptied],
   );
-  const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject);
+  const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject, childAgents);
   const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (rootAgent && node.agentKey ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
@@ -2286,7 +2297,7 @@ function WorkspaceRow({
   const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
   const canArchive = !!target && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
-  const canDelete = canDeleteSession({
+  const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
     running: (!node.sharedWorkspace && ws.indicator === "running") || !!root?.activeTurn,
@@ -2330,6 +2341,7 @@ function WorkspaceRow({
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, label)}
       onManageTeam={manageTeam}
       onCreateTeam={canOpenTeam && rootAgent && !membership ? () => openTeamScreen(reference.hostId, ws.project.id, undefined, undefined, undefined, rootAgent.id) : undefined}
+      archiveTeamKind={membership?.kind === "leader" || membership?.kind === "planner" ? "close" : membership ? "member" : undefined}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -2444,6 +2456,7 @@ function AgentRow({
     requiresAttention: a.requiresAttention,
     attentionReason: a.attentionReason,
     workspace: a.workspace,
+    teamHint: hasTeamOwnershipHint(a),
   }));
   const workspace = useWorkspace(agent?.workspace ?? node.key, (w) => ({ branch: w.branch, project: w.project }));
   const active = ctx.view.active.agent?.key === node.key;
@@ -2456,7 +2469,7 @@ function AgentRow({
     () => (reference ? { kind: "agent", ref: reference, emptied } : null),
     [reference, emptied],
   );
-  const archive = useArchive(target, workspace?.project ?? null, ctx.view.navigation.openProject);
+  const archive = useArchive(target, workspace?.project ?? null, ctx.view.navigation.openProject, childAgents);
   const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (reference ? { kind: "session" as const, agentId: reference.id, hostId: reference.hostId } : null),
@@ -2477,7 +2490,7 @@ function AgentRow({
     : undefined;
   const hidden = open ? 0 : countDescendants(foldNode);
   const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
-  const canDelete = canDeleteSession({
+  const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
     hasActiveDescendants,
@@ -2515,6 +2528,7 @@ function AgentRow({
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
       onCreateTeam={ctx.teamHost === reference.hostId && workspace && !membership ? () => openTeamScreen(reference.hostId, workspace.project.id, undefined, undefined, undefined, reference.id) : undefined}
+      archiveTeamKind={membership?.kind === "leader" || membership?.kind === "planner" ? "close" : membership ? "member" : undefined}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}

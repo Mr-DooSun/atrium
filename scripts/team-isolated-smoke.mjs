@@ -1,5 +1,5 @@
 // Run manually against a committed local Atrium ref; never pointed at an existing daemon.
-// Usage: node scripts/team-isolated-smoke.mjs <git-ref> [--management] [--hold-ui]
+// Usage: node scripts/team-isolated-smoke.mjs <git-ref> [--management] [--archive-rpc] [--hold-ui]
 import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, mkdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -15,9 +15,10 @@ const ref = process.argv[2];
 const flags = process.argv.slice(3);
 const management = flags.includes("--management");
 const holdUi = flags.includes("--hold-ui");
-if (flags.some(flag => !["--management", "--hold-ui"].includes(flag)) ||
+const archiveRpc = flags.includes("--archive-rpc");
+if (flags.some(flag => !["--management", "--archive-rpc", "--hold-ui"].includes(flag)) ||
     new Set(flags).size !== flags.length || !ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref)) {
-  console.error("Usage: node scripts/team-isolated-smoke.mjs <local-git-ref> [--management] [--hold-ui]");
+  console.error("Usage: node scripts/team-isolated-smoke.mjs <local-git-ref> [--management] [--archive-rpc] [--hold-ui]");
   process.exit(2);
 }
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
@@ -173,7 +174,31 @@ async function finish(record, expectedWorktreeStatus, recoverAfterRestart = fals
     await foreign.refresh();
     requireFact(!foreign.archivedAt, "Unexpectedly archived foreign fixture");
   }
-  const first = (await rpc("team.command", { id: record.id, expectedRevision: reported.revision, command: "close" }, "saved")).team;
+  let first;
+  if (archiveRpc && !foreign) {
+    const target = record.id === ids[0] ? { kind: "agent", id: reported.leader.agentId }
+      : record.id === ids[1] ? { kind: "workspace", id: reported.workspaceId } : { kind: "team", id: record.id };
+    const { plan } = await rpc("team.archive.preview", target, "ready");
+    const expected = sessions(reported).filter(session => session.agentId && session.status !== "archived").map(session => session.agentId).sort();
+    requireFact(plan.kind === "close" && plan.teamId === reported.id && plan.blockedReason === null &&
+      JSON.stringify([...plan.agentIds].sort()) === JSON.stringify(expected), "Team archive preview mismatch");
+    const result = await rpc("team.archive.execute", { ...target, plan }, "completed");
+    first = result.team;
+    requireFact(first.status === "closed", "Archive RPC falsely reported completed");
+    const historical = await rpc("team.archive.preview", { kind: "agent", id: reported.leader.agentId }, "ready");
+    requireFact(historical.plan.blockedReason === "historical-session", "Archived team session was offered as ordinary restore/archival");
+    console.log(`PASS: archive RPC ${target.kind} preview counts exactly and closed authoritative team`);
+  } else {
+    if (archiveRpc && foreign) {
+      const { plan } = await rpc("team.archive.preview", { kind: "agent", id: reported.leader.agentId }, "ready");
+      requireFact(plan.blockedReason === "foreign-descendants", "Archive RPC did not block foreign descendant");
+      await rpc("team.archive.execute", { kind: "agent", id: reported.leader.agentId, plan }, "error");
+      await foreign.refresh();
+      requireFact(!foreign.archivedAt && (await team(record.id)).status === "completion-pending", "Blocked archive modified another session or the team");
+      console.log("PASS: archive RPC rejects foreign descendants without mutations");
+    }
+    first = (await rpc("team.command", { id: record.id, expectedRevision: reported.revision, command: "close" }, "saved")).team;
+  }
   if (foreign) {
     requireFact(first.status === "closing", "Foreign descendant did not block closure");
     await foreign.refresh();
@@ -400,7 +425,24 @@ try {
 
   step = "completion approval, archival and worktree safety";
   await writeFile(join(await containedExistingPath(dirtyWorktree.path), "fixture-dirty.txt"), "Retain me\n");
-  await finish(await team(clean.id), management ? "retained" : "deleted");
+  if (archiveRpc) {
+    const member = (await team(dirty.id)).members[0];
+    const memberTarget = { kind: "agent", id: member.agentId };
+    const { plan } = await rpc("team.archive.preview", memberTarget, "ready");
+    requireFact(plan.kind === "member" && plan.teamId === dirty.id && plan.sessionId === member.id &&
+      plan.blockedReason === null && plan.agentIds.length === 1 && plan.agentIds[0] === member.agentId, "Individual member archive preview mismatch");
+    const { team: updated } = await rpc("team.archive.execute", { ...memberTarget, plan }, "completed");
+    requireFact(updated.status === "active" && updated.members[0].status === "archived", "Individual archive closed team or failed to update member state");
+    await assertAgent(member, "fixture-b", true);
+    await assertAgent(updated.leader, "fixture-a");
+    await assertAgent((await team(clean.id)).leader, "fixture-a");
+    requireFact((await team(clean.id)).status === "active" && await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Individual archive affected another team or dirty worktree");
+    const historical = await rpc("team.archive.preview", memberTarget, "ready");
+    requireFact(historical.plan.blockedReason === "historical-session", "Archived member was offered for ordinary handling");
+    await rpc("team.archive.execute", { ...memberTarget, plan }, "error");
+    console.log("PASS: archive RPC member only, dirty worktree and both active leaders retained; historical retry refused");
+  }
+  await finish(await team(clean.id), (management || archiveRpc) ? "retained" : "deleted");
   await finish(await team(dirty.id), "retained");
   await finish(await team(unmerged.id), "retained");
   // A foreign historical session deliberately blocks worktree cleanup as well.
@@ -415,11 +457,11 @@ try {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  requireFact(management ? cleanStat?.isDirectory() : cleanStat === null, "Clean worktree closure policy mismatch");
+  requireFact((management || archiveRpc) ? cleanStat?.isDirectory() : cleanStat === null, "Clean worktree closure policy mismatch");
   requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Dirty data not retained");
   requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
     (await stat(dirtyPrimaryPath)).isDirectory(), "Primary worktree work was not retained");
-  console.log(`PASS: fixture sessions archived; primary worktrees retained; clean member worktree ${management ? "retained" : "deleted"}; dirty and unmerged member worktrees retained; non-Git project preserved`);
+  console.log(`PASS: fixture sessions archived; primary worktrees retained; clean member worktree ${(management || archiveRpc) ? "retained" : "deleted"}; dirty and unmerged member worktrees retained; non-Git project preserved`);
   if (management) {
     step = "inspect ended worktrees and reject unsafe cleanup";
     const cleanClosed = await team(clean.id);
@@ -484,7 +526,12 @@ try {
   }
   if (holdUi && !holdAbort.signal.aborted) {
     step = "prepare disposable UI fixtures";
-    const activeUi = await makeTeam(ids[4], plainWorkspace);
+    let activeUi = await makeTeam(ids[4], archiveRpc ? workspace : plainWorkspace);
+    if (archiveRpc) {
+      activeUi = await requestMember(activeUi, "fixture request member ui");
+      await writeFile(join(await containedExistingPath(activeUi.worktrees[0].path), "ui-dirty.txt"), "Preserve UI test changes\n");
+      console.log("PASS: disposable UI team includes an active member and dirty worktree for archive interaction");
+    }
     const pendingUi = await makeTeam(ids[5], plainWorkspace);
     await send(pendingUi.id, pendingUi.leader, "fixture complete");
     await waitTeam(pendingUi.id, "UI completion pending", record => record.status === "completion-pending" && idle(record.leader));

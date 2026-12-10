@@ -10,11 +10,13 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- Show active member and running counts on team rows, counts on lifecycle filters, and clearer team versus member archive actions and closure confirmations.
 - Merge an operating team's title into its leader row, show the team status and checkout together, and present team members one level below without changing session ownership.
 - Replace project settings with an anchored menu and dedicated rename dialog. Remove projects only from the sidebar instead of unregistering them; add them again via list options without affecting their sessions or files.
 
 ### Fixed
 
+- Route team-aware sidebar archive actions through the owning team lifecycle: closing a team or its lead archives its team sessions while preserving team history and worktrees; archiving a member keeps the team open. Show the affected sessions before confirmation, refuse unsafe or ambiguous targets, and distinguish pending closure from completed closure.
 - Reconcile archived team members whose live parent links have been cleared by Paseo, resume previously confirmed team closures on reconnect or refresh, and show closure progress and unresolved blockers without deleting worktrees.
 
 ## [0.21.0] - 2026-12-10
