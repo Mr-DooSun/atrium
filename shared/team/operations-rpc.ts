@@ -61,6 +61,23 @@ export const refreshTeam = defineRpc({
   output: TeamOperationResultSchema,
 });
 
+/** Current, read-only diagnostics; never persist new fields in historical team records. */
+export const TeamClosureIssueSchema = z.strictObject({
+  sessionId: TeamIdSchema.optional(),
+  worktreeId: TeamIdSchema.optional(),
+  reason: z.enum(["pending", "ownership", "descendants", "lookup", "worktree"]),
+});
+export type TeamClosureIssue = z.infer<typeof TeamClosureIssueSchema>;
+export const inspectTeamClosure = defineRpc({
+  name: "team.closure.inspect",
+  input: z.strictObject(scope),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("ready"), hostId, id: TeamIdSchema, revision, issues: z.array(TeamClosureIssueSchema) }),
+    z.strictObject({ status: z.literal("not-found") }),
+    z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  ]),
+});
+
 /** Worktree inspection is read-only and reports uncertainty instead of inferring safety. */
 export const TeamWorktreeInspectionSchema = z.strictObject({
   id: TeamIdSchema,

@@ -628,3 +628,35 @@ test("legacy workspace binding remains unchanged and empty origin context is not
   assert.equal(f.workspaceCreates(), 0);
   assert.ok(!f.launched[0].prompt?.includes("User-approved context"));
 });
+
+test("reconnect and concurrent refresh resume only an authorized closure, serialized and idempotent", async t => {
+  let calls = 0;
+  let inFlight = 0;
+  const f = await fixture(t, composition, async (id, store) => {
+    const record = (await store.get(id))!;
+    assert.equal(record.status, "closing");
+    assert.equal(++inFlight, 1);
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    inFlight--;
+    if (calls === 1) throw new TeamSdkError("sdk-failed");
+    const result = await store.mutate(id, record.revision, current => ({
+      ...current, status: "closed", leader: { ...current.leader!, status: "archived" },
+    }));
+    assert.equal(result.status, "saved");
+    return result.team;
+  });
+  let team = await f.start();
+  await f.operations.refreshTeam(team.id, false);
+  assert.equal(calls, 0, "active teams cannot be closed by refresh");
+  assert.deepEqual(await f.operations.command(team.id, team.revision, "close"), { status: "error", code: "sdk-failed" });
+  team = await f.read();
+  assert.equal(team.status, "closing", "confirmation remains durable after transient failure");
+  const results = await Promise.all([
+    f.operations.refreshTeam(team.id, false),
+    f.operations.refreshTeam(team.id, true),
+  ]);
+  for (const result of results) assert.equal(saved(result).status, "closed");
+  assert.equal(calls, 2);
+  assert.equal((await f.read()).status, "closed");
+});

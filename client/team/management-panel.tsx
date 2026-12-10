@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useRpc, useTranslation, useWorkspace, useWorkspaces, type PluginAgentPanelProps, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import { refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamClosureIssue, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
@@ -145,6 +145,85 @@ type Confirmation = {
   queued: boolean;
 };
 
+const closureIssueText = {
+  pending: "closingPending", ownership: "closingOwnership", descendants: "closingDescendants",
+  lookup: "closingLookup", worktree: "closingWorktree",
+} as const;
+
+function TeamClosureProgress({ team, p, disabled, onRecord }: {
+  team: TeamRecord; p: Palette; disabled: boolean; onRecord(team: TeamRecord): void;
+}) {
+  const { t } = useTranslation(teamText);
+  const inspect = useRpc(inspectTeamClosure);
+  const refresh = useRpc(refreshTeam);
+  const current = useRef({ team, onRecord, inspect, refresh });
+  current.current = { team, onRecord, inspect, refresh };
+  const attempts = useRef(0);
+  const [issues, setIssues] = useState<TeamClosureIssue[]>([]);
+  const [retrying, setRetrying] = useState(false);
+  const scope = { hostId: team.hostId, id: team.id };
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setRetrying(false);
+    setIssues([]);
+    if (disabled) return;
+    const stillCurrent = () => !cancelled && current.current.team.hostId === scope.hostId &&
+      current.current.team.id === scope.id && current.current.team.status === "closing";
+    async function check() {
+      let next: TeamClosureIssue[];
+      try {
+        const result = await current.current.inspect(scope);
+        if (!stillCurrent()) return;
+        if (result.status !== "ready" || result.hostId !== scope.hostId || result.id !== scope.id) next = [{ reason: "lookup" }];
+        else if (result.revision < current.current.team.revision) return;
+        else next = result.issues;
+      } catch {
+        if (!stillCurrent()) return;
+        next = [{ reason: "lookup" }];
+      }
+      setIssues(next);
+      // Only a bounded number of transient retries per mounted closing team.
+      // Permanent blockers remain visible and can be retried manually.
+      if (attempts.current >= 3 || next.some(issue => ["ownership", "descendants", "worktree"].includes(issue.reason))) return;
+      timer = setTimeout(async () => {
+        if (!stillCurrent()) return;
+        attempts.current++;
+        setRetrying(true);
+        try {
+          const result = await current.current.refresh(scope);
+          if (!stillCurrent()) return;
+          if ((result.status === "saved" || result.status === "conflict") &&
+              result.team.hostId === scope.hostId && result.team.id === scope.id &&
+              result.team.projectId === current.current.team.projectId && result.team.workspaceId === current.current.team.workspaceId &&
+              result.team.revision >= current.current.team.revision) {
+            current.current.onRecord(result.team);
+            if (result.team.status !== "closing") return;
+          }
+        } catch { /* The next diagnostic read reports the failed lookup. */ }
+        finally { if (stillCurrent()) setRetrying(false); }
+        if (stillCurrent()) await check();
+      }, [2000, 5000, 15000][attempts.current]);
+    }
+    void check();
+    return () => { cancelled = true; if (timer !== undefined) clearTimeout(timer); };
+  }, [team.hostId, team.id, team.revision, disabled]);
+
+  const entries = teamSessions(team);
+  const done = entries.filter(({ session }) => ["archived", "removed", "cancelled"].includes(session.status)).length;
+  return <>
+    <Note p={p}>{t("closingProgress", { done, total: entries.length })}</Note>
+    {retrying && <Note p={p}>{t("closingRetrying")}</Note>}
+    {issues.map((issue, index) => {
+      const entry = entries.find(({ session }) => session.id === issue.sessionId);
+      const name = entry?.session.launchTitle ?? entry?.session.id ??
+        team.worktrees.find(worktree => worktree.id === issue.worktreeId)?.branch;
+      return <Note key={index} p={p} error>{(name ? name + ": " : "") + t(closureIssueText[issue.reason])}</Note>;
+    })}
+    <Note p={p}>{t("closingHint")}</Note>
+  </>;
+}
+
 export function TeamManagementView({ team, p, navigation, disabled = false, onRecord, onBusy, showConfiguration = true, onEdit }: {
   team: TeamRecord; p: Palette; navigation: Navigation; disabled?: boolean;
   onRecord(team: TeamRecord): void; onBusy?(busy: boolean): void; showConfiguration?: boolean; onEdit?(): void;
@@ -231,7 +310,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         <Note p={p}>{t("queuedCount", { n: team.members.filter((member) => member.status === "queued").length })}</Note>
         {team.completionReport !== null && <Detail label={t("completionReport")} value={team.completionReport} p={p} />}
         {team.status === "paused" && <Note p={p}>{t("pausedHint")}</Note>}
-        {team.status === "closing" && <Note p={p}>{t("closingHint")}</Note>}
+        {team.status === "closing" && <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />}
         {error && <Note p={p} error>{t(error)}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 6 }}>
           <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void run(() => refresh({ hostId: team.hostId, id: team.id }))} />

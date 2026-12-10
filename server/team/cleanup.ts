@@ -5,10 +5,10 @@ import type { TeamMember, TeamRecord, TeamSession, TeamWorktree } from "../../sh
 import { collectDescendants } from "../delete";
 import { failure, run } from "../core/exec";
 import { ownHostId } from "../core/host-id";
-import type { TeamWorktreeInspectionSchema } from "../../shared/team/operations-rpc";
+import type { TeamClosureIssue, TeamWorktreeInspectionSchema } from "../../shared/team/operations-rpc";
 import type { z } from "zod";
 import type { TeamStore } from "./store";
-import { createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, plannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId, verifyPrimaryWorktree, type TeamSessionTarget, type TeamWorktreeTarget } from "./sessions";
+import { createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, plannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId, verifyPrimaryWorktree, TeamSdkError, type TeamSessionTarget, type TeamWorktreeTarget } from "./sessions";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Adapter = ReturnType<typeof createTeamSessionAdapter>;
@@ -252,6 +252,50 @@ export interface TeamClosureOptions {
   overrides?: Partial<CleanupDependencies>;
 }
 
+/** Diagnose the current blockers without issuing archive or cleanup commands. */
+export async function inspectRecordedClosure(options: TeamClosureOptions, team: TeamRecord): Promise<TeamClosureIssue[]> {
+  const { adapter, paseo, hostId } = options;
+  const dep = { ...dependencies, ...options.overrides };
+  if (team.hostId !== hostId || team.id !== options.teamId || await dep.getOwnHostId(paseo) !== hostId)
+    throw new TeamClosureError("other-host");
+  if (team.status !== "closing") return [];
+  let snapshot: Agent[];
+  try { snapshot = await allAgents(paseo); } catch { return [{ reason: "lookup" }]; }
+  const issues: TeamClosureIssue[] = [];
+  const ownedIds = new Set(sessions(team).map(({ session }) => plannedAgentId(hostId, team.id, session.id)));
+  for (const entry of sessions(team)) {
+    const session = entry.session;
+    const id = plannedAgentId(hostId, team.id, session.id);
+    const item = snapshot.find(agent => agent.id === id);
+    const report = (reason: TeamClosureIssue["reason"]) => issues.push({ sessionId: session.id, reason });
+    if (session.agentId && session.agentId !== id) { report("ownership"); continue; }
+    if (!item && terminalSession(session)) continue;
+    const target = sessionTarget(team, entry);
+    if (!target) { report(!item && session.status === "queued" && !session.agentId ? "pending" : "lookup"); continue; }
+    try {
+      const observed = await adapter.reconcileSession(target);
+      if (!observed) { report(item ? "lookup" : "pending"); continue; }
+      if (observed.agentId !== id || observed.workspaceId !== target.workspaceId) { report("ownership"); continue; }
+      if (!item) { report("lookup"); continue; }
+      if (observed.status === "archived" && item.archivedAt && !item.activeTurn &&
+          !["running", "initializing"].includes(item.status) && !item.pendingPermissions.length) {
+        if (!terminalSession(session)) report("pending");
+        continue;
+      }
+      if (collectDescendants(id, snapshot).some(child => child.id !== id && !child.archivedAt && !ownedIds.has(child.id))) report("descendants");
+      else report("pending");
+    } catch (error) {
+      report(error instanceof TeamSdkError && error.code === "ownership-mismatch" ? "ownership" : "lookup");
+    }
+  }
+  if (!issues.length && sessions(team).every(entry => terminalSession(entry.session))) {
+    for (const worktree of team.worktrees) {
+      if (!terminalWorktree(worktree)) issues.push({ worktreeId: worktree.id, reason: "worktree" });
+    }
+  }
+  return issues;
+}
+
 async function verifyUnused(options: TeamClosureOptions, team: TeamRecord, worktree: Candidate, path: string): Promise<string | null> {
   const { store, adapter, paseo, hostId, teamId } = options;
   const dep = { ...dependencies, ...options.overrides };
@@ -397,9 +441,10 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
   try { snapshot = await allAgents(paseo); } catch { return team; }
   for (const entry of sessions(team)) {
     const id = plannedAgentId(hostId, team.id, entry.session.id);
+    if (entry.session.agentId && entry.session.agentId !== id) return team;
     const actual = snapshot.find(agent => agent.id === id);
     if (!actual) continue; // The archived historical record can remain even if it is later deleted manually.
-    if (!actual.archivedAt || actual.activeTurn || actual.status === "running") return team;
+    if (!actual.archivedAt || actual.activeTurn || ["running", "initializing"].includes(actual.status) || actual.pendingPermissions.length) return team;
     const target = sessionTarget(team, entry);
     if (!target) return team;
     try {
