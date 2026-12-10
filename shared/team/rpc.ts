@@ -1,11 +1,11 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema } from "./model";
+import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, TeamOriginSchema, MAX_TEAM_ORIGIN_CONTEXT } from "./model";
 
 const hostId = z.string().min(1).max(256).regex(/^\S+$/);
 const scopeId = z.string().min(1).max(4096);
 const revision = z.number().int().nonnegative();
-const scope = { hostId, projectId: scopeId, workspaceId: scopeId.nullable() };
+const scope = { hostId, projectId: scopeId };
 
 // Error codes travel without raw filesystem, SDK or validation details. The UI translates them.
 export const TeamRpcErrorCodeSchema = z.enum([
@@ -43,7 +43,7 @@ export const getTeam = defineRpc({ name: "team.get", input: z.strictObject({ hos
 /** A client-generated ID makes retries safe; an existing ID always returns a conflict. */
 export const createTeam = defineRpc({
   name: "team.create",
-  input: z.strictObject({ ...scope, id: TeamIdSchema, composition: TeamCompositionSchema }),
+  input: z.strictObject({ ...scope, id: TeamIdSchema, composition: TeamCompositionSchema, origin: TeamOriginSchema.optional() }),
   output: TeamMutationResultSchema,
 });
 
@@ -65,4 +65,14 @@ export const teamSnapshots = defineSubscription({
   name: "team.snapshots",
   input: z.strictObject({ hostId }),
   event: TeamListResultSchema,
+});
+
+/** Explicit session context preview. No context is sent to an agent by this read-only call. */
+export const previewTeamOrigin = defineRpc({
+  name: "team.origin.preview",
+  input: z.strictObject({ ...scope, agentId: scopeId }),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("ready"), context: z.string().max(MAX_TEAM_ORIGIN_CONTEXT) }),
+    error,
+  ]),
 });

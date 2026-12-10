@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
-import { Modal, ScrollView, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { cloneTeam, createTeam, saveTeamDraft } from "../../shared/team/rpc";
+import { Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { cloneTeam, createTeam, previewTeamOrigin, saveTeamDraft } from "../../shared/team/rpc";
 import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTeam, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
-import { DEFAULT_TEAM_LIMITS, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
 import { isTeamAiSelectionAvailable } from "./ai-selection";
@@ -24,23 +24,7 @@ const LIMIT_LABEL = {
 } as const;
 
 type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
-type Scope = { hostId: string; projectId: string; workspaceId: string | null; teamId: string | null };
-
-function WorkspaceSelect({ workspaces, value, onChange, p, disabled }: {
-  workspaces: readonly WorkspaceOption[]; value: string | null; onChange(value: string | null): void; p: Palette; disabled: boolean;
-}) {
-  const { t } = useTranslation(teamText);
-  const options = [{ value: "", label: t("selectWorkspace") }, ...workspaces.map(({ id, label }) => ({ value: id, label }))];
-  if (value && !options.some((option) => option.value === value)) options.unshift({ label: t("unavailableChoice", { name: value }), value });
-  const missing = value !== null && !workspaces.some(({ id }) => id === value);
-  return <>
-    <SettingsSelect value={value ?? ""} label={t("workspace")} options={options}
-      disabled={disabled || (workspaces.length === 0)} onValueChange={(next) => {
-        if (!disabled && (next === "" || workspaces.some(({ id }) => id === next))) onChange(next || null);
-      }} error={missing ? t("workspaceUnavailable") : undefined} />
-    {workspaces.length === 0 && <Note p={p}>{t("noWorkspaces")}</Note>}
-  </>;
-}
+type Scope = { hostId: string; projectId: string; workspaceId: string | null; teamId: string | null; originAgentId?: string };
 
 type TeamScreenProps = PluginScreenProps & { tab?: PluginTab };
 
@@ -69,12 +53,12 @@ function WorkspaceTeamGate({ workspaceRef, props }: { workspaceRef: WorkspaceRef
 export function TeamScreen(props: TeamScreenProps) {
   const { t } = useTranslation(teamText);
   const p = palette(props.theme.colors);
-  const { hostId, projectId, workspaceId, teamId } = props.params;
+  const { hostId, projectId, workspaceId, teamId, originAgentId } = props.params;
   if (!hostId || hostId !== props.host.id || !projectId ||
     (teamId !== undefined && !TeamIdSchema.safeParse(teamId).success)) {
     return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
   }
-  const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null };
+  const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null, ...(originAgentId ? { originAgentId } : {}) };
   return <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />;
 }
 
@@ -103,18 +87,18 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const workspaces = useMemo(() => workspaceGroups.flatMap(({ key, items }) => items.map((ref) => ({
     id: ref.id, ref, label: String(key),
   }))), [workspaceGroups]);
-  const scopedTeams = teamsInScope(records.records, scope.hostId, scope.projectId, scope.workspaceId);
+  const scopedTeams = teamsInScope(records.records, scope.hostId, scope.projectId);
   const teams = scopedTeams.filter(team => team.status !== "cancelled");
   const [selectedId, setSelectedId] = useState<string | null>(scope.teamId);
   const scrollRef = useRef<NativeScrollView>(null);
   useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
   const [view, setView] = useState<"management" | "configuration">(props.params.view === "configuration" ? "configuration" : "management");
   const [draftId, setDraftId] = useState(newTeamId);
+  const [originAgentId, setOriginAgentId] = useState(scope.teamId ? undefined : scope.originAgentId);
   const selected = teams.find((team) => team.id === selectedId) ?? null;
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<{ run(): void } | null>(null);
   const [cloneSource, setCloneSource] = useState<TeamRecord | null>(null);
-  const [cloneWorkspace, setCloneWorkspace] = useState<string | null>(null);
   const cloneId = useRef(newTeamId());
   const cloneBusyRef = useRef(false);
   const [cloneBusy, setCloneBusy] = useState(false);
@@ -129,6 +113,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const resetSelection = () => {
     setSelectedId(null);
     setDraftId(newTeamId());
+    setOriginAgentId(undefined);
     setView("management");
     setDirty(false);
   };
@@ -169,6 +154,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
       setDirty(false);
       setPending(null);
       setSelectedId(id);
+      setOriginAgentId(undefined);
       setView("management");
       if (id === null) setDraftId(newTeamId());
     };
@@ -177,7 +163,6 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   };
   const openClone = (source: TeamRecord) => {
     setCloneSource(source);
-    setCloneWorkspace(scope.workspaceId ?? (workspaces.some((ws) => ws.id === source.workspaceId) ? source.workspaceId : null));
     cloneId.current = newTeamId();
     setCloneError(false);
   };
@@ -188,12 +173,13 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     setCloneBusy(true);
     setCloneError(false);
     try {
-      const result = await clone({ hostId: scope.hostId, projectId: scope.projectId, workspaceId: cloneWorkspace, id: cloneId.current, sourceId: source.id, expectedRevision: source.revision });
+      const result = await clone({ hostId: scope.hostId, projectId: scope.projectId, id: cloneId.current, sourceId: source.id, expectedRevision: source.revision });
       if ((result.status === "saved" || result.status === "conflict") &&
         result.team.id === cloneId.current && result.team.hostId === scope.hostId && result.team.projectId === scope.projectId &&
-        result.team.workspaceId === cloneWorkspace && sameComposition(result.team.composition, source.composition)) {
+        result.team.workspaceId === null && !result.team.origin && sameComposition(result.team.composition, source.composition)) {
         records.applyRecord(result.team);
         setSelectedId(result.team.id);
+        setOriginAgentId(undefined);
         setView("management");
         setDirty(false);
         setCloneSource(null);
@@ -280,7 +266,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
       ? <Note p={p} error={records.status === "ready"}>{t(records.status === "ready" ? "teamMissing" : "loadingTeams")}</Note>
       : selected === null && preferences.status === "loading"
         ? <Note p={p}>{t("loadingTeams")}</Note>
-        : <View style={{ display: showEditor ? "flex" : "none", gap: 24 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={scope}
+        : <View style={{ display: showEditor ? "flex" : "none", gap: 24 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
           rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation}
           disabled={records.status !== "ready" || cloneBusy || managementBusy || deleteBusy} onDirty={setDirty} onBusy={setEditorBusy}
           onRecord={(team) => { records.applyRecord(team); if (team.status === "cancelled") resetSelection(); else setSelectedId(team.id); }} onRemember={remember} /></View>}
@@ -309,12 +295,9 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     <Modal title={t("cloneTeam")} open={cloneSource !== null} onOpenChange={(open) => { if (!open && !cloneBusyRef.current) setCloneSource(null); }}>
       <Modal.Content>
         <Note p={p}>{t("cloneHint")}</Note>
-        <WorkspaceSelect workspaces={workspaces} value={cloneWorkspace} onChange={(next) => {
-          setCloneWorkspace(next); cloneId.current = newTeamId();
-        }} p={p} disabled={cloneBusy || scope.workspaceId !== null} />
         {cloneError && <Note p={p} error>{t("operationFailed")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Action label={t("cloneTeam")} p={p} disabled={cloneBusy || (cloneWorkspace !== null && !workspaces.some((ws) => ws.id === cloneWorkspace))} onPress={() => void cloneSelected()} />
+          <Action label={t("cloneTeam")} p={p} disabled={cloneBusy} onPress={() => void cloneSelected()} />
           <Action label={t("cancel")} p={p} disabled={cloneBusy} onPress={() => setCloneSource(null)} />
         </View>
       </Modal.Content>
@@ -331,14 +314,38 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [form, setForm] = useState(() => record ? editTeamForm(record.composition) : blankTeamForm(defaults));
   const [baseline, setBaseline] = useState(() => record?.composition ?? null);
   const initialForm = useRef(JSON.stringify(form));
-  const [chosenWorkspace, setChosenWorkspace] = useState<string | null>(scope.workspaceId ?? (workspaces.length === 1 ? workspaces[0].id : null));
-  const workspaceId = record?.workspaceId ?? chosenWorkspace;
+  const workspaceId = record?.workspaceId ?? null;
   const workspaceOption = workspaces.find((ws) => ws.id === workspaceId);
   const workspace = useWorkspace(workspaceOption?.ref ?? "__atrium-team-no-workspace__", (w) => ({ directory: w.directory, id: w.id, hostId: w.ref.hostId, projectId: w.projectId }));
   const workspaceReady = workspaceId !== null && workspaceOption !== undefined && workspace?.id === workspaceId &&
     workspace.hostId === scope.hostId && workspace.projectId === scope.projectId;
-  const catalog = useTeamProviderCatalog(scope.hostId, workspaceReady ? workspace.directory : rootPath);
+  const executionPath = workspaceId === null ? rootPath : workspaceReady ? workspace.directory : undefined;
+  const catalog = useTeamProviderCatalog(executionPath ? scope.hostId : null, executionPath);
   const create = useRpc(createTeam);
+  const loadOriginPreview = useRpc(previewTeamOrigin);
+  const previewRef = useRef(loadOriginPreview);
+  previewRef.current = loadOriginPreview;
+  const originAgentId = record === null ? scope.originAgentId : undefined;
+  const [originPreview, setOriginPreview] = useState<{ state: "loading" | "ready" | "error"; text: string; original: string; include: boolean }>({
+    state: "loading", text: "", original: "", include: false,
+  });
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  useEffect(() => {
+    if (!originAgentId) return;
+    let current = true;
+    setOriginPreview({ state: "loading", text: "", original: "", include: false });
+    void previewRef.current({ hostId: scope.hostId, projectId: scope.projectId, agentId: originAgentId }).then(result => {
+      if (!current) return;
+      if (result.status === "ready") setOriginPreview({ state: "ready", text: result.context, original: result.context, include: false });
+      else setOriginPreview({ state: "error", text: "", original: "", include: false });
+    }).catch(() => {
+      if (current) setOriginPreview({ state: "error", text: "", original: "", include: false });
+    });
+    return () => { current = false; };
+  }, [scope.hostId, scope.projectId, originAgentId, previewAttempt]);
+  const originLoading = !!originAgentId && originPreview.state === "loading";
+  const origin = originAgentId && originPreview.state === "ready"
+    ? { agentId: originAgentId, context: originPreview.include ? originPreview.text.trim() : "" } : undefined;
   const save = useRpc(saveTeamDraft);
   const startPlanner = useRpc(startTeamPlanner);
   const approve = useRpc(approveTeam);
@@ -357,7 +364,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const draft = record === null || record.status === "draft";
   const canEditActive = record !== null && canEditTeamConfiguration(record.status);
   const configurable = draft || canEditActive;
-  const dirty = baseline ? JSON.stringify(editTeamForm(baseline)) !== JSON.stringify(form) : initialForm.current !== JSON.stringify(form);
+  const dirty = (baseline ? JSON.stringify(editTeamForm(baseline)) !== JSON.stringify(form) : initialForm.current !== JSON.stringify(form)) ||
+    (!!originAgentId && originPreview.state === "ready" && (originPreview.include || originPreview.original !== originPreview.text));
   const changedRemotely = baseline !== null && record !== null && !sameComposition(baseline, record.composition);
   const conflict = dirty && changedRemotely;
 
@@ -384,7 +392,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const canUpdate = canEditActive && composition !== null && allAvailable && dirty && !conflict && usedRolesRetained;
   const patch = (values: Partial<TeamForm>) => setForm((current) => ({ ...current, ...values }));
   const recordMatches = (team: TeamRecord) => team.hostId === scope.hostId && team.projectId === scope.projectId && team.id === (record?.id ?? draftId) &&
-    (record ? record.workspaceId === null || team.workspaceId === record.workspaceId : team.workspaceId === workspaceId);
+    (record?.workspaceId == null || team.workspaceId === record.workspaceId) &&
+    (record ? team.origin?.agentId === record.origin?.agentId && team.origin?.context === record.origin?.context
+      : team.origin?.agentId === origin?.agentId && team.origin?.context === origin?.context);
 
   const perform = async (action: () => Promise<TeamOperationResult>, onSaved?: (team: TeamRecord) => void, replayedCreate?: TeamComposition) => {
     if (busyRef.current || disabled) return;
@@ -409,35 +419,35 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
 
   const saveForm = () => {
-    if (!composition || conflict || !draft || proposalInProgress || (record === null && (!plannerAvailable || (workspaceId !== null && !workspaceReady)))) return;
+    if (!composition || conflict || !draft || proposalInProgress || (record === null && (!plannerAvailable || originLoading))) return;
     const values = composition;
     void perform(
       () => record === null
-        ? create({ hostId: scope.hostId, projectId: scope.projectId, workspaceId, id: draftId, composition: values })
+        ? create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}) })
         : save({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, composition: values }),
       (team) => { setBaseline(team.composition); setForm(editTeamForm(team.composition)); onRemember(team.composition); },
       record === null ? values : undefined,
     );
   };
   const proposeNewTeam = () => {
-    if (record || !composition || !workspaceReady || !workspaceId || !plannerAvailable) return;
+    if (record || !composition || !executionPath || originLoading || !plannerAvailable) return;
     const values = composition;
     setRequestingProposal(true);
     void perform(async () => {
-      const created = await create({ hostId: scope.hostId, projectId: scope.projectId, workspaceId, id: draftId, composition: values });
+      const created = await create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}) });
       if ((created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
           created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
       onRecord(created.team);
       setBaseline(created.team.composition);
       setForm(editTeamForm(created.team.composition));
       onRemember(created.team.composition);
-      return startPlanner({ hostId: scope.hostId, id: created.team.id, expectedRevision: created.team.revision, workspaceId });
+      return startPlanner({ hostId: scope.hostId, id: created.team.id, expectedRevision: created.team.revision });
     }).finally(() => setRequestingProposal(false));
   };
   const start = () => {
-    if (!record || !workspaceReady || !workspaceId || dirty || changedRemotely || !plannerAvailable || !draft) return;
+    if (!record || !executionPath || dirty || changedRemotely || !plannerAvailable || !draft) return;
     setRequestingProposal(true);
-    void perform(() => startPlanner({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, workspaceId })).finally(() => setRequestingProposal(false));
+    void perform(() => startPlanner({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision })).finally(() => setRequestingProposal(false));
   };
   const planner = record?.planner;
   const hasPlanner = Boolean(planner?.agentId);
@@ -450,15 +460,15 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
   const canSend = !!planner?.agentId && ["idle", "running", "blocked", "failed"].includes(planner.status);
   const plannerMayStart = !planner || planner.status === "creating" || planner.status === "creation-failed";
-  const canApprove = !!record && draft && workspaceReady && !dirty && !changedRemotely && !conflict && allAvailable && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
+  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && allAvailable && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
   // The dialog represents a particular reviewed record. A live proposal or any later revision
   // requires a fresh confirmation rather than silently authorizing the newer composition.
   const confirmationCurrent = confirm !== null && record?.revision === confirm.revision &&
     (confirm.action !== "update" || (composition !== null && confirm.composition !== undefined && sameComposition(composition, confirm.composition)));
   const submit = () => {
-    if (!record || !workspaceId || !canApprove || confirm?.action !== "approve" || !confirmationCurrent) return;
+    if (!record || !canApprove || confirm?.action !== "approve" || !confirmationCurrent) return;
     setConfirm(null);
-    void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, workspaceId }), (team) => onRemember(team.composition));
+    void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }), (team) => onRemember(team.composition));
   };
   const cancel = () => {
     if (!record || !draft || confirm?.action !== "cancel" || !confirmationCurrent) return;
@@ -500,18 +510,42 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     </View>}
     <TeamSection p={p} title={record === null ? `1. ${t("teamConfiguration")}` : t("teamConfiguration")}>
       <TeamCard p={p}>
-        <WorkspaceSelect workspaces={workspaces} value={workspaceId} onChange={setChosenWorkspace} p={p}
-          disabled={!editable || !draft || scope.workspaceId !== null || record?.workspaceId != null} />
+        <View style={{ gap: 4 }}>
+          <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t(workspaceId === null ? "projectSourcePath" : "executionPath")}</Text>
+          {executionPath ? <Text selectable style={{ color: p.muted, fontSize: 13 }}>{executionPath}</Text>
+            : <Note p={p} error>{t(workspaceId === null ? "scopeUnavailable" : "workspaceUnavailable")}</Note>}
+          {workspaceId === null && <Note p={p}>{t("workspaceAutoCreated")}</Note>}
+        </View>
         <Field label={t("goal")} placeholder={t("goalRequired")} requiredMessage={t("goalRequired")} p={p} value={shownForm.goal} onChange={(goal) => patch({ goal })} disabled={!editable} multiline />
         <Field label={t("teamName")} placeholder={t("nameRequired")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
       </TeamCard>
+      {(originAgentId || record?.origin) && <TeamCard p={p}>
+        <Text selectable style={{ color: p.muted, fontSize: 13 }}>{t("sessionId")} · {record?.origin?.agentId ?? originAgentId}</Text>
+        {record?.origin ? <>
+          <Note p={p}>{t("originSavedHint")}</Note>
+          {record.origin.context ? <Field label={t("originContext")} value={record.origin.context} onChange={() => {}} p={p} multiline disabled />
+            : <Note p={p}>{t("originContextExcluded")}</Note>}
+        </> : <>
+          <Note p={p}>{t("originContextHint")}</Note>
+          {originPreview.state === "loading" && <Note p={p}>{t("originPreviewLoading")}</Note>}
+          {originPreview.state === "error" && <>
+            <Note p={p} error>{t("originPreviewFailed")}</Note>
+            <Action label={t("retry")} p={p} disabled={locked} onPress={() => setPreviewAttempt(value => value + 1)} />
+          </>}
+          {originPreview.state === "ready" && <>
+            <Field label={t("originContext")} value={originPreview.text} maxLength={MAX_TEAM_ORIGIN_CONTEXT} onChange={(text) => setOriginPreview(current => ({ ...current, text }))} p={p} multiline disabled={!editable} />
+            <SettingsSwitch label={t("includeOriginContext")} value={originPreview.include} disabled={!editable}
+              onValueChange={(include) => setOriginPreview(current => ({ ...current, include }))} />
+          </>}
+        </>}
+      </TeamCard>}
     </TeamSection>
     <TeamSection p={p} title={record === null ? `2. ${t("planner")}` : t("planner")}>
       <TeamCard p={p}>
         <TeamAiSelect catalog={catalog} value={planner?.ai ?? shownForm.plannerAi} onChange={(plannerAi) => patch({ plannerAi })} disabled={!editable || !draft || planner !== null && planner !== undefined} />
         {record !== null && <>
           {planner && <Note p={p}>{t(TEAM_SESSION_STATUS[planner.status])}</Note>}
-          {draft && plannerMayStart && <Action label={t("startPlanner")} p={p} primary disabled={locked || dirty || changedRemotely || conflict || !workspaceReady || !plannerAvailable} onPress={start} />}
+          {draft && plannerMayStart && <Action label={t("startPlanner")} p={p} primary disabled={locked || dirty || changedRemotely || conflict || !executionPath || !plannerAvailable} onPress={start} />}
           {!proposal && hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
           {draft && canSend && <>
             <Note p={p}>{t("plannerHint")}</Note>
@@ -584,8 +618,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </>}
     </>}
     {draft && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {record === null && <Action label={t("startPlanner")} p={p} primary disabled={locked || !composition || !plannerAvailable || !workspaceReady} onPress={proposeNewTeam} />}
-        <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || (workspaceId !== null && !workspaceReady) : !dirty)} onPress={saveForm} />
+        {record === null && <Action label={t("startPlanner")} p={p} primary disabled={locked || !composition || !plannerAvailable || !executionPath || originLoading} onPress={proposeNewTeam} />}
+        <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || originLoading : !dirty)} onPress={saveForm} />
         {record && proposal !== "proposalReady" && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
         {record && <Action label={t("cancelDraft")} p={p} disabled={locked} danger onPress={() => setConfirm({ action: "cancel", revision: record.revision })} />}
     </View>}
@@ -599,8 +633,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           setBaseline(record.composition); setForm(editTeamForm(record.composition)); setConfirm(null); setError(null);
         }} />
       </>}
-      {record.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !workspaceReady} onPress={() => {
-        if (workspaceId) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, workspaceId }));
+      {record.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !executionPath} onPress={() => {
+        if (executionPath) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
       }} />}
     </>}
     {record && !proposal && <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}

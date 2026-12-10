@@ -1,4 +1,5 @@
 import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "./model";
+import type { TreeNode } from "../tree";
 
 export type TeamDisplayState = "draft" | "running" | "waiting" | "idle" | "blocked" | "error" |
   "paused" | "completion-pending" | "closing" | "closed" | "cancelled";
@@ -80,6 +81,64 @@ export function indexTeamViews(teams: readonly TeamRecord[]): TeamViewIndex {
     inWorkspace: (hostId, workspaceId) => workspaces.get(entityKey(hostId, workspaceId)) ?? [],
     inProject: (hostId, projectId) => projects.get(entityKey(hostId, projectId)) ?? [],
   };
+}
+
+
+export interface ProjectTeamRows {
+  readonly team: TeamRecord;
+  readonly roots: readonly TreeNode[];
+}
+
+/** Stable, host-scoped presentation key. Never a daemon entity ID. */
+export const projectTeamRowKey = (team: TeamRecord) => "__project-team__" + entityKey(team.hostId, team.id);
+
+interface EntityRef { readonly hostId: string; readonly id: string }
+
+/**
+ * Team membership is explicit, not inferred from a shared workspace or title. Move only whole
+ * root subtrees into the team section: their real parentage and archive/delete accounting remain
+ * unchanged. Multiple independent roots can share a workspace, and a member may run in any of
+ * the team's worktrees. Never invent a second row for an agent already in a subtree.
+ */
+export function partitionProjectTeams(
+  project: EntityRef,
+  roots: readonly TreeNode[],
+  view: TeamViewIndex,
+  agentRefs: ReadonlyMap<string, EntityRef>,
+  workspaceRefs: ReadonlyMap<string, EntityRef>,
+): { readonly roots: readonly TreeNode[]; readonly teams: readonly ProjectTeamRows[] } {
+  const teams = view.inProject(project.hostId, project.id);
+  const rows = new Map(teams.map(team => [team.id, [] as TreeNode[]]));
+  const plain: TreeNode[] = [];
+  for (const root of roots) {
+    const agentKey = root.kind === "agent" ? root.key : root.agentKey;
+    const agent = agentKey ? agentRefs.get(agentKey) : undefined;
+    let team = agent ? view.byAgent(agent.hostId, agent.id)?.team : undefined;
+    // Only newly provisioned, explicitly owned empty workspaces may move into the team.
+    // Legacy workspaces could have ordinary users and must not be claimed.
+    if (!agentKey && root.kind === "workspace") {
+      const workspace = workspaceRefs.get(root.key);
+      if (workspace) {
+        const owners = view.inWorkspace(workspace.hostId, workspace.id);
+        if (owners.length === 1 && owners[0].workspaceOwnership === "dedicated") team = owners[0];
+      }
+    }
+    const group = team?.hostId === project.hostId && team.projectId === project.id ? rows.get(team.id) : undefined;
+    if (group) group.push(root);
+    else plain.push(root);
+  }
+  return { roots: plain, teams: teams.map(team => ({ team, roots: rows.get(team.id)! })) };
+}
+
+/** Saved session groups cannot move team subtrees out of their owning project. */
+export function projectTeamNodeKeys(teams: readonly ProjectTeamRows[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const walk = (node: TreeNode) => {
+    keys.add(node.key);
+    node.children.forEach(walk);
+  };
+  teams.forEach(group => group.roots.forEach(walk));
+  return keys;
 }
 
 function append(map: Map<string, TeamRecord[]>, key: string, team: TeamRecord): void {

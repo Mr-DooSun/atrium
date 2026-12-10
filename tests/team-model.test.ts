@@ -231,7 +231,7 @@ test("team transitions are explicit; approval starts a leader, idle doesn't comp
 test("cloning a prior team retains configuration only and starts independent counters", () => {
   const source = active();
   source.members = [member("one", { status: "archived" })];
-  const clone = cloneTeamDraft(source, { id: "new-team", projectId: "another-project", workspaceId: null, createdAt: later });
+  const clone = cloneTeamDraft(source, { id: "new-team", projectId: "another-project", createdAt: later });
   assert.equal(clone.status, "draft");
   assert.equal(clone.leader, null);
   assert.equal(clone.planner, null);
@@ -240,7 +240,7 @@ test("cloning a prior team retains configuration only and starts independent cou
   assert.deepEqual(clone.composition, source.composition);
   assert.notStrictEqual(clone.composition.roles, source.composition.roles);
   assert.throws(() => cloneTeamDraft(source, {
-    id: source.id, projectId: source.projectId, workspaceId: source.workspaceId, createdAt: now,
+    id: source.id, projectId: source.projectId, createdAt: now,
   }));
 });
 

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
+import type { TreeNode } from "../shared/tree";
 import { type TeamComposition, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexTeamViews, resetTeamSidebarHost, teamDisplayState, waitingRoles } from "../shared/team/view";
+import { applyTeamSidebarSnapshot, indexTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, waitingRoles } from "../shared/team/view";
 
 const ai = { providerId: "claude", modelId: null, thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
@@ -67,4 +68,56 @@ test("a host switch clears snapshots and cannot resurrect a former stream on ret
   assert.equal(applyTeamSidebarSnapshot(back, 0, first.records), back);
   const fresh = applyTeamSidebarSnapshot(back, back.generation, [team("two"), team("remote", "other")]);
   assert.deepEqual(fresh.records.map(t => t.id), ["two"]);
+});
+
+test("project team rows include drafts, group independent roots and retain genuine parentage", () => {
+  const first = { ...team("one"), members: [member("different")] };
+  const second = team("two");
+  const draft = createTeamDraft({ id: "draft", hostId: "host", projectId: "project", workspaceId: null, composition, createdAt: now });
+  const remote = { ...team("remote", "other"), members: [member("different")] };
+  const otherProject = { ...team("else"), projectId: "another" };
+  const view = indexTeamViews([first, second, draft, remote, otherProject]);
+  const agent = (key: string, children: readonly TreeNode[] = []): TreeNode => ({ kind: "agent", key, ownsWorkspace: false, children });
+  const worktreeMember = agent("worktree-member", [agent("ordinary-delegated-child")]);
+  const leadRoot = agent("lead-one", [worktreeMember]);
+  const secondLead = agent("lead-two");
+  const ordinary: TreeNode = { kind: "workspace", key: "shared-workspace", agentKey: "ordinary", sharedWorkspace: true, children: [] };
+  const roots = [ordinary, leadRoot, secondLead];
+  const agentRefs = new Map([
+    ["ordinary", { hostId: "host", id: "ordinary-agent" }],
+    ["lead-one", { hostId: "host", id: "one-lead-agent" }],
+    ["lead-two", { hostId: "host", id: "two-lead-agent" }],
+    ["worktree-member", { hostId: "host", id: "different-agent" }],
+  ]);
+  const result = partitionProjectTeams({ hostId: "host", id: "project" }, roots, view, agentRefs, new Map());
+  assert.deepEqual(result.roots, [ordinary], "the shared workspace continues to represent the ordinary session");
+  assert.deepEqual(result.teams.map(group => group.team.id), ["one", "two", "draft"]);
+  assert.deepEqual(result.teams.map(group => group.roots), [[leadRoot], [secondLead], []]);
+  assert.equal(result.teams[0].roots[0], leadRoot, "never reconstruct parentage for destructive session actions");
+  assert.deepEqual([...projectTeamNodeKeys(result.teams)], ["lead-one", "worktree-member", "ordinary-delegated-child", "lead-two"]);
+  assert.notEqual(projectTeamRowKey(first), projectTeamRowKey({ ...first, hostId: "other" }));
+});
+
+test("only a dedicated empty workspace is claimed; legacy empty workspaces remain independent", () => {
+  const owned = { ...team("owned"), workspaceId: "owned-ws", workspaceOwnership: "dedicated" as const };
+  const legacy = { ...team("legacy"), workspaceId: "legacy-ws" };
+  const empty = (key: string): TreeNode => ({ kind: "workspace", key, agentKey: null, children: [] });
+  const a = empty("owned"), b = empty("legacy");
+  const workspaceRefs = new Map([
+    ["owned", { hostId: "host", id: "owned-ws" }],
+    ["legacy", { hostId: "host", id: "legacy-ws" }],
+  ]);
+  const partition = partitionProjectTeams({ hostId: "host", id: "project" }, [a, b], indexTeamViews([owned, legacy]), new Map(), workspaceRefs);
+  assert.deepEqual(partition.roots, [b]);
+  assert.deepEqual(partition.teams.map(group => group.roots), [[a], []]);
+});
+
+test("a team member with a missing parent appears only once as its own team root", () => {
+  const first = { ...team("one"), members: [member("different")] };
+  const lead: TreeNode = { kind: "workspace", key: "ws", agentKey: "lead", children: [] };
+  const adopted: TreeNode = { kind: "workspace", key: "worktree", agentKey: "member", children: [] };
+  const agentRefs = new Map([["lead", { hostId: "host", id: "one-lead-agent" }], ["member", { hostId: "host", id: "different-agent" }]]);
+  const result = partitionProjectTeams({ hostId: "host", id: "project" }, [lead, adopted], indexTeamViews([first]), agentRefs, new Map());
+  assert.equal(result.roots.length, 0);
+  assert.deepEqual(result.teams[0].roots, [lead, adopted]);
 });

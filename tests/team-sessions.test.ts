@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { ExecResult } from "../server/core/exec";
 import {
-  createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, plannedWorktreeSlug, teamSessionStatus, TeamSdkError,
+  createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, plannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeWorkspaceId, plannedWorktreeSlug, teamSessionStatus, TeamSdkError,
   type TeamSessionCreate, type TeamWorktreeCreate,
 } from "../server/team/sessions";
 
@@ -14,6 +14,7 @@ type AgentOptions = Parameters<ReturnType<Paseo["workspaces"]["ref"]>["agents"][
 type WorkspaceOptions = Parameters<Paseo["workspaces"]["create"]>[0];
 
 const hostId = "host-A";
+const rootCommit = "a".repeat(40);
 const leader: TeamSessionCreate = {
   teamId: "team-A", projectId: "project-A", sessionId: "lead-1", workspaceId: "workspace-A",
   kind: "leader", title: "Team leader", prompt: "Plan the implementation",
@@ -34,7 +35,7 @@ const agent = (fields: Partial<Agent>) => ({
   id: "", workspaceId: "workspace-A", status: "idle", labels: {}, pendingPermissions: [], ...fields,
 }) as Agent;
 const workspace = (fields: Partial<Workspace>) => ({
-  id: "workspace-A", projectId: "project-A", workspaceDirectory: "/test/project",
+  id: "workspace-A", projectId: "project-A", projectRootPath: "/test/project", workspaceDirectory: "/test/project",
   workspaceKind: "checkout", projectKind: "git", ...fields,
 }) as Workspace;
 const ok = (stdout = ""): ExecResult => ({
@@ -51,6 +52,8 @@ function fake(actualHost = hostId) {
   const commands: { command: string; args: readonly string[] }[] = [];
   let homeArgs = ["--home", "/test/fake-daemon"];
   let failAfterAgentCreate = false;
+  let failHead = false;
+  let worktreeCommit = rootCommit;
   let failAfterWorkspaceCreate = false;
   let createdWorkspaceFields: Partial<Workspace> = {};
   let inspectId: string | null = null;
@@ -92,6 +95,10 @@ function fake(actualHost = hostId) {
     },
   });
   const paseo = {
+    projects: { list: async () => ({ projects: [
+      { projectId: "project-A", projectRootPath: "/test/project", projectKind: "git" },
+      { projectId: "directory-A", projectRootPath: "/test/directory", projectKind: "directory" },
+    ] }) },
     agents: {
       ref: refAgent,
       list: async () => ({ entries: [...agents.values()].map((agent) => ({ agent })), pageInfo: { hasMore: false } }),
@@ -100,9 +107,16 @@ function fake(actualHost = hostId) {
       ref: refWorkspace,
       create: async (options: WorkspaceOptions) => {
         workspaceCreates.push(options);
-        if (!options.workspaceId || options.source.kind !== "worktree") throw new Error("bad test source");
-        workspaces.set(options.workspaceId, workspace({
-          id: options.workspaceId, workspaceDirectory: "/test/other-tree", metadata: options.metadata,
+        if (!options.workspaceId) throw new Error("bad test source");
+        if (options.source.kind === "directory") {
+          workspaces.set(options.workspaceId, workspace({
+            id: options.workspaceId, workspaceDirectory: options.source.path, projectId: options.source.projectId,
+            workspaceKind: options.source.projectId === "directory-A" ? "directory" : "local_checkout",
+            projectKind: options.source.projectId === "directory-A" ? "directory" : "git",
+            metadata: options.metadata, ...createdWorkspaceFields,
+          }));
+        } else workspaces.set(options.workspaceId, workspace({
+          id: options.workspaceId, workspaceDirectory: options.metadata?.["atrium.team.workspace"] ? "/test/teams/" + options.source.worktreeSlug : "/test/other-tree", metadata: options.metadata,
           projectId: options.source.projectId, workspaceKind: "worktree",
           worktreeSlug: options.source.worktreeSlug?.replaceAll("_", "-"),
           gitRuntime: { currentBranch: options.source.branchName, isPaseoOwnedWorktree: true },
@@ -122,6 +136,11 @@ function fake(actualHost = hostId) {
     homeArgs: () => homeArgs,
     runCommand: async (command, args) => {
       commands.push({ command, args });
+      if (command === "git" && args[2] === "rev-parse") {
+        assert.deepEqual(args.slice(2), ["rev-parse", "--verify", "HEAD^{commit}"]);
+        if (failHead) return { ...ok(), code: 128 };
+        return ok((args[1].startsWith("/test/teams/") ? worktreeCommit : rootCommit) + "\n");
+      }
       const id = args[3];
       if (args[2] === "inspect") return ok(JSON.stringify({ Id: inspectId ?? id }));
       if (args[2] === "stop") agents.set(id, { ...agents.get(id)!, status: "idle" });
@@ -132,6 +151,8 @@ function fake(actualHost = hostId) {
     adapter, agents, workspaces, agentCreates, workspaceCreates, sends, archived, commands,
     failAgent: () => { failAfterAgentCreate = true; },
     failWorkspace: () => { failAfterWorkspaceCreate = true; },
+    failHead: () => { failHead = true; },
+    setWorktreeCommit: (commit: string) => { worktreeCommit = commit; },
     setCreatedWorkspaceFields: (fields: Partial<Workspace>) => { createdWorkspaceFields = fields; },
     clearHome: () => { homeArgs = []; },
     setInspectId: (id: string) => { inspectId = id; },
@@ -395,4 +416,113 @@ test("default model identity is recorded and reconciled without selecting a new 
   assert.deepEqual(await f.adapter.createSession(target), first);
   assert.equal(f.agentCreates.length, 1);
   assert.equal(f.agents.get(first.agentId)?.model, "default-model");
+});
+
+test("Git teams get isolated deterministic worktrees and ordinary directories keep root execution", async () => {
+  const f = fake();
+  const a = { projectId: "project-A", teamId: "team-A", title: "Team A" };
+  const b = { ...a, teamId: "team-B", title: "Team B" };
+  const directory = { ...a, projectId: "directory-A", teamId: "directory-team" };
+  const idA = await f.adapter.ensureTeamWorkspace(a);
+  const idB = await f.adapter.ensureTeamWorkspace(b);
+  const idC = await f.adapter.ensureTeamWorkspace(directory);
+  assert.equal(idA, plannedTeamWorkspaceId(hostId, a.teamId));
+  assert.notEqual(idA, idB);
+  assert.notEqual(idB, idC);
+  const expectedWorktree = (teamId: string) => ({
+    kind: "worktree", action: "branch-off", projectId: "project-A", cwd: "/test/project",
+    refName: rootCommit, baseBranch: rootCommit, branchName: plannedTeamBranch(hostId, teamId), worktreeSlug: plannedTeamWorktreeSlug(hostId, teamId),
+  });
+  assert.deepEqual(f.workspaceCreates.map(x => x.source), [
+    expectedWorktree(a.teamId), expectedWorktree(b.teamId),
+    { kind: "directory", projectId: "directory-A", path: "/test/directory" },
+  ]);
+  assert.equal(f.workspaceCreates[0].callerAgentId, undefined);
+  assert.equal(f.workspaceCreates[0].agent, undefined);
+  assert.deepEqual(f.workspaceCreates[0].metadata?.["atrium.team.workspace"], {
+    version: 2, hostId, teamId: a.teamId, projectId: a.projectId, mode: "worktree",
+    branch: plannedTeamBranch(hostId, a.teamId), baseRef: rootCommit,
+  });
+  assert.notEqual(f.workspaces.get(idA)?.workspaceDirectory, f.workspaces.get(idB)?.workspaceDirectory);
+  assert.notEqual(f.workspaces.get(idA)?.workspaceDirectory, "/test/project");
+  assert.equal(f.workspaces.get(idC)?.workspaceDirectory, "/test/directory");
+  assert.match(f.workspaceCreates[0].idempotencyKey!, /^atrium-team-workspace-[0-9a-f]{64}$/);
+  assert.equal(await f.adapter.ensureTeamWorkspace(a), idA);
+  assert.equal(f.workspaceCreates.length, 3);
+});
+
+test("team worktree retry reconciles ambiguous creation and refuses foreign identity", async () => {
+  const f = fake();
+  const target = { projectId: "project-A", teamId: "team-A", title: "Team A" };
+  f.failWorkspace();
+  await assert.rejects(f.adapter.ensureTeamWorkspace(target), errorCode("sdk-failed"));
+  const id = plannedTeamWorkspaceId(hostId, target.teamId);
+  assert.equal(await f.adapter.ensureTeamWorkspace(target), id);
+  assert.equal(f.workspaceCreates.length, 1);
+  assert.equal(await f.adapter.ensureTeamWorkspace({ ...target, existingWorkspaceId: id }), id);
+  await assert.rejects(f.adapter.ensureTeamWorkspace({ ...target, existingWorkspaceId: "wrong" }), errorCode("ownership-mismatch"));
+  f.workspaces.set(id, workspace({ id, metadata: {} }));
+  await assert.rejects(f.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  await assert.rejects(f.adapter.ensureTeamWorkspace({ ...target, projectId: "invalid" }), errorCode("workspace-unavailable"));
+  await assert.rejects(fake("other-host").adapter.ensureTeamWorkspace(target), errorCode("other-host"));
+  f.workspaces.delete(id);
+  await assert.rejects(f.adapter.ensureTeamWorkspace({ ...target, existingWorkspaceId: id }), errorCode("workspace-unavailable"));
+  assert.equal(f.workspaceCreates.length, 1);
+});
+
+test("legacy v1 dedicated Git directory bindings remain usable without creating a worktree", async () => {
+  const f = fake();
+  const target = { projectId: "project-A", teamId: "team-A", title: "Team A" };
+  const id = plannedTeamWorkspaceId(hostId, target.teamId);
+  f.workspaces.set(id, workspace({ id, metadata: { "atrium.team.workspace": { version: 1, hostId, teamId: target.teamId, projectId: target.projectId } } }));
+  assert.equal(await f.adapter.ensureTeamWorkspace(target), id);
+  assert.equal(await f.adapter.ensureTeamWorkspace({ ...target, existingWorkspaceId: id }), id);
+  assert.equal(f.workspaceCreates.length, 0);
+  assert.equal(f.commands.length, 0);
+});
+
+test("Git teams fail closed without a committed HEAD or verified isolated worktree", async () => {
+  const target = { projectId: "project-A", teamId: "team-A", title: "Team A" };
+  const absentHead = fake();
+  absentHead.failHead();
+  await assert.rejects(absentHead.adapter.ensureTeamWorkspace(target), errorCode("workspace-unavailable"));
+  assert.equal(absentHead.workspaceCreates.length, 0);
+  for (const fields of [
+    { workspaceDirectory: "/test/project" },
+    { workspaceKind: "directory" as const },
+    { worktreeSlug: "wrong" },
+    { gitRuntime: { currentBranch: "wrong", isPaseoOwnedWorktree: true } },
+    { gitRuntime: { currentBranch: plannedTeamBranch(hostId, target.teamId), isPaseoOwnedWorktree: false } },
+  ]) {
+    const f = fake();
+    f.setCreatedWorkspaceFields(fields);
+    await assert.rejects(f.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+    assert.equal(f.workspaceCreates.length, 1);
+    assert.equal(f.workspaceCreates[0].source.kind, "worktree");
+  }
+  const wrongCommit = fake();
+  wrongCommit.setWorktreeCommit("b".repeat(40));
+  await assert.rejects(wrongCommit.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  await assert.rejects(wrongCommit.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  assert.equal(wrongCommit.workspaceCreates.length, 1);
+});
+
+
+test("fresh Git workspace may prove branch ownership through SDK checkout while Git runtime is pending", async () => {
+  const target = { projectId: "project-A", teamId: "team-A", title: "Team A" };
+  const directory = "/test/teams/" + plannedTeamWorktreeSlug(hostId, target.teamId);
+  const project = {
+    projectKey: target.projectId, projectName: "test",
+    checkout: { cwd: directory, isGit: true as const, currentBranch: plannedTeamBranch(hostId, target.teamId),
+      remoteUrl: null, worktreeRoot: directory, isPaseoOwnedWorktree: true as const, mainRepoRoot: "/test/project" },
+  };
+  const f = fake();
+  f.setCreatedWorkspaceFields({ gitRuntime: undefined, project });
+  assert.equal(await f.adapter.ensureTeamWorkspace(target), plannedTeamWorkspaceId(hostId, target.teamId));
+  const foreign = fake();
+  foreign.setCreatedWorkspaceFields({ gitRuntime: undefined, project: { ...project, checkout: { ...project.checkout, mainRepoRoot: "/wrong/repo" } } });
+  await assert.rejects(foreign.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  const conflicting = fake();
+  conflicting.setCreatedWorkspaceFields({ gitRuntime: { currentBranch: "different", isPaseoOwnedWorktree: true }, project });
+  await assert.rejects(conflicting.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
 });

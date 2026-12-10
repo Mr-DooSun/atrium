@@ -1,5 +1,6 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { cloneTeam, createTeam, getTeam, listTeams, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
+import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
+import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
 import { approveTeam, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
@@ -31,6 +32,41 @@ export async function validateTeamScope(context: PluginHandlerContext, projectId
       throw new TeamStoreError("workspace-missing");
     }
     if (workspace.projectId !== projectId) throw new TeamStoreError("workspace-project-mismatch");
+  } catch (error) {
+    if (error instanceof TeamStoreError) throw error;
+    throw new TeamStoreError("scope-unavailable");
+  }
+}
+
+/** Validate origin before reading its timeline. No future operation depends on this source. */
+export async function validateTeamOrigin(context: PluginHandlerContext, projectId: string, agentId: string) {
+  try {
+    const agent = (await context.paseo.agents.ref(agentId).refresh())?.agent;
+    if (!agent || agent.id !== agentId || !agent.workspaceId || agent.archivedAt || agent.background || agent.internal) {
+      throw new TeamStoreError("scope-unavailable");
+    }
+    await validateTeamScope(context, projectId, agent.workspaceId);
+    return agent;
+  } catch (error) {
+    if (error instanceof TeamStoreError) throw error;
+    throw new TeamStoreError("scope-unavailable");
+  }
+}
+
+export async function readTeamOriginPreview(context: PluginHandlerContext, projectId: string, agentId: string): Promise<string> {
+  await validateTeamOrigin(context, projectId, agentId);
+  try {
+    const page = await context.paseo.agents.ref(agentId).timeline.refetch({
+      direction: "tail", limit: 100, projection: "canonical",
+    });
+    if (page.agentId !== agentId || page.error || page.gap || page.staleCursor) throw new TeamStoreError("scope-unavailable");
+    return page.entries
+      .map(entry => entry.item)
+      .filter(item => item.type === "user_message" || item.type === "assistant_message")
+      .slice(-10)
+      .map(item => (item.type === "user_message" ? "User: " : "Assistant: ") + item.text)
+      .join("\n\n")
+      .slice(-MAX_TEAM_ORIGIN_CONTEXT);
   } catch (error) {
     if (error instanceof TeamStoreError) throw error;
     throw new TeamStoreError("scope-unavailable");
@@ -73,10 +109,10 @@ export function registerTeam(server: PluginServerContext) {
     }
     return store;
   }
-  server.handle(startTeamPlanner, ({ hostId, id, expectedRevision, workspaceId }, context) =>
-    perform(hostId, context, operations => operations.startPlanner(id, expectedRevision, workspaceId)));
-  server.handle(approveTeam, ({ hostId, id, expectedRevision, workspaceId }, context) =>
-    perform(hostId, context, operations => operations.approve(id, expectedRevision, workspaceId)));
+  server.handle(startTeamPlanner, ({ hostId, id, expectedRevision }, context) =>
+    perform(hostId, context, operations => operations.startPlanner(id, expectedRevision)));
+  server.handle(approveTeam, ({ hostId, id, expectedRevision }, context) =>
+    perform(hostId, context, operations => operations.approve(id, expectedRevision)));
   server.handle(updateTeamComposition, ({ hostId, id, expectedRevision, composition }, context) =>
     perform(hostId, context, operations => operations.updateComposition(id, expectedRevision, composition)));
   server.handle(teamCommand, ({ hostId, id, expectedRevision, command }, context) =>
@@ -100,15 +136,22 @@ export function registerTeam(server: PluginServerContext) {
   server.handle(createTeam, async ({ hostId, ...input }, context) => {
     try {
       const store = await teamStoreFor(context, hostId);
-      await validateTeamScope(context, input.projectId, input.workspaceId);
-      return await store.create(input);
+      await validateTeamScope(context, input.projectId, null);
+      if (input.origin) await validateTeamOrigin(context, input.projectId, input.origin.agentId);
+      return await store.create({ ...input, workspaceId: null });
     } catch (error) { return failure(error); }
   });
   server.handle(cloneTeam, async ({ hostId, ...input }, context) => {
     try {
       const store = await teamStoreFor(context, hostId);
-      await validateTeamScope(context, input.projectId, input.workspaceId);
+      await validateTeamScope(context, input.projectId, null);
       return await store.clone(input);
+    } catch (error) { return failure(error); }
+  });
+  server.handle(previewTeamOrigin, async ({ hostId, projectId, agentId }, context) => {
+    try {
+      await teamStoreFor(context, hostId);
+      return { status: "ready" as const, context: await readTeamOriginPreview(context, projectId, agentId) };
     } catch (error) { return failure(error); }
   });
   server.handle(saveTeamDraft, async ({ hostId, id, expectedRevision, composition }, context): Promise<TeamMutationResult> => {

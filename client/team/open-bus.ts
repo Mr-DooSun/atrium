@@ -4,6 +4,7 @@ export interface TeamScreenTarget {
   workspaceId?: string | null;
   teamId?: string;
   view?: "configuration";
+  originAgentId?: string;
 }
 
 type Listener = (target: TeamScreenTarget) => void;
@@ -11,8 +12,8 @@ const listeners = new Set<Listener>();
 
 /** A sidebar view only has entity navigation, not openScreen. The plugin entry handles the
  * screen navigation when the user requests it from an Atrium project or workspace menu. */
-export function openTeamScreen(hostId: string, projectId: string, workspaceId?: string | null, teamId?: string, view?: "configuration"): void {
-  for (const listener of [...listeners]) listener({ hostId, projectId, workspaceId, teamId, ...(view ? { view } : {}) });
+export function openTeamScreen(hostId: string, projectId: string, workspaceId?: string | null, teamId?: string, view?: "configuration", originAgentId?: string): void {
+  for (const listener of [...listeners]) listener({ hostId, projectId, workspaceId, teamId, ...(view ? { view } : {}), ...(originAgentId ? { originAgentId } : {}) });
 }
 
 export function onOpenTeamScreen(listener: Listener): () => void {

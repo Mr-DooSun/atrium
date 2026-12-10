@@ -15,7 +15,7 @@ A Paseo plugin for working with many agents at once: an agent tree sidebar that 
 ## Features
 
 - **Agent tree sidebar.** Workspaces and agents as a tree built from Paseo's parent agent records; sub-agents in their own worktrees show under the agent that started them. Drag projects and sessions to reorder them (long-press menu on mobile), rename workspaces, archive sessions, remove projects, and keep project-less chats in a pinned General section.
-- **Agent teams.** Create independent teams from a project or workspace + menu, with an AI-assisted plan, your explicit approval, and a choice of Paseo provider, profile and model for each role. Teams can share a workspace or delegate across worktrees; manage their roles, execution limits, messages and completion from Atrium. Clean, merged team-owned worktrees can be removed after approval when no session or terminal occupies them. See [OVERVIEW.md](OVERVIEW.md#agent-teams).
+- **Agent teams.** Create independent teams from a project or session menu, with an AI-assisted plan, your explicit approval, and a choice of Paseo provider, profile and model for each role. New teams receive their own Git branch and worktree automatically (ordinary folders use the project path), and can delegate across additional worktrees; manage their roles, execution limits, messages and completion from Atrium. Clean, merged team-owned worktrees can be removed after approval when no session or terminal occupies them. See [OVERVIEW.md](OVERVIEW.md#agent-teams).
 - **Collapse all.** One press folds every row that has sub-sessions or built-in subagents, and a device setting starts such rows collapsed, so a long orchestration tree stays short. Rows you open by hand stay open, and opening a session under a folded row opens the rows above it.
 - **Project aliases.** Rename a project from its ⋯ menu; the actual folder name remains visible below.
 - **Project groups.** Bundle project folders on the same host under a named, colored header. Add or remove folders with checkboxes, drag folders into groups, and change names or colors immediately.
@@ -66,6 +66,7 @@ Atrium runs on the daemon host with your user's permissions and sends no telemet
 
 - It talks only to the Paseo daemon and the Paseo hosts the app is connected to.
 - It runs read-only `git` for worktree badges and team cleanup checks, and uses the `paseo` CLI for requested team stops and confirmed deletes. Eligible team-owned workspaces are archived through Paseo, never forcibly removed by Atrium.
+- When you start a team from a session, it reads recent conversation text for an editable preview. Only context you choose to include is persisted and sent to the selected planner and leader providers through Paseo.
 - It reads `$PASEO_HOME/server-id` when needed for the host ID, and persists team records under `$PASEO_HOME/atrium/team/` alongside its existing sidebar, pane and chat data. It uses registered Paseo provider/profile identifiers, not authentication credentials.
 
 The complete list of commands, files and network requests is in [OVERVIEW.md, Data access](OVERVIEW.md#data-access-and-limits). What Atrium Toolbox reads and runs is in [its overview](plugins/atrium-toolbox/OVERVIEW.md#data-access-and-limits).

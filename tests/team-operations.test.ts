@@ -35,11 +35,12 @@ function saved(result: TeamOperationResult): TeamRecord {
   return result.team;
 }
 
-async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>) => Promise<TeamRecord>) {
+async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>) => Promise<TeamRecord>,
+  options: { origin?: TeamRecord["origin"]; workspaceId?: string } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-operations-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const store = createTeamStore(join(folder, "teams.json"), hostId);
-  await store.create({ id: teamId, projectId, workspaceId: null, composition: config });
+  await store.create({ id: teamId, projectId, workspaceId: options.workspaceId ?? null, composition: config, ...(options.origin ? { origin: options.origin } : {}) });
   const agents = new Map<string, TeamSessionObservation>();
   const worktrees = new Map<string, TeamWorktreeObservation>();
   const launched: TeamSessionCreate[] = [];
@@ -48,6 +49,8 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   const stopped: string[] = [];
   const worktreeRequests: TeamWorktreeCreate[] = [];
   let failCreate = false;
+  let failWorkspace = false;
+  let workspaceCreates = 0;
   let failAfterCreate = false;
   const failReconcile = new Set<string>();
   const completedMessages = new Map<string, string>();
@@ -55,6 +58,18 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   let delaySendObservation = false;
   let ids = 0;
   const adapter = {
+    async ensureTeamWorkspace(request: { teamId: string; projectId: string; title: string; existingWorkspaceId?: string }) {
+      const persisted = (await store.get(request.teamId))!;
+      assert.equal(request.projectId, projectId);
+      if (request.existingWorkspaceId !== undefined) {
+        assert.equal(persisted.workspaceId, request.existingWorkspaceId);
+        return request.existingWorkspaceId;
+      }
+      assert.equal(persisted.workspaceId, null);
+      workspaceCreates++;
+      if (failWorkspace) throw new TeamSdkError("sdk-failed");
+      return workspaceId;
+    },
     async createSession(request: TeamSessionCreate) {
       const persisted = (await store.get(request.teamId))!;
       const reservation = [persisted.planner, persisted.leader, ...persisted.previousLeaders, ...persisted.members].find(s => s?.id === request.sessionId);
@@ -102,7 +117,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   } as ReturnType<typeof createTeamSessionAdapter>;
   const operations = createTeamOperations({ hostId, store, adapter,
     ...(finalizeClosure ? { finalizeClosure: (id: string) => finalizeClosure(id, store) } : {}),
-    async validateScope(project, workspace) { assert.equal(project, projectId); assert.equal(workspace, workspaceId); },
+    async validateScope(project, workspace) { assert.equal(project, projectId); assert.ok(workspace === workspaceId || workspace === null); },
     confirmCompletedMessage: async (target, turnId, messageId) => completedMessages.get(JSON.stringify([target.sessionId, turnId])) === messageId,
     newId: () => "reservation-" + ++ids,
   });
@@ -111,9 +126,11 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     return { teamId: team.id, sessionId: session.id, kind, agentId: plannedAgentId(hostId, team.id, session.id) };
   }
   const read = async () => (await store.get(teamId))!;
-  const start = async () => saved(await operations.approve(teamId, (await read()).revision, workspaceId));
+  const start = async () => saved(await operations.approve(teamId, (await read()).revision));
   const idle = (id: string) => agents.set(id, { ...agents.get(id)!, status: "idle" });
   return { store, operations, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
+    workspaceCreates: () => workspaceCreates,
+    failWorkspace: (value: boolean) => { failWorkspace = value; },
     failCreate: (value: boolean) => { failCreate = value; },
     failAfterCreate: (value: boolean) => { failAfterCreate = value; },
     failSend: (value: boolean) => { failSend = value; },
@@ -125,7 +142,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
 
 test("planner proposes only a draft, approval archives planner and starts only leader", async t => {
   const f = await fixture(t);
-  const planner = saved(await f.operations.startPlanner(teamId, 0, workspaceId));
+  const planner = saved(await f.operations.startPlanner(teamId, 0));
   assert.equal(planner.status, "draft");
   assert.equal(f.launched.length, 1);
   assert.equal(planner.leader, null);
@@ -137,7 +154,7 @@ test("planner proposes only a draft, approval archives planner and starts only l
   const proposal = saved(await f.operations.propose(actor, { leaderInstructions: "Lead carefully.", roles: [role] }));
   assert.equal(proposal.composition.goal, composition.goal);
   assert.equal(proposal.composition.leaderInstructions, "Lead carefully.");
-  const leader = saved(await f.operations.approve(teamId, proposal.revision, workspaceId));
+  const leader = saved(await f.operations.approve(teamId, proposal.revision));
   assert.equal(leader.status, "active");
   assert.equal(f.launched.length, 2);
   assert.equal(leader.members.length, 0);
@@ -148,13 +165,13 @@ test("planner proposes only a draft, approval archives planner and starts only l
 test("ambiguous leader create keeps reservation and retries same ID without duplicate creation", async t => {
   const f = await fixture(t);
   f.failAfterCreate(true);
-  assert.deepEqual(await f.operations.approve(teamId, 0, workspaceId), { status: "error", code: "sdk-failed" });
+  assert.deepEqual(await f.operations.approve(teamId, 0), { status: "error", code: "sdk-failed" });
   const failed = await f.read();
   assert.equal(failed.status, "starting");
   assert.equal(failed.leader?.status, "creation-failed");
   assert.equal(failed.leader?.agentId, null);
   f.failAfterCreate(false);
-  const recovered = saved(await f.operations.approve(teamId, failed.revision, workspaceId));
+  const recovered = saved(await f.operations.approve(teamId, failed.revision));
   assert.equal(recovered.status, "active");
   assert.equal(recovered.leader?.id, failed.leader?.id);
   assert.equal(f.agents.size, 1);
@@ -164,7 +181,7 @@ test("ambiguous leader create keeps reservation and retries same ID without dupl
 test("planner cancellation reconciles unused reservation before cancelling", async t => {
   const f = await fixture(t);
   f.failCreate(true);
-  assert.deepEqual(await f.operations.startPlanner(teamId, 0, workspaceId), { status: "error", code: "sdk-failed" });
+  assert.deepEqual(await f.operations.startPlanner(teamId, 0), { status: "error", code: "sdk-failed" });
   const before = await f.read();
   const cancelled = saved(await f.operations.command(teamId, before.revision, "cancel"));
   assert.equal(cancelled.status, "cancelled");
@@ -284,7 +301,7 @@ test("delayed send keeps capacity through explicit refresh and stale turn events
 
 test("agent-open tools are scoped to persisted identity and recheck callers at execution", async t => {
   const f = await fixture(t);
-  const team = saved(await f.operations.startPlanner(teamId, 0, workspaceId));
+  const team = saved(await f.operations.startPlanner(teamId, 0));
   const actor = f.actor(team, "planner");
   const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
   const dispose = registerTeamAgentTools({
@@ -309,7 +326,7 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   assert.equal(ok.isError, undefined);
   const current = await f.read();
   assert.equal(current.composition.leaderInstructions, "Approved draft.");
-  const running = saved(await f.operations.approve(teamId, current.revision, workspaceId));
+  const running = saved(await f.operations.approve(teamId, current.revision));
   const stale = await propose.execute({ leaderInstructions: "Stale", roles: [] }, context as never);
   assert.equal(stale.isError, true);
   assert.equal((await f.read()).status, "active");
@@ -530,4 +547,37 @@ test("completion review rejects configuration changes until explicitly resumed",
   assert.equal(team.completionReport, null);
   team = saved(await f.operations.updateComposition(teamId, team.revision, changed));
   assert.equal(team.composition.goal, "Different goal");
+});
+
+test("workspace failure leaves draft intact; planner and approval reuse the dedicated workspace and approved origin text", async t => {
+  const origin = { agentId: "source-session", context: "User-confirmed planning context." };
+  const f = await fixture(t, composition, undefined, { origin });
+  f.failWorkspace(true);
+  assert.deepEqual(await f.operations.startPlanner(teamId, 0), { status: "error", code: "sdk-failed" });
+  const failed = await f.read();
+  assert.equal(failed.workspaceId, null);
+  assert.equal(failed.revision, 0);
+  assert.equal(failed.planner, null);
+  assert.equal(failed.status, "draft");
+  f.failWorkspace(false);
+  const planner = saved(await f.operations.startPlanner(teamId, failed.revision));
+  assert.equal(planner.workspaceOwnership, "dedicated");
+  assert.equal(planner.workspaceId, workspaceId);
+  assert.equal(planner.planner?.workspaceId, workspaceId);
+  assert.ok(f.launched[0].prompt?.includes(origin.context));
+  assert.equal(f.launched[0].parentAgentId, undefined);
+  const leader = saved(await f.operations.approve(teamId, planner.revision));
+  assert.equal(leader.leader?.workspaceId, workspaceId);
+  assert.ok(f.launched[1].prompt?.includes(origin.context));
+  assert.equal(f.launched[1].parentAgentId, undefined);
+  assert.equal(f.workspaceCreates(), 2); // one failed attempt, one successful; approval reuses.
+});
+
+test("legacy workspace binding remains unchanged and empty origin context is not inserted", async t => {
+  const f = await fixture(t, composition, undefined, { workspaceId, origin: { agentId: "origin", context: "" } });
+  const leader = await f.start();
+  assert.equal(leader.workspaceId, workspaceId);
+  assert.equal(leader.workspaceOwnership, undefined);
+  assert.equal(f.workspaceCreates(), 0);
+  assert.ok(!f.launched[0].prompt?.includes("User-approved context"));
 });

@@ -403,6 +403,7 @@ export function SessionMenu({
   onRename,
   onGroup,
   onManageTeam,
+  onCreateTeam,
   onArchive,
   onDelete,
   p,
@@ -417,6 +418,7 @@ export function SessionMenu({
   /** Put the session in a group, or take it out. */
   onGroup?: () => void;
   onManageTeam?: () => void;
+  onCreateTeam?: () => void;
   onArchive?: () => void;
   onDelete?: () => void;
   p: Palette;
@@ -457,6 +459,7 @@ export function SessionMenu({
             padding: 4, gap: 1, backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 7,
             shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 7, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
         {onManageTeam ? item("Settings2", teamT("manageTeam"), onManageTeam) : null}
+        {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onGroup ? item("MessagesSquare", t("addToGroup"), onGroup) : null}

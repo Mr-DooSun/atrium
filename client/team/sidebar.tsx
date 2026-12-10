@@ -88,6 +88,32 @@ export function TeamAnnotation({ view, rowTitle, p }: { view: TeamAgentView; row
   );
 }
 
+/** Header is navigation, not a session row: no archive/delete or drag target of its own. */
+export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle, p }: {
+  team: TeamRecord; open: boolean; foldable: boolean; toggleLabel: string; onToggle(): void; p: Palette;
+}) {
+  const { t } = useTranslation(teamText);
+  const state = teamDisplayState(team);
+  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
+  return (
+    <>
+      {foldable ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={toggleLabel} accessibilityState={{ expanded: open }}
+          hitSlop={5} onPress={event => { event.stopPropagation(); onToggle(); }}>
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={p.muted} />
+        </Pressable>
+      ) : <Icon name="Users" size={15} color={color} />}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text selectable={false} numberOfLines={1} style={{ fontSize: 14, color: p.foreground }}>{team.composition.name}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {foldable ? <Icon name="Users" size={12} color={color} /> : null}
+          <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(stateLabel[state])}</Text>
+        </View>
+      </View>
+    </>
+  );
+}
+
 export function TeamWorkspaceSummary({ teams, p }: { teams: readonly TeamRecord[]; p: Palette }) {
   const { t } = useTranslation(teamText);
   if (!teams.length) return null;

@@ -7,15 +7,17 @@ import { test } from "node:test";
 import { registerTeam, teamStoreFor } from "../server/team/index.ts";
 import { plannedAgentId } from "../server/team/sessions.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
-import { cloneTeam, createTeam, getTeam, listTeams, saveTeamDraft, teamSnapshots } from "../shared/team/rpc.ts";
+import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots } from "../shared/team/rpc.ts";
 import { DEFAULT_TEAM_LIMITS } from "../shared/team/model.ts";
 
 const ai = { providerId: "codex-profile", modelId: "example-model", thinkingOptionId: null, modeId: null };
 const composition = { name: "Team", goal: "Implement an application feature", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: { ...DEFAULT_TEAM_LIMITS }, roles: [] };
-const input = { hostId: "host-a", projectId: "project-a", workspaceId: "workspace-a", id: "team-a", composition };
+const workspaceId = "workspace-a";
+const input = { hostId: "host-a", projectId: "project-a", id: "team-a", composition };
 
 test("team RPC schemas expose only host-scoped draft writes with strict input and revision contracts", () => {
   assert.equal(createTeam.input.safeParse(input).success, true);
+  assert.equal(createTeam.input.safeParse({ ...input, workspaceId }).success, false);
   assert.equal(createTeam.input.safeParse({ ...input, status: "active" }).success, false);
   assert.equal(createTeam.input.safeParse({ ...input, hostId: "" }).success, false);
   assert.equal(createTeam.input.safeParse({ ...input, composition: { ...composition, authToken: "example" } }).success, false);
@@ -41,9 +43,24 @@ test("registered team handlers enforce exact daemon, project, and workspace befo
     let workspaceProject = "project-a";
     let workspaceArchiving: string | null = null;
     let workspaceArchived: string | null = null;
+    let originExists = true;
+    let timelineReads = 0;
+    const origin = { agentId: "agent-a", context: "Only this user-approved context" };
     const context = { paseo: {
       hosts: { list: async () => ({ self: { serverId: "host-a" } }) },
       projects: { list: async () => { projectReads++; return { projects: projectExists ? [{ projectId: "project-a" }, { projectId: "project-b" }] : [] }; } },
+      agents: { ref: (id: string) => ({
+        refresh: async () => originExists ? { agent: { id, workspaceId } } : null,
+        timeline: { refetch: async () => {
+          timelineReads++;
+          return { agentId: id, entries: [
+            { item: { type: "user_message", text: "request" } },
+            { item: { type: "reasoning", text: "hidden" } },
+            { item: { type: "tool_call", text: "tool output" } },
+            { item: { type: "assistant_message", text: "answer" } },
+          ] };
+        } },
+      }) },
       workspaces: { ref: (id: string) => ({ refresh: async () => workspaceExists ? { id, projectId: workspaceProject, archivingAt: workspaceArchiving, archivedAt: workspaceArchived } : null }) },
     } };
     const call = (name: string, value: unknown) => handlers.get(name)!(value as never, context as never);
@@ -51,24 +68,39 @@ test("registered team handlers enforce exact daemon, project, and workspace befo
     assert.equal(projectReads, 0);
     assert.deepEqual(await call(createTeam.name, { ...input, projectId: "missing" }), { status: "error", code: "project-missing" });
     workspaceProject = "project-b";
-    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-project-mismatch" });
+    assert.deepEqual(await call(createTeam.name, { ...input, origin }), { status: "error", code: "workspace-project-mismatch" });
     workspaceProject = "project-a";
     workspaceExists = false;
-    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-missing" });
+    assert.deepEqual(await call(createTeam.name, { ...input, origin }), { status: "error", code: "workspace-missing" });
     workspaceExists = true;
     workspaceArchiving = "2026-12-09";
-    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-missing" });
+    assert.deepEqual(await call(createTeam.name, { ...input, origin }), { status: "error", code: "workspace-missing" });
     workspaceArchiving = null;
     workspaceArchived = "2026-12-09";
-    assert.deepEqual(await call(createTeam.name, input), { status: "error", code: "workspace-missing" });
+    assert.deepEqual(await call(createTeam.name, { ...input, origin }), { status: "error", code: "workspace-missing" });
     workspaceArchived = null;
-    const created = createTeam.output.parse(await call(createTeam.name, input));
+    const previewInput = { hostId: input.hostId, projectId: input.projectId, agentId: origin.agentId };
+    assert.deepEqual(await call(previewTeamOrigin.name, previewInput), { status: "ready", context: "User: request\n\nAssistant: answer" });
+    assert.equal(timelineReads, 1);
+    const created = createTeam.output.parse(await call(createTeam.name, { ...input, origin }));
     assert.equal(created.status, "saved");
+    assert.ok(created.status === "saved");
+    assert.equal(created.team.workspaceId, null);
+    assert.deepEqual(created.team.origin, origin);
+    originExists = false;
+    // Origin is a reference only; its deletion does not invalidate a saved draft.
+    const updated = saveTeamDraft.output.parse(await call(saveTeamDraft.name, { hostId: input.hostId, id: input.id, expectedRevision: 0, composition }));
+    assert.ok(updated.status === "saved");
+    assert.deepEqual(updated.team.origin, origin);
+    assert.deepEqual(await call(previewTeamOrigin.name, previewInput), { status: "error", code: "scope-unavailable" });
     assert.equal((getTeam.output.parse(await call(getTeam.name, { hostId: "host-a", id: input.id }))).status, "ready");
-    const clone = cloneTeam.output.parse(await call(cloneTeam.name, { hostId: "host-a", id: "copy", sourceId: input.id, expectedRevision: 0, projectId: "project-b", workspaceId: null }));
+    const clone = cloneTeam.output.parse(await call(cloneTeam.name, { hostId: "host-a", id: "copy", sourceId: input.id, expectedRevision: 1, projectId: "project-b" }));
     assert.equal(clone.status, "saved");
+    assert.ok(clone.status === "saved");
+    assert.equal(clone.team.workspaceId, null);
+    assert.equal(clone.team.origin, undefined);
     projectExists = false;
-    assert.deepEqual(await call(saveTeamDraft.name, { hostId: "host-a", id: input.id, expectedRevision: 0, composition }), { status: "error", code: "project-missing" });
+    assert.deepEqual(await call(saveTeamDraft.name, { hostId: "host-a", id: input.id, expectedRevision: 1, composition }), { status: "error", code: "project-missing" });
     // History remains readable even after the underlying project's deletion.
     const listed = listTeams.output.parse(await call(listTeams.name, { hostId: "host-a" }));
     assert.equal(listed.status, "ready");
@@ -95,7 +127,7 @@ test("initial list and reconnected subscription reconcile existing sessions with
     const reservationId = "lead-1";
     const agentId = plannedAgentId(input.hostId, input.id, reservationId);
     const agent = {
-      id: agentId, workspaceId: input.workspaceId, status: "idle", provider: ai.providerId,
+      id: agentId, workspaceId: workspaceId, status: "idle", provider: ai.providerId,
       model: ai.modelId, labels: {}, pendingPermissions: [],
       metadata: { "atrium.team.session": {
         version: 1, hostId: input.hostId, teamId: input.id, projectId: input.projectId,
@@ -115,9 +147,9 @@ test("initial list and reconnected subscription reconcile existing sessions with
       }) },
     } };
     const store = await teamStoreFor(context as never, input.hostId);
-    await store.create({ id: input.id, projectId: input.projectId, workspaceId: input.workspaceId, composition });
+    await store.create({ id: input.id, projectId: input.projectId, workspaceId: workspaceId, composition });
     await store.mutate(input.id, null, team => ({ ...team, status: "starting", leader: {
-      id: reservationId, agentId: null, workspaceId: input.workspaceId,
+      id: reservationId, agentId: null, workspaceId: workspaceId,
       status: "creating", createdAt: team.createdAt, ai,
     } }));
     await store.mutate(input.id, null, team => ({ ...team, status: "active", leader: { ...team.leader!, agentId, status: "running" } }));

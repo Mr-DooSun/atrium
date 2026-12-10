@@ -72,7 +72,7 @@ function refuse(code: TeamSdkErrorCode): never {
   throw new TeamSdkError(code);
 }
 
-function hash(hostId: string, teamId: string, kind: "session" | "worktree", reservationId: string): string {
+function hash(hostId: string, teamId: string, kind: "session" | "worktree" | "workspace", reservationId: string): string {
   return createHash("sha256").update(JSON.stringify(["atrium-team", 1, hostId, teamId, kind, reservationId])).digest("hex");
 }
 
@@ -84,6 +84,20 @@ export function plannedAgentId(hostId: string, teamId: string, sessionId: string
     variant + text.slice(17, 20), text.slice(20, 32)].join("-");
 }
 
+/** Team-owned execution workspace ID; independent of the creating session or worktree. */
+export function plannedTeamWorkspaceId(hostId: string, teamId: string): string {
+  return "wks_" + hash(hostId, teamId, "workspace", teamId).slice(0, 16);
+}
+
+/** Dedicated team worktree branches/slugs are stable across retries and separate from member worktrees. */
+export function plannedTeamBranch(hostId: string, teamId: string): string {
+  return "atrium-team/" + plannedTeamWorkspaceId(hostId, teamId).slice(4);
+}
+
+export function plannedTeamWorktreeSlug(hostId: string, teamId: string): string {
+  return plannedTeamWorkspaceId(hostId, teamId).replace("_", "-");
+}
+
 export function plannedWorktreeWorkspaceId(hostId: string, teamId: string, worktreeId: string): string {
   return "wks_" + hash(hostId, teamId, "worktree", worktreeId).slice(0, 16);
 }
@@ -93,12 +107,21 @@ export function plannedWorktreeSlug(hostId: string, teamId: string, worktreeId: 
   return plannedWorktreeWorkspaceId(hostId, teamId, worktreeId).replace("_", "-");
 }
 
+const teamWorkspaceMetadataKey = "atrium.team.workspace";
 const sessionMetadataKey = "atrium.team.session";
 const worktreeMetadataKey = "atrium.team.worktree";
 const teamLabelKey = "atrium.team-id";
 const sessionLabelKey = "atrium.team-session-id";
 const kindLabelKey = "atrium.team-kind";
 const roleLabelKey = "atrium.team-role-id";
+
+const commitIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const teamWorkspaceIdentity = { hostId: z.string(), teamId: TeamIdSchema, projectId: z.string() };
+const teamWorkspaceMetadataSchema = z.discriminatedUnion("version", [
+  // Existing dedicated directory bindings (including Git projects) remain unchanged.
+  z.strictObject({ version: z.literal(1), ...teamWorkspaceIdentity }),
+  z.strictObject({ version: z.literal(2), ...teamWorkspaceIdentity, mode: z.literal("worktree"), branch: z.string(), baseRef: commitIdSchema }),
+]);
 
 const sessionMetadataSchema = z.strictObject({
   version: z.literal(1),
@@ -218,14 +241,26 @@ function verifySession(hostId: string, target: TeamSessionTarget, agent: AgentSn
   }
   return { agentId: agent.id, workspaceId: agent.workspaceId, status: teamSessionStatus(agent) };
 }
+/** Fresh workspaces can have a checkout observation before the async Git runtime
+ * observer publishes. Fall back only when the available runtime fields do not disagree. */
+function isVerifiedOwnedWorktree(workspace: WorkspaceSnapshot, branch: string): boolean {
+  const runtime = workspace.gitRuntime;
+  if (runtime?.isPaseoOwnedWorktree === false ||
+      (runtime?.currentBranch !== undefined && runtime.currentBranch !== branch)) return false;
+  if (runtime?.isPaseoOwnedWorktree === true && runtime.currentBranch === branch) return true;
+  const checkout = workspace.project?.checkout;
+  return checkout?.isGit === true && checkout.isPaseoOwnedWorktree === true &&
+    checkout.currentBranch === branch && checkout.worktreeRoot === workspace.workspaceDirectory &&
+    checkout.mainRepoRoot === workspace.projectRootPath;
+}
+
 function verifyWorktree(hostId: string, target: TeamWorktreeTarget, workspace: WorkspaceSnapshot): TeamWorktreeObservation {
   const actual = worktreeMetadataSchema.safeParse(workspace.metadata?.[worktreeMetadataKey]);
   const expected = worktreeMetadata(hostId, target);
   if (workspace.id !== plannedWorktreeWorkspaceId(hostId, target.teamId, target.worktreeId) ||
       workspace.projectId !== target.projectId || workspace.workspaceKind !== "worktree" ||
       !workspace.workspaceDirectory || workspace.archivingAt ||
-      workspace.gitRuntime?.isPaseoOwnedWorktree !== true ||
-      workspace.gitRuntime.currentBranch !== target.branch || workspace.worktreeSlug !== plannedWorktreeSlug(hostId, target.teamId, target.worktreeId) ||
+      !isVerifiedOwnedWorktree(workspace, target.branch) || workspace.worktreeSlug !== plannedWorktreeSlug(hostId, target.teamId, target.worktreeId) ||
       !actual.success || Object.keys(expected).some((key) =>
         actual.data[key as keyof typeof expected] !== expected[key as keyof typeof expected])) {
     refuse("ownership-mismatch");
@@ -287,6 +322,87 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       refuse("workspace-unavailable");
     }
     return { handle, workspace };
+  }
+
+  /** Read the exact committed HEAD, without inheriting a Git hook's repository environment. */
+  async function readCommittedHead(path: string): Promise<string> {
+    const env = Object.fromEntries(Object.keys(process.env)
+      .filter(key => key.startsWith("GIT_") && !["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"].includes(key))
+      .map(key => [key, undefined]));
+    const result = await sdk(() => deps.runCommand("git", ["-C", path, "rev-parse", "--verify", "HEAD^{commit}"], {
+      timeoutMs: 10_000, env: { ...env, LC_ALL: "C" },
+    }));
+    const commit = commitIdSchema.safeParse(result.stdout.trim());
+    if (failure(result) || !commit.success) refuse("workspace-unavailable");
+    return commit.data;
+  }
+
+  /** The team ID is a persisted reservation. Reconcile exact ownership before using
+   * an existing workspace, including after an ambiguous create response or store failure.
+   * A Git team's primary workspace is intentionally not a member worktree in the cleanup ledger. */
+  async function ensureTeamWorkspace(target: { teamId: string; projectId: string; title: string; existingWorkspaceId?: string }): Promise<string> {
+    await guardHost();
+    reservationId(target.teamId);
+    exactId(target.projectId);
+    const { projects } = await sdk(() => paseo.projects.list());
+    const project = projects.find(project => project.projectId === target.projectId);
+    if (!project?.projectRootPath) refuse("workspace-unavailable");
+    const id = plannedTeamWorkspaceId(hostId, target.teamId);
+    if (target.existingWorkspaceId !== undefined && target.existingWorkspaceId !== id) refuse("ownership-mismatch");
+    const branch = plannedTeamBranch(hostId, target.teamId);
+    const slug = plannedTeamWorktreeSlug(hostId, target.teamId);
+    const identity = { hostId, teamId: target.teamId, projectId: target.projectId };
+    type Metadata = z.infer<typeof teamWorkspaceMetadataSchema>;
+    function verify(workspace: WorkspaceSnapshot): Metadata {
+      const metadata = teamWorkspaceMetadataSchema.safeParse(workspace.metadata?.[teamWorkspaceMetadataKey]);
+      if (!metadata.success || metadata.data.hostId !== hostId || metadata.data.teamId !== target.teamId ||
+          metadata.data.projectId !== target.projectId || workspace.id !== id || workspace.projectId !== target.projectId ||
+          workspace.archivingAt || workspace.background || workspace.internal ||
+          ("archivedAt" in workspace && workspace.archivedAt != null)) {
+        refuse("ownership-mismatch");
+      }
+      if (metadata.data.version === 1) {
+        if (workspace.workspaceKind === "worktree" || workspace.workspaceDirectory !== project!.projectRootPath) refuse("ownership-mismatch");
+      } else if (project!.projectKind !== "git" || workspace.projectKind !== "git" || workspace.workspaceKind !== "worktree" ||
+          metadata.data.branch !== branch || workspace.worktreeSlug !== slug ||
+          !isVerifiedOwnedWorktree(workspace, branch) ||
+          !workspace.workspaceDirectory || workspace.workspaceDirectory === project!.projectRootPath) {
+        refuse("ownership-mismatch");
+      }
+      return metadata.data;
+    }
+    const existing = await sdk(() => paseo.workspaces.ref(id).refresh());
+    if (existing) {
+      const actual = verify(existing);
+      // An unbound worktree has not yet run a planner/leader. Verify the seed commit on
+      // an ambiguous-create retry as well; bound worktrees may legitimately advance HEAD.
+      if (target.existingWorkspaceId === undefined && actual.version === 2 &&
+          await readCommittedHead(existing.workspaceDirectory!) !== actual.baseRef) refuse("ownership-mismatch");
+      return id;
+    }
+    if (target.existingWorkspaceId !== undefined) refuse("workspace-unavailable");
+    const baseRef = project.projectKind === "git" ? await readCommittedHead(project.projectRootPath) : null;
+    const expected = baseRef
+      ? { version: 2 as const, ...identity, mode: "worktree" as const, branch, baseRef }
+      : { version: 1 as const, ...identity };
+    const created = await sdk(() => paseo.workspaces.create({
+      workspaceId: id,
+      idempotencyKey: "atrium-team-workspace-" + hash(hostId, target.teamId, "workspace", target.teamId),
+      title: target.title,
+      source: baseRef ? {
+        kind: "worktree", action: "branch-off", projectId: target.projectId, cwd: project.projectRootPath,
+        refName: baseRef, baseBranch: baseRef, branchName: branch, worktreeSlug: slug,
+      } : { kind: "directory", projectId: target.projectId, path: project.projectRootPath },
+      metadata: { [teamWorkspaceMetadataKey]: expected },
+    }));
+    if (created.id !== id) refuse("ownership-mismatch");
+    const snapshot = await sdk(() => created.refresh());
+    if (!snapshot) refuse("sdk-failed");
+    const actual = verify(snapshot);
+    if (actual.version !== expected.version ||
+        (actual.version === 2 && (expected.version !== 2 || actual.baseRef !== expected.baseRef ||
+          await readCommittedHead(snapshot.workspaceDirectory!) !== actual.baseRef))) refuse("ownership-mismatch");
+    return id;
   }
 
   async function readSession(target: TeamSessionTarget): Promise<{ handle: AgentHandle; observation: TeamSessionObservation } | null> {
@@ -497,5 +613,5 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return observed.observation;
   }
 
-  return { createSession, reconcileSession, createWorktree, reconcileWorktree, send, archive, stop };
+  return { ensureTeamWorkspace, createSession, reconcileSession, createWorktree, reconcileWorktree, send, archive, stop };
 }

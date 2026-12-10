@@ -4,7 +4,6 @@ import { TeamCompositionSchema, TeamIdSchema, TeamRecordSchema } from "./model";
 import { TeamRpcErrorCodeSchema } from "./rpc";
 
 const hostId = z.string().min(1).max(256).regex(/^\S+$/);
-const workspaceId = z.string().min(1).max(4096);
 const revision = z.number().int().nonnegative();
 const scope = { hostId, id: TeamIdSchema };
 const withRevision = { ...scope, expectedRevision: revision };
@@ -28,12 +27,12 @@ export type TeamOperationResult = z.infer<typeof TeamOperationResultSchema>;
 
 export const startTeamPlanner = defineRpc({
   name: "team.planner.start",
-  input: z.strictObject({ ...withRevision, workspaceId }),
+  input: z.strictObject(withRevision),
   output: TeamOperationResultSchema,
 });
 export const approveTeam = defineRpc({
   name: "team.approve",
-  input: z.strictObject({ ...withRevision, workspaceId }),
+  input: z.strictObject(withRevision),
   output: TeamOperationResultSchema,
 });
 export const updateTeamComposition = defineRpc({
