@@ -12,6 +12,7 @@ import {
 } from "../server/team/sessions.ts";
 import { createTeamStore } from "../server/team/store.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
+import { projectProviderCatalog, type CatalogProvider } from "../server/team/provider-catalog.ts";
 import { completedTurnContainsMessage } from "../server/team/turn-message.ts";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { DEFAULT_TEAM_LIMITS, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
@@ -36,7 +37,7 @@ function saved(result: TeamOperationResult): TeamRecord {
 }
 
 async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>) => Promise<TeamRecord>,
-  options: { origin?: TeamRecord["origin"]; workspaceId?: string } = {}) {
+  options: { origin?: TeamRecord["origin"]; workspaceId?: string; catalog?: CatalogProvider[] } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-operations-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const store = createTeamStore(join(folder, "teams.json"), hostId);
@@ -120,6 +121,12 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   } as ReturnType<typeof createTeamSessionAdapter>;
   const operations = createTeamOperations({ hostId, store, adapter,
     ...(finalizeClosure ? { finalizeClosure: (id: string) => finalizeClosure(id, store) } : {}),
+    async readProviderCatalog() {
+      return options.catalog ?? projectProviderCatalog([{
+        provider: ai.providerId, enabled: true, status: "ready",
+        models: [{ provider: ai.providerId, id: ai.modelId!, label: "Example", isDefault: true }],
+      }]);
+    },
     async validateScope(project, workspace) { assert.equal(project, projectId); assert.ok(workspace === workspaceId || workspace === null); },
     confirmCompletedMessage: async (target, turnId, messageId) => completedMessages.get(JSON.stringify([target.sessionId, turnId])) === messageId,
     newId: () => "reservation-" + ++ids,
@@ -152,6 +159,8 @@ test("planner proposes only a draft, approval archives planner and starts only l
   assert.equal(f.launched.length, 1);
   assert.equal(planner.leader, null);
   assert.match(planner.planner!.launchPrompt!, /actually call team_propose before ending your turn/);
+  assert.match(planner.planner!.launchPrompt!, /Choose AI per role, not per planner/);
+  assert.match(planner.planner!.launchPrompt!, /Claude and GPT\/Codex/);
   assert.ok(planner.planner!.launchPrompt!.includes(JSON.stringify(composition.leaderAi)));
   const actor = f.actor(planner, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, workspaceId)?.kind, "planner");
@@ -159,6 +168,8 @@ test("planner proposes only a draft, approval archives planner and starts only l
   const proposal = saved(await f.operations.propose(actor, { leaderInstructions: "Lead carefully.", roles: [role] }));
   assert.equal(proposal.composition.goal, composition.goal);
   assert.equal(proposal.composition.leaderInstructions, "Lead carefully.");
+  assert.deepEqual(await f.operations.approve(teamId, proposal.revision), { status: "error", code: "invalid-state" });
+  f.idle(planner.planner!.id);
   const leader = saved(await f.operations.approve(teamId, proposal.revision));
   assert.equal(leader.status, "active");
   assert.equal(f.launched.length, 2);
@@ -185,7 +196,9 @@ test("ambiguous leader create keeps reservation and retries same ID without dupl
 
 test("failed leader initialization preserves planner and retries the same reserved leader", async t => {
   const f = await fixture(t);
-  const planned = saved(await f.operations.startPlanner(teamId, 0));
+  const planning = saved(await f.operations.startPlanner(teamId, 0));
+  f.idle(planning.planner!.id);
+  const planned = saved(await f.operations.refreshTeam(teamId));
   f.failedLeaderObservation(true);
   assert.deepEqual(await f.operations.approve(teamId, planned.revision), { status: "error", code: "agent-unavailable" });
   const failed = await f.read();
@@ -208,7 +221,9 @@ test("failed leader initialization preserves planner and retries the same reserv
 
 test("planner archive failure after leader initialization keeps approval retryable", async t => {
   const f = await fixture(t);
-  const planned = saved(await f.operations.startPlanner(teamId, 0));
+  const planning = saved(await f.operations.startPlanner(teamId, 0));
+  f.idle(planning.planner!.id);
+  const planned = saved(await f.operations.refreshTeam(teamId));
   f.failArchive(true);
   assert.deepEqual(await f.operations.approve(teamId, planned.revision), { status: "error", code: "sdk-failed" });
   const pending = await f.read();
@@ -367,12 +382,16 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   assert.deepEqual(result.tools.map(tool => tool.name), ["team_roster", "team_propose"]);
   const propose = result.tools.find(tool => tool.name === "team_propose")!;
   const context = { agent: { id: actor.agentId, workspaceId, metadata }, signal: new AbortController().signal };
+  const readRoster = result.tools.find(tool => tool.name === "team_roster")!;
+  const roster = await readRoster.execute({}, context as never);
+  assert.match(JSON.stringify(roster.structuredContent), /providerCatalog.*example-profile.*example-model/);
   const unauthorized = await propose.execute({ leaderInstructions: "x", roles: [] }, { ...context, agent: { ...context.agent, id: "foreign" } } as never);
   assert.equal(unauthorized.isError, true);
   const ok = await propose.execute({ leaderInstructions: "Approved draft.", roles: [role] }, context as never);
   assert.equal(ok.isError, undefined);
   const current = await f.read();
   assert.equal(current.composition.leaderInstructions, "Approved draft.");
+  f.idle(actor.sessionId);
   const running = saved(await f.operations.approve(teamId, current.revision));
   const stale = await propose.execute({ leaderInstructions: "Stale", roles: [] }, context as never);
   assert.equal(stale.isError, true);
@@ -613,6 +632,7 @@ test("workspace failure leaves draft intact; planner and approval reuse the dedi
   assert.equal(planner.planner?.workspaceId, workspaceId);
   assert.ok(f.launched[0].prompt?.includes(origin.context));
   assert.equal(f.launched[0].parentAgentId, undefined);
+  f.idle(planner.planner!.id);
   const leader = saved(await f.operations.approve(teamId, planner.revision));
   assert.equal(leader.leader?.workspaceId, workspaceId);
   assert.ok(f.launched[1].prompt?.includes(origin.context));
@@ -659,4 +679,90 @@ test("reconnect and concurrent refresh resume only an authorized closure, serial
   for (const result of results) assert.equal(saved(result).status, "closed");
   assert.equal(calls, 2);
   assert.equal((await f.read()).status, "closed");
+});
+
+test("a revision chat uses the reviewed draft revision; approval waits until the planner finishes", async t => {
+  const f = await fixture(t);
+  const planning = saved(await f.operations.startPlanner(teamId, 0));
+  const actor = f.actor(planning, "planner");
+  f.idle(actor.sessionId);
+  const ready = saved(await f.operations.refreshTeam(teamId));
+  // Another window saved a newer draft. An outdated conversation request is not sent.
+  const edited = saved(await f.operations.updateComposition(teamId, ready.revision, {
+    ...ready.composition, leaderInstructions: "Edited manually.",
+  }));
+  const stale = await f.operations.send(teamId, actor.sessionId, "Change the reviewer", "request-1", ready.revision);
+  assert.equal(stale.status, "conflict");
+  assert.equal(f.dispatched.length, 0);
+
+  const sent = saved(await f.operations.send(teamId, actor.sessionId, "Change the reviewer", "request-1", edited.revision));
+  assert.equal(sent.planner?.status, "running");
+  assert.equal(f.dispatched.length, 1);
+  assert.deepEqual(await f.operations.approve(teamId, sent.revision), { status: "error", code: "invalid-state" });
+  assert.equal(f.launched.length, 1);
+  assert.equal((await f.read()).status, "draft");
+
+  const revised = saved(await f.operations.propose(actor, {
+    leaderInstructions: edited.composition.leaderInstructions,
+    roles: [...edited.composition.roles, { ...role, id: "reviewer", name: "Independent reviewer" }],
+  }));
+  assert.equal(revised.composition.roles.length, 2);
+  assert.deepEqual(await f.operations.approve(teamId, revised.revision), { status: "error", code: "invalid-state" });
+  f.idle(actor.sessionId);
+  const settled = saved(await f.operations.refreshTeam(teamId));
+  const active = saved(await f.operations.approve(teamId, settled.revision));
+  assert.equal(active.status, "active");
+  assert.equal(active.composition.roles.length, 2);
+  assert.equal(f.launched.length, 2);
+});
+
+test("automatic team proposals pick from current mixed-family profiles and reject fabricated or unnecessarily homogeneous selections", async t => {
+  const gpt = { providerId: "codex", modelId: "gpt-coding", thinkingOptionId: null, modeId: null };
+  const claude = { providerId: "claude-profile-b", modelId: "claude-visual", thinkingOptionId: null, modeId: null };
+  const catalog = projectProviderCatalog([
+    { provider: gpt.providerId, status: "ready", enabled: true, models: [{ provider: gpt.providerId, id: gpt.modelId, label: "GPT Coding" }] },
+    { provider: claude.providerId, status: "ready", enabled: true, models: [{ provider: claude.providerId, id: claude.modelId, label: "Claude Visual" }] },
+  ]);
+  const config = { ...composition, plannerAi: gpt, leaderAi: gpt, roles: [] };
+  const f = await fixture(t, config, undefined, { catalog });
+  const planner = saved(await f.operations.startPlanner(teamId, 0));
+  const actor = f.actor(planner, "planner");
+  const build = { ...role, ai: gpt };
+  const review = { ...role, id: "reviewer", name: "Independent reviewer", ai: gpt };
+  const proposed = { leaderInstructions: "Coordinate.", roles: [build, review] };
+  assert.deepEqual(await f.operations.propose(actor, proposed), { status: "error", code: "mixed-provider-required" });
+  assert.deepEqual(await f.operations.propose(actor, { ...proposed, roles: [build, { ...review, ai: { ...claude, modelId: "fabricated" } }] }),
+    { status: "error", code: "invalid-model" });
+  assert.deepEqual(await f.operations.propose(actor, { ...proposed, roles: [build, { ...review, ai: { ...claude, providerId: "missing-profile" } }] }),
+    { status: "error", code: "provider-unavailable" });
+  assert.equal((await f.read()).composition.roles.length, 0);
+  const mixed = saved(await f.operations.propose(actor, { ...proposed, roles: [build, { ...review, ai: claude }] }));
+  assert.deepEqual(mixed.composition.roles.map(r => r.ai), [gpt, claude]);
+  assert.deepEqual(mixed.composition.leaderAi, gpt);
+  // Future user revisions preserve choices or use a single family without the initial diversity gate.
+  const changed = saved(await f.operations.propose(actor, proposed));
+  assert.deepEqual(changed.composition.roles.map(r => r.ai), [gpt, gpt]);
+  assert.deepEqual(changed.composition.leaderAi, gpt);
+  assert.deepEqual(await f.operations.propose(actor, { ...proposed, leaderAi: { ...claude, modelId: "fabricated" } }),
+    { status: "error", code: "invalid-model" });
+  const newLead = saved(await f.operations.propose(actor, { ...proposed, leaderAi: claude }));
+  assert.deepEqual(newLead.composition.leaderAi, claude);
+  assert.deepEqual(newLead.composition.plannerAi, gpt);
+  assert.equal(newLead.status, "draft");
+  assert.equal(newLead.leader, null);
+});
+
+test("first proposal respects an explicit single-family user preference", async t => {
+  const config = { ...composition, goal: "Use Claude roles only.", roles: [] };
+  const catalog = projectProviderCatalog([
+    { provider: "claude-profile-a", status: "ready", enabled: true, models: [{ provider: "claude-profile-a", id: "claude-model", label: "Claude" }] },
+    { provider: "codex", status: "ready", enabled: true, models: [{ provider: "codex", id: "gpt-model", label: "GPT" }] },
+  ]);
+  const f = await fixture(t, config, undefined, { catalog });
+  const planner = saved(await f.operations.startPlanner(teamId, 0));
+  const ai = { providerId: "claude-profile-a", modelId: "claude-model", thinkingOptionId: null, modeId: null };
+  const roles = [{ ...role, ai }, { ...role, id: "reviewer", ai }];
+  const approved = saved(await f.operations.propose(f.actor(planner, "planner"), { leaderInstructions: "Coordinate.", roles, singleFamilyReason: "The user requested Claude only." }));
+  assert.deepEqual(approved.composition.roles.map(r => r.ai), [ai, ai]);
+  assert.equal("singleFamilyReason" in approved.composition, false);
 });

@@ -8,6 +8,15 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Plan role-specific AI selections from the current host's available provider profiles and models, favoring complementary Claude and GPT/Codex roles when appropriate rather than copying the team lead. Validate proposed selections against the actual execution workspace catalog.
+- Review generated teams in a compact role roster with model/profile summaries, expandable instructions, explicit manual configuration and a dedicated chat-based refinement request before approval. Show operating teams with compact session status cards and unassigned roles, with technical details on demand.
+
+### Fixed
+
+- Prevent approval of a stale team proposal while the planner is processing a revision. Keep existing running sessions unchanged by draft edits.
+
 ## [0.22.0] - 2026-12-10
 
 ### Changed

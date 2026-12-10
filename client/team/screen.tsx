@@ -18,6 +18,8 @@ import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
 import { TeamManagementView } from "./management-panel";
 import { allUsedRolesRetained, canEditTeamConfiguration, roleInUse } from "./management-logic";
 import { openTeamPanel } from "./panel-bus";
+import { TeamProposalOverview } from "./proposal-overview";
+import { TeamRefinement, buildRefinementPrompt, canRequestRefinement, buildProposalRetryPrompt } from "./refinement";
 
 const LIMIT_LABEL = {
   concurrentMembers: "maxConcurrent", totalMembers: "maxTotal", delegationDepth: "maxDepth",
@@ -158,7 +160,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     } }, preferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
   };
 
-  return <ScrollView ref={scrollRef} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: 24, gap: 24, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+  return <ScrollView ref={scrollRef} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 12 : 24, gap: 16, maxWidth: 860, width: "100%", alignSelf: "center" }}>
     <View style={{ gap: 4 }}>
       <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 24, fontWeight: "700", lineHeight: 32 }}>{t(selectedId !== null ? "manageTeam" : "createTeam")}</Text>
       {project?.displayName && <Note p={p}>{project.displayName}</Note>}
@@ -190,6 +192,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
           disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
           onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     {(selectedId !== null || records.status !== "ready" || records.stream === "closed" || records.stream === "error") && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {operational && selected && <Note p={p}>{t("activeRefinementHint")}</Note>}
       {selected && <Action label={t("cloneTeam")} p={p} disabled={dirty || editorBusy || managementBusy || cloneBusy || records.status !== "ready"} onPress={() => openClone(selected)} />}
       {(records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || records.stream === "closed" || records.stream === "error") &&
         <Action label={t("refreshTeams")} p={p} onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} /> }
@@ -260,6 +263,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | null>(null);
   const [message, setMessage] = useState("");
+  const [manualEditing, setManualEditing] = useState(false);
   const [requestingProposal, setRequestingProposal] = useState(false);
   const retryProposalId = useRef(newTeamId());
   const messageId = useRef(newTeamId());
@@ -354,12 +358,16 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
   const planner = record?.planner;
   const hasPlanner = Boolean(planner?.agentId);
+  // A generated draft opens as a concise review, not a long page of editable fields.
+  // Keep local edits visible even when a newer proposal arrives from the planner.
+  const reviewable = draft && hasPlanner && !!record && Boolean(record.composition.roles.length || record.composition.leaderInstructions.trim());
+  const reviewing = reviewable && !manualEditing && !dirty;
   const retryProposal = () => {
-    if (!record || !planner?.agentId || !canSend || proposalInProgress || locked) return;
-    const request = "Review the saved feature goal and submit a concrete team composition using team_propose now. Only inspect additional project context if necessary. Do not implement the feature.";
+    if (!record || !planner?.agentId || !canSend || proposalInProgress || locked || dirty || changedRemotely || conflict) return;
+    const request = buildProposalRetryPrompt();
     const id = retryProposalId.current;
     setRequestingProposal(true);
-    void perform(() => sendMessage({ hostId: scope.hostId, id: record.id, sessionId: planner.id, message: request, messageId: id }), () => { retryProposalId.current = newTeamId(); }).finally(() => setRequestingProposal(false));
+    void perform(() => sendMessage({ hostId: scope.hostId, id: record.id, sessionId: planner.id, message: request, messageId: id, expectedRevision: record.revision }), () => { retryProposalId.current = newTeamId(); }).finally(() => setRequestingProposal(false));
   };
   const canSend = !!planner?.agentId && ["idle", "running", "blocked", "failed"].includes(planner.status);
   const plannerMayStart = !planner || planner.status === "creating" || planner.status === "creation-failed";
@@ -390,11 +398,17 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const confirmationHint = confirm?.action === "cancel" ? t("cancelDraftHint") : confirm?.action === "update" ? t("approveChangesHint") : t("approveHint");
   const openAgent = (agentId: string) => navigation?.openAgent({ agentId, serverId: scope.hostId });
   const send = () => {
-    if (!record || !planner || !canSend || proposalInProgress || !message.trim()) return;
-    void perform(() => sendMessage({ hostId: scope.hostId, id: record.id, sessionId: planner.id, message: message.trim(), messageId: messageId.current }), () => {
+    if (!record || !planner || !canRequestRefinement({ record, disabled: locked, dirty: dirty || changedRemotely || conflict, revising: proposalInProgress, message })) return;
+    setRequestingProposal(true);
+    void perform(() => sendMessage({ hostId: scope.hostId, id: record.id, sessionId: planner.id, message: buildRefinementPrompt(message), messageId: messageId.current, expectedRevision: record.revision }), () => {
       setMessage(""); messageId.current = newTeamId();
-    });
+      setManualEditing(false);
+    }).finally(() => setRequestingProposal(false));
   };
+
+  const refinement = reviewable ? <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
+    onSend={send} onOpenConversation={navigation && planner?.agentId ? () => openAgent(planner.agentId!) : undefined}
+    disabled={locked || dirty || changedRemotely || conflict || !canSend || planner?.status === "blocked"} revising={proposalInProgress} unsaved={dirty || conflict} /> : null;
 
   return <>
     {draft && proposal && <View accessibilityRole="alert" style={{ padding: 16, gap: 10, borderWidth: 1, borderRadius: 10,
@@ -405,12 +419,24 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </View>
       <Note p={p}>{t(proposalInProgress ? "proposalProgressHint" : proposal === "proposalReady" ? "proposalReadyHint" : proposal === "proposalBlocked" ? "proposalBlockedHint" : "proposalMissingHint")}</Note>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
+        {!reviewable && hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
         {record && <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
-        {(proposal === "proposalMissing" || proposal === "proposalFailed") && canSend && <Action label={t("retry")} p={p} primary disabled={locked} onPress={retryProposal} />}
-        {record && proposal === "proposalReady" && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
+        {(proposal === "proposalMissing" || proposal === "proposalFailed") && canSend && <Action label={t("retry")} p={p} primary disabled={locked || dirty || changedRemotely || conflict} onPress={retryProposal} />}
+        {record && (proposal === "proposalReady" || reviewable) && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
+        {reviewable && <Action label={t(reviewing ? "manualEdit" : "reviewProposal")} p={p} disabled={locked || dirty || proposalInProgress}
+          onPress={() => setManualEditing(reviewing)} />}
       </View>
     </View>}
+    {reviewing && record ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12 }}>
+      <View style={{ flexBasis: 360, flexGrow: 2, flexShrink: 1, maxWidth: "100%", minWidth: 0 }}>
+        <TeamProposalOverview composition={record.composition} catalog={catalog} p={p} />
+      </View>
+      <View style={{ flexBasis: 260, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minWidth: 0, gap: 8 }}>
+        {refinement}
+        {error && <Note p={p} error>{t(error)}</Note>}
+      </View>
+    </View> : refinement}
+    {!reviewing && <>
     <TeamSection p={p} title={record === null ? `1. ${t("teamConfiguration")}` : t("teamConfiguration")}>
       <TeamCard p={p}>
         <View style={{ gap: 4 }}>
@@ -450,10 +476,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           {planner && <Note p={p}>{t(TEAM_SESSION_STATUS[planner.status])}</Note>}
           {draft && plannerMayStart && <Action label={t("startPlanner")} p={p} primary disabled={locked || dirty || changedRemotely || conflict || !executionPath || !plannerAvailable} onPress={start} />}
           {!proposal && hasPlanner && planner?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(planner.agentId!)} />}
-          {draft && canSend && <>
+          {draft && canSend && !reviewable && <>
             <Note p={p}>{t("plannerHint")}</Note>
-            <Field label={t("plannerMessage")} value={message} p={p} onChange={(value) => { setMessage(value); messageId.current = newTeamId(); }} multiline disabled={locked} />
-            <Action label={t("sendMessage")} p={p} primary disabled={locked || proposalInProgress || !message.trim()} onPress={send} />
+            <Field label={t("plannerMessage")} value={message} p={p} onChange={(value) => { setMessage(value); messageId.current = newTeamId(); }} multiline disabled={locked || dirty || changedRemotely || conflict || planner?.status === "blocked" || proposalInProgress} />
+            <Action label={t("sendMessage")} p={p} primary disabled={locked || dirty || changedRemotely || conflict || planner?.status === "blocked" || proposalInProgress || !message.trim()} onPress={send} />
           </>}
         </>}
       </TeamCard>
@@ -496,6 +522,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         </TeamCard>
       </TeamSection>
     </>}
+    </>}
     {configurable && <>
       {record === null && <Note p={p}>{t(!form.goal.trim() ? "goalRequired" : !plannerAvailable ? "plannerRequired" : "draftHint")}</Note>}
       {record !== null && dirty && composition === null && <Note p={p} error>{t("invalidForm")}</Note>}
@@ -507,7 +534,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           <Action label={t("keepMyEdits")} p={p} disabled={locked} onPress={() => { setBaseline(record.composition); setError(null); }} />
         </View>
       </View>}
-      {error && <Note p={p} error>{t(error)}</Note>}
+      {error && !reviewing && <Note p={p} error>{t(error)}</Note>}
       {!usedRolesRetained && <Note p={p} error>{t("roleInUse")}</Note>}
       {canEditActive && <>
         <Note p={p}>{t("futureSettingsHint")}</Note>
@@ -522,8 +549,11 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     </>}
     {draft && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {record === null && <Action label={t("startPlanner")} p={p} primary disabled={locked || !composition || !plannerAvailable || !executionPath || originLoading} onPress={proposeNewTeam} />}
-        <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || originLoading : !dirty)} onPress={saveForm} />
-        {record && proposal !== "proposalReady" && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
+        {!reviewing && <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || originLoading : !dirty)} onPress={saveForm} />}
+        {reviewable && record && dirty && <Action label={t("discardChanges")} p={p} disabled={locked || proposalInProgress} onPress={() => {
+          setBaseline(record.composition); setForm(editTeamForm(record.composition)); setConfirm(null); setError(null); setManualEditing(false);
+        }} />}
+        {record && proposal !== "proposalReady" && !reviewable && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
         {record && <Action label={t("cancelDraft")} p={p} disabled={locked} danger onPress={() => setConfirm({ action: "cancel", revision: record.revision })} />}
     </View>}
     {!draft && record && <>
