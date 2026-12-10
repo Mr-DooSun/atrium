@@ -900,3 +900,38 @@ test("proposal transition action stays in one anchored footer outside the scroll
   assert.equal(findAll(footer[0]!, el => typeName(el) === "Action" && el.props.label === "startTeam").length, 1);
   assert.equal(findAll(content[0]!, el => typeName(el) === "Action" && el.props.label === "startTeam").length, 0);
 });
+
+test("a planner that returns no proposal still offers a manual recovery path with explicit save and approval", async () => {
+  for (const status of ["idle", "failed"] as const) {
+    const empty = { ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } };
+    const plan = { ...planned(empty), planner: { ...planned(empty).planner!, status } };
+    const h = setup(plan);
+    assert.equal(h.el("TeamProposalOverview", () => true), undefined);
+    assert.equal(h.action("startTeam"), undefined);
+    h.action("manualEdit").onPress();
+    const overview = () => h.el("TeamProposalOverview", () => true)!;
+    assert.ok(overview());
+    assert.equal(h.action("retry").primary, false, "manual recovery gets the next save transition");
+    overview().editor.onPatch({ leaderInstructions: "Coordinate manual plan", goal: "Recover the team proposal" });
+    overview().editor.onAddRole();
+    const roleId = overview().editor.form.roles[0].id;
+    overview().editor.onRolePatch(roleId, { name: "Reviewer", instructions: "Check the work" });
+    assert.equal(h.action("saveDraft").primary, true);
+    assert.equal(h.action("saveDraft").disabled, false);
+    assert.equal(h.action("startTeam"), undefined, "unsaved manual plan cannot start");
+    const manual = form.buildTeamComposition(overview().editor.form)!;
+    const saved = { ...plan, revision: 1, composition: manual };
+    h.setResult({ status: "saved", team: saved });
+    h.action("saveDraft").onPress();
+    await flush();
+    assert.equal(h.calls[0]?.name, "team.draft.save");
+    assert.equal(h.calls[0]?.input.composition.roles[0].id, roleId);
+    h.component.update({ ...h.props, record: saved });
+    assert.equal(h.action("startTeam").disabled, false);
+    h.action("startTeam").onPress();
+    assert.equal(h.calls.length, 1, "review requires a confirmation");
+    h.confirm("startTeam");
+    await flush();
+    assert.deepEqual(h.calls[1], { name: "team.approve", input: { hostId: saved.hostId, id: saved.id, expectedRevision: 1 } });
+  }
+});

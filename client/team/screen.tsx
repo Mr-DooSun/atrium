@@ -258,6 +258,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | null>(null);
   const [message, setMessage] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [manualFallback, setManualFallback] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [refinementOpen, setRefinementOpen] = useState(false);
   const [requestingProposal, setRequestingProposal] = useState(false);
@@ -468,7 +469,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const openPlanner = planner?.agentId && navigation ? () => openAgent(planner.agentId!) : undefined;
   const showPlannerStatus = draft && !!proposal && (proposal !== "proposalReady" || requestingProposal);
   const isRetryable = (proposal === "proposalMissing" || proposal === "proposalFailed") && canSend;
-  const showRefinement = draft && !!record && hasPlanner;
+  const canEditFallback = !!record && !showGoalForm && !reviewable && (proposal === "proposalMissing" || proposal === "proposalFailed");
+  const showFallback = canEditFallback && manualFallback;
+  const showRefinement = draft && !!record && hasPlanner && !showFallback;
   const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing");
 
   const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
@@ -526,11 +529,18 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {proposalInProgress && <Note p={p}>{t("proposalProgressHint")}</Note>}
       {record && !reviewable && <Text numberOfLines={3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{record.composition.goal}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-        {isRetryable && <Action label={t("retry")} p={p} primary={!reviewable} disabled={locked || dirty || changedRemotely || conflict} onPress={retryProposal} />}
+        {isRetryable && <Action label={t("retry")} p={p} primary={!reviewable && !showFallback && !dirty} disabled={locked || dirty || changedRemotely || conflict} onPress={retryProposal} />}
         {openPlanner && <Action label={t("openConversation")} p={p} primary={!isRetryable && proposal === "proposalBlocked"} quiet={proposal !== "proposalBlocked"} onPress={openPlanner} />}
+        {canEditFallback && <Action label={t(showFallback ? "directoryHideDetails" : "manualEdit")} p={p} quiet
+          disabled={locked || refinementOpen || (showFallback && dirty)} onPress={() => setManualFallback(open => !open)} />}
         {record && showRecovery && <Action label={t("refreshTeam")} p={p} quiet disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
       </View>
     </View>}
+    {showFallback && record && <>
+      <Note p={p}>{t("inlineProposalEditHint")}</Note>
+      {participantOverview(record)}
+      {originSection}
+    </>}
     {reviewable && record && <>
       <View style={{ gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -585,7 +595,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {showGoalForm && (record === null || plannerMayStart) && <Action label={t("startPlanner")} p={p} primary={!record || !dirty}
           disabled={locked || !canGenerate || (!!record && (dirty || changedRemotely))}
           onPress={record === null ? proposeNewTeam : start} />}
-        {draft && record && reviewable && <Action label={t("startTeam")} p={p} primary={!dirty && !refinementOpen}
+        {draft && record && reviewable && <Action label={t("startTeam")} p={p} primary={!dirty && !refinementOpen && proposal !== "proposalBlocked" && !proposalInProgress}
           disabled={locked || !canApprove || refinementOpen} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
         {draft && (record === null || dirty) && <Action label={t("saveDraft")} p={p} primary={record !== null && dirty}
           disabled={locked || !canSave} onPress={saveForm} />}
