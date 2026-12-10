@@ -129,7 +129,7 @@ type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;
  * every session of that worktree shares. `spec` comes from `worktreeBadge`. Long names are cut; the
  * full branch and path are in the tooltip and the accessibility label.
  */
-export function WorktreeBadge({ info, spec, p }: { info: GitWorktree; spec: WorktreeBadgeSpec; p: Palette }) {
+export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: GitWorktree; spec: WorktreeBadgeSpec; p: Palette; hideFolder?: boolean }) {
   const { t } = useTranslation(sidebarText);
   const linked = spec.tone === "linked";
   const color = linked ? worktreeColor(p, info.worktreePath) : p.muted;
@@ -163,7 +163,7 @@ export function WorktreeBadge({ info, spec, p }: { info: GitWorktree; spec: Work
           {spec.label}
         </Text>
       )}
-      {showsFolderChip(spec) ? (
+      {!hideFolder && showsFolderChip(spec) ? (
         <Text
           numberOfLines={1}
           style={{

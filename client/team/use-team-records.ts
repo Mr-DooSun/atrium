@@ -13,6 +13,8 @@ export function useTeamRecords(hostId: string) {
   const [state, setState] = useState<RecordState>({ hostId, status: "loading", records: [] });
   const events = useRef(0);
   const mounted = useRef(false);
+  const removed = useRef<{ hostId: string; ids: Set<string> }>({ hostId, ids: new Set() });
+  if (removed.current.hostId !== hostId) removed.current = { hostId, ids: new Set() };
   const route = useRef(hostId);
   route.current = hostId;
   const accept = useCallback((result: TeamListResult) => {
@@ -21,7 +23,13 @@ export function useTeamRecords(hostId: string) {
       setState((current) => ({ hostId, status: "error", records: current.hostId === hostId ? current.records : [] }));
       return;
     }
-    setState((current) => ({ hostId, status: "ready", records: mergeTeamRecords(current.records, result.collection.teams, hostId) }));
+    // Collections are complete snapshots, not deltas. Missing IDs are deleted records.
+    // A deleted local ID also stays absent if an in-flight older snapshot arrives.
+    const incoming = result.collection.teams.filter(team => team.hostId === hostId && !removed.current.ids.has(team.id));
+    const incomingIds = new Set(incoming.map(team => team.id));
+    setState(current => ({ hostId, status: "ready", records: mergeTeamRecords(
+      current.records.filter(team => incomingIds.has(team.id)), incoming, hostId,
+    ) }));
   }, [hostId]);
   const receive = useCallback((result: TeamListResult) => {
     if (route.current !== hostId) return;
@@ -49,9 +57,16 @@ export function useTeamRecords(hostId: string) {
     return () => { mounted.current = false; };
   }, [refresh]);
   const applyRecord = useCallback((team: TeamRecord) => {
-    if (team.hostId !== hostId || route.current !== hostId) return;
+    if (team.hostId !== hostId || route.current !== hostId || removed.current.ids.has(team.id)) return;
+    events.current++;
     setState((current) => ({ hostId, status: "ready", records: mergeTeamRecords(current.records, [team], hostId) }));
   }, [hostId]);
+  const removeRecord = useCallback((id: string) => {
+    if (route.current !== hostId) return;
+    events.current++;
+    removed.current.ids.add(id);
+    setState(current => ({ ...current, records: current.records.filter(team => team.id !== id) }));
+  }, [hostId]);
   const current: RecordState = state.hostId === hostId ? state : { hostId, status: "loading", records: [] };
-  return { ...current, stream: stream.status, refresh, applyRecord };
+  return { ...current, stream: stream.status, refresh, applyRecord, removeRecord };
 }

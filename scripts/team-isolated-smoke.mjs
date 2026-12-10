@@ -1,7 +1,7 @@
 // Run manually against a committed local Atrium ref; never pointed at an existing daemon.
-// Usage: node scripts/team-isolated-smoke.mjs <git-ref>
+// Usage: node scripts/team-isolated-smoke.mjs <git-ref> [--management] [--hold-ui]
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -12,14 +12,18 @@ import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 
 const ref = process.argv[2];
-if (process.argv.length !== 3 || !ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref)) {
-  console.error("Usage: node scripts/team-isolated-smoke.mjs <local-git-ref>");
+const flags = process.argv.slice(3);
+const management = flags.includes("--management");
+const holdUi = flags.includes("--hold-ui");
+if (flags.some(flag => !["--management", "--hold-ui"].includes(flag)) ||
+    new Set(flags).size !== flags.length || !ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref)) {
+  console.error("Usage: node scripts/team-isolated-smoke.mjs <local-git-ref> [--management] [--hold-ui]");
   process.exit(2);
 }
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
-const pluginId = "atrium-team-test";
+const pluginId = holdUi ? "atrium-dev" : "atrium-team-test";
 const fixture = resolve(dirname(fileURLToPath(import.meta.url)), "../tests/fixtures/team-echo-agent.cjs");
-const ids = ["fixture-clean", "fixture-dirty"];
+const ids = ["fixture-clean", "fixture-dirty", "fixture-unmerged", "fixture-non-git", "fixture-ui-active", "fixture-ui-completion", "fixture-ui-draft"];
 let step = "temporary environment";
 let home, port, host, sdk, client, hostId, started = false, success = false, cleanupFailed = false;
 
@@ -47,6 +51,14 @@ async function freePort() {
   await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept()));
   if (value === 6767) return freePort();
   return value;
+}
+// Keep only a bounded, disposable UI fixture. SIGINT/SIGTERM request graceful
+// cleanup rather than terminating before the isolated daemon can be stopped.
+const holdAbort = new AbortController();
+const stopHolding = () => holdAbort.abort();
+if (holdUi) {
+  process.on("SIGINT", stopHolding);
+  process.on("SIGTERM", stopHolding);
 }
 class SmokeFailure extends Error {}
 function requireFact(value, description) {
@@ -158,7 +170,11 @@ async function finish(record, expectedWorktreeStatus) {
     if (current.status !== "closing") return current;
     return (await rpc("team.command", { id: current.id, expectedRevision: current.revision, command: "close" }, "saved")).team;
   }, current => current.status === "closed");
-  requireFact(closed.worktrees[0].status === expectedWorktreeStatus, "Worktree cleanup result mismatch");
+  if (expectedWorktreeStatus === null) {
+    requireFact(closed.worktrees.length === 0, "Non-Git team unexpectedly acquired a worktree");
+  } else {
+    requireFact(closed.worktrees[0]?.status === expectedWorktreeStatus, "Worktree cleanup result mismatch");
+  }
   for (const session of sessions(closed)) {
     requireFact(session.status === "archived", "Team session was not archived");
     await assertAgent(session, session.ai.providerId, true);
@@ -242,10 +258,37 @@ try {
   cli(["daemon", "start"], step, true);
   await connect();
   step = "install supplied Atrium ref";
-  const bare = join(home, "atrium.git");
-  run("git", ["clone", "--bare", "--branch", ref, resolve(dirname(fileURLToPath(import.meta.url)), ".."), bare], "local bare clone", env);
-  cli(["plugin", "install", `git:file://${bare}`, "--ref", ref, "--id", pluginId], step);
+  const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  if (holdUi) {
+    // Mirror RELEASING.md's directory installation and Dev label in a fresh
+    // clone inside the disposable home. Never edit the user's atrium-live.
+    const source = join(home, "atrium-live");
+    run("git", ["clone", "--branch", ref, "--single-branch", sourceRoot, source], "local isolated Dev clone", env);
+    const manifestPath = join(source, "paseo-plugin.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    requireFact(manifest.id === "atrium" && manifest.name === "Atrium", "Unexpected distribution manifest");
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, id: pluginId, name: "Atrium Dev" }, null, 2) + "\n");
+    const devLabelPath = join(source, "client", "dev-label.ts");
+    const devLabel = await readFile(devLabelPath, "utf8");
+    requireFact(devLabel.includes('= undefined;'), "Unexpected distribution Dev label");
+    await writeFile(devLabelPath, devLabel.replace('= undefined;', '= "Atrium Dev";'));
+    // RELEASING.md links node_modules to its source checkout. Copy instead to
+    // keep this disposable installation entirely independent of that checkout.
+    await cp(join(sourceRoot, "node_modules"), join(source, "node_modules"), { recursive: true, verbatimSymlinks: true });
+    cli(["plugin", "install", source], step);
+    console.log("PASS: isolated folder-source Atrium Dev installed (atrium-dev)");
+  } else {
+    const bare = join(home, "atrium.git");
+    run("git", ["clone", "--bare", "--branch", ref, sourceRoot, bare], "local bare clone", env);
+    cli(["plugin", "install", `git:file://${bare}`, "--ref", ref, "--id", pluginId], step);
+  }
   await rpc("team.list", {}, "ready");
+  if (holdUi) {
+    const installed = (await client.listPlugins()).find(plugin => plugin.id === pluginId);
+    requireFact(installed?.name === "Atrium Dev" && installed.enabled && (installed.source ?? installed.installation?.identity?.kind) === "directory" &&
+      await containedExistingPath(installed.path) === join(home, "atrium-live"), "Runtime Dev name, source or path mismatch");
+    console.log("PASS: daemon reports Atrium Dev and the isolated directory source");
+  }
   step = "create fixture workspace";
   const handle = await sdk.workspaces.create({ source: { kind: "directory", path: repo } });
   const workspace = await handle.refresh();
@@ -280,33 +323,164 @@ try {
   requireFact(cleanWorktree.workspaceId !== dirtyWorktree.workspaceId && cleanWorktree.path !== dirtyWorktree.path, "Worktrees not independent");
   console.log("PASS: each team created a separate worktree and a fixture-b member");
 
+  step = "unmerged and non-Git fixtures";
+  const unmerged = await requestMember(await makeTeam(ids[2], workspace), "fixture request member c");
+  const unmergedPath = await containedExistingPath(unmerged.worktrees[0].path);
+  await writeFile(join(unmergedPath, "fixture-unmerged.txt"), "Unmerged commit\n");
+  run("git", ["-C", unmergedPath, "add", "fixture-unmerged.txt"], "stage fixture unmerged file", env);
+  run("git", ["-C", unmergedPath, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
+    "commit", "-qm", "Fixture unmerged commit"], "commit unique fixture change", env);
+  const plain = join(home, "fixture-non-git-folder");
+  await mkdir(plain);
+  await writeFile(join(plain, "ordinary.txt"), "Preserved non-Git file\n");
+  const plainHandle = await sdk.workspaces.create({ source: { kind: "directory", path: plain } });
+  const plainWorkspace = await plainHandle.refresh();
+  requireFact(plainWorkspace?.projectId && plainWorkspace.projectId !== workspace.projectId, "Non-Git project not independent");
+  const nonGit = await makeTeam(ids[3], plainWorkspace);
+  const nonGitPrimary = await sdk.workspaces.ref(nonGit.workspaceId).refresh();
+  requireFact(nonGitPrimary?.workspaceKind !== "worktree" &&
+    await containedExistingPath(nonGitPrimary.workspaceDirectory) === plain, "Non-Git execution moved away from project root");
+  console.log("PASS: an unmerged commit and a separate non-Git project were created");
+
   step = "recover team state after isolated plugin reload";
   await closeClients();
   cli(["plugin", "reload", pluginId], step);
   await connect();
   const recovered = (await rpc("team.list", {}, "ready")).collection.teams;
-  for (const before of [cleanWithMember, dirtyWithMember]) {
+  for (const before of [cleanWithMember, dirtyWithMember, unmerged]) {
     const after = recovered.find(item => item.id === before.id);
     requireFact(after?.status === "active" && after.workspaceId === before.workspaceId &&
       after.leader.agentId === before.leader.agentId && after.members.length === 1 &&
       after.members[0].agentId === before.members[0].agentId &&
       after.worktrees[0].workspaceId === before.worktrees[0].workspaceId, "Recovered state mismatch");
   }
-  console.log("PASS: plugin reload preserves both team records and actual session identities");
+  requireFact(recovered.find(item => item.id === nonGit.id)?.leader.agentId === nonGit.leader.agentId,
+    "Non-Git record missing after reload");
+  console.log("PASS: plugin reload preserves team records and actual session identities");
+
+  step = "restart isolated daemon";
+  await closeClients();
+  cli(["daemon", "stop"], step, true);
+  cli(["daemon", "start"], step, true);
+  await connect();
+  const afterRestart = (await rpc("team.list", {}, "ready")).collection.teams;
+  for (const before of [cleanWithMember, dirtyWithMember, unmerged, nonGit]) {
+    const after = afterRestart.find(item => item.id === before.id);
+    requireFact(after?.status === "active" && after.workspaceId === before.workspaceId &&
+      after.leader.agentId === before.leader.agentId &&
+      JSON.stringify(after.members.map(member => member.agentId)) === JSON.stringify(before.members.map(member => member.agentId)),
+      "Daemon restart changed team or session identity");
+  }
+  console.log("PASS: isolated daemon restart preserves active team and session identities");
 
   step = "completion approval, archival and worktree safety";
   await writeFile(join(await containedExistingPath(dirtyWorktree.path), "fixture-dirty.txt"), "Retain me\n");
-  await finish(await team(clean.id), "deleted");
+  await finish(await team(clean.id), management ? "retained" : "deleted");
   await finish(await team(dirty.id), "retained");
+  await finish(await team(unmerged.id), "retained");
+  await finish(await team(nonGit.id), null);
+  requireFact(await readFile(join(unmergedPath, "fixture-unmerged.txt"), "utf8") === "Unmerged commit\n",
+    "Unmerged worktree data not retained");
+  requireFact(await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n",
+    "Non-Git project contents not retained");
   const cleanStat = await stat(cleanWorktree.path).catch(error => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  requireFact(cleanStat === null, "Clean worktree still exists");
+  requireFact(management ? cleanStat?.isDirectory() : cleanStat === null, "Clean worktree closure policy mismatch");
   requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Dirty data not retained");
   requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
     (await stat(dirtyPrimaryPath)).isDirectory(), "Primary worktree work was not retained");
-  console.log("PASS: fixture sessions archived; primary worktrees retained; clean member worktree deleted; dirty member worktree retained");
+  console.log(`PASS: fixture sessions archived; primary worktrees retained; clean member worktree ${management ? "retained" : "deleted"}; dirty and unmerged member worktrees retained; non-Git project preserved`);
+  if (management) {
+    step = "inspect ended worktrees and reject unsafe cleanup";
+    const cleanClosed = await team(clean.id);
+    const dirtyClosed = await team(dirty.id);
+    const unmergedClosed = await team(unmerged.id);
+    const nonGitClosed = await team(nonGit.id);
+    for (const record of [cleanClosed, dirtyClosed, unmergedClosed, nonGitClosed]) {
+      requireFact(record.closedAt && Number.isFinite(Date.parse(record.closedAt)), "Closure timestamp not persisted");
+    }
+    const inspect = async (record, kind, worktreeId) => {
+      const result = await rpc("team.worktree.inspect", { id: record.id }, "ready");
+      return result.worktrees.find(row => row.kind === kind && row.id === worktreeId);
+    };
+    const attemptClean = (record, worktreeId, kind, status) => rpc("team.worktree.clean", {
+      id: record.id, expectedRevision: record.revision, worktreeId, kind,
+    }, status);
+    requireFact((await inspect(cleanClosed, "member", cleanWorktree.id))?.state === "safe", "Clean retained member inspection mismatch");
+    requireFact((await inspect(cleanClosed, "primary", cleanClosed.id))?.state === "dirty", "Dirty primary inspection mismatch");
+    requireFact((await inspect(dirtyClosed, "member", dirtyWorktree.id))?.state === "dirty", "Dirty member inspection mismatch");
+    requireFact((await inspect(unmergedClosed, "member", unmerged.worktrees[0].id))?.state === "unmerged", "Unmerged member inspection mismatch");
+    const nonGitState = await inspect(nonGitClosed, "primary", nonGitClosed.id);
+    requireFact(!nonGitState || nonGitState.state === "not-applicable", "Non-Git primary is a cleanup candidate");
+    await attemptClean(cleanClosed, cleanClosed.id, "primary", "error");
+    await attemptClean(dirtyClosed, dirtyWorktree.id, "member", "error");
+    await attemptClean(unmergedClosed, unmerged.worktrees[0].id, "member", "error");
+    await attemptClean(nonGitClosed, nonGitClosed.id, "primary", "error");
+    await rpc("team.record.delete", { id: dirtyClosed.id, expectedRevision: dirtyClosed.revision }, "error");
+    requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n" &&
+      await readFile(join(unmergedPath, "fixture-unmerged.txt"), "utf8") === "Unmerged commit\n", "Unsafe action lost fixture work");
+    console.log("PASS: ended worktree inspection distinguishes dirty/unmerged/deleted; unsafe clean and record deletion refused");
+
+    step = "explicit safe member and primary cleanup";
+    await attemptClean(cleanClosed, cleanWorktree.id, "member", "saved");
+    const cleaned = await team(cleanClosed.id);
+    requireFact((await inspect(cleaned, "member", cleanWorktree.id))?.state === "deleted" &&
+      await stat(cleanWorktree.path).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null,
+      "Explicit clean member cleanup did not delete verified safe worktree");
+    await unlink(join(await containedExistingPath(dirtyWorktree.path), "fixture-dirty.txt"));
+    const beforeClean = await team(dirtyClosed.id);
+    requireFact((await inspect(beforeClean, "member", dirtyWorktree.id))?.state === "safe", "Resolved member inspection not safe");
+    await attemptClean(beforeClean, dirtyWorktree.id, "member", "saved");
+    const afterMember = await team(dirtyClosed.id);
+    requireFact(afterMember.worktrees.find(row => row.id === dirtyWorktree.id)?.status === "deleted", "Member cleanup evidence missing");
+    requireFact((await inspect(afterMember, "primary", dirtyClosed.id))?.state === "safe", "Clean primary inspection not safe");
+    await attemptClean(afterMember, dirtyClosed.id, "primary", "saved");
+    const afterPrimary = await team(dirtyClosed.id);
+    requireFact(afterPrimary.primaryWorktreeCleanup?.status === "deleted" &&
+      afterPrimary.primaryWorktreeCleanup.workspaceId === dirtyClosed.workspaceId &&
+      afterPrimary.primaryWorktreeCleanup.path === dirtyPrimaryPath &&
+      afterPrimary.closedAt === dirtyClosed.closedAt, "Primary cleanup evidence or closure timestamp mismatch");
+    for (const path of [dirtyWorktree.path, dirtyPrimaryPath]) {
+      requireFact(await stat(path).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null, "Safe cleanup left worktree directory");
+    }
+    await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: afterMember.revision }, "conflict");
+    await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: afterPrimary.revision }, "deleted");
+    const remaining = (await rpc("team.list", {}, "ready")).collection.teams;
+    requireFact(!remaining.some(record => record.id === dirtyClosed.id) &&
+      [cleanClosed.id, unmergedClosed.id, nonGitClosed.id].every(id => remaining.some(record => record.id === id)), "Record deletion crossed team boundary");
+    requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
+      await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n", "Explicit cleanup affected unrelated work");
+    console.log("PASS: resolved member and primary safely cleaned; stale deletion refused; terminal record removed alone");
+  }
+  if (holdUi && !holdAbort.signal.aborted) {
+    step = "prepare disposable UI fixtures";
+    const activeUi = await makeTeam(ids[4], plainWorkspace);
+    const pendingUi = await makeTeam(ids[5], plainWorkspace);
+    await send(pendingUi.id, pendingUi.leader, "fixture complete");
+    await waitTeam(pendingUi.id, "UI completion pending", record => record.status === "completion-pending" && idle(record.leader));
+    await rpc("team.create", {
+      id: ids[6], projectId: plainWorkspace.projectId,
+      composition: {
+        name: "# Fixture UI user title", goal: "Synthetic configuring team for UI verification",
+        plannerAi: ai("fixture-a"), leaderAi: ai("fixture-a"), leaderInstructions: "", roles: [],
+        limits: { concurrentMembers: 1, totalMembers: 1, delegationDepth: 1 },
+      },
+    }, "saved");
+    requireFact((await team(activeUi.id)).status === "active", "Active UI fixture unavailable");
+    const web = await fetch(`http://${host}/`, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+    requireFact(web.ok || (web.status >= 300 && web.status < 400), "Isolated web UI unavailable");
+    await web.body?.cancel();
+    step = "bounded isolated web UI hold";
+    console.log(`UI READY: http://${host}/`);
+    console.log(`UI HOME: ${home}`);
+    console.log(`UI FIXTURES: ${ids[4]}, ${ids[5]}, # Fixture UI user title, and retained ended fixtures`);
+    console.log(`UI HOLD: only synthetic data; PID ${process.pid}; stop with Ctrl-C or SIGTERM; automatic cleanup after 20 minutes`);
+    await delay(20 * 60 * 1000, undefined, { signal: holdAbort.signal }).catch(error => {
+      if (error.name !== "AbortError") throw error;
+    });
+  }
   success = true;
 } catch (error) {
   // Never print raw daemon, SDK, provider or filesystem errors.
@@ -314,7 +488,7 @@ try {
   console.error(`FAIL: ${step}${detail}`);
 } finally {
   if (started) {
-    if (!success) {
+    if (!success || holdUi) {
       try {
         if (!hostId) { await closeClients(); await connect(); }
         await archiveRemaining();
@@ -329,7 +503,17 @@ try {
       console.error("FAIL: isolated daemon stop");
     }
   }
-  if (home && !cleanupFailed) await rm(home, { recursive: true, force: true });
-  if (cleanupFailed) console.error("Cleanup incomplete; temporary home was retained.");
+  if (home && !cleanupFailed) {
+    await rm(home, { recursive: true, force: true });
+    console.log("PASS: temporary fixture home removed");
+  }
+  if (cleanupFailed) {
+    // This is a generated fixture directory, not the user's real home.
+    console.error(`Cleanup incomplete; isolated fixture home retained: ${home}`);
+  }
+  if (holdUi) {
+    process.off("SIGINT", stopHolding);
+    process.off("SIGTERM", stopHolding);
+  }
   process.exitCode = success && !cleanupFailed ? 0 : 1;
 }

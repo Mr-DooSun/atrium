@@ -5,8 +5,10 @@ import type { TeamMember, TeamRecord, TeamSession, TeamWorktree } from "../../sh
 import { collectDescendants } from "../delete";
 import { failure, run } from "../core/exec";
 import { ownHostId } from "../core/host-id";
+import type { TeamWorktreeInspectionSchema } from "../../shared/team/operations-rpc";
+import type { z } from "zod";
 import type { TeamStore } from "./store";
-import { createTeamSessionAdapter, plannedAgentId, plannedWorktreeSlug, plannedWorktreeWorkspaceId, type TeamSessionTarget, type TeamWorktreeTarget } from "./sessions";
+import { createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, plannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId, verifyPrimaryWorktree, type TeamSessionTarget, type TeamWorktreeTarget } from "./sessions";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Adapter = ReturnType<typeof createTeamSessionAdapter>;
@@ -200,37 +202,45 @@ async function checkedBaseRef(dep: CleanupDependencies, cwd: string, base: strin
   return symbolic.code === 1 && !symbolic.spawnError && !symbolic.timedOut && !symbolic.truncated ? found[0] : null;
 }
 
-async function cleanAndMerged(dep: CleanupDependencies, worktree: TeamWorktree, path: string, projectRoot: string): Promise<boolean> {
-  if (!isAbsolute(projectRoot)) return false;
+type Inspection = z.infer<typeof TeamWorktreeInspectionSchema>;
+type Candidate = { id: string; workspaceId: string; path: string; branch: string; baseRef: string; kind: "member" | "primary" };
+
+async function gitState(dep: CleanupDependencies, worktree: Candidate, path: string, projectRoot: string): Promise<Inspection["state"]> {
+  if (!isAbsolute(projectRoot)) return "unknown";
   const projectGit = line(await readGit(dep, projectRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   const worktreeGit = line(await readGit(dep, path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
-  if (!isAbsolute(projectGit) || !isAbsolute(worktreeGit) || await dep.realPath(projectGit) !== await dep.realPath(worktreeGit)) return false;
+  if (!isAbsolute(projectGit) || !isAbsolute(worktreeGit) || await dep.realPath(projectGit) !== await dep.realPath(worktreeGit)) return "unknown";
   const root = line(await readGit(dep, path, "rev-parse", "--show-toplevel"));
-  if (await dep.realPath(root) !== path) return false;
+  if (await dep.realPath(root) !== path) return "unknown";
   const entries = await listGitWorktrees(dep, path);
   const currentBranch = line(await readGit(dep, path, "symbolic-ref", "--quiet", "HEAD"));
-  if (currentBranch !== "refs/heads/" + worktree.branch) return false;
+  if (currentBranch !== "refs/heads/" + worktree.branch) return "unknown";
   const current: typeof entries = [];
   for (const entry of entries) {
     if (await canonicalPath(entry.path, dep) === path) current.push(entry);
   }
   if (current.length !== 1 || current[0] === entries[0] || !current[0].fields.includes("branch " + currentBranch) ||
-      current[0].fields.some(field => /^(?:locked|prunable)(?: |$)/.test(field))) return false;
-  const base = await checkedBaseRef(dep, path, worktree.baseRef, currentBranch);
-  if (!base) return false;
+      current[0].fields.some(field => /^(?:locked|prunable)(?: |$)/.test(field))) return "unknown";
+  const baseRef = worktree.kind === "primary"
+    ? line(await readGit(dep, projectRoot, "symbolic-ref", "--quiet", "HEAD"))
+    : worktree.baseRef;
+  if (worktree.kind === "primary" && !baseRef.startsWith("refs/heads/")) return "unknown";
+  const base = await checkedBaseRef(dep, path, baseRef, currentBranch);
+  if (!base) return "unknown";
   // Git status can hide changes under assume-unchanged or skip-worktree. Gitlinks
   // can hide ignored/untracked data in a submodule. Preserve these checkouts rather
   // than clearing index flags or trying to recursively prove all submodules clean.
   const flagged = await readGit(dep, path, "ls-files", "-v", "-z");
   if (flagged && (!flagged.endsWith("\0") || flagged.split("\0").filter(Boolean).some(entry =>
-    !/^[A-Z] /.test(entry) || entry.startsWith("S ")))) return false;
+    !/^[A-Z] /.test(entry) || entry.startsWith("S ")))) return "unknown";
   const staged = await readGit(dep, path, "ls-files", "--stage", "-z");
   if (staged && (!staged.endsWith("\0") || staged.split("\0").filter(Boolean).some(entry =>
-    !/^\d{6} [0-9a-f]+ [0-3]\t/.test(entry) || entry.startsWith("160000 ")))) return false;
+    !/^\d{6} [0-9a-f]+ [0-3]\t/.test(entry) || entry.startsWith("160000 ")))) return "unknown";
   // Check ignored files as well: archive can remove user data not tracked by Git.
-  if (await readGit(dep, path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")) return false;
+  if (await readGit(dep, path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")) return "dirty";
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
-  return failure(result) === null && !result.stderr.trim();
+  if (failure(result) === null && !result.stderr.trim()) return "safe";
+  return result.code === 1 && !result.spawnError && !result.timedOut && !result.truncated && !result.stderr.trim() ? "unmerged" : "unknown";
 }
 
 export interface TeamClosureOptions {
@@ -242,12 +252,70 @@ export interface TeamClosureOptions {
   overrides?: Partial<CleanupDependencies>;
 }
 
-/**
- * Finalize an explicitly requested closure (caller holds the team operation lock). Unknown
- * resources remain recorded; retries reconcile observations instead of issuing duplicate archives.
- * Public Paseo archive has no atomic descendant/worktree precondition. Repeated, complete
- * preflights reduce the race but cannot exclude external changes after the last read.
- */
+async function verifyUnused(options: TeamClosureOptions, team: TeamRecord, worktree: Candidate, path: string): Promise<string | null> {
+  const { store, adapter, paseo, hostId, teamId } = options;
+  const dep = { ...dependencies, ...options.overrides };
+  const sessionTargets = new Map(sessions(team).map(entry => [plannedAgentId(hostId, teamId, entry.session.id), sessionTarget(team, entry)]));
+  const teams = (await store.list()).teams;
+  for (const other of teams) {
+    if (other.id === teamId) continue;
+    if (other.workspaceId === worktree.workspaceId || sessions(other).some(entry => entry.session.workspaceId === worktree.workspaceId)) return null;
+    for (const owned of other.worktrees) {
+      if (owned.status === "deleted" || owned.status === "cancelled") continue;
+      if (owned.workspaceId === worktree.workspaceId || (owned.path && await canonicalPath(owned.path, dep) === path)) return null;
+    }
+  }
+  const agents = await allAgents(paseo);
+  const workspaces = await allWorkspaces(paseo);
+  const current = workspaces.find(ws => ws.id === worktree.workspaceId);
+  if (!current || !current.projectRootPath || current.workspaceDirectory !== worktree.path || current.projectId !== team.projectId ||
+      current.archivingAt || current.status === "running" || current.status === "needs_input" ||
+      current.scripts?.some(script => script.lifecycle === "running")) return null;
+  const overlaps = new Set<string>([current.id]);
+  for (const ws of workspaces) {
+    if (!ws.workspaceDirectory) return null;
+    if (isInside(await canonicalPath(ws.workspaceDirectory, dep), path)) overlaps.add(ws.id);
+  }
+  if (overlaps.size !== 1) return null; // A second workspace using this path is foreign.
+  for (const agent of agents) {
+    const usesWorkspace = !!agent.workspaceId && overlaps.has(agent.workspaceId);
+    const usesPath = isInside(await canonicalPath(agent.cwd, dep), path);
+    if (!usesWorkspace && !usesPath) continue;
+    const ownedTarget = sessionTargets.get(agent.id);
+    if (!ownedTarget || !agent.archivedAt || agent.activeTurn || ["running", "initializing"].includes(agent.status) || agent.pendingPermissions.length) return null;
+    const observed = await adapter.reconcileSession(ownedTarget);
+    if (observed?.agentId !== agent.id || observed.workspaceId !== ownedTarget.workspaceId || observed.status !== "archived") return null;
+  }
+  // An idle workspace can still have a terminal with a live process. Check both
+  // workspace ownership and the unfiltered host collection (a terminal owned by
+  // another workspace may have been launched in this checkout or via a symlink).
+  // The SDK returns no per-terminal host ID; the list is bound to this daemon.
+  // An unsupported or malformed list is uncertainty, not proof of absence.
+  if (await dep.getOwnHostId(paseo) !== hostId) return null;
+  const scopedTerminals = await paseo.terminals.list({ workspaceId: current.id });
+  if (!Array.isArray(scopedTerminals.entries) || scopedTerminals.entries.length > 0) return null;
+  const terminals = await paseo.terminals.list();
+  if (!Array.isArray(terminals.entries)) return null;
+  const terminalIds = new Set<string>();
+  const workspaceIds = new Set(workspaces.map(ws => ws.id));
+  for (const terminal of terminals.entries) {
+    if (!terminal.id.trim() || terminalIds.has(terminal.id) || !workspaceIds.has(terminal.workspaceId)) return null;
+    terminalIds.add(terminal.id);
+    if (overlaps.has(terminal.workspaceId) || isInside(await canonicalPath(terminal.cwd, dep), path)) return null;
+  }
+  if (await dep.getOwnHostId(paseo) !== hostId) return null;
+  return current.projectRootPath;
+}
+
+async function confirmAbsent(options: TeamClosureOptions, worktree: TeamWorktree): Promise<boolean> {
+  const id = plannedWorktreeWorkspaceId(options.hostId, options.teamId, worktree.id);
+  return worktree.workspaceId === id && !!worktree.path &&
+    basename(worktree.path) === plannedWorktreeSlug(options.hostId, options.teamId, worktree.id) &&
+    await candidateAbsent(options, id, worktree.path, worktree.branch);
+}
+
+
+/** Close team sessions only. Preserve all worktrees and unknown resources for explicit reconciliation. */
 export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<TeamRecord> {
   const { store, adapter, paseo, hostId, teamId } = options;
   const dep = { ...dependencies, ...options.overrides };
@@ -327,7 +395,6 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
   if (!sessions(team).every(entry => terminalSession(entry.session))) return team;
   let snapshot: Agent[];
   try { snapshot = await allAgents(paseo); } catch { return team; }
-  const sessionTargets = new Map<string, TeamSessionTarget>();
   for (const entry of sessions(team)) {
     const id = plannedAgentId(hostId, team.id, entry.session.id);
     const actual = snapshot.find(agent => agent.id === id);
@@ -338,69 +405,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
     try {
       const observed = await adapter.reconcileSession(target);
       if (observed?.agentId !== id || observed.workspaceId !== target.workspaceId || observed.status !== "archived") return team;
-      sessionTargets.set(id, target);
     } catch { return team; }
-  }
-
-  async function verifyUnused(worktree: TeamWorktree, path: string): Promise<string | null> {
-    const teams = (await store.list()).teams;
-    for (const other of teams) {
-      if (other.id === teamId) continue;
-      if (other.workspaceId === worktree.workspaceId || sessions(other).some(entry => entry.session.workspaceId === worktree.workspaceId)) return null;
-      for (const owned of other.worktrees) {
-        if (owned.status === "deleted" || owned.status === "cancelled") continue;
-        if (owned.workspaceId === worktree.workspaceId || (owned.path && await canonicalPath(owned.path, dep) === path)) return null;
-      }
-    }
-    const agents = await allAgents(paseo);
-    const workspaces = await allWorkspaces(paseo);
-    const current = workspaces.find(ws => ws.id === worktree.workspaceId);
-    if (!current || !current.projectRootPath || current.workspaceDirectory !== worktree.path || current.projectId !== team!.projectId ||
-        current.archivingAt || current.status === "running" || current.status === "needs_input" ||
-        current.scripts?.some(script => script.lifecycle === "running")) return null;
-    const overlaps = new Set<string>([current.id]);
-    for (const ws of workspaces) {
-      if (!ws.workspaceDirectory) return null;
-      if (isInside(await canonicalPath(ws.workspaceDirectory, dep), path)) overlaps.add(ws.id);
-    }
-    if (overlaps.size !== 1) return null; // A second workspace using this path is foreign.
-    for (const agent of agents) {
-      const usesWorkspace = !!agent.workspaceId && overlaps.has(agent.workspaceId);
-      const usesPath = isInside(await canonicalPath(agent.cwd, dep), path);
-      if (!usesWorkspace && !usesPath) continue;
-      const ownedTarget = sessionTargets.get(agent.id);
-      if (!ownedTarget || !agent.archivedAt || agent.activeTurn || agent.status === "running" || agent.pendingPermissions.length) return null;
-      const observed = await adapter.reconcileSession(ownedTarget);
-      if (observed?.agentId !== agent.id || observed.workspaceId !== ownedTarget.workspaceId || observed.status !== "archived") return null;
-    }
-    // An idle workspace can still have a terminal with a live process. Check both
-    // workspace ownership and the unfiltered host collection (a terminal owned by
-    // another workspace may have been launched in this checkout or via a symlink).
-    // The SDK returns no per-terminal host ID; the list is bound to this daemon.
-    // An unsupported or malformed list is uncertainty, not proof of absence.
-    if (await dep.getOwnHostId(paseo) !== hostId) return null;
-    const scopedTerminals = await paseo.terminals.list({ workspaceId: current.id });
-    if (!Array.isArray(scopedTerminals.entries) || scopedTerminals.entries.length > 0) return null;
-    const terminals = await paseo.terminals.list();
-    if (!Array.isArray(terminals.entries)) return null;
-    const terminalIds = new Set<string>();
-    const workspaceIds = new Set(workspaces.map(ws => ws.id));
-    for (const terminal of terminals.entries) {
-      if (!terminal.id.trim() || terminalIds.has(terminal.id) || !workspaceIds.has(terminal.workspaceId)) return null;
-      terminalIds.add(terminal.id);
-      if (overlaps.has(terminal.workspaceId) || isInside(await canonicalPath(terminal.cwd, dep), path)) return null;
-    }
-    if (await dep.getOwnHostId(paseo) !== hostId) return null;
-    return current.projectRootPath;
-  }
-
-  async function confirmAbsent(worktree: TeamWorktree): Promise<boolean> {
-    const id = plannedWorktreeWorkspaceId(hostId, teamId, worktree.id);
-    if (worktree.workspaceId !== id) return false;
-    const all = await allWorkspaces(paseo);
-    if (all.some(ws => ws.id === id)) return false;
-    if (!worktree.path || !await pathAbsent(worktree.path, dep)) return false;
-    return (await paseo.workspaces.ref(id).refresh()) === null;
   }
 
   async function finalizeWorktree(worktree: TeamWorktree): Promise<TeamWorktree> {
@@ -414,7 +419,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
     if (!observation) {
       try {
         if (worktree.path && worktree.workspaceId) {
-          return { ...worktree, status: await confirmAbsent(worktree) ? "deleted" : "retained" };
+          return { ...worktree, status: await confirmAbsent(options, worktree) ? "deleted" : "retained" };
         }
         if (worktree.path || worktree.workspaceId) return worktree;
         const all = await allWorkspaces(paseo);
@@ -444,25 +449,9 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
     if (worktree.status !== "created" || worktree.path !== known.path || worktree.workspaceId !== known.workspaceId) {
       await save(current => replaceWorktree(current, known));
     }
-    const retain: TeamWorktree = { ...known, status: "retained" };
-    if (!team!.completionReport?.trim()) return retain;
-    const path = known.path!;
-    try {
-      if (!isAbsolute(path) || await dep.realPath(path) !== resolve(path) || basename(path) !== expectedSlug) return retain;
-      // No force option. Read both policy state and Git state twice before invoking archive.
-      const projectRoot = await verifyUnused(known, path);
-      if (!projectRoot || !await cleanAndMerged(dep, known, path, projectRoot)) return retain;
-      const fresh = await adapter.reconcileWorktree(target);
-      if (fresh?.workspaceId !== expectedId || fresh.path !== path || !await cleanAndMerged(dep, known, path, projectRoot) ||
-          await verifyUnused(known, path) !== projectRoot) return retain;
-      if (await dep.getOwnHostId(paseo) !== hostId) return retain;
-      // Archive response can be lost after completion; only observable absence establishes deletion.
-      try {
-        const result = await paseo.workspaces.archive(expectedId);
-        if (result.workspaceId !== expectedId) return retain;
-      } catch { /* Reconcile a possible completed archive. */ }
-      return await confirmAbsent(known) ? { ...known, status: "deleted" } : retain;
-    } catch { return retain; }
+    // Closure never archives workspaces. The recorded path is preserved for a
+    // separate, explicit, revision-checked cleanup request.
+    return { ...known, status: "retained" };
   }
 
   for (const old of team.worktrees) {
@@ -474,4 +463,170 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
   }
   if (team.worktrees.every(terminalWorktree)) await save(current => ({ ...current, status: "closed" }));
   return team;
+}
+
+type Checked = { inspection: Inspection; candidate?: Candidate };
+function terminalTeam(team: TeamRecord): boolean {
+  return team.status === "closed" || team.status === "cancelled";
+}
+
+async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind: Candidate["kind"], id: string): Promise<Checked> {
+  const { paseo, adapter, hostId } = options;
+  const dep = { ...dependencies, ...options.overrides };
+  const inspection: Inspection = { id, kind, state: "unknown" };
+  const result = (state: Inspection["state"]): Checked => ({ inspection: { ...inspection, state } });
+  try {
+    if (await dep.getOwnHostId(paseo) !== hostId || team.hostId !== hostId) return result("unknown");
+    let candidate: Candidate;
+    if (kind === "primary") {
+      if (id !== team.id) return result("unknown");
+      const expected = plannedTeamWorkspaceId(hostId, team.id);
+      const primary = await paseo.workspaces.ref(expected).refresh();
+      const evidence = team.primaryWorktreeCleanup;
+      if (evidence) {
+        inspection.branch = evidence.branch;
+        inspection.path = evidence.path;
+        if (evidence.workspaceId !== expected || evidence.branch !== plannedTeamBranch(hostId, team.id) ||
+            basename(evidence.path) !== plannedTeamWorktreeSlug(hostId, team.id)) return result("unknown");
+        if (!primary) return result(await candidateAbsent(options, expected, evidence.path, evidence.branch) ? "deleted" : "unknown");
+        if (evidence.status === "deleted") return result("unknown"); // a deleted workspace reappeared
+      }
+      if (team.workspaceOwnership !== "dedicated") {
+        // An unbound ambiguous creation may have provisioned the exact reservation.
+        // Preserve it rather than dropping the only ownership record.
+        return result(!primary && !(await allWorkspaces(paseo)).some(ws => ws.id === expected) && await registrationAbsent(options, team, plannedTeamWorktreeSlug(hostId, team.id), plannedTeamBranch(hostId, team.id)) ? "not-applicable" : "unknown");
+      }
+      if (!primary || team.workspaceId !== expected) return result("unknown");
+      const { projects } = await paseo.projects.list();
+      const project = projects.find(project => project.projectId === team.projectId);
+      if (!project) return result("unknown");
+      const verified = verifyPrimaryWorktree(hostId, team.id, team.projectId, primary, project);
+      if (verified.mode === "directory") return result(evidence ? "unknown" : "not-applicable");
+      if (evidence && (verified.path !== evidence.path || verified.branch !== evidence.branch)) return result("unknown");
+      candidate = { id, kind, workspaceId: expected, ...verified };
+    } else {
+      const worktree = team.worktrees.find(worktree => worktree.id === id);
+      if (!worktree) return result("unknown");
+      inspection.branch = worktree.branch;
+      if (worktree.path) inspection.path = worktree.path;
+      if (worktree.status === "cancelled") {
+        const workspace = await paseo.workspaces.ref(plannedWorktreeWorkspaceId(hostId, team.id, id)).refresh();
+        return result(workspace === null && !(await allWorkspaces(paseo)).some(ws => ws.id === plannedWorktreeWorkspaceId(hostId, team.id, id)) && await registrationAbsent(options, team, plannedWorktreeSlug(hostId, team.id, id), worktree.branch) ? "not-applicable" : "unknown");
+      }
+      if (worktree.status === "deleted") return result(await confirmAbsent(options, worktree) ? "deleted" : "unknown");
+      if (!worktree.path || !worktree.workspaceId) return result("unknown");
+      const actual = await adapter.reconcileWorktree(worktreeTarget(team, worktree));
+      if (!actual && await confirmAbsent(options, worktree)) return result("deleted");
+      if (actual?.workspaceId !== worktree.workspaceId || actual.path !== worktree.path ||
+          actual.workspaceId !== plannedWorktreeWorkspaceId(hostId, team.id, id)) return result("unknown");
+      candidate = { id, kind, path: worktree.path, workspaceId: worktree.workspaceId, branch: worktree.branch, baseRef: worktree.baseRef };
+    }
+    inspection.branch = candidate.branch;
+    inspection.path = candidate.path;
+    const slug = kind === "primary" ? plannedTeamWorktreeSlug(hostId, team.id) : plannedWorktreeSlug(hostId, team.id, id);
+    if (!isAbsolute(candidate.path) || await dep.realPath(candidate.path) !== resolve(candidate.path) || basename(candidate.path) !== slug)
+      return result("unknown");
+    if (!terminalTeam(team) || !sessions(team).every(entry => terminalSession(entry.session))) return result("in-use");
+    const projectRoot = await verifyUnused(options, team, candidate, candidate.path);
+    if (!projectRoot) return result("in-use");
+    const state = await gitState(dep, candidate, candidate.path, projectRoot);
+    return { inspection: { ...inspection, state }, candidate };
+  } catch { return result("unknown"); }
+}
+
+/** A missing descriptor/path is insufficient if Git still registers the reservation. */
+async function registrationAbsent(options: TeamClosureOptions, team: TeamRecord, slug: string, branch: string, path?: string): Promise<boolean> {
+  const dep = { ...dependencies, ...options.overrides };
+  const { projects } = await options.paseo.projects.list();
+  const matches = projects.filter(project => project.projectId === team.projectId);
+  if (matches.length !== 1 || !matches[0].projectRootPath) return false;
+  const project = matches[0];
+  if (project.projectKind !== "git") return !path; // Non-Git cannot prove an old Git worktree gone.
+  const entries = await listGitWorktrees(dep, project.projectRootPath);
+  if (!entries.length) return false;
+  for (const entry of entries) {
+    if (basename(entry.path) === slug || entry.fields.includes("branch refs/heads/" + branch) ||
+        (path && await canonicalPath(entry.path, dep) === await canonicalPath(path, dep))) return false;
+  }
+  return true;
+}
+
+async function candidateAbsent(options: TeamClosureOptions, workspaceId: string, path: string, branch: string): Promise<boolean> {
+  const dep = { ...dependencies, ...options.overrides };
+  try {
+    const team = await options.store.get(options.teamId);
+    if (!team || team.hostId !== options.hostId || await dep.getOwnHostId(options.paseo) !== options.hostId ||
+        !isAbsolute(path) || await canonicalPath(path, dep) !== resolve(path) ||
+        !await pathAbsent(path, dep) ||
+        (await allWorkspaces(options.paseo)).some(ws => ws.id === workspaceId) ||
+        await options.paseo.workspaces.ref(workspaceId).refresh() !== null) return false;
+    return await registrationAbsent(options, team, basename(path), branch, path);
+  } catch { return false; }
+}
+
+export async function inspectRecordedWorktrees(options: TeamClosureOptions, team: TeamRecord): Promise<Inspection[]> {
+  const results = [await readCandidate(options, team, "primary", team.id)];
+  for (const worktree of team.worktrees) results.push(await readCandidate(options, team, "member", worktree.id));
+  return results.map(result => result.inspection);
+}
+
+/** User-requested cleanup only. Caller holds the team operation lock. No forced archive. */
+export async function cleanRecordedWorktree(options: TeamClosureOptions, team: TeamRecord, id: string, kind: Candidate["kind"]): Promise<TeamRecord> {
+  if (!terminalTeam(team)) throw new TeamClosureError("invalid-state");
+  async function markDeleted(record: TeamRecord): Promise<TeamRecord> {
+    if (kind === "primary" && record.primaryWorktreeCleanup?.status === "deleted") return record;
+    if (kind === "member" && record.worktrees.find(worktree => worktree.id === id)?.status === "deleted") return record;
+    const saved = await options.store.mutate(record.id, record.revision, current => {
+      if (!terminalTeam(current)) throw new TeamClosureError("invalid-state");
+      return kind === "primary" && current.primaryWorktreeCleanup
+        ? { ...current, primaryWorktreeCleanup: { ...current.primaryWorktreeCleanup, status: "deleted" } }
+        : { ...current, worktrees: current.worktrees.map(worktree => worktree.id === id ? { ...worktree, status: "deleted" } : worktree) };
+    });
+    if (saved.status !== "saved") throw new TeamClosureError("request-conflict");
+    return saved.team;
+  }
+  const first = await readCandidate(options, team, kind, id);
+  if (first.inspection.state === "deleted") return markDeleted(team);
+  if (first.inspection.state !== "safe" || !first.candidate) throw new TeamClosureError("invalid-state");
+  let current = await options.store.get(team.id);
+  if (!current || current.revision !== team.revision) throw new TeamClosureError("request-conflict");
+  if (kind === "primary" && !current.primaryWorktreeCleanup) {
+    const candidate = first.candidate;
+    const saved = await options.store.mutate(team.id, team.revision, record => ({
+      ...record, primaryWorktreeCleanup: { workspaceId: candidate.workspaceId, path: candidate.path, branch: candidate.branch, status: "cleaning" },
+    }));
+    if (saved.status !== "saved") throw new TeamClosureError("request-conflict");
+    current = saved.team;
+  }
+  const fresh = await readCandidate(options, current, kind, id);
+  if (fresh.inspection.state === "deleted") return markDeleted(current);
+  const candidate = fresh.candidate;
+  if (fresh.inspection.state !== "safe" || !candidate || JSON.stringify(candidate) !== JSON.stringify(first.candidate))
+    throw new TeamClosureError("invalid-state");
+  const dep = { ...dependencies, ...options.overrides };
+  if ((await options.store.get(team.id))?.revision !== current.revision) throw new TeamClosureError("request-conflict");
+  if (await dep.getOwnHostId(options.paseo) !== options.hostId) throw new TeamClosureError("other-host");
+  try {
+    const result = await options.paseo.workspaces.archive(candidate.workspaceId);
+    if (result.workspaceId !== candidate.workspaceId) throw new Error("archive-mismatch");
+  } catch { /* An ambiguous response is not evidence of successful removal. */ }
+  if (!await candidateAbsent(options, candidate.workspaceId, candidate.path, candidate.branch)) throw new TeamClosureError("invalid-state");
+  return markDeleted(current);
+}
+
+export async function canDeleteRecordedTeam(options: TeamClosureOptions, team: TeamRecord): Promise<boolean> {
+  if (!terminalTeam(team) || !sessions(team).every(entry => terminalSession(entry.session))) return false;
+  try {
+    const agents = await allAgents(options.paseo);
+    for (const entry of sessions(team)) {
+      const id = plannedAgentId(team.hostId, team.id, entry.session.id);
+      if (entry.session.agentId !== null && entry.session.agentId !== id) return false;
+      const agent = agents.find(agent => agent.id === id);
+      if (!agent) continue;
+      const target = sessionTarget(team, entry);
+      if (!target || !agent.archivedAt || agent.activeTurn || ["running", "initializing"].includes(agent.status) ||
+          (await options.adapter.reconcileSession(target))?.status !== "archived") return false;
+    }
+    return (await inspectRecordedWorktrees(options, team)).every(item => item.state === "deleted" || item.state === "not-applicable");
+  } catch { return false; }
 }

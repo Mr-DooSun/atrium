@@ -82,6 +82,7 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
   const { registerTeam } = loadClient<typeof import("../client/team/index.tsx")>("client/team/index.tsx", [], {
     modules: {
       "./open-bus": openBus, "./panel-bus": panelBus, "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
+      "./directory": { TeamDirectoryScreen: () => null },
       "./management-panel": { TeamManagementPanel: () => null },
       "./strings": { teamText: { message: (key: string) => key } },
       "../../shared/team/rpc": rpc, "./management-logic": logic,
@@ -89,6 +90,7 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
   });
   const cleanup = registerTeam({
     addScreen: () => () => undefined,
+    addSidebarHeaderItem: (item: { id: string; title: string; Component: unknown }) => { assert.equal(item.id, "agent-team"); assert.equal(item.title, "agentTeam"); assert.equal(typeof item.Component, "function"); return () => undefined; },
     addWorkspacePanel: (panel: { id: string; locations: readonly string[]; title: string; Component: unknown }) => { assert.equal(panel.id, "agent-team"); assert.deepEqual(plain(panel.locations), ["workspace"]); assert.equal(panel.title, "agentTeam"); assert.equal(typeof panel.Component, "function"); return () => undefined; },
     addAgentPanel: (panel: { id: string }) => { assert.equal(panel.id, "team-management"); return () => undefined; },
     rpc: (_contract: unknown, input: unknown) => {

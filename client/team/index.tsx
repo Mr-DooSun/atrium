@@ -1,4 +1,6 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { useTranslation, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { TeamDirectoryScreen } from "./directory";
 import { onOpenTeamScreen } from "./open-bus";
 import { onOpenTeamPanel } from "./panel-bus";
 import { listTeams } from "../../shared/team/rpc";
@@ -8,18 +10,28 @@ import { TeamScreen, TeamWorkspacePanel } from "./screen";
 import { teamText } from "./strings";
 
 export const TEAM_SCREEN = "team-create";
+export const TEAM_DIRECTORY_SCREEN = "team-directory";
 export const TEAM_PANEL = "team-management";
 export const TEAM_WORKSPACE_PANEL = "agent-team";
 
+export function TeamDirectorySidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
+  const { t } = useTranslation(teamText);
+  return <SidebarRow icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN}
+    onPress={() => openScreen({ screenId: TEAM_DIRECTORY_SCREEN })} />;
+}
+
 export function registerTeam(client: PluginClientContext): () => void {
+  const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: TeamDirectoryScreen });
+  const removeDirectoryItem = client.addSidebarHeaderItem({ id: "agent-team", title: teamText.message("agentTeam"), Component: TeamDirectorySidebarItem });
   const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: (params) => teamText.message(params.teamId ? "manageTeam" : "createTeam"), Component: TeamScreen });
-  const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId }) => {
+  const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId, clone }) => {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
       hostId, projectId,
       ...(workspaceId ? { workspaceId } : {}),
       ...(teamId ? { teamId } : {}),
       ...(view ? { view } : {}),
       ...(originAgentId ? { originAgentId } : {}),
+      ...(clone ? { clone: "true" } : {}),
     } });
   });
   const removeWorkspacePanel = client.addWorkspacePanel({ id: TEAM_WORKSPACE_PANEL, title: teamText.message("agentTeam"), icon: "Users", locations: ["workspace"], Component: TeamWorkspacePanel });
@@ -44,5 +56,5 @@ export function registerTeam(client: PluginClientContext): () => void {
       } else openFallback();
     }).catch(openFallback);
   });
-  return () => { alive = false; removeOpenPanel(); removeOpen(); void removePanel(); void removeWorkspacePanel(); void removeScreen(); };
+  return () => { alive = false; removeOpenPanel(); removeOpen(); void removePanel(); void removeWorkspacePanel(); void removeScreen(); void removeDirectoryItem(); void removeDirectory(); };
 }

@@ -1,0 +1,93 @@
+import type { TeamRecord } from "../../shared/team/model";
+import { teamListCategory, type TeamAgentView, type TeamViewIndex } from "../../shared/team/view";
+import type { TreeNode } from "../../shared/tree";
+
+type Ref = { hostId: string; id: string };
+const identity = (hostId: string, id: string) => JSON.stringify([hostId, id]);
+
+/** Paseo's generated worktree folder may use the workspace ID with a hyphen in
+ * place of its underscore. Suppress only this exact internal name for an
+ * explicitly owned team workspace, not a user's custom folder or branch. */
+export function hideTeamWorktreeFolder(team: TeamRecord | undefined, workspace: Ref | undefined, folder: string | null | undefined): boolean {
+  if (!team || !workspace || workspace.hostId !== team.hostId || !folder) return false;
+  const owned = team.workspaceOwnership === "dedicated" && team.workspaceId === workspace.id ||
+    team.worktrees.some(tree => tree.workspaceId === workspace.id && tree.status !== "deleted" && tree.status !== "cancelled");
+  if (!owned || !/^wks[-_][0-9a-f]+$/i.test(workspace.id)) return false;
+  return folder === workspace.id || folder === workspace.id.replace(/^wks_/, "wks-");
+}
+
+/** Hide only sessions that the persisted team roster explicitly owns. A currently visible
+ * membership always wins over old records, and host collisions never count as ownership. */
+export function excludedTeamRows(records: readonly TeamRecord[], visible: TeamViewIndex) {
+  const excludedAgents = new Map<string, Set<string>>();
+  const excludedWorkspaces = new Map<string, Set<string>>();
+  const workspaceClaims = new Map<string, Set<string>>();
+  const add = (map: Map<string, Set<string>>, key: string, owner: string) => {
+    const owners = map.get(key) ?? new Set<string>();
+    owners.add(owner);
+    map.set(key, owners);
+  };
+  for (const team of records) {
+    const owner = identity(team.hostId, team.id);
+    // Even a legacy primary binding can belong to another team. Claim it for ambiguity
+    // checks, but never infer exclusive ownership from that binding.
+    if (team.workspaceId) add(workspaceClaims, identity(team.hostId, team.workspaceId), owner);
+    for (const session of [team.planner, team.leader, ...team.previousLeaders, ...team.members]) {
+      if (session?.agentId && !visible.byAgent(team.hostId, session.agentId)) {
+        add(excludedAgents, identity(team.hostId, session.agentId), owner);
+      }
+    }
+    if (team.workspaceId && team.workspaceOwnership === "dedicated" &&
+        ["configuring", "ended"].includes(teamListCategory(team)) &&
+        visible.inWorkspace(team.hostId, team.workspaceId).length === 0) {
+      add(excludedWorkspaces, identity(team.hostId, team.workspaceId), owner);
+    }
+    // Additional worktree records are explicit ownership, independent of session membership.
+    // An archived member can leave an empty workspace with retained work; the directory
+    // manages that worktree, while the project session tree must not expose it as a new chat.
+    for (const worktree of team.worktrees) {
+      if (!worktree.workspaceId || worktree.status === "cancelled" || worktree.status === "deleted") continue;
+      const key = identity(team.hostId, worktree.workspaceId);
+      add(workspaceClaims, key, owner);
+      if (visible.inWorkspace(team.hostId, worktree.workspaceId).length === 0) {
+        add(excludedWorkspaces, key, owner);
+      }
+    }
+  }
+  return (node: TreeNode, agentRefs: ReadonlyMap<string, Ref>, workspaceRefs: ReadonlyMap<string, Ref>): boolean => {
+    // Never rewrite parentage or the tree used by archive/delete. Preserve a parent if any
+    // descendant might be ordinary, on another team, or not yet resolved in the live SDK.
+    const ownerOf = (row: TreeNode): string | undefined => {
+      const agentKey = row.kind === "agent" ? row.key : row.agentKey;
+      const ref = agentKey ? agentRefs.get(agentKey) : workspaceRefs.get(row.key);
+      if (!ref) return undefined;
+      const key = identity(ref.hostId, ref.id);
+      if (!agentKey && workspaceClaims.get(key)?.size !== 1) return undefined;
+      const owners = (agentKey ? excludedAgents : excludedWorkspaces).get(key);
+      if (owners?.size !== 1) return undefined;
+      return owners.values().next().value;
+    };
+    const owner = ownerOf(node);
+    const belongs = (row: TreeNode): boolean => ownerOf(row) === owner && row.children.every(belongs);
+    return owner !== undefined && belongs(node);
+  };
+}
+
+/** Only strip a single UI-generated marker, when the exact unprefixed launch name is known.
+ * Do not trim a user's own # name or mutate a launch record / SDK snapshot. */
+export function teamSessionTitle(title: string | null | undefined, view: TeamAgentView): string {
+  const launchTitle = view.session.launchTitle;
+  const fallback = view.kind === "member" ? view.role?.name : view.team.composition.name;
+  const name = title || launchTitle || fallback || view.team.composition.name;
+  const expected = launchTitle ?? fallback;
+  return expected && name === "# " + expected ? expected : name;
+}
+
+/** A team's own subtree names members by their role. Outside it the explicit affiliation
+ * remains important; a customized name must also remain discoverable inside the subtree. */
+export function teamSessionPresentation(title: string | null | undefined, view: TeamAgentView, roleLabel: string, inOwnTeam: boolean) {
+  const name = teamSessionTitle(title, view);
+  const defaultName = view.session.launchTitle ?? (view.kind === "member" ? view.role?.name : view.team.composition.name);
+  if (!inOwnTeam) return { title: name, customName: undefined };
+  return { title: roleLabel, customName: title && name !== defaultName && name !== roleLabel ? name : undefined };
+}

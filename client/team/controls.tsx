@@ -5,8 +5,8 @@ import type { Palette } from "../theme";
 
 /** Form cards are deliberately not SettingsCard: that component owns row separators,
  * but has no padding for arbitrary form fields or custom content. */
-export function TeamCard({ children, p }: { children: ReactNode; p: Palette }) {
-  return <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 10, padding: 16, gap: 12, backgroundColor: p.hover, minWidth: 0 }}>{children}</View>;
+export function TeamCard({ children, p, compact = false }: { children: ReactNode; p: Palette; compact?: boolean }) {
+  return <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 10, padding: compact ? 12 : 16, gap: compact ? 8 : 12, backgroundColor: p.hover, minWidth: 0 }}>{children}</View>;
 }
 
 export function TeamSection({ title, children, p }: { title: string; children: ReactNode; p: Palette }) {
@@ -16,12 +16,12 @@ export function TeamSection({ title, children, p }: { title: string; children: R
   </View>;
 }
 
-export function Action({ label, onPress, p, disabled = false, danger = false, primary = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean }) {
+export function Action({ label, onPress, p, disabled = false, danger = false, primary = false, compact = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean; compact?: boolean }) {
   const [focused, setFocused] = useState(false);
   const filled = primary && !danger && !disabled;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-    style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: 40, justifyContent: "center", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8,
+    style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: compact ? 34 : 40, justifyContent: "center", paddingHorizontal: compact ? 10 : 16, paddingVertical: compact ? 5 : 8, borderRadius: 8,
       backgroundColor: filled ? p.foreground : pressed ? p.pressed : p.background,
       borderWidth: 1, borderColor: focused ? p.running : filled ? p.foreground : p.guide, opacity: disabled ? 0.55 : 1 })}>
     <Text style={{ color: filled ? p.background : danger ? p.danger : p.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600", textAlign: "center" }}>{label}</Text>

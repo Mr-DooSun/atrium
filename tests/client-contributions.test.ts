@@ -25,7 +25,7 @@ function loadEntry(warnings: unknown[][] = []) {
   const team = loadClient<Any>("client/team/index.tsx", [], {
     react, globals,
     modules: { "./strings": { teamText: message }, "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null }, "./open-bus": { onOpenTeamScreen: () => () => undefined },
-      "./management-panel": { TeamManagementPanel: () => null }, "./panel-bus": { onOpenTeamPanel: () => () => undefined } },
+      "./directory": { TeamDirectoryScreen: () => null }, "./management-panel": { TeamManagementPanel: () => null }, "./panel-bus": { onOpenTeamPanel: () => () => undefined } },
   });
   const entry = loadClient<Any>("index.client.tsx", [], {
     react, globals,
@@ -60,10 +60,10 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     loadEntry()(client);
     const idsOf = (method: string) => contributions.filter((c) => c.method === method).map((c) => c.value).sort();
     assert.deepEqual(idsOf("addSidebarView"), ["atrium"]);
-    assert.deepEqual(idsOf("addScreen"), ["panes", "team-create"]);
+    assert.deepEqual(idsOf("addScreen"), ["panes", "team-create", "team-directory"]);
     assert.deepEqual(idsOf("addAgentPanel"), ["team-management"]);
     assert.deepEqual(idsOf("addWorkspacePanel"), ["agent-team"]);
-    assert.deepEqual(idsOf("addSidebarHeaderItem"), ["panes"]);
+    assert.deepEqual(idsOf("addSidebarHeaderItem"), ["agent-team", "panes"]);
     assert.deepEqual(idsOf("addSlashCommand"), []);
     assert.deepEqual(idsOf("addWorkspaceRowBadgeItem"), ["worktree"]);
     assert.deepEqual(idsOf("addCommandCenterItem"), ["panes-open", "panes-open-this"]);
@@ -115,7 +115,7 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const kinds = new Set(contributions.map((c) => c.method));
     for (const kept of ["addSidebarView", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 8, "the sidebar, panes and team contributions are all there");
+    assert.equal(contributions.length, 10, "the sidebar, panes and team contributions are all there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });
@@ -130,4 +130,38 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const { client } = fakeClient({ refuse: (method) => method === "addScreen" });
     assert.throws(() => loadEntry()(client), /refused addScreen/);
   });
+});
+
+test("team menu opens its directory without a selected project or workspace, and clone routing preserves scope", () => {
+  const { react } = createReact();
+  let listener: ((target: Any) => void) | undefined;
+  const team = loadClient<Any>("client/team/index.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow" },
+      "./strings": { teamText: message },
+      "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
+      "./directory": { TeamDirectoryScreen: () => null },
+      "./open-bus": { onOpenTeamScreen: (fn: Any) => { listener = fn; return () => { listener = undefined; }; } },
+      "./management-panel": { TeamManagementPanel: () => null },
+      "./panel-bus": { onOpenTeamPanel: () => () => undefined },
+    },
+  });
+  const opens: Any[] = [];
+  const menu = team.TeamDirectorySidebarItem({ currentScreen: null, openScreen: (screen: Any) => opens.push(screen) });
+  assert.equal(menu.props.active, false);
+  assert.equal(menu.props.label, "agentTeam");
+  menu.props.onPress();
+  assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory" }));
+  const active = team.TeamDirectorySidebarItem({ currentScreen: { screenId: "team-directory" }, openScreen: () => undefined });
+  assert.equal(active.props.active, true);
+  const { client } = fakeClient();
+  const cleanup = team.registerTeam(new Proxy(client, { get(target, key) {
+    return key === "openScreen" ? (screen: Any) => opens.push(screen) : Reflect.get(target, key);
+  } }));
+  listener!({ hostId: "host", projectId: "project", teamId: "source", clone: true });
+  assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-create", params: { hostId: "host", projectId: "project", teamId: "source", clone: "true" } }));
+  cleanup();
+  assert.equal(listener, undefined);
 });

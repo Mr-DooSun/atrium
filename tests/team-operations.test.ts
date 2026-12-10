@@ -52,6 +52,8 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   let failWorkspace = false;
   let workspaceCreates = 0;
   let failAfterCreate = false;
+  let failedLeaderObservation = false;
+  let failArchive = false;
   const failReconcile = new Set<string>();
   const completedMessages = new Map<string, string>();
   let failSend = false;
@@ -79,7 +81,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
       const found = agents.get(request.sessionId);
       if (found) return found;
       if (failCreate) throw new TeamSdkError("sdk-failed");
-      const observation: TeamSessionObservation = { agentId: plannedAgentId(hostId, request.teamId, request.sessionId), workspaceId: request.workspaceId, status: request.prompt ? "running" : "idle" };
+      const observation: TeamSessionObservation = { agentId: plannedAgentId(hostId, request.teamId, request.sessionId), workspaceId: request.workspaceId, status: request.kind === "leader" && failedLeaderObservation ? "failed" : request.prompt ? "running" : "idle" };
       agents.set(request.sessionId, observation);
       if (failAfterCreate) throw new TeamSdkError("sdk-failed");
       return observation;
@@ -109,6 +111,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
       return observation;
     },
     async archive(target: TeamSessionTarget) {
+      if (failArchive) throw new TeamSdkError("sdk-failed");
       archived.push(target.sessionId);
       const observation = { ...agents.get(target.sessionId)!, status: "archived" as const };
       agents.set(target.sessionId, observation);
@@ -133,6 +136,8 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     failWorkspace: (value: boolean) => { failWorkspace = value; },
     failCreate: (value: boolean) => { failCreate = value; },
     failAfterCreate: (value: boolean) => { failAfterCreate = value; },
+    failedLeaderObservation: (value: boolean) => { failedLeaderObservation = value; },
+    failArchive: (value: boolean) => { failArchive = value; },
     failSend: (value: boolean) => { failSend = value; },
     failReconcile: (id: string) => failReconcile.add(id),
     delaySendObservation: (value: boolean) => { delaySendObservation = value; },
@@ -178,6 +183,46 @@ test("ambiguous leader create keeps reservation and retries same ID without dupl
   assert.equal(f.launched[0].sessionId, f.launched[1].sessionId);
 });
 
+test("failed leader initialization preserves planner and retries the same reserved leader", async t => {
+  const f = await fixture(t);
+  const planned = saved(await f.operations.startPlanner(teamId, 0));
+  f.failedLeaderObservation(true);
+  assert.deepEqual(await f.operations.approve(teamId, planned.revision), { status: "error", code: "agent-unavailable" });
+  const failed = await f.read();
+  assert.equal(failed.status, "starting");
+  assert.equal(failed.leader?.status, "failed");
+  assert.equal(failed.planner?.status, planned.planner?.status);
+  assert.deepEqual(failed.composition, planned.composition);
+  assert.deepEqual(f.archived, []);
+  // A failed observation is never a reason to replay the leader prompt.
+  assert.deepEqual(await f.operations.approve(teamId, failed.revision), { status: "error", code: "agent-unavailable" });
+  assert.equal(f.launched.length, 2);
+  f.idle(failed.leader!.id);
+  const active = saved(await f.operations.approve(teamId, (await f.read()).revision));
+  assert.equal(active.status, "active");
+  assert.equal(active.leader?.id, failed.leader!.id);
+  assert.equal(active.leader?.status, "idle");
+  assert.deepEqual(f.archived, [planned.planner!.id]);
+  assert.equal(f.launched.length, 2);
+});
+
+test("planner archive failure after leader initialization keeps approval retryable", async t => {
+  const f = await fixture(t);
+  const planned = saved(await f.operations.startPlanner(teamId, 0));
+  f.failArchive(true);
+  assert.deepEqual(await f.operations.approve(teamId, planned.revision), { status: "error", code: "sdk-failed" });
+  const pending = await f.read();
+  assert.equal(pending.status, "starting");
+  assert.ok(pending.leader?.agentId);
+  assert.equal(pending.planner?.status, planned.planner?.status);
+  f.failArchive(false);
+  const active = saved(await f.operations.approve(teamId, pending.revision));
+  assert.equal(active.status, "active");
+  assert.equal(active.leader?.agentId, pending.leader?.agentId);
+  assert.equal(f.launched.length, 2);
+  assert.deepEqual(f.archived, [planned.planner!.id]);
+});
+
 test("planner cancellation reconciles unused reservation before cancelling", async t => {
   const f = await fixture(t);
   f.failCreate(true);
@@ -185,6 +230,8 @@ test("planner cancellation reconciles unused reservation before cancelling", asy
   const before = await f.read();
   const cancelled = saved(await f.operations.command(teamId, before.revision, "cancel"));
   assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.closedAt, cancelled.updatedAt);
+  assert.equal((await f.read()).closedAt, cancelled.closedAt);
   assert.equal(cancelled.planner?.status, "cancelled");
   assert.equal(f.archived.length, 0);
 });

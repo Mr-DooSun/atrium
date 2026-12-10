@@ -68,8 +68,9 @@ import {
 } from "../shared/project-order";
 import { sidebarText } from "./sidebar-strings";
 import type { TeamRecord } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
-import { TeamAnnotation, TeamProjectHeading, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
+import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
+import { excludedTeamRows, hideTeamWorktreeFolder } from "./team/sidebar-logic";
+import { TeamAgentMark, TeamAnnotation, useTeamRowPresentation, TeamProjectHeading, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import { openTeamPanel } from "./team/panel-bus";
 import {
@@ -119,6 +120,8 @@ interface Trail {
   readonly last: boolean;
 }
 const TrailContext = createContext<Trail>({ continues: [], last: true });
+/** Actual team section, not the membership of the parent row (mixed trees retain parentage). */
+const TeamTreeContext = createContext<string | null>(null);
 
 /** The group projects are dragged in; sessions are dragged among their parent's children. */
 const PROJECTS = "__projects__";
@@ -223,6 +226,7 @@ interface Ctx {
   projectAlias(key: string): string | undefined;
   saveProjectAlias(key: string, name: string | null): Promise<void>;
   teams: TeamViewIndex;
+  hideTeamRow(node: TreeNode): boolean;
   projectTeams: ReadonlyMap<string, ReturnType<typeof partitionProjectTeams>>;
   teamHost: string | null;
 }
@@ -424,7 +428,12 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const teamGeneration = currentTeamSnapshot.generation;
   const setTeams = useCallback((records: readonly TeamRecord[]) =>
     setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
-  const teamViews = useMemo(() => indexTeamViews(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
+  const teamViews = useMemo(() => indexSidebarTeamViews(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
+
+  const hideTeamRow = useMemo(() => {
+    const hidden = excludedTeamRows(currentTeamSnapshot.records, teamViews);
+    return (node: TreeNode) => hidden(node, agentRefs, workspaceRefs);
+  }, [currentTeamSnapshot.records, teamViews, agentRefs, workspaceRefs]);
 
   const teamsForBlocks = useCallback((blocks: readonly { projectKey: string; roots: readonly TreeNode[] }[]) => {
     const map = new Map<string, ReturnType<typeof partitionProjectTeams>>();
@@ -893,8 +902,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Until the setting is known, remember opens: one made while it loads must not be lost if it's on.
   const remember = sidebarPrefs.status !== "ready" || foldByDefault;
   const teamWaitingHeaders = useMemo(() => new Set(
-    currentTeamSnapshot.records.filter(team => !team.leader?.agentId && waitingRoles(team).length > 0).map(projectTeamRowKey),
-  ), [currentTeamSnapshot.records]);
+    currentTeamSnapshot.records.filter(team => teamViews.inProject(team.hostId, team.projectId).some(visible => visible.id === team.id) && !team.leader?.agentId && waitingRoles(team).length > 0).map(projectTeamRowKey),
+  ), [currentTeamSnapshot.records, teamViews]);
   const hasSubagents = useCallback(
     (node: TreeNode) => {
       if (teamWaitingHeaders.has(node.key)) return true;
@@ -1044,6 +1053,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       await order.saveProjectName(ref.hostId, root, name);
     },
     teams: teamViews,
+    hideTeamRow,
     projectTeams,
     teamHost: ownHost,
   };
@@ -1415,16 +1425,17 @@ function ProjectBlock({
   const open = !ctx.reordering && !ctx.collapsed.has(project.projectKey);
   const { p } = ctx;
   const partition = ctx.projectTeams.get(project.projectKey);
-  const plain = partition?.roots ?? project.roots;
+  const plain = (partition?.roots ?? project.roots).filter(node => !ctx.hideTeamRow(node));
   const teams = partition?.teams ?? [];
-  const empty = project.roots.length === 0 && teams.length === 0;
-  const showStartChat = project.roots.length === 0 && !project.grouped;
+  const visibleRoots = project.roots.filter(node => !ctx.hideTeamRow(node));
+  const empty = visibleRoots.length === 0 && teams.length === 0;
+  const showStartChat = empty && !project.grouped;
   const projectsGroup = ctx.projectsGroup(project.projectKey);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
   const hiddenAgents = new Set<string>();
   if (!open && !ctx.reordering) {
-    for (const node of project.roots) {
+    for (const node of visibleRoots) {
       if (node.kind === "agent") hiddenAgents.add(node.key);
       else if (node.agentKey) hiddenAgents.add(node.agentKey);
       descendantAgents(node, hiddenAgents);
@@ -1447,7 +1458,7 @@ function ProjectBlock({
           reference={ref}
           open={open}
           // Top-level sessions only: sub-sessions are counted on their parent row.
-          hiddenSessions={!open && !ctx.reordering ? topLevelSessions(project.roots) : 0}
+          hiddenSessions={!open && !ctx.reordering ? topLevelSessions(visibleRoots) : 0}
           hasPendingPermission={hasPendingPermission}
           subagentsRunning={subagentsRunning}
           ctx={ctx}
@@ -1494,7 +1505,8 @@ function ProjectBlock({
 }
 
 function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: boolean; ctx: Ctx }) {
-  const { team, roots } = value;
+  const { team } = value;
+  const roots = useMemo(() => value.roots.filter(node => !ctx.hideTeamRow(node)), [value.roots, ctx.hideTeamRow]);
   const { t } = useTranslation(sidebarText);
   const key = projectTeamRowKey(team);
   const waiting = !team.leader?.agentId && waitingRoles(team).length > 0;
@@ -1513,10 +1525,12 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
       </TrailContext.Provider>
       {!open && urgent !== "done" ? <View pointerEvents="none" style={{ position: "absolute", right: 12, top: 8 }}><StatusMark bucket={urgent} p={ctx.p} /></View> : null}
       {open && waiting ? <TeamWaitingRows team={team} indent={slotX(1)} p={ctx.p} /> : null}
+      <TeamTreeContext.Provider value={key}>
       {open ? roots.map((node, i) => (
         <Node key={node.key} node={node} group={key} depth={1} place={null}
           trail={{ continues: [!last], last: i === roots.length - 1 }} ctx={ctx} fixed />
       )) : null}
+      </TeamTreeContext.Provider>
     </View>
   );
 }
@@ -1740,6 +1754,9 @@ function Node({
   const parentRef = agentKey ? ctx.agentRefs.get(agentKey) : undefined;
   const subagents = agentKey ? ctx.subagents(agentKey) : null;
   const teamMembership = parentRef ? ctx.teams.byAgent(parentRef.hostId, parentRef.id) : undefined;
+  if (ctx.hideTeamRow(node)) return null;
+  // Filter only the drawing, not the node passed to destructive actions or traversal.
+  const visibleChildren = node.children.filter(child => !ctx.hideTeamRow(child));
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={slotX(depth) - 6} ctx={ctx}>
@@ -1764,7 +1781,7 @@ function Node({
           placement={{
             // One level in, like a child row.
             indent: slotX(depth + 1),
-            guides: subagentGuideColumns(childContinues, node.children.length > 0).map(connectorX),
+            guides: subagentGuideColumns(childContinues, visibleChildren.length > 0).map(connectorX),
             laneColor: laneThrough(node.key, lane, ctx),
           }}
           p={ctx.p}
@@ -1772,14 +1789,14 @@ function Node({
         />
       ) : null}
       {open
-        ? node.children.map((child, i) => (
+        ? visibleChildren.map((child, i) => (
             <Node
               key={child.key}
               node={child}
               group={node.key}
               depth={depth + 1}
               place={here}
-              trail={{ continues: childContinues, last: i === node.children.length - 1 }}
+              trail={{ continues: childContinues, last: i === visibleChildren.length - 1 }}
               ctx={ctx}
               fixed={fixed}
             />
@@ -2191,7 +2208,13 @@ function WorkspaceRow({
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
   }));
   // A workspace drawn as one row with its only agent and no name of its own reads as that agent.
-  const label = ws
+  const membership = rootAgent ? ctx.teams.byAgent(rootAgent.hostId, rootAgent.id) : undefined;
+  const section = useContext(TeamTreeContext);
+  const inOwnTeam = !!membership && section === projectTeamRowKey(membership.team);
+  const presentation = useTeamRowPresentation(membership, root?.title, inOwnTeam);
+  const workspaceTeams = reference ? ctx.teams.inWorkspace(reference.hostId, reference.id) : [];
+  const owned = workspaceTeams.length === 1 && workspaceTeams[0].workspaceOwnership === "dedicated" ? workspaceTeams[0] : undefined;
+  const label = presentation ? presentation.title : owned && !rootAgent ? owned.composition.name : ws
     ? workspaceRowLabel({ customTitle: node.sharedWorkspace ? null : ws.customTitle, name: ws.label, singleAgent: !!node.agentKey, agentTitle: root?.title })
     : undefined;
   const emptied = useEmptiedWorkspaces(node, ctx);
@@ -2217,7 +2240,7 @@ function WorkspaceRow({
   );
   const del = useDelete(deleteTarget, ws?.project ?? null, ctx.view.navigation.openProject);
   const rename = useRename(node.sharedWorkspace ? null : reference ?? null, ws?.title ?? null);
-  const payload = useSessionPayload(node.key, rootAgent, label, ctx);
+  const payload = useSessionPayload(node.key, rootAgent, membership ? root?.title ?? label : label, ctx);
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   const open_ = () =>
     rootAgent
@@ -2225,8 +2248,6 @@ function WorkspaceRow({
       : reference && ctx.view.navigation.openWorkspace(reference);
   if (!ws || !reference || label === undefined || (node.agentKey && !rootAgent)) return null;
   const { p } = ctx;
-  const membership = node.agentKey && rootAgent ? ctx.teams.byAgent(rootAgent.hostId, rootAgent.id) : undefined;
-  const workspaceTeams = ctx.teams.inWorkspace(reference.hostId, reference.id);
   const canOpenTeam = ctx.teamHost === reference.hostId;
   const manageTeam = membership && canOpenTeam ? () => openManagedTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : childAgents.size;
@@ -2284,8 +2305,8 @@ function WorkspaceRow({
       depth={depth}
       active={active}
       label={hiddenSessions > 0
-        ? `${t("openRow", { name: label })} · ${t("collapsedBelow", { n: hiddenSessions })}`
-        : t("openRow", { name: label })}
+        ? `${t("openRow", { name: presentation?.customName ? label + " · " + presentation.customName : label })} · ${t("collapsedBelow", { n: hiddenSessions })}`
+        : t("openRow", { name: presentation?.customName ? label + " · " + presentation.customName : label })}
       onPress={open_}
       onLongPress={(event) => setMenu(menuAnchor(event))}
       ctx={ctx}
@@ -2298,7 +2319,7 @@ function WorkspaceRow({
           <Leading
             node={node}
             mark={
-              rootAgent && root?.provider ? (
+              membership ? <TeamAgentMark view={membership} p={p} /> : rootAgent && root?.provider ? (
                 <ProviderMark provider={root.provider} p={ctx.p} />
               ) : (
                 <Glyph name="FolderGit2" ctx={ctx} />
@@ -2335,9 +2356,9 @@ function WorkspaceRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
-            {membership ? <TeamAnnotation view={membership} rowTitle={label} p={p} /> : <TeamWorkspaceSummary teams={workspaceTeams} p={p} />}
+            {membership ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : <TeamWorkspaceSummary teams={workspaceTeams} p={p} />}
             {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
-            {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={ws.branch} p={p} />}
+            {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team ?? (!rootAgent ? owned : undefined), reference, badge.folder)} /> : <BranchLabel branch={ws.branch} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
             {running > 0 ? (
               <Text numberOfLines={1} style={{ color: p.running, fontSize: 12 }}>{t("runningBelow", { n: running })}</Text>
@@ -2374,6 +2395,7 @@ function AgentRow({
   const reference = ctx.agentRefs.get(node.key);
   const agent = useAgent(reference ?? node.key, (a) => ({
     label: a.title ?? a.provider,
+    title: a.title,
     provider: a.provider,
     status: a.status,
     requiresAttention: a.requiresAttention,
@@ -2398,11 +2420,15 @@ function AgentRow({
     [reference],
   );
   const del = useDelete(deleteTarget, workspace?.project ?? null, ctx.view.navigation.openProject);
+  const membership = reference ? ctx.teams.byAgent(reference.hostId, reference.id) : undefined;
+  const section = useContext(TeamTreeContext);
+  const inOwnTeam = !!membership && section === projectTeamRowKey(membership.team);
+  const presentation = useTeamRowPresentation(membership, agent?.title, inOwnTeam);
+  const title = presentation?.title ?? agent?.label;
   const payload = useSessionPayload(node.key, reference, agent?.label, ctx);
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   if (!agent || !reference) return null;
   const { p } = ctx;
-  const membership = ctx.teams.byAgent(reference.hostId, reference.id);
   const manageTeam = membership && ctx.teamHost === reference.hostId
     ? () => openManagedTeam(membership.team)
     : undefined;
@@ -2452,7 +2478,7 @@ function AgentRow({
     <Row
       depth={depth}
       active={active}
-      label={t("openAgentRow", { name: agent.label })}
+      label={t("openAgentRow", { name: presentation?.customName ? title + " · " + presentation.customName : title ?? agent.label })}
       onPress={() => ctx.view.navigation.openAgent(reference)}
       onLongPress={(event) => setMenu(menuAnchor(event))}
       ctx={ctx}
@@ -2464,7 +2490,7 @@ function AgentRow({
           ) : null}
           <Leading
             node={node}
-            mark={<ProviderMark provider={agent.provider} p={ctx.p} />}
+            mark={membership ? <TeamAgentMark view={membership} p={p} /> : <ProviderMark provider={agent.provider} p={ctx.p} />}
             open={open}
             hovered={hovered}
             ctx={ctx}
@@ -2472,7 +2498,7 @@ function AgentRow({
           <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
             <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
-                {agent.label}
+                {title}
               </Text>
               {away && node.ownsWorkspace ? <DiffStat workspaceKey={away} ctx={ctx} /> : null}
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE }}>
@@ -2489,9 +2515,9 @@ function AgentRow({
               )}
               <CompactToggle node={node} open={open} ctx={ctx} />
             </View>
-            {membership ? <TeamAnnotation view={membership} rowTitle={agent.label} p={p} /> : null}
+            {membership ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null}
             {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
-            {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : <BranchLabel branch={workspace?.branch ?? null} p={p} />}
+            {worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team, agent.workspace, badge.folder)} /> : <BranchLabel branch={workspace?.branch ?? null} p={p} />}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
           </View>
         </>

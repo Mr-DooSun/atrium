@@ -7,6 +7,8 @@ import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
 import { teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
 import type { Palette } from "../look";
 import { teamText } from "./strings";
+import { TEAM_SESSION_STATUS } from "./status";
+import { teamSessionPresentation } from "./sidebar-logic";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
   const [attempt, setAttempt] = useState(0);
@@ -25,14 +27,14 @@ function Stream({ hostId, onChange, retry }: { hostId: string; onChange(teams: r
       onChange(event.collection.teams);
     } else {
       setFailed(true);
-      onChange([]);
+      // Keep the last valid roster until the retry returns an authoritative snapshot.
     }
   }, [hostId, onChange]);
   const live = useSubscription(teamSnapshots, { hostId }, receive);
   const lost = failed || live.status === "error" || live.status === "closed";
   useEffect(() => {
     if (!lost) return;
-    onChange([]);
+    // Do not briefly expose excluded team sessions as ordinary rows during reconnect.
     const timer = setTimeout(retry, 10_000);
     return () => clearTimeout(timer);
   }, [lost, onChange, retry]);
@@ -68,19 +70,30 @@ const stateLabel = {
   cancelled: "statusCancelled",
 } as const satisfies Record<TeamDisplayState, string>;
 
-export function TeamAnnotation({ view, rowTitle, p }: { view: TeamAgentView; rowTitle?: string; p: Palette }) {
-  const { t } = useTranslation(teamText);
-  const role = view.kind === "leader" ? t("leader") : view.kind === "previous-leader" ? t("previousLeader")
+export function TeamAgentMark({ view, p }: { view: TeamAgentView; p: Palette }) {
+  return <Icon name={view.kind === "leader" ? "Crown" : view.kind === "previous-leader" ? "UserRound" : "Users"} size={15} color={p.muted} />;
+}
+
+function roleTitle(view: TeamAgentView, t: (key: "leader" | "previousLeader" | "planner" | "role") => string) {
+  return view.kind === "leader" ? t("leader") : view.kind === "previous-leader" ? t("previousLeader")
     : view.kind === "planner" ? t("planner") : view.role?.name ?? t("role");
-  const state = teamDisplayState(view.team);
-  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
-  const parts = [view.team.composition.name, role].filter((part, i, all) => part !== rowTitle && all.indexOf(part) === i);
-  if (view.kind === "leader") parts.push(t(stateLabel[state]));
+}
+
+export function useTeamRowPresentation(view: TeamAgentView | undefined, title: string | null | undefined, inOwnTeam: boolean) {
+  const { t } = useTranslation(teamText);
+  return view ? teamSessionPresentation(title, view, roleTitle(view, t), inOwnTeam) : undefined;
+}
+
+export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, p }: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: Palette }) {
+  const { t } = useTranslation(teamText);
+  const role = roleTitle(view, t);
+  const state = view.session.status;
+  const color = ["failed", "creation-failed", "missing"].includes(state) ? p.danger : state === "running" || state === "creating" ? p.running : state === "blocked" ? p.warning : p.muted;
+  const parts = (inOwnTeam ? [customName ?? ""] : [view.team.composition.name, role]).filter((part, i, all) => !!part && part !== rowTitle && all.indexOf(part) === i);
+  parts.push(t(TEAM_SESSION_STATUS[view.session.status]));
   // The row title already names the team or role when Paseo displays that same name.
-  if (parts.length === 0) parts.push(role);
   return (
     <View style={{ flexDirection: "row", gap: 4, alignItems: "center", minWidth: 0 }}>
-      <Icon name={view.kind === "leader" ? "Crown" : "Users"} size={12} color={color} />
       <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>
         {parts.join(" · ")}
       </Text>

@@ -178,3 +178,43 @@ test("initial list and reconnected subscription reconcile existing sessions with
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("record deletion is host and revision scoped, terminal only, with no session or workspace deletion", async () => {
+  const home = await mkdtemp(join(tmpdir(), "atrium-team-delete-rpc-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  clearOwnHostId();
+  try {
+    const handlers = new Map<string, (input: never, context: never) => Promise<unknown>>();
+    registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); }, addHook() { return () => {}; } } as never);
+    const context = { paseo: {
+      hosts: { list: async () => ({ self: { serverId: input.hostId } }) },
+      projects: { list: async () => ({ projects: [{ projectId: input.projectId, projectKind: "directory", projectRootPath: home }] }) },
+      agents: { list: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null } }) },
+      workspaces: {
+        list: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null } }),
+        ref: () => ({ refresh: async () => null }),
+        archive: async () => assert.fail("record deletion must never archive a workspace"),
+      },
+    } };
+    const store = await teamStoreFor(context as never, input.hostId);
+    await store.create({ ...input, workspaceId: null });
+    await store.create({ ...input, id: "other-team", workspaceId: null });
+    const call = (name: string, params: object) => handlers.get(name)!(params as never, context as never);
+    const scope = { hostId: input.hostId, id: input.id };
+    assert.deepEqual(await call("team.record.delete", { ...scope, expectedRevision: 0 }), { status: "error", code: "invalid-state" });
+    await store.mutate(input.id, 0, team => ({ ...team, status: "cancelled" }));
+    assert.equal((await store.get(input.id))?.closedAt, (await store.get(input.id))?.updatedAt);
+    assert.deepEqual(await call("team.record.delete", { ...scope, hostId: "foreign", expectedRevision: 1 }), { status: "error", code: "host-mismatch" });
+    const conflict = await call("team.record.delete", { ...scope, expectedRevision: 0 }) as { status: string };
+    assert.equal(conflict.status, "conflict");
+    assert.deepEqual(await call("team.worktree.inspect", scope), { status: "ready", worktrees: [{ id: input.id, kind: "primary", state: "not-applicable" }] });
+    assert.deepEqual(await call("team.record.delete", { ...scope, expectedRevision: 1 }), { status: "deleted" });
+    assert.equal(await store.get(input.id), null);
+    assert.equal((await store.get("other-team"))?.status, "draft");
+  } finally {
+    if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous;
+    clearOwnHostId();
+    await rm(home, { recursive: true, force: true });
+  }
+});

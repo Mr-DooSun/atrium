@@ -254,6 +254,27 @@ function isVerifiedOwnedWorktree(workspace: WorkspaceSnapshot, branch: string): 
     checkout.mainRepoRoot === workspace.projectRootPath;
 }
 
+/** Read-only exact ownership verification for the persisted primary workspace. */
+export function verifyPrimaryWorktree(hostId: string, teamId: string, projectId: string,
+  workspace: WorkspaceSnapshot, project: { projectKind: string; projectRootPath: string | null }): { mode: "directory" } | { mode: "worktree"; branch: string; baseRef: string; path: string } {
+  const metadata = teamWorkspaceMetadataSchema.safeParse(workspace.metadata?.[teamWorkspaceMetadataKey]);
+  if (!metadata.success || metadata.data.hostId !== hostId || metadata.data.teamId !== teamId ||
+      metadata.data.projectId !== projectId || workspace.id !== plannedTeamWorkspaceId(hostId, teamId) ||
+      workspace.projectId !== projectId || workspace.archivingAt || workspace.background || workspace.internal ||
+      !project.projectRootPath || workspace.projectRootPath !== project.projectRootPath ||
+      ("archivedAt" in workspace && workspace.archivedAt != null)) refuse("ownership-mismatch");
+  if (metadata.data.version === 1) {
+    if (workspace.workspaceKind === "worktree" || workspace.workspaceDirectory !== project.projectRootPath) refuse("ownership-mismatch");
+    return { mode: "directory" };
+  }
+  const branch = plannedTeamBranch(hostId, teamId);
+  if (project.projectKind !== "git" || workspace.projectKind !== "git" || workspace.workspaceKind !== "worktree" ||
+      metadata.data.branch !== branch || workspace.worktreeSlug !== plannedTeamWorktreeSlug(hostId, teamId) ||
+      !isVerifiedOwnedWorktree(workspace, branch) || !workspace.workspaceDirectory ||
+      workspace.workspaceDirectory === project.projectRootPath) refuse("ownership-mismatch");
+  return { mode: "worktree", branch, baseRef: metadata.data.baseRef, path: workspace.workspaceDirectory };
+}
+
 function verifyWorktree(hostId: string, target: TeamWorktreeTarget, workspace: WorkspaceSnapshot): TeamWorktreeObservation {
   const actual = worktreeMetadataSchema.safeParse(workspace.metadata?.[worktreeMetadataKey]);
   const expected = worktreeMetadata(hostId, target);

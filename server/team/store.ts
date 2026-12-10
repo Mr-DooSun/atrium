@@ -126,10 +126,32 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
           (next.status !== current.status && !canTransitionTeam(current.status, next.status))) {
         throw new TeamStoreError("invalid-team");
       }
-      const parsed = TeamRecordSchema.safeParse({ ...next, updatedAt: now(), revision: current.revision + 1 });
+      const updatedAt = now();
+      // Stamp terminal transitions at the transaction boundary, including callers
+      // that do not use transitionTeam. Never rewrite a historical closure time.
+      const closedAt = current.status === "closed" || current.status === "cancelled"
+        ? current.closedAt ?? current.updatedAt
+        : next.status === "closed" || next.status === "cancelled" ? updatedAt : undefined;
+      const { closedAt: _ignored, ...record } = next;
+      const parsed = TeamRecordSchema.safeParse({ ...record, updatedAt, ...(closedAt ? { closedAt } : {}), revision: current.revision + 1 });
       if (!parsed.success) throw new TeamStoreError("invalid-team");
       await write({ ...collection, teams: collection.teams.map(team => team.id === id ? parsed.data : team) });
       return { status: "saved", team: parsed.data };
+    });
+  }
+
+  /** Drop only a terminal record after a fresh, caller-provided resource check. */
+  function deleteRecord(id: string, revision: number, verify: (team: TeamRecord) => Promise<boolean>) {
+    return serialize(file, async () => {
+      const collection = await list();
+      const current = collection.teams.find(team => team.id === id);
+      if (!current) return { status: "not-found" as const };
+      if (revision !== current.revision) return { status: "conflict" as const, team: current };
+      if (!["closed", "cancelled"].includes(current.status) ||
+          !current.worktrees.every(worktree => ["deleted", "cancelled"].includes(worktree.status)) ||
+          !await verify(current)) return { status: "error" as const, code: "invalid-state" as const };
+      await write({ ...collection, teams: collection.teams.filter(team => team.id !== id) });
+      return { status: "deleted" as const };
     });
   }
 
@@ -163,6 +185,6 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
     });
   }
 
-  return { list, get, create, clone, mutate, saveDraft, subscribe };
+  return { list, get, create, clone, mutate, deleteRecord, saveDraft, subscribe };
 }
 export type TeamStore = ReturnType<typeof createTeamStore>;

@@ -7,8 +7,8 @@ import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { TeamRecordSchema, type TeamRecord, type TeamSession, type TeamWorktree } from "../shared/team/model";
-import { finalizeTeamClosure, type TeamClosureOptions } from "../server/team/cleanup";
-import { plannedAgentId, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
+import { finalizeTeamClosure, cleanRecordedWorktree, inspectRecordedWorktrees, type TeamClosureOptions } from "../server/team/cleanup";
+import { plannedAgentId, plannedTeamBranch, plannedTeamWorkspaceId, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
 
 const hostId = "host";
 const teamId = "team";
@@ -33,6 +33,7 @@ type TestAgent = {
   activeTurn: null; pendingPermissions: []; labels: Record<string, string>;
 };
 type TestWorkspace = {
+  workspaceKind?: string; projectKind?: string; worktreeSlug?: string; gitRuntime?: { isPaseoOwnedWorktree: boolean; currentBranch: string }; metadata?: Record<string, unknown>;
   id: string; projectId: string; workspaceDirectory: string; projectRootPath: string; status: string; archivingAt: null;
 };
 type TestTerminal = { id: string; workspaceId: string; cwd: string; name: string };
@@ -40,7 +41,7 @@ function session(id: string, workspace: string, status: TeamSession["status"] = 
   return { id, agentId: agentId(id), workspaceId: workspace, status, createdAt: now, ai };
 }
 
-function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
+function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: boolean } = {}) {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), "atrium-team-cleanup-")));
   const source = join(temp, "source");
   git(temp, "init", "-b", "main", source);
@@ -51,8 +52,10 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
   writeFileSync(join(source, "base.txt"), "base");
   git(source, "add", "base.txt");
   git(source, "commit", "-m", "base");
-  const worktree = join(temp, plannedWorktreeSlug(hostId, teamId, worktreeId));
-  git(source, "worktree", "add", "-b", "task", worktree);
+  const candidateId = options.primary ? plannedTeamWorkspaceId(hostId, teamId) : ownedWorkspaceId;
+  const branch = options.primary ? plannedTeamBranch(hostId, teamId) : "task";
+  const worktree = join(temp, options.primary ? plannedTeamWorktreeSlug(hostId, teamId) : plannedWorktreeSlug(hostId, teamId, worktreeId));
+  git(source, "worktree", "add", "-b", branch, worktree);
   const owned: TeamWorktree = { id: worktreeId, workspaceId: ownedWorkspaceId, path: worktree, branch: "task", baseRef: "main", status: "created" };
   let team = TeamRecordSchema.parse({
     ...createTeamDraft({ id: teamId, hostId, projectId, workspaceId, createdAt: now, composition: {
@@ -68,17 +71,26 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
     ],
     worktrees: options.withWorktree === false ? [] : [owned],
   });
+  if (options.primary) team = TeamRecordSchema.parse({
+    ...team, workspaceId: candidateId, workspaceOwnership: "dedicated",
+    leader: { ...team.leader!, workspaceId: candidateId },
+    members: team.members.map(member => ({ ...member, workspaceId: candidateId })),
+    worktrees: [],
+  });
   const agents = new Map<string, TestAgent>();
   const workspaces = new Map<string, TestWorkspace>();
   for (const [id, workspace, parent] of [["lead", workspaceId, null], ["worker", ownedWorkspaceId, "lead"], ["child", ownedWorkspaceId, "worker"]] as const) {
     agents.set(agentId(id), {
-      id: agentId(id), workspaceId: workspace, cwd: workspace === workspaceId ? source : worktree,
+      id: agentId(id), workspaceId: options.primary ? candidateId : workspace, cwd: options.primary || workspace !== workspaceId ? worktree : source,
       status: "idle", archivedAt: null, activeTurn: null, pendingPermissions: [],
       labels: parent ? { "paseo.parent-agent-id": agentId(parent) } : {},
     });
   }
   workspaces.set(workspaceId, { id: workspaceId, projectId, workspaceDirectory: source, projectRootPath: source, status: "done", archivingAt: null });
-  workspaces.set(ownedWorkspaceId, { id: ownedWorkspaceId, projectId, workspaceDirectory: worktree, projectRootPath: source, status: "done", archivingAt: null });
+  workspaces.set(candidateId, { id: candidateId, projectId, workspaceDirectory: worktree, projectRootPath: source, status: "done", archivingAt: null,
+    ...(options.primary ? { workspaceKind: "worktree", projectKind: "git", worktreeSlug: plannedTeamWorktreeSlug(hostId, teamId), gitRuntime: { isPaseoOwnedWorktree: true, currentBranch: branch },
+      metadata: { "atrium.team.workspace": { version: 2, hostId, projectId, teamId, mode: "worktree", branch, baseRef: git(source, "rev-parse", "HEAD").trim() } } } : {}),
+  });
   const archived: string[] = [];
   const workspaceArchives: string[] = [];
   const terminals: TestTerminal[] = [];
@@ -120,13 +132,14 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
         requestId: "synthetic",
       };
     } },
+    projects: { list: async () => ({ projects: [{ projectId, projectKind: "git", projectRootPath: source }] }) },
     workspaces: {
       list: async () => ({ entries: [...workspaces.values()], pageInfo: { hasMore: false, nextCursor: null } }),
       ref: (id: string) => ({ refresh: async () => workspaces.get(id) ?? null }),
       archive: async (id: string) => {
         workspaceArchives.push(id);
         if (failArchive) throw new Error("Synthetic failure");
-        assert.equal(id, ownedWorkspaceId);
+        assert.equal(id, candidateId);
         git(source, "worktree", "remove", worktree);
         workspaces.delete(id);
         if (loseArchiveResponse) throw new Error("Synthetic disconnected acknowledgment");
@@ -156,15 +169,18 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
       return workspace ? { workspaceId: workspace.id, path: workspace.workspaceDirectory } : null;
     },
   };
-  const close = async (calledHost = hostId) => finalizeTeamClosure({ store, adapter, paseo, hostId: calledHost, teamId, overrides: {
+  const cleanupOptions = (calledHost = hostId): TeamClosureOptions => ({ store, adapter, paseo, hostId: calledHost, teamId, overrides: {
     getOwnHostId: async () => hostId,
   } });
+  const close = async (calledHost = hostId) => finalizeTeamClosure(cleanupOptions(calledHost));
+  const clean = async () => cleanRecordedWorktree(cleanupOptions(), team, options.primary ? teamId : worktreeId, options.primary ? "primary" : "member");
+  const inspect = async () => (await inspectRecordedWorktrees(cleanupOptions(), team)).find(item => item.kind === (options.primary ? "primary" : "member"))!;
   const foreign = (cwd: string, parent?: string, workspace = workspaceId, isArchived = false): TestAgent => ({
     id: "foreign", workspaceId: workspace, cwd, status: "idle", archivedAt: isArchived ? now : null, activeTurn: null,
     pendingPermissions: [], labels: parent ? { "paseo.parent-agent-id": agentId(parent) } : {},
   });
   return {
-    source, worktree, agents, workspaces, terminals, archived, workspaceArchives, close, foreign, adapter, get team() { return team; },
+    source, worktree, candidateId, branch, agents, workspaces, terminals, archived, workspaceArchives, close, clean, inspect, foreign, adapter, get team() { return team; },
     failTerminalList() { failTerminalList = true; },
     scopedTerminalOnly() { scopedTerminalOnly = true; },
     openLateTerminal(terminal: TestTerminal) { lateTerminal = terminal; },
@@ -178,7 +194,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean } = {}) {
   };
 }
 
-test("closure archives owned real descendants leaf-first, deletes an integrated clean worktree, and is idempotent", async t => {
+test("closure archives owned descendants and preserves an integrated clean worktree until explicit cleanup", async t => {
   const f = fixture();
   t.after(f.dispose);
   writeFileSync(join(f.worktree, "work.txt"), "finished");
@@ -189,10 +205,13 @@ test("closure archives owned real descendants leaf-first, deletes an integrated 
   const closed = await f.close();
   assert.equal(closed.status, "closed");
   assert.deepEqual(f.archived, ["child", "worker", "lead"]);
-  assert.equal(closed.worktrees[0].status, "deleted");
-  assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
-  const retried = await f.close();
-  assert.deepEqual(retried, closed);
+  assert.equal(closed.worktrees[0].status, "retained");
+  assert.deepEqual(f.workspaceArchives, []);
+  assert.equal((await f.inspect()).state, "safe");
+  const cleaned = await f.clean();
+  assert.equal(cleaned.worktrees[0].status, "deleted");
+  const retried = await f.clean();
+  assert.deepEqual(retried, cleaned);
   assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
 });
 
@@ -230,6 +249,11 @@ for (const scenario of ["dirty", "ignored", "unmerged", "self-base", "locked", "
     assert.equal(closed.status, "closed");
     assert.equal(closed.worktrees[0].status, "retained");
     assert.equal(closed.worktrees[0].path, f.worktree);
+    const inspection = await f.inspect();
+    assert.notEqual(inspection.state, "safe");
+    if (scenario === "dirty" || scenario === "ignored") assert.equal(inspection.state, "dirty");
+    if (scenario === "unmerged") assert.equal(inspection.state, "unmerged");
+    await assert.rejects(f.clean(), /invalid-state/);
     assert.deepEqual(f.workspaceArchives, []);
   });
 }
@@ -262,6 +286,7 @@ test("foreign historical agent on the same directory under a different workspace
   const closed = await f.close();
   assert.equal(closed.status, "closed");
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -271,6 +296,7 @@ test("another workspace using the same path prevents worktree archive", async t 
   f.workspaces.set("foreign", { id: "foreign", projectId: "other-project", workspaceDirectory: f.worktree, projectRootPath: f.source, status: "done", archivingAt: null });
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -297,10 +323,12 @@ test("workspace archive uncertainty retains the known path; a lost success respo
   f.fail();
   const retained = await f.close();
   assert.equal(retained.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   const other = fixture();
   t.after(other.dispose);
   other.lostResponse();
-  const removed = await other.close();
+  await other.close();
+  const removed = await other.clean();
   assert.equal(removed.status, "closed");
   assert.equal(removed.worktrees[0].status, "deleted");
 });
@@ -350,7 +378,7 @@ test("a late created reservation is verified and archived before final closure",
   assert.deepEqual(f.archived, ["child", "worker", "lead"]);
 });
 
-test("an agent using a symlink to the worktree prevents automatic cleanup", async t => {
+test("an agent using a symlink to the worktree prevents explicit cleanup", async t => {
   const f = fixture();
   t.after(f.dispose);
   const alias = join(f.source, "alias");
@@ -358,6 +386,7 @@ test("an agent using a symlink to the worktree prevents automatic cleanup", asyn
   f.agents.set("foreign", f.foreign(alias));
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -370,6 +399,7 @@ test("a terminal owned by the candidate workspace blocks cleanup even with a cwd
   const closed = await f.close();
   assert.equal(closed.status, "closed");
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -381,6 +411,7 @@ test("a terminal in another workspace launched inside the candidate worktree or 
   f.terminals.push({ id: "terminal", workspaceId, cwd: alias, name: "Shell" });
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -388,8 +419,9 @@ test("an unrelated terminal with a known workspace and working directory does no
   const f = fixture();
   t.after(f.dispose);
   f.terminals.push({ id: "terminal", workspaceId, cwd: f.source, name: "Shell" });
-  const closed = await f.close();
-  assert.equal(closed.worktrees[0].status, "deleted");
+  await f.close();
+  const cleaned = await f.clean();
+  assert.equal(cleaned.worktrees[0].status, "deleted");
   assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
 });
 
@@ -405,6 +437,7 @@ for (const scenario of ["unavailable", "unknown-workspace", "invalid-cwd", "dupl
     const closed = await f.close();
     assert.equal(closed.status, "closed");
     assert.equal(closed.worktrees[0].status, "retained");
+    await assert.rejects(f.clean(), /invalid-state/);
     assert.deepEqual(f.workspaceArchives, []);
   });
 }
@@ -415,6 +448,7 @@ test("a terminal opened after the first worktree preflight blocks archive on the
   f.openLateTerminal({ id: "late", workspaceId, cwd: f.worktree, name: "Shell" });
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -424,6 +458,7 @@ test("another team owning the same candidate workspace preserves the worktree", 
   f.otherTeam({ ...f.team, id: "other-team", workspaceId: ownedWorkspaceId, members: [], leader: null, worktrees: [] });
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -442,13 +477,14 @@ test("inconsistent observed session identity cannot be treated as confirmed arch
   assert.deepEqual(f.workspaceArchives, []);
 });
 
-test("foreign occupancy on a later SDK page also blocks automatic worktree cleanup", async t => {
+test("foreign occupancy on a later SDK page also blocks explicit worktree cleanup", async t => {
   const f = fixture();
   t.after(f.dispose);
   f.agents.set("foreign", f.foreign(f.worktree));
   f.paginate();
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -471,6 +507,7 @@ for (const scenario of ["untracked", "ignored"] as const) test(`${scenario} subm
   if (scenario === "ignored") assert.equal(git(f.worktree, "status", "--porcelain", "--ignore-submodules=none"), "");
   const closed = await f.close();
   assert.equal(closed.worktrees[0].status, "retained");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
@@ -490,5 +527,51 @@ test("an absent known session is not removed when exact lookup fails or the glob
   const unavailable = await f.close();
   assert.equal(unavailable.status, "closing");
   assert.equal(unavailable.members[0].status, "idle");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("primary Git workspace is preserved on close, independently inspected and cleaned after merge", async t => {
+  const f = fixture({ primary: true });
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "result.txt"), "work");
+  git(f.worktree, "add", "result.txt");
+  git(f.worktree, "commit", "-m", "work");
+  const closed = await f.close();
+  assert.equal(closed.status, "closed");
+  assert.deepEqual(f.workspaceArchives, []);
+  assert.equal((await f.inspect()).state, "unmerged");
+  await assert.rejects(f.clean(), /invalid-state/);
+  git(f.source, "merge", "--ff-only", f.branch);
+  assert.equal((await f.inspect()).state, "safe");
+  const cleaned = await f.clean();
+  assert.equal(cleaned.primaryWorktreeCleanup?.status, "deleted");
+  assert.equal(cleaned.workspaceId, f.candidateId);
+  assert.deepEqual(f.workspaceArchives, [f.candidateId]);
+  assert.equal((await f.inspect()).state, "deleted");
+  assert.deepEqual(await f.clean(), cleaned);
+});
+
+test("primary cleanup durable pending evidence preserves retry after lost transaction", async t => {
+  const f = fixture({ primary: true });
+  t.after(f.dispose);
+  await f.close();
+  f.edit(team => ({ ...team, primaryWorktreeCleanup: { workspaceId: f.candidateId, path: f.worktree, branch: f.branch, status: "cleaning" } }));
+  // Simulate a daemon archive that completed before the final record write.
+  git(f.source, "worktree", "remove", f.worktree);
+  f.workspaces.delete(f.candidateId);
+  const cleaned = await f.clean();
+  assert.equal(cleaned.primaryWorktreeCleanup?.status, "deleted");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("orphaned primary Git registration is not a confirmed deletion", async t => {
+  const f = fixture({ primary: true });
+  t.after(f.dispose);
+  await f.close();
+  f.edit(team => ({ ...team, primaryWorktreeCleanup: { workspaceId: f.candidateId, path: f.worktree, branch: f.branch, status: "cleaning" } }));
+  rmSync(f.worktree, { recursive: true, force: true });
+  f.workspaces.delete(f.candidateId);
+  assert.equal((await f.inspect()).state, "unknown");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
