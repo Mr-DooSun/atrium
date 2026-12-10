@@ -8,6 +8,7 @@ import * as view from "../shared/team/view";
 import * as operations from "../shared/team/operations-rpc";
 import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as status from "../client/team/status";
+import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
 
 const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
@@ -20,7 +21,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 function setup() {
   const { react, mount } = createReact();
   let listStatus: "ready" | "loading" | "error" = "ready";
-  let stream: "open" | "closed" | "error" = "open";
+  let stream: "live" | "closed" | "error" = "live";
   let records = [fixture("alpha", "p1", "draft"), fixture("beta", "p2", "active"), fixture("ended", "p2", "closed"), fixture("foreign", "p2", "active", "other")];
   const calls: any[] = [];
   let inspectionRows: any[] = [];
@@ -29,7 +30,7 @@ function setup() {
     react, modules: {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
-        useProjects: () => [{ key: "One", items: [{ id: "p1" }] }, { key: "Two", items: [{ id: "p2" }] }],
+        useProjects: ({ groupBy }: any) => [{ key: groupBy({ displayName: "One", rootPath: "/one" }), items: [{ id: "p1" }] }, { key: groupBy({ displayName: "Two", rootPath: "/two" }), items: [{ id: "p2" }] }],
         useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
         useRpc: (contract: { name: string }) => async (input: unknown) => {
           calls.push([contract.name, plain(input)]);
@@ -38,7 +39,7 @@ function setup() {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
-      "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
+      "./form": form, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
   });
@@ -46,7 +47,7 @@ function setup() {
   const elements = (name: string) => findAll(screen.tree(), el => typeName(el) === name);
   const action = (label: string) => elements("Action").filter(el => el.props.label === label);
   const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
-  const details = (index = 0) => elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryDetails")[index]!.props.onPress();
+  const details = (index = 0) => elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryDetails · "))[index]!.props.onPress();
   return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
 }
 test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
@@ -63,7 +64,7 @@ test("new team starts with selected project and navigation does not launch sessi
   const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
   try {
     h.action("newTeam")[0]!.props.onPress();
-    assert.equal(h.elements("Pressable").find(el => el.props.accessibilityLabel === "Two")!.props.accessibilityState.selected, true);
+    assert.equal(h.elements("Pressable").find(el => el.props.accessibilityLabel === "Two")!.props.accessibilityState.checked, true);
     h.action("createTeam")[0]!.props.onPress();
     assert.deepEqual(opened, [{ hostId: "host", projectId: "p2" }]);
     assert.equal(h.calls.length, 0);
@@ -170,9 +171,9 @@ test("long goals stay out of the list and render as a bounded preview on demand"
   assert.ok(!preview.props.children.includes("NEVER IN PREVIEW"));
   assert.equal(h.action("cloneTeam").length, 1);
   assert.ok(h.elements("Note").some(el => String(el.props.children).includes("directoryCreated")));
-  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryHideDetails").length, 1);
+  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryHideDetails · ")).length, 1);
   h.details();
-  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryHideDetails").length, 1);
+  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryHideDetails · ")).length, 1);
   assert.equal(h.elements("Note").filter(el => String(el.props.children).includes("directoryCreated")).length, 1);
 });
 
@@ -183,7 +184,7 @@ test("team title opens management and disclosure does not navigate", () => {
   try {
     h.details();
     assert.equal(opened.length, 0);
-    h.elements("Pressable").find(el => el.props.accessibilityLabel === "beta")!.props.onPress();
+    h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("beta · "))!.props.onPress();
     assert.equal(opened.length, 1);
     assert.equal(opened[0].teamId, "beta");
     assert.equal(h.calls.length, 0);

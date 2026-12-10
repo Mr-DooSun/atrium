@@ -63,7 +63,8 @@ export const saveTeamDraft = defineRpc({
 /** Snapshot on connect and after every committed storage change. Reconnect obtains current state. */
 export const teamSnapshots = defineSubscription({
   name: "team.snapshots",
-  input: z.strictObject({ hostId }),
+  // Client generation forces the SDK to reopen a terminal subscription; never used for routing.
+  input: z.strictObject({ hostId, reconnect: z.number().int().nonnegative().optional() }),
   event: TeamListResultSchema,
 });
 

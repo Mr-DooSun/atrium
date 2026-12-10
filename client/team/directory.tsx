@@ -10,6 +10,7 @@ import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS } from "./status";
 import { teamText } from "./strings";
+import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
 
@@ -54,9 +55,10 @@ function Directory(props: PluginScreenProps) {
   const p = palette(props.theme.colors);
   const hostId = props.host.id;
   const records = useTeamRecords(hostId);
-  const projects = useProjects({ where: project => project.ref.hostId === hostId, groupBy: project => project.displayName });
-  const options = projects.flatMap(group => group.items.map(ref => ({ id: ref.id, label: String(group.key) })));
-  const projectName = (id: string) => options.find(option => option.id === id)?.label ?? t("directoryProjectUnavailable");
+  const projects = useProjects({ where: project => project.ref.hostId === hostId, groupBy: project => JSON.stringify({ label: project.displayName, path: project.rootPath }) });
+  const options = projects.flatMap(group => group.items.map(ref => ({ id: ref.id, ...JSON.parse(group.key) as { label: string; path: string } })));
+  const distinctName = (option: typeof options[number]) => options.filter(item => item.label === option.label).length > 1 ? option.label + " · " + option.path : option.label;
+  const projectName = (id: string) => { const option = options.find(item => item.id === id); return option ? distinctName(option) : t("directoryProjectUnavailable"); };
   const workspaceGroups = useWorkspaces({ where: workspace => workspace.ref.hostId === hostId,
     groupBy: workspace => JSON.stringify({ branch: workspace.branch, path: workspace.directory, kind: workspace.projectKind, projectId: workspace.projectId }) });
   const workspaceInfo = workspaceGroups.flatMap(group => group.items.map(ref => ({
@@ -65,6 +67,7 @@ function Directory(props: PluginScreenProps) {
   const [projectId, setProjectId] = useState(props.params.projectId ?? (options.length === 1 ? options[0].id : ""));
   const [creating, setCreating] = useState(false);
   const [projectQuery, setProjectQuery] = useState("");
+  const visibleProjects = options.filter(option => distinctName(option).toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -108,7 +111,7 @@ function Directory(props: PluginScreenProps) {
   };
   const confirmLabel = confirmation?.worktree ? confirmation.worktree.state === "deleted" ? "directoryReconcile" : "directoryClean" : "directoryDelete";
   const heading = (value: string) => <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 16 }}>{value}</Text>;
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 16 : 32, gap: 24, maxWidth: 1040, width: "100%", alignSelf: "center" }}>
+  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 16 : 32, gap: 24, maxWidth: 920, width: "100%", alignSelf: "center" }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: 6, minWidth: 0 }}>
         <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 28, lineHeight: 36, fontWeight: "700", letterSpacing: -0.6 }}>{t("teamDirectory")}</Text>
@@ -146,24 +149,29 @@ function Directory(props: PluginScreenProps) {
       const projectAvailable = options.some(option => option.id === team.projectId);
       const expanded = expandedId === team.id;
       const state = teamDisplayState(team);
-      const tone = state === "error" ? p.danger : state === "blocked" || state === "completion-pending" ? p.warning
-        : state === "running" || state === "closing" ? p.running : state === "closed" ? p.success : p.muted;
+      const proposal = proposalState(team);
+      const statusLabel = t(proposal ?? TEAM_DISPLAY_STATUS[state]);
+      const tone = proposal === "proposalFailed" || state === "error" ? p.danger : proposal === "proposalBlocked" || state === "blocked" || state === "completion-pending" ? p.warning
+        : proposal === "proposalAnalyzing" || proposal === "proposalStarting" || state === "running" || state === "closing" ? p.running : state === "closed" ? p.success : p.muted;
       return <View key={team.id} testID="team-directory-row" style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 14, overflow: "hidden", backgroundColor: p.background }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 12 }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={team.composition.name} disabled={!projectAvailable || busy}
+          <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: p.hover, alignItems: "center", justifyContent: "center" }}>
+            <Icon name={ended ? "Archive" : team.status === "draft" ? "FileText" : "Users"} size={18} color={tone} />
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel].join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
             onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, paddingVertical: 18, gap: 6, borderRadius: 10, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <Text numberOfLines={1} style={{ color: p.foreground, fontWeight: "600", fontSize: 16, lineHeight: 22 }}>{team.composition.name}</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, flexShrink: 1 }}>{projectName(team.projectId)}</Text>
               <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
               <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running) })}</Note>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", backgroundColor: p.hover, paddingVertical: 3, paddingHorizontal: 7, borderRadius: 6 }}>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />
+                <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{statusLabel}</Text>
+              </View>
             </View>
           </Pressable>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "32%", backgroundColor: p.hover, paddingVertical: 5, paddingHorizontal: 8, borderRadius: 7 }}>
-            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />
-            <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{t(TEAM_DISPLAY_STATUS[state])}</Text>
-          </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={t(expanded ? "directoryHideDetails" : "directoryDetails")} accessibilityState={{ expanded }}
+          <Pressable accessibilityRole="button" accessibilityLabel={t(expanded ? "directoryHideDetails" : "directoryDetails") + " · " + team.composition.name} accessibilityState={{ expanded }}
             onPress={() => setExpandedId(expanded ? null : team.id)} style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 8, backgroundColor: pressed ? p.pressed : "transparent", justifyContent: "center", alignItems: "center" })}>
             <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={17} color={p.muted} />
           </Pressable>
@@ -208,14 +216,19 @@ function Directory(props: PluginScreenProps) {
         <Note p={p}>{t("directoryChooseProject")}</Note>
         {options.length > 6 && <Field p={p} label={t("directoryProjectSearch")} value={projectQuery} onChange={setProjectQuery} />}
         <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 6 }}>
-          {options.filter(option => option.label.toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase())).map(option => <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ selected: option.id === projectId }} accessibilityLabel={option.label} onPress={() => setProjectId(option.id)}
+          <View accessibilityRole="radiogroup" style={{ gap: 6 }}>
+          {visibleProjects.map(option => <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ checked: option.id === projectId }} accessibilityLabel={distinctName(option)} onPress={() => setProjectId(option.id)}
             style={({ pressed }) => ({ flexDirection: "row", gap: 12, alignItems: "center", padding: 12, minHeight: 48, borderWidth: 1, borderColor: option.id === projectId ? p.running : p.guide, backgroundColor: pressed || option.id === projectId ? p.hover : p.background, borderRadius: 10 })}>
             <Icon name={option.id === projectId ? "CheckCircle2" : "Folder"} size={18} color={option.id === projectId ? p.running : p.muted} />
-            <Text style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: 14, lineHeight: 20 }}>{option.label}</Text>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text style={{ color: p.foreground, fontSize: 14, lineHeight: 20 }}>{option.label}</Text>
+              {distinctName(option) !== option.label && <Note p={p}>{option.path}</Note>}
+            </View>
           </Pressable>)}
+          </View>
         </ScrollView>
         {!options.length && <Note p={p}>{t("scopeUnavailable")}</Note>}
-        <Action p={p} primary label={t("createTeam")} disabled={!options.some(option => option.id === projectId)} onPress={() => { setCreating(false); openTeamScreen(hostId, projectId); }} />
+        <Action p={p} primary label={t("createTeam")} disabled={!visibleProjects.some(option => option.id === projectId)} onPress={() => { setCreating(false); openTeamScreen(hostId, projectId); }} />
         <Action p={p} label={t("cancel")} onPress={() => setCreating(false)} />
       </Modal.Content>
     </Modal>

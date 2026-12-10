@@ -10,6 +10,7 @@ type RecordState = { hostId: string; status: "loading" | "ready" | "error"; reco
  * and live snapshots carry daemon identity; a foreign response is not displayed. */
 export function useTeamRecords(hostId: string) {
   const list = useRpc(listTeams);
+  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<RecordState>({ hostId, status: "loading", records: [] });
   const events = useRef(0);
   const mounted = useRef(false);
@@ -36,7 +37,7 @@ export function useTeamRecords(hostId: string) {
     events.current++;
     accept(result);
   }, [accept, hostId]);
-  const refresh = useCallback(async () => {
+  const fetchRecords = useCallback(async () => {
     const snapshotEvent = events.current;
     try {
       const result = await list({ hostId });
@@ -50,12 +51,24 @@ export function useTeamRecords(hostId: string) {
       }
     }
   }, [accept, hostId, list]);
-  const stream = useSubscription(teamSnapshots, { hostId }, receive);
+  const stream = useSubscription(teamSnapshots, { hostId, reconnect: attempt }, receive);
+  const disconnected = stream.status === "closed" || stream.status === "error" || state.status === "error";
+  // A terminal SDK subscription does not automatically reconnect. Retain the last known records
+  // while we reopen it on a bounded interval; a new generation receives an authoritative snapshot.
+  useEffect(() => {
+    if (!disconnected) return;
+    const timer = setTimeout(() => setAttempt(value => value + 1), 10_000);
+    return () => clearTimeout(timer);
+  }, [disconnected, attempt, hostId]);
+  const refresh = useCallback(async () => {
+    if (disconnected) setAttempt(value => value + 1);
+    await fetchRecords();
+  }, [disconnected, fetchRecords]);
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    void fetchRecords();
     return () => { mounted.current = false; };
-  }, [refresh]);
+  }, [fetchRecords]);
   const applyRecord = useCallback((team: TeamRecord) => {
     if (team.hostId !== hostId || route.current !== hostId || removed.current.ids.has(team.id)) return;
     events.current++;
