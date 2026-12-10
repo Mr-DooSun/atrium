@@ -15,3 +15,9 @@ test("project plus popup clamps to a narrow viewport and handles missing anchor"
 test("the measured height is used when wrapping labels near the bottom", () => {
   assert.deepEqual(projectAddPosition({ x: 278, y: 700, width: 24, height: 24 }, 1000, 800, 110), { left: 118, top: 587, width: 184 });
 });
+
+test("project settings popup has room for detail labels and clamps even on a compact viewport", () => {
+  const anchor = { x: 278, y: 100, width: 24, height: 24 };
+  assert.deepEqual(projectAddPosition(anchor, 1000, 800, 154, 246), { left: 56, top: 127, width: 246 });
+  assert.deepEqual(projectAddPosition(anchor, 200, 300, 154, 246), { left: 8, top: 127, width: 184 });
+});

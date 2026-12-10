@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
 import * as projectGroupsRpc from "../shared/project-groups.ts";
 import * as orderRpc from "../shared/project-order.ts";
-import { createReact, loadClient, plain } from "./helpers/client-sandbox.ts";
+import { projectAddPosition } from "../client/project-add-position.ts";
+import { createReact, loadClient, plain, findAll, textOf } from "./helpers/client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const KEY = ["projectOrder", 2];
@@ -173,4 +174,51 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     assert.deepEqual(toasts, ["groupsFailed"]);
   });
 
+});
+
+describe("project actions popup", () => {
+  function render(overrides: Any = {}) {
+    const calls: string[] = [];
+    const p = { foreground: "#eee", muted: "#aaa", guide: "#444", hover: "#111", selected: "#333", pressed: "#555", danger: "#f66" };
+    const { ProjectMenu } = loadClient<Any>("client/project-order.tsx", [], {
+      modules: {
+        "react-native": { Modal: "Modal", Pressable: "Pressable", View: "View", Text: "Text", useWindowDimensions: () => ({ width: 800, height: 600 }) },
+        "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+        "./project-add-position": { projectAddPosition },
+      },
+    });
+    const tree = ProjectMenu({ anchor: { x: 240, y: 100, width: 20, height: 20 }, open: true, name: "Repo",
+      onClose: () => calls.push("close"), onRename: () => calls.push("rename"), onProjectGroup: () => calls.push("group"),
+      onHide: () => calls.push("confirmHide"), p, ...overrides });
+    const button = (label: string) => findAll(tree, el => el.props.accessibilityRole === "button" && el.props.accessibilityLabel === label)[0];
+    return { tree, button, calls };
+  }
+  test("shows only available actions and current values; editing is not inline", () => {
+    const { tree, button } = render();
+    assert.ok(button("displayName: Repo"));
+    assert.ok(button("projectGroupOptions: noProjectGroup"));
+    assert.ok(button("hide"));
+    assert.equal(button("hide").props.accessibilityHint, "hideBody");
+    assert.doesNotMatch(textOf(tree), /dangerZone|projectGroupHint|renameFallbackProject|removeProjectHint|save/);
+    assert.equal(findAll(tree, el => el.type === "TextInput").length, 0);
+  });
+  test("each action closes the menu then opens its existing dialog or picker", () => {
+    const { button, calls } = render();
+    button("displayName: Repo").props.onPress();
+    button("projectGroupOptions: noProjectGroup").props.onPress();
+    button("hide").props.onPress();
+    assert.deepEqual(calls, ["close", "rename", "close", "group", "close", "confirmHide"]);
+  });
+  test("only shows allowed actions, including optional compact reorder", () => {
+    const { tree, button, calls } = render({ group: { name: "Team", color: 0 }, onReorder: () => {}, onHide: () => {} });
+    assert.match(textOf(tree), /Team/);
+    assert.ok(button("projectGroupOptions: Team"));
+    assert.ok(button("reorder"));
+    assert.ok(button("hide"));
+    assert.equal(button("removeProjectRegistration"), undefined);
+    button("close").props.onPress();
+    assert.deepEqual(calls, ["close"]);
+    assert.equal(render({ open: false }).tree, null);
+  });
 });

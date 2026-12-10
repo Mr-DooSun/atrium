@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -79,9 +79,9 @@ function roleTitle(view: TeamAgentView, t: (key: "leader" | "previousLeader" | "
     : view.kind === "planner" ? t("planner") : view.role?.name ?? t("role");
 }
 
-export function useTeamRowPresentation(view: TeamAgentView | undefined, title: string | null | undefined, inOwnTeam: boolean) {
+export function useTeamRowPresentation(view: TeamAgentView | undefined, title: string | null | undefined, inOwnTeam: boolean, mergedLeader = false) {
   const { t } = useTranslation(teamText);
-  return view ? teamSessionPresentation(title, view, roleTitle(view, t), inOwnTeam) : undefined;
+  return view ? teamSessionPresentation(title, view, roleTitle(view, t), inOwnTeam, mergedLeader) : undefined;
 }
 
 export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, p }: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: Palette }) {
@@ -98,6 +98,27 @@ export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, 
         {parts.join(" · ")}
       </Text>
     </View>
+  );
+}
+
+/** A merged leader shows the aggregate team state, and keeps checkout information on the same line. */
+export function TeamLeaderDetails({ team, customName, checkout, p }: {
+  team: TeamRecord; customName?: string; checkout: ReactNode; p: Palette;
+}) {
+  const { t } = useTranslation(teamText);
+  const state = teamDisplayState(team);
+  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
+  return (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(stateLabel[state])}</Text>
+        {checkout ? <View style={{ flex: 1, minWidth: 0, flexDirection: "row", overflow: "hidden", alignItems: "center", gap: 5 }}>
+          <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>{checkout}</View>
+        </View> : null}
+      </View>
+      {customName ? <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{customName}</Text> : null}
+    </>
   );
 }
 
@@ -133,15 +154,15 @@ export function TeamWorkspaceSummary({ teams, p }: { teams: readonly TeamRecord[
   return <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{t("teamCount", { n: teams.length })}</Text>;
 }
 
-export function TeamWaitingRows({ team, indent, p }: { team: TeamRecord; indent: number; p: Palette }) {
+export function TeamWaitingRows({ team, indent, compact = false, p }: { team: TeamRecord; indent: number; compact?: boolean; p: Palette }) {
   const { t } = useTranslation(teamText);
   return (
     <>
       {waitingRoles(team).map(({ role, queued }) => (
-        <View key={role.id} style={{ paddingLeft: indent, paddingVertical: 5, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View key={role.id} accessible accessibilityLabel={role.name + " · " + (queued ? t("queuedCount", { n: queued }) : t("waitingRole"))} style={{ paddingLeft: indent, paddingVertical: compact ? 3 : 5, flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Icon name="Clock" size={13} color={p.muted} />
           <Text selectable={false} numberOfLines={1} style={{ fontSize: 12, color: p.muted, flexShrink: 1 }}>
-            {role.name} · {queued ? t("queuedCount", { n: queued }) : t("waitingRole")}
+            {role.name}{queued ? " · " + t("queuedCount", { n: queued }) : compact ? "" : " · " + t("waitingRole")}
           </Text>
         </View>
       ))}
