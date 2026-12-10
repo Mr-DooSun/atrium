@@ -8,7 +8,8 @@ import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
 import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOperationError, sessionEntries } from "./operations";
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessions";
-import { readProviderCatalog } from "./provider-catalog";
+import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
+import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
@@ -95,7 +96,8 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       const workspace = await context.paseo.workspaces.ref(team.workspaceId).refresh();
       if (!workspace?.workspaceDirectory || workspace.id !== team.workspaceId || workspace.projectId !== team.projectId ||
           workspace.archivingAt || workspace.internal || workspace.background) throw new TeamSdkError("workspace-unavailable");
-      return readProviderCatalog(context.paseo, workspace.workspaceDirectory);
+      const catalog = await readProviderCatalog(context.paseo, workspace.workspaceDirectory);
+      return attachProfileQuotas(catalog, await cachedProviderUsage());
     },
     finalizeClosure: teamId => finalizeTeamClosure({ store, adapter, paseo: context.paseo, hostId, teamId }),
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),

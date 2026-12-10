@@ -766,3 +766,25 @@ test("first proposal respects an explicit single-family user preference", async 
   assert.deepEqual(approved.composition.roles.map(r => r.ai), [ai, ai]);
   assert.equal("singleFamilyReason" in approved.composition, false);
 });
+
+test("automatic proposal allocates equivalent Claude profiles by quota, preserving requested account pins and existing roles", async t => {
+  const gpt = { providerId: "codex", modelId: "gpt-coding", thinkingOptionId: null, modeId: null };
+  const low = { providerId: "claude-low", modelId: "claude-sonnet", thinkingOptionId: null, modeId: null };
+  const high = { ...low, providerId: "claude-high" };
+  const catalog = projectProviderCatalog([
+    { provider: gpt.providerId, status: "ready", enabled: true, models: [{ provider: gpt.providerId, id: gpt.modelId, label: "GPT Coding" }] },
+    { provider: low.providerId, status: "ready", enabled: true, models: [{ provider: low.providerId, id: low.modelId, label: "Sonnet" }] },
+    { provider: high.providerId, status: "ready", enabled: true, models: [{ provider: high.providerId, id: high.modelId, label: "Sonnet" }] },
+  ]).map(provider => provider.id === low.providerId ? { ...provider, quota: { weekly: 1, fiveHour: 99, models: {} } } :
+    provider.id === high.providerId ? { ...provider, quota: { weekly: 95, fiveHour: 80, models: {} } } : provider);
+  const f = await fixture(t, { ...composition, plannerAi: gpt, leaderAi: gpt, roles: [] }, undefined, { catalog });
+  const planner = saved(await f.operations.startPlanner(teamId, 0));
+  const actor = f.actor(planner, "planner");
+  assert.deepEqual(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: gpt }] }), { status: "error", code: "mixed-provider-required" });
+  const first = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: low }] }));
+  assert.deepEqual(first.composition.roles[0].ai, high);
+  const pinned = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: low }, { ...role, id: "pinned", ai: low }], preserveProfileAssignments: true }));
+  assert.deepEqual(pinned.composition.roles.map(role => role.ai), [low, low]);
+  const revised = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [...pinned.composition.roles, { ...role, id: "new-role", ai: low }] }));
+  assert.deepEqual(revised.composition.roles.map(role => role.ai), [low, low, high]);
+});

@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+- Prefer equivalent Claude account profiles with fresh remaining weekly and five-hour quota when proposing new roles, while preserving explicit account choices and approved teams.
+
 ### Changed
 
 - Plan role-specific AI selections from the current host's available provider profiles and models, favoring complementary Claude and GPT/Codex roles when appropriate rather than copying the team lead. Validate proposed selections against the actual execution workspace catalog.

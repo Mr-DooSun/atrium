@@ -472,6 +472,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     <TeamSection p={p} title={record === null ? `2. ${t("planner")}` : t("planner")}>
       <TeamCard p={p}>
         <TeamAiSelect catalog={catalog} value={planner?.ai ?? shownForm.plannerAi} onChange={(plannerAi) => patch({ plannerAi })} disabled={!editable || !draft || planner !== null && planner !== undefined} />
+        {draft && <Note p={p}>{t("plannerModelHint")}</Note>}
         {record !== null && <>
           {planner && <Note p={p}>{t(TEAM_SESSION_STATUS[planner.status])}</Note>}
           {draft && plannerMayStart && <Action label={t("startPlanner")} p={p} primary disabled={locked || dirty || changedRemotely || conflict || !executionPath || !plannerAvailable} onPress={start} />}

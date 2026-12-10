@@ -21,6 +21,7 @@ export interface CatalogProvider {
   models: CatalogModel[];
   modes: { id: string; label: string }[];
   defaultModeId: string | null;
+  quota?: ProfileQuota;
 }
 
 const safeLabel = (label: string | undefined, id: string) => label && !label.includes("@") ? label : id;
@@ -106,17 +107,97 @@ export function selectedFamily(catalog: readonly CatalogProvider[], ai: AiSelect
  * the planner's context while retaining exact provider/model IDs for each group. */
 export function plannerCatalog(catalog: readonly CatalogProvider[]) {
   const groups = new Map<string, {
-    profiles: { providerId: string; label: string }[];
+    profiles: { providerId: string; label: string; quota?: ProfileQuota }[];
     models: CatalogModel[];
     modes: CatalogProvider["modes"];
     defaultModeId: string | null;
   }>();
-  for (const { id, label, models, modes, defaultModeId } of catalog) {
+  for (const { id, label, models, modes, defaultModeId, quota } of catalog) {
     const key = JSON.stringify({ models, modes, defaultModeId });
     const group = groups.get(key);
-    const profile = { providerId: id, label };
+    const profile = { providerId: id, label, ...(quota ? { quota } : {}) };
     if (group) group.profiles.push(profile);
     else groups.set(key, { profiles: [profile], models, modes, defaultModeId });
   }
   return [...groups.values()];
+}
+
+/** Provider quota reports expose limit percentages, not an exact number of remaining tokens.
+ * Only uniquely matched, fresh profile reports may influence automatic assignments. */
+export interface ProfileQuota {
+  weekly?: number;
+  fiveHour?: number;
+  models: Record<string, number>;
+}
+
+const USAGE_MAX_AGE_MS = 15 * 60 * 1000;
+const asObject = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const timestamp = (value: unknown): number => typeof value === "string" ? Date.parse(value) : NaN;
+
+export function attachProfileQuotas(catalog: readonly CatalogProvider[], reports: unknown, now = Date.now()): CatalogProvider[] {
+  if (!Array.isArray(reports)) return [...catalog];
+  return catalog.map(provider => {
+    if (!provider.models.some(model => model.family === "claude") ||
+      catalog.filter(entry => entry.label === provider.label).length !== 1) return provider;
+    const matches = reports.map(asObject).filter(report => report?.sourceId === "claude-profiles" &&
+      asObject(report.account)?.label === provider.label);
+    if (matches.length !== 1) return provider;
+    const entry = matches[0]!;
+    const report = asObject(entry.report);
+    if (!report || report.status !== "available" || !Array.isArray(report.windows)) return provider;
+    const observed = timestamp(report.observedAt ?? entry.successfulAt);
+    if (!Number.isFinite(observed) || observed > now + 60_000 || now - observed > USAGE_MAX_AGE_MS) return provider;
+    const quotas: ProfileQuota = { models: {} };
+    const windows = report.windows.map(asObject).filter((window): window is Record<string, unknown> => window !== null);
+    for (const window of windows) {
+      const id = window.id;
+      if (typeof id !== "string" || windows.filter(other => other.id === id).length !== 1) continue;
+      const percent = window.remainingPct;
+      const resets = timestamp(window.resetsAt);
+      if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100 ||
+        (window.resetsAt != null && (!Number.isFinite(resets) || resets <= now))) continue;
+      if (id === "weekly") quotas.weekly = percent;
+      else if (id === "five_hour") quotas.fiveHour = percent;
+      else if (/^model:[a-z0-9-]+$/.test(id)) quotas.models[id.slice(6)] = percent;
+    }
+    // Model-only reports cannot tell us whether the overall account has room.
+    return quotas.weekly !== undefined || quotas.fiveHour !== undefined ? { ...provider, quota: quotas } : provider;
+  });
+}
+
+export function quotaHeadroom(provider: CatalogProvider, model: CatalogModel): number | undefined {
+  const quota = provider.quota;
+  if (!quota) return undefined;
+  const limits = [quota.weekly, quota.fiveHour, ...Object.entries(quota.models)
+    .filter(([name]) => model.id.toLowerCase().split(/[-/]/).includes(name)).map(([, remaining]) => remaining)]
+    .filter((value): value is number => value !== undefined);
+  return limits.length ? Math.min(...limits) : undefined;
+}
+
+/** Only reassign a Claude profile to the exact equivalent model, reasoning and mode.
+ * Avoid concentrating work on one account when similarly healthy alternatives exist.
+ * Never treat unknown or exhausted quota as a better alternative. */
+export function preferClaudeHeadroom(catalog: readonly CatalogProvider[], selection: AiSelection, assigned: ReadonlyMap<string, number>): AiSelection {
+  const original = catalog.find(provider => provider.id === selection.providerId);
+  if (!original) return selection;
+  const model = selectedCatalogModel(original, selection);
+  if (!model || model.family !== "claude") return selection;
+  const candidates = catalog.flatMap(provider => {
+    const candidate = { ...selection, providerId: provider.id };
+    const equivalent = selectedCatalogModel(provider, candidate);
+    if (!equivalent || equivalent.id !== model.id || equivalent.family !== model.family ||
+      (selection.thinkingOptionId === null && equivalent.defaultThinkingOptionId !== model.defaultThinkingOptionId) ||
+      (selection.modeId === null && provider.defaultModeId !== original.defaultModeId)) return [];
+    try { validateCatalogSelection(catalog, candidate); } catch { return []; }
+    const remaining = quotaHeadroom(provider, equivalent);
+    return remaining !== undefined && remaining > 0 ? [{ candidate, remaining, load: assigned.get(provider.id) ?? 0 }] : [];
+  });
+  // Prefer a less busy profile only among similarly healthy accounts (within 10 percentage points).
+  const max = Math.max(0, ...candidates.map(candidate => candidate.remaining));
+  const best = candidates.filter(candidate => candidate.remaining >= max - 10)
+    .sort((a, b) => a.load - b.load || b.remaining - a.remaining ||
+      Number(b.candidate.providerId === selection.providerId) - Number(a.candidate.providerId === selection.providerId) ||
+      a.candidate.providerId.localeCompare(b.candidate.providerId))[0];
+  return best?.candidate ?? selection;
 }

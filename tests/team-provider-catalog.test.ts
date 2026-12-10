@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { plannerCatalog, projectProviderCatalog, readProviderCatalog, validateCatalogSelection } from "../server/team/provider-catalog.ts";
+import { attachProfileQuotas, plannerCatalog, preferClaudeHeadroom, projectProviderCatalog, quotaHeadroom, readProviderCatalog, validateCatalogSelection } from "../server/team/provider-catalog.ts";
 import { TeamSdkError } from "../server/team/sessions.ts";
 import type { AiSelection } from "../shared/team/model.ts";
 
@@ -63,4 +63,29 @@ test("catalog discovery is scoped to the requested workspace and fails without r
   assert.deepEqual(seen, [{ cwd: "/workspace" }]);
   await assert.rejects(readProviderCatalog({ providers: { waitForReady: async () => { throw new Error("secret path"); } } } as never, "/workspace"),
     e => e instanceof TeamSdkError && e.code === "provider-unavailable" && !e.message.includes("secret path"));
+});
+
+test("Claude account selection prefers fresh usable weekly and five-hour headroom, preserving model and execution settings", () => {
+  const now = Date.parse("2026-12-10T13:00:00Z");
+  const profiles = ["Claude A", "Claude B", "Claude C", "Claude D"].map((label, index) => ({ ...profile("claude-" + (index + 1)), label }));
+  const report = (label: string, weekly: number, fiveHour: number, observedAt = new Date(now).toISOString()) => ({
+    sourceId: "claude-profiles", account: { label, email: "private@invalid" },
+    report: { status: "available", observedAt, windows: [
+      { id: "weekly", remainingPct: weekly }, { id: "five_hour", remainingPct: fiveHour },
+    ], details: [{ id: "email", value: "private@invalid" }] },
+  });
+  const catalog = attachProfileQuotas(projectProviderCatalog(profiles), [
+    report("Claude A", 3, 99), report("Claude B", 92, 85), report("Claude C", 80, 99),
+    report("Claude D", 100, 100, new Date(now - 60 * 60 * 1000).toISOString()),
+  ], now);
+  const desired = selection("claude-1", "claude-sonnet", "high", "ask");
+  assert.deepEqual(preferClaudeHeadroom(catalog, desired, new Map()), { ...desired, providerId: "claude-2" });
+  assert.deepEqual(preferClaudeHeadroom(catalog, desired, new Map([["claude-2", 1]])), { ...desired, providerId: "claude-3" });
+  assert.equal(catalog[3].quota, undefined);
+  assert.equal(quotaHeadroom(catalog[0], validateCatalogSelection(catalog, desired)), 3);
+  assert.doesNotMatch(JSON.stringify(plannerCatalog(catalog)), /private@invalid/);
+  assert.equal(preferClaudeHeadroom(catalog, selection("claude-1", "claude-haiku"), new Map()).modelId, "claude-haiku");
+  const duplicate = attachProfileQuotas(projectProviderCatalog(profiles), [report("Claude A", 90, 100), report("Claude A", 99, 100)], now);
+  assert.equal(duplicate[0].quota, undefined);
+  assert.deepEqual(preferClaudeHeadroom(duplicate, desired, new Map()), desired);
 });
