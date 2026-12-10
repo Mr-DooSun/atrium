@@ -883,3 +883,20 @@ test("proposal overview hides limit controls initially and allows disclosing the
   toggle();
   assert.equal(fields().length, 0);
 });
+
+test("proposal transition action stays in one anchored footer outside the scrolling roster", () => {
+  const plan = planned();
+  const roles = Array.from({ length: 12 }, (_, index) => ({
+    ...plan.composition.roles[0]!, id: `role-${index}`, name: `Specialist ${index}`,
+  }));
+  const h = setup({ ...plan, composition: { ...plan.composition, roles } });
+  const tree = h.component.tree();
+  const footer = findAll(tree, el => el.props.testID === "team-creation-footer");
+  const content = findAll(tree, el => el.props.testID === "team-creation-content");
+  assert.equal(footer.length, 1);
+  assert.equal(content.length, 1);
+  assert.equal(findAll(content[0]!, el => el.props.testID === "team-creation-footer").length, 0);
+  assert.equal(findAll(content[0]!, el => typeName(el) === "TeamProposalOverview")[0]!.props.editor.form.roles.length, 12);
+  assert.equal(findAll(footer[0]!, el => typeName(el) === "Action" && el.props.label === "startTeam").length, 1);
+  assert.equal(findAll(content[0]!, el => typeName(el) === "Action" && el.props.label === "startTeam").length, 0);
+});

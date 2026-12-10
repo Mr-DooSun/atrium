@@ -44,7 +44,7 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
   return <View style={{ minWidth: 0, borderBottomWidth: 1, borderBottomColor: p.guide }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${heading} · ${expansionLabel}`}
       accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
-      style={({ pressed }) => ({ paddingVertical: 16, paddingHorizontal: 14, gap: 8, minHeight: 56, backgroundColor: pressed ? p.pressed : leader ? p.hover : p.background })}>
+      style={({ pressed }) => ({ paddingVertical: 12, paddingHorizontal: 14, gap: 6, minHeight: 56, backgroundColor: pressed ? p.pressed : leader ? p.hover : p.background })}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
         <View style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: p.guide,
           borderRadius: 10, backgroundColor: p.background }}>
@@ -111,7 +111,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
   const labels = { concurrentMembers: t("maxConcurrent"), totalMembers: t("maxTotal"), delegationDepth: t("maxDepth") };
   const limits = LIMIT_FIELDS.map(key => ({ key, label: labels[key], value: shown.limits[key] }));
   return <View testID="team-proposal-overview" style={{ gap: 20, minWidth: 0 }}>
-    {includeGoal && <View style={{ borderRadius: 12, backgroundColor: p.hover, padding: 20, gap: 14 }}>
+    {includeGoal && <View style={{ borderRadius: 12, backgroundColor: p.hover, padding: 16, gap: 10 }}>
       <Pressable accessibilityRole="button" accessibilityLabel={t(goalExpanded ? "directoryHideDetails" : editor ? "manualEdit" : "directoryDetails")}
         accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: 8, minHeight: 44 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -121,7 +121,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
           </View>
           <Icon name={goalExpanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </View>
-        <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{shown.goal}</Text>
+        {(goalExpanded || shown.goal.trim() !== shown.name.trim()) && <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{shown.goal}</Text>}
       </Pressable>
       {goalExpanded && editor && <View style={{ gap: 12 }}>
         <Field label={t("teamName")} p={p} value={shown.name} disabled={editor.disabled} onChange={name => editor.onPatch({ name })} />

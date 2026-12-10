@@ -150,42 +150,48 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     } }, preferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
   };
 
-  return <ScrollView ref={scrollRef} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 12 : 24, gap: 16, maxWidth: operational && view === "management" ? 1260 : 760, width: "100%", alignSelf: "center" }}>
-    <View style={{ gap: 8 }}>
-      {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name="Folder" size={15} color={p.muted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
+  const inset = props.layout?.compact ? 12 : 24;
+  const recordsStale = records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || records.stream === "closed" || records.stream === "error";
+  return <View style={{ flex: 1, minHeight: 0, backgroundColor: p.background }}>
+    <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 760, alignSelf: "center" }}>
+      <View style={{ gap: 12, paddingHorizontal: inset, paddingTop: inset }}>
+        <View style={{ gap: 8 }}>
+          {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="Folder" size={15} color={p.muted} />
+            <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
+          </View>}
+          {(!operational || view === "configuration") && <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: props.layout?.compact ? 26 : 30, fontWeight: "700", lineHeight: 38, letterSpacing: -0.8 }}>
+            {operational && selected ? t("teamConfiguration") : t(selectedId !== null && !selected ? "manageTeam" : "createTeam")}
+          </Text>}
+        </View>
+        {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
+        {selectedId === null && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
+        {(records.stream === "closed" || records.stream === "error") && <Note p={p}>{t("updatesUnavailable")}</Note>}
+        {recordsStale && <Action label={t("refreshTeams")} p={p} quiet compact onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />}
+        {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+          {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
+            disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
+            style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
+            <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "manageTeam" : "teamConfiguration")}</Text>
+          </Pressable>)}
+        </View>}
+      </View>
+      {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
+        <ScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}>
+          {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
+          <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
+            onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} />
+        </ScrollView>
       </View>}
-      {(!operational || view === "configuration") && <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: props.layout?.compact ? 26 : 30, fontWeight: "700", lineHeight: 38, letterSpacing: -0.8 }}>
-        {operational && selected ? t("teamConfiguration") : t(selectedId !== null && !selected ? "manageTeam" : "createTeam")}
-      </Text>}
+      {selectedId !== null && selected === null
+        ? <View style={{ padding: inset }}><Note p={p} error={records.status !== "loading"}>{t(records.status === "ready" ? "teamMissing" : records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note></View>
+        : selected === null && preferences.status === "loading"
+          ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
+          : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
+            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation} inset={inset}
+            disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
+            onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>
-    {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
-    {selectedId === null && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
-    {(records.stream === "closed" || records.stream === "error") && <Note p={p}>{t("updatesUnavailable")}</Note>}
-    {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-      {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
-        disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
-        style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
-        <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "manageTeam" : "teamConfiguration")}</Text>
-      </Pressable>)}
-    </View>}
-    {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", gap: 24 }}>
-      {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
-      <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
-        onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} />
-    </View>}
-    {selectedId !== null && selected === null
-      ? <Note p={p} error={records.status !== "loading"}>{t(records.status === "ready" ? "teamMissing" : records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>
-      : selected === null && preferences.status === "loading"
-        ? <Note p={p}>{t("loadingTeams")}</Note>
-        : <View style={{ display: showEditor ? "flex" : "none", gap: 24 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
-          rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation}
-          disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
-          onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
-    {(records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || records.stream === "closed" || records.stream === "error") && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      <Action label={t("refreshTeams")} p={p} quiet onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />
-    </View>}
     {cloneSource !== null && <Modal title={t("cloneTeam")} open onOpenChange={(open) => { if (!open && !cloneBusyRef.current) setCloneSource(null); }}>
       <Modal.Content>
         <Note p={p}>{t("cloneHint")}</Note>
@@ -197,12 +203,11 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
         </View>
       </Modal.Content>
     </Modal>}
-  </ScrollView>;
+  </View>;
 }
-
-function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, onDirty, onBusy, onRecord, onRemember }: {
+function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, inset = 24, onDirty, onBusy, onRecord, onRemember }: {
   record: TeamRecord | null; draftId: string; scope: Scope; rootPath?: string; workspaces: readonly WorkspaceOption[];
-  defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean;
+  defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean; inset?: number;
   onDirty(value: boolean): void; onBusy(value: boolean): void; onRecord(team: TeamRecord): void; onRemember(composition: TeamComposition): void;
 }) {
   const { t } = useTranslation(teamText);
@@ -466,7 +471,11 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const showRefinement = draft && !!record && hasPlanner;
   const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing");
 
-  return <View style={{ gap: 24, minWidth: 0 }}>
+  const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
+
+  return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+    <ScrollView testID="team-creation-content" style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: 16, paddingBottom: 24, gap: 20 }}>
     {draft && <CreationRail p={p} phase={phase} />}
     {showGoalForm && <>
       <View style={{ gap: 8 }}>
@@ -554,19 +563,21 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {record.status === "completion-pending" && <Note p={p}>{t("resumeBeforeEdit")}</Note>}
       {!configurable && dirty && <Note p={p}>{t("unsavedChangesHeld")}</Note>}
     </>}
-    {configurable && record && dirty && composition === null && <Note p={p} error>{t("invalidForm")}</Note>}
-    {configurable && record && composition !== null && !allAvailable && catalog.state === "ready" && <Note p={p} error>{t("selectedUnavailable")}</Note>}
-    {conflict && record && <TeamCard p={p} compact>
-      <Note p={p} error>{t("conflict")}</Note>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action label={t("reviewLatest")} p={p} disabled={locked} onPress={resetForm} />
-        <Action label={t("keepMyEdits")} p={p} disabled={locked} onPress={() => { setBaseline(record.composition); setError(null); }} />
-      </View>
-    </TeamCard>}
-    {error && <Note p={p} error>{t(error)}</Note>}
-    {!usedRolesRetained && <Note p={p} error>{t("roleInUse")}</Note>}
-    {/* Exactly one primary transition per stage; dirty changes must be saved before continuing. */}
-    <View testID="team-creation-footer" style={{ gap: 12, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 16 }}>
+    </ScrollView>
+    {/* This action bar is outside the roster scroll, so approval and save stay accessible even
+        with many role rows or expanded instructions. There is exactly one primary transition. */}
+    {showFooter && <View testID="team-creation-footer" style={{ gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: p.background, paddingHorizontal: inset, paddingVertical: 12 }}>
+      {configurable && record && dirty && composition === null && <Note p={p} error>{t("invalidForm")}</Note>}
+      {configurable && record && composition !== null && !allAvailable && catalog.state === "ready" && <Note p={p} error>{t("selectedUnavailable")}</Note>}
+      {conflict && record && <View style={{ gap: 6 }}>
+        <Note p={p} error>{t("conflict")}</Note>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <Action label={t("reviewLatest")} p={p} compact disabled={locked} onPress={resetForm} />
+          <Action label={t("keepMyEdits")} p={p} compact disabled={locked} onPress={() => { setBaseline(record.composition); setError(null); }} />
+        </View>
+      </View>}
+      {error && <Note p={p} error>{t(error)}</Note>}
+      {!usedRolesRetained && <Note p={p} error>{t("roleInUse")}</Note>}
       {showGoalForm && !!form.goal.trim() && !plannerAvailable && <Note p={p}>{t("plannerRequired")}</Note>}
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
@@ -586,7 +597,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           if (executionPath) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
         }} />}
       </View>
-    </View>
+    </View>}
     {confirm !== null && <Modal title={confirmationTitle} open onOpenChange={(open) => { if (!open) setConfirm(null); }}>
       <Modal.Content>
         <Note p={p}>{confirmationHint}</Note>
