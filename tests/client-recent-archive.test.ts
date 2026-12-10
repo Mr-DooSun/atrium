@@ -83,7 +83,7 @@ test("restore reopens the original missing workspace before reloading and refuse
   const agent = {
     workspaceId: "workspace", cwd: "/fixture",
     get archivedAt() { return archivedAt; },
-    async refresh() { calls.push("agent refresh"); return {}; },
+    async refresh() { calls.push("agent refresh"); return { agent: { id: "agent", labels: {}, metadata: {} } }; },
     async reload() { calls.push("agent reload"); archivedAt = null; return {}; },
   };
   const client = {
@@ -108,4 +108,30 @@ test("restore reopens the original missing workspace before reloading and refuse
   sibling = true;
   await assert.rejects(restoreArchivedSession(client, "agent"), { name: "Error" });
   assert.deepEqual(calls, ["agent refresh", "workspace refresh"]);
+});
+
+test("restore refuses raw team agent/workspace metadata and unverifiable remote workspaces without reloading", async () => {
+  const { restoreArchivedSession, TeamRestoreUnavailable } = await import("../client/restore-archive.ts");
+  let agentMetadata: Record<string, unknown> = {};
+  let workspace: Record<string, unknown> | null = { id: "workspace", metadata: {} };
+  let mutations = 0;
+  const client = {
+    agents: { ref: () => ({
+      workspaceId: "workspace", cwd: "/fixture",
+      async refresh() { return { agent: { id: "agent", metadata: agentMetadata, labels: {} } }; },
+      async reload() { mutations++; },
+    }) },
+    workspaces: {
+      ref: () => ({ async refresh() { return workspace; } }),
+      async open() { mutations++; },
+    },
+  } as unknown as Parameters<typeof restoreArchivedSession>[0];
+  agentMetadata = { "atrium.team.session": {} };
+  await assert.rejects(restoreArchivedSession(client, "agent"), TeamRestoreUnavailable);
+  agentMetadata = {};
+  workspace = { id: "workspace", metadata: { "atrium.team.workspace": {} } };
+  await assert.rejects(restoreArchivedSession(client, "agent", true), TeamRestoreUnavailable);
+  workspace = null;
+  await assert.rejects(restoreArchivedSession(client, "agent", true));
+  assert.equal(mutations, 0);
 });

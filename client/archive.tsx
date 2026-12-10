@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { usePaseo, useRpc, useAgents, useWorkspaces, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { TITLE_LINE, type Palette } from "./look";
@@ -39,6 +39,7 @@ export interface ArchiveState {
   confirming: boolean;
   plan?: ArchivePlan | null;
   affectedTitles?: readonly string[];
+  remoteOrdinary?: boolean;
   previewPending?: boolean;
   error?: string | null;
   confirmHidden?: boolean;
@@ -199,7 +200,7 @@ export function useArchive(
   return {
     confirming,
     pending,
-    begin, cancel, plan, affectedTitles, previewPending, error,
+    begin, cancel, plan, affectedTitles, previewPending, error, remoteOrdinary,
     confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || !!plan?.blockedReason,
     confirm,
   };
@@ -271,15 +272,16 @@ export function ArchiveModal({
   } else if ("warning" in content) {
     warning = content.warning;
   } else {
-    const { target, descendants } = content;
+    const { target } = content;
+    const descendants = state.plan?.kind === "ordinary" ? Math.max(0, state.plan.agentIds.length - (target.kind === "agent" || target.rootAgent ? 1 : 0)) : content.descendants;
     const { refs, worktrees } = target.emptied;
     const parts: string[] = [];
     if (target.kind === "workspace" && target.worktree) {
       parts.push(t(target.hasChanges ? "archiveWorktreeChanges" : "archiveWorktree"));
     }
-    if (worktrees > 0) parts.push(t("archiveAdditionalWorktrees", { n: worktrees }));
+    if (worktrees > 0 && !state.remoteOrdinary) parts.push(t("archiveAdditionalWorktrees", { n: worktrees }));
     if (descendants > 0) parts.push(t("archiveDescendants", { n: descendants }));
-    if (refs.length > 0) parts.push(t("archiveEmptied", { n: refs.length }));
+    if (refs.length > 0) parts.push(state.remoteOrdinary ? tt("archiveRemotePreserved", { n: refs.length }) : t("archiveEmptied", { n: refs.length }));
     // One line per consequence: run together, the folder warnings got lost among the counts.
     warning = parts.length ? parts.map((part) => `• ${part}`).join("\n") : t("archiveMove");
   }
@@ -300,9 +302,11 @@ export function ArchiveModal({
           {warning}
         </Text>
         {teamPlan && !teamPlan.blockedReason && !!state.affectedTitles?.length ? (
-          <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }} numberOfLines={8}>
-            {state.affectedTitles.join("\n")}
-          </Text>
+          <ScrollView style={{ maxHeight: 144 }}>
+            <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
+              {state.affectedTitles.join("\n")}
+            </Text>
+          </ScrollView>
         ) : null}
         {(error ?? state.error) ? (
           <Text selectable style={{ color: p.danger, fontSize: 13, lineHeight: 19 }}>

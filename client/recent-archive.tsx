@@ -11,7 +11,7 @@ import { useOwnHost } from "./own-host";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { sidebarText } from "./sidebar-strings";
-import { restoreArchivedSession, WorkspaceRestoreRequired } from "./restore-archive";
+import { restoreArchivedSession, TeamRestoreUnavailable, WorkspaceRestoreRequired } from "./restore-archive";
 import {
   archivedAge,
   isJustArchived,
@@ -244,17 +244,19 @@ function ArchivedRow({
       if (!ownHost) throw new Error("unavailable");
       if (ownHost === item.hostId) {
         const result = await preview({ hostId: item.hostId, kind: "agent", id: item.id });
-        if (result.status !== "ready" || result.plan.kind !== "ordinary" || result.plan.blockedReason) throw new Error("unavailable");
+        if (result.status !== "ready") throw new Error("unavailable");
+        if (result.plan.kind !== "ordinary" || result.plan.blockedReason === "historical-session") throw new TeamRestoreUnavailable();
+        if (result.plan.blockedReason) throw new Error("unavailable");
       }
-    } catch {
-      toast.error(tt("archiveUnavailable")); setPending(false); return;
+    } catch (error) {
+      toast.error(error instanceof TeamRestoreUnavailable ? tt("restoreTeamUnavailable") : t("restoreFailed")); setPending(false); return;
     }
-    restoreArchivedSession(getPaseoClient(item.hostId), item.id)
+    restoreArchivedSession(getPaseoClient(item.hostId), item.id, ownHost !== item.hostId)
       .then(() => {
         toast.show(t("restoreDone", { name: title }));
         onRestored();
       })
-      .catch((error: unknown) => toast.error(t(error instanceof WorkspaceRestoreRequired ? "restoreWorkspaceRequired" : "restoreFailed")))
+      .catch((error: unknown) => toast.error(error instanceof TeamRestoreUnavailable ? tt("restoreTeamUnavailable") : t(error instanceof WorkspaceRestoreRequired ? "restoreWorkspaceRequired" : "restoreFailed")))
       .finally(() => setPending(false));
   };
   return (

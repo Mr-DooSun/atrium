@@ -6,6 +6,7 @@ import { DEFAULT_TEAM_LIMITS, type TeamRecord } from "../shared/team/model";
 import * as model from "../shared/team/model";
 import * as view from "../shared/team/view";
 import * as operations from "../shared/team/operations-rpc";
+import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as status from "../client/team/status";
 import * as openBus from "../client/team/open-bus";
 
@@ -35,7 +36,7 @@ function setup() {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
-      "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
+      "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
   });
@@ -51,7 +52,7 @@ test("directory includes every current host project, excludes ended by default, 
   assert.deepEqual(h.titles(), ["alpha", "beta"]);
   h.elements("Field")[0]!.props.onChange("Two");
   assert.deepEqual(h.titles(), ["beta"]);
-  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   assert.deepEqual(h.titles(), ["ended"]);
 });
 test("new team starts with selected project and navigation does not launch sessions", () => {
@@ -68,7 +69,7 @@ test("new team starts with selected project and navigation does not launch sessi
 });
 test("ended record deletion requires confirmation with expected revision", async () => {
   const h = setup();
-  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   h.details();
   h.action("directoryDelete")[0]!.props.onPress();
   assert.equal(h.calls.length, 0);
@@ -89,7 +90,7 @@ test("primary and member inspections with colliding IDs do not authorize the wro
     { id: "ended", kind: "member", state: "dirty" },
     { id: "ended", kind: "primary", state: "safe", branch: "primary", path: "/primary" },
   ]);
-  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   h.details();
   assert.match(JSON.stringify(h.elements("Note").map(note => note.props.children)), /primary.*inspectionUnknown/);
   h.action("directoryInspect")[0]!.props.onPress();
@@ -113,7 +114,7 @@ test("already absent worktrees allow explicit reconciliation only while the ledg
     { id: "ended", kind: "primary", state: "deleted", branch: "primary", path: "/primary" },
     { id: "ended", kind: "member", state: "deleted", branch: "member", path: "/member" },
   ]);
-  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   h.details();
   h.action("directoryInspect")[0]!.props.onPress();
   await flush();
@@ -125,7 +126,7 @@ test("already absent worktrees allow explicit reconciliation only while the ledg
   assert.deepEqual(h.calls[1], ["team.worktree.clean", { hostId: "host", id: "ended", expectedRevision: 0, kind: "primary", worktreeId: "ended" }]);
 });
 
-test("directory displays actual running leader/member sessions and primary workspace branch/path without raw foreign IDs", () => {
+test("directory displays actual live member sessions and primary workspace branch/path without raw foreign IDs", () => {
   const h = setup();
   const session = (id: string, status: "running" | "creation-failed" | "missing") =>
     ({ id, status, ai, agentId: "agent-" + id, workspaceId: "workspace", createdAt: now });
@@ -143,7 +144,7 @@ test("directory displays actual running leader/member sessions and primary works
   h.elements("Field")[0]!.props.onChange(" ");
   h.details();
   const notes = h.elements("Note").map(note => note.props.children).join("\n");
-  assert.match(notes, /directoryCounts:.*"total":"3","running":"2"/);
+  assert.match(notes, /directoryCounts:.*"total":"2","running":"1"/);
   assert.match(notes, /team-branch.*\/team-worktree/);
   assert.ok(h.elements("Text").some(el => el.props.children === "directoryProjectUnavailable"));
   assert.doesNotMatch(notes, /foreign-branch|raw-project-id/);
