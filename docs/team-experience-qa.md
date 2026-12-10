@@ -80,3 +80,17 @@ Useful fixture data (all synthetic):
 - Project(s) in the fixture HOME, providers fixture-a / fixture-b.
 
 Open URL in browser and select the Atrium Dev sidebar. Inspect the directory, open current fixture, select a graph node, open conversation, check secondary details, pause/resume, review completion confirmation (cancel first), switch to history, inspect worktrees. Create a separate disposable team with fixture provider and revise/approve it. Repeat key navigation after compact layout/dark theme. Check console; record screenshots/control states. To test destructive UI, use only a confirmed synthetic team; check actual subsequent lifecycle records and retained dirty work. Stop harness and observe cleanup messages when done.
+
+## Repeatable browser acceptance run
+
+The script `scripts/team-browser-smoke.mjs` drives the actual Paseo Web UI (not a component mock) and writes screenshots of the main journey. It verifies that the supplied loopback address belongs to the temporary fixture home with only the fixture ACP profiles before opening or mutating anything. It needs a clean `--hold-ui` instance, Google Chrome installed, and a local Playwright Core installation. It does not modify ordinary user data, app preferences or the installed production plugin.
+
+```sh
+BROWSER_DEPS="$(mktemp -d)"
+npm install --prefix "$BROWSER_DEPS" playwright-core
+# Use the exact URL and HOME printed by team-isolated-smoke.mjs in another terminal.
+ATRIUM_PLAYWRIGHT_DIR="$BROWSER_DEPS" node scripts/team-browser-smoke.mjs \
+  'http://127.0.0.1:PORT/' 'UI_HOME' /tmp/atrium-team-browser-evidence
+```
+
+The runner exercises the Korean locale, wide and compact widths, light/dark themes, explicit review/approval, real ACP fixture role/session creation, nested delegation and running-to-idle observation. A screenshot is not a synthetic mockup. All fixture data is deliberately generated for this test.
