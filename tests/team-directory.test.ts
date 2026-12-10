@@ -61,7 +61,7 @@ test("new team starts with selected project and navigation does not launch sessi
   const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
   try {
     h.action("newTeam")[0]!.props.onPress();
-    assert.equal(h.action("Two")[0]!.props.primary, true);
+    assert.equal(h.elements("Pressable").find(el => el.props.accessibilityLabel === "Two")!.props.accessibilityState.selected, true);
     h.action("createTeam")[0]!.props.onPress();
     assert.deepEqual(opened, [{ hostId: "host", projectId: "p2" }]);
     assert.equal(h.calls.length, 0);

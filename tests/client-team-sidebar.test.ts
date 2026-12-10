@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { indexTeamViews, type TeamAgentView } from "../shared/team/view";
-import { TEAM_SESSION_STATUS } from "../client/team/status";
+import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "../client/team/status";
 import { activeTeamMembers, excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation, projectTeamLeaderRoot, mergedTeamFoldNode } from "../client/team/sidebar-logic";
 import { ancestorRows, parentRowKeys } from "../client/collapse-logic";
 import type { TreeNode } from "../shared/tree";
@@ -42,7 +42,7 @@ function client() {
       "../../shared/team/rpc": { teamSnapshots: {} },
       "../../shared/team/view": viewModel,
       "./strings": { teamText: {} },
-      "./status": { TEAM_SESSION_STATUS },
+      "./status": { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS },
       "./sidebar-logic": { activeTeamMembers, teamSessionPresentation },
     },
   });
@@ -82,7 +82,7 @@ test("create and manage buttons have independent accessible actions", () => {
 test("project team heading displays its own name and state and folds without navigation", () => {
   let calls = 0;
   const rendered = client().TeamProjectHeading({ team, open: true, foldable: true, toggleLabel: "Collapse", onToggle: () => calls++, p });
-  assert.equal(textOf(rendered), "Independent teamwaitingRoleteamMemberSummary:0");
+  assert.equal(textOf(rendered), "Independent teamwaitingRole· teamMemberSummary:0");
   const button = findAll(rendered, el => el.props.accessibilityRole === "button")[0];
   assert.equal(button.props.accessibilityLabel, "Collapse");
   assert.equal(button.props.accessibilityState.expanded, true);
@@ -173,8 +173,8 @@ test("merged leader uses the team title and retains a custom session name", () =
   assert.deepEqual(teamSessionPresentation(team.composition.name, leader, "Team lead", true, true), { title: team.composition.name, customName: undefined });
   assert.deepEqual(teamSessionPresentation("Custom", leader, "Team lead", true, true), { title: team.composition.name, customName: "Custom" });
   const { TeamLeaderDetails, TeamWaitingRows } = client();
-  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRole·mainteamMemberSummary:0");
-  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRoleteamMemberSummary:0");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRole· teamMemberSummary:0main");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRole· teamMemberSummary:0");
   const waiting = TeamWaitingRows({ team, indent: 24, compact: true, p });
   assert.equal(textOf(waiting), "Reviewer");
   assert.equal(findAll(waiting, el => el.props.accessibilityLabel === "Reviewer · waitingRole").length, 1);

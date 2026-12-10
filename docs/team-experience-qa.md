@@ -1,0 +1,82 @@
+# Team experience redesign: UX audit and acceptance matrix
+
+**Baseline:** `4f7a52d` (`origin/main`, team composition review). The redesign concerns the team experience, not the Toolbox or ordinary agent session behavior. This document separates existing behavioral evidence from redesigned-screen acceptance. A test of an old screen or a mocked RPC is not evidence that the new rendered screen works.
+
+## Journey audit
+
+| Journey | Baseline friction | Redesigned experience |
+| --- | --- | --- |
+| Discover a team | A global directory, project menus, workspace panel, session panel, and session-row actions overlap. A new user cannot tell which is the main home. | Directory is the team home. Project/source-session shortcuts retain context but lead into the same creation flow. Active team title opens its dashboard; session rows open actual chats. |
+| Find a team | Five overlapping categories, visible refresh, details disclosure plus a second manage action, repeated member counts and paths. | Two meaningful scopes (current and history) with clear status; search by team/project. One obvious row destination. Refresh on failure or secondary action. Lifecycle cleanup and clone remain available without crowding the list. |
+| Start a new team | Long form requests goal, name, planner, separate leader, roles, limits and path before there is a plan. Two competing actions (save draft / generate team). | Goal and planner first, optional name. A single high-prominence "generate proposal" action; save draft a secondary action. Show project explicitly; details (provider parameters, limits, worktree path, source context) only on demand. |
+| Source conversation | Raw session ID and full context can dominate before the goal is written. | Explain source context and whether it is included. Inclusion stays opt-in; editable preview on disclosure; a preview failure is recoverable and not silently substituted for approval. |
+| Waiting for planning | Form stays long while planner status, retry, send, refresh and open conversation compete. | Focused progress view; real state, not a synthetic completion percentage. Show actionable recovery when blocked, unavailable or missing a proposal. |
+| Proposal review | The same review exposes inline editor, manual editor, revision chat, approve/start and other buttons simultaneously. | Readable goal/team roster first; visually distinguish lead and role templates. Inline edits or a single editing mode; refinement secondary. One primary action to explicitly approve and start the exact reviewed revision. |
+| Start and operate | Management is a series of cards with limits and raw values, every session's controls and message composer, repeated management header/panel links. | A visual graph of actual lead/member delegation is the main operational view. State and next action are prominent. Click a node for scoped details / open real chat. Configured but unlaunched roles are visibly distinct from actual sessions; history, worktrees, limits and risky operations are disclosed. |
+| Finish or interrupt | Completion, pause/resume, replace leader, abort, retry and archive can receive similar visual weight. | Primary action follows lifecycle state. Completion report and explicit human confirmation are prominent when needed. Pause/stop/abort semantics remain distinct; destructive actions require precise target and consequences before confirmation. |
+| Return to ended work | Inspection, cleanup and deletion require path and branch evidence scattered across rows; archived team rows can be mistaken for restorable ordinary sessions. | History remains discoverable. Worktree inspection and safe cleanup are contextual and show ownership/dirty/unmerged/in-use status; history is read-only unless explicitly supported. A cloned team is a new draft, not a restored old run. |
+
+## Design invariants
+
+- **Identity is explicit:** host + project + team + session/workspace IDs; never infer membership or delegation from titles, branch names or shared workspaces.
+- **Truth over animation:** actual session states, parent member relationships and lifecycle revision drive the dashboard; a role template, queue reservation and persisted session are different objects. Avoid fabricated progress %, elapsed estimates or communication edges.
+- **Action hierarchy:** one primary task per state. Secondary operations are discoverable, not merely removed. Disabled actions have a meaningful explanation or are omitted when irrelevant.
+- **Approval is revision-bound:** confirm the exact displayed composition; incoming revisions or dirty/local changes invalidate approval; recovery never silently starts a newer plan.
+- **Scope and concurrency:** busy guards prevent duplicate dispatch; stale/foreign RPC results cannot overwrite newer local state; lost subscription and offline states do not look like a healthy zero count.
+- **Safety:** no automatic inclusion of source chat context, no implicit archive of unrelated sessions and no deletion of dirty, unmerged, in-use, unknown or non-owned worktrees.
+- **Accessibility:** text labels for state (not color alone), focusable native buttons, selected/expanded states, logical tab order, keyboard activation, no graph-only route to a session, no clipped controls at compact widths or in translated strings.
+- **Visual system:** host theme colors and readable contrast, coherent spacing/type hierarchy, dense list vs spacious detail page, horizontal overflow only for explicitly navigable content. Long names/goals/paths wrap or use intentional previews; text truncation must never hide the target of a confirmation.
+
+## Acceptance matrix
+
+Mark each row with actual commands, fixture identifiers or visual observations on the redesigned commit. Existing test references identify useful baseline coverage, not a blanket pass.
+
+| ID | Scenario | Expected | Existing evidence / needed verification |
+| --- | --- | --- | --- |
+| E01 | Global team directory, project shortcut, workspace new tab, ordinary session source shortcut | Same creation UX; correct project/host; source-session context only when supplied | `team-create-screen.test.ts`, `client-team-sidebar.test.ts`; open each route in host |
+| E02 | Current/history, search, empty directory, two projects with same team name | Distinct projects; terminal records excluded from current only; useful empty and no-results states | `team-directory.test.ts`, `team-lifecycle-regression.test.ts`; search and switch tabs visually |
+| E03 | Project unavailable, cross-host identical IDs, loading/failed list and lost live stream | No foreign team leak; honest unavailable/stale state and retry; no invalid mutations | `team-create-screen.test.ts`, `team-directory.test.ts`, `team-view.test.ts`; mocked negative cases |
+| C01 | Empty goal, missing/disabled provider/model, optional team name | Generate disabled or actionable validation; never silently substitute an unrelated profile | `team-create-screen.test.ts`, `team-ai-select.test.ts`, `team-provider-catalog.test.ts`; real empty form |
+| C02 | Generate a plan with valid provider | Exactly one stable draft and planner; no leader/member before approval | isolated smoke, `team-create-screen.test.ts`; create manually |
+| C03 | Source chat preview, include/exclude/modify, failure/retry | Opt-in off initially; only approved bounded context sent; identity safe | `team-create-screen.test.ts`; inspect source entry |
+| C04 | Save and reopen draft; clone an ended/active team | Composition preserved; no shared old workspace/session/context on clone | `team-create-screen.test.ts`, `team-lifecycle-regression.test.ts`, `team-store.test.ts`; manual reopen/clone |
+| C05 | Planner creating/running/blocked/failed/missing proposal | Truthful state; relevant retry/refinement/open conversation; no approval while prohibited | `team-create-screen.test.ts`, `team-refinement.test.ts`; observe actual planning transition |
+| C06 | Proposal with multiple providers, roles, permissions, model and leader changes | Clearly identifiable roster; edit round trip; limits supported including unlimited; no duplicate roles | `team-ai-select.test.ts`, `team-create-screen.test.ts`, `team-model.test.ts`; inspect/edit proposal |
+| C07 | Modify proposal then approve or request refinement; concurrent newer proposal | Dirty draft preserved; save/discard required; stale approval cannot proceed | `team-create-screen.test.ts`, `team-refinement.test.ts`, isolated smoke stale revision |
+| C08 | User explicitly confirms a valid proposal | One transition to starting/active; planner archived; real leader and dedicated worktree | isolated smoke, `team-sessions.test.ts`, `team-operations.test.ts`; click and verify transition |
+| D01 | Active team with actual leader/member(s), waiting role and queued requests | Visual distinction and count/date/status consistency; adjacency from real relationship only | `team-view.test.ts`, graph tests required; inspect fixture active team |
+| D02 | Multiple/nested members, repeated role names, long names, past leader and planner | No identity collisions; true hierarchy; historical sessions out of active graph/count; readable compact fallback | graph tests required; resize with fixtures |
+| D03 | Select and open session, send message, stop, retry, member archive | Real session opens with host scope; unavailable actions gated; destructive confirmation identifies exact session | `team-management-ui.test.ts`, `team-operations.test.ts`; UI chat and archive controls |
+| D04 | Pause and resume, deferred launch, failed leader replacement | State-appropriate actions and revision-bound commands; paused does not generate new work | `team-management-ui.test.ts`, `team-operations.test.ts`; visual state changes |
+| D05 | Active configuration edit vs new revision; existing used role removed | Retain existing role IDs; no operations on uncommitted/stale configuration | `team-management-ui.test.ts`, `team-create-screen.test.ts`; edit/return dashboard |
+| D06 | Completion report, closing, closure blocker, retry | Completion needs explicit user confirmation; actual impacted sessions listed; truthful closure progress and retry | `team-management-ui.test.ts`, `team-operations.test.ts`, isolated smoke restart recovery |
+| H01 | Archive member vs archive team from sidebar | Only member archived or entire explicit team; unrelated descendants preserved; no implicit ordinary restore | `team-archive-integration.test.ts`, `team-archive.test.ts`, `team-archive-rpc.test.ts`, isolated smoke archive preview |
+| H02 | Ended safe/dirty/unmerged/in-use/non-Git worktree | Cleanup only confirmed safe targets; retain other paths; conflict/stale inspection blocks action | `team-directory.test.ts`, `team-cleanup.test.ts`, isolated smoke management |
+| H03 | Delete ended record, stale revision, unresolved retained worktree | Record-only deletion only when backend permits; stale request and unsafe cleanup blocked | `team-directory.test.ts`, `team-operations.test.ts`, isolated smoke management |
+| R01 | Plugin reload and isolated daemon restart | Persisted team identities, real session IDs, branches/worktree linkage intact | isolated smoke |
+| V01 | Desktop wide (>1100 px) and narrow (<500 px, or compact host layout), dark/light | No overflow/overlap or unreadable text; expected controls reachable and modal scroll works | Real host screenshots and interaction; native sandbox unit tests do not establish layout |
+| V02 | Korean and English, long names and goal, accessible controls | Labels fit or wrap; state legible without color; keyboard/focus order logical; graph has accessible session navigation | i18n tests; manual inspection |
+| V03 | Console + daemon plugin logs during all above | No uncaught render/RPC/registration errors; controlled failures shown in UI | Real host devtools + exact runtime ID |
+
+## Isolated runtime verification (no production data)
+
+Prerequisites: installed Paseo binary (default `/Applications/Paseo.app/Contents/Resources/bin/paseo`), repository dependencies installed (`npm ci`), local branch pointing to the exact committed redesign. The smoke harness clones a **branch**, so passing a dirty working tree or an older branch doesn't test current changes.
+
+```sh
+npm run typecheck
+npm run typecheck:tests
+npm run sync:common -- --check
+npm test
+node scripts/team-isolated-smoke.mjs feat/team-experience-redesign --management --archive-rpc --hold-ui
+```
+
+The harness creates a fresh temporary HOME and PASEO_HOME, loopback daemon with an ephemeral port, copied plugin checkout and synthetic ACP providers. It exercises two teams and independent Git worktrees, proposal refinement/revision guard, archive preview and execution, replay rejection, restart recovery and cleanup safety. Never target an existing daemon or real account. The hold mode prints `UI READY: http://127.0.0.1:<port>/`, fixture identifiers and its own PID; it stays up for 20 minutes or until Ctrl-C/SIGTERM, then removes the fixture home. The branch needs to contain the final screen changes before this verification. If a test fails, record and fix the actual failure; do not rerun against a different branch or treat backend success as rendered UI proof.
+
+Useful fixture data (all synthetic):
+- `fixture-ui-active`: active lead + member in separate Git worktree, deliberate dirty file when `--archive-rpc`.
+- `fixture-ui-completion`: completion pending with actual report.
+- `# Fixture UI user title`: unapproved draft with hand-authored prefix.
+- Ended clean, unmerged and non-Git fixtures for history/cleanup.
+- Project(s) in the fixture HOME, providers fixture-a / fixture-b.
+
+Open URL in browser and select the Atrium Dev sidebar. Inspect the directory, open current fixture, select a graph node, open conversation, check secondary details, pause/resume, review completion confirmation (cancel first), switch to history, inspect worktrees. Create a separate disposable team with fixture provider and revise/approve it. Repeat key navigation after compact layout/dark theme. Check console; record screenshots/control states. To test destructive UI, use only a confirmed synthetic team; check actual subsequent lifecycle records and retained dirty work. Stop harness and observe cleanup messages when done.

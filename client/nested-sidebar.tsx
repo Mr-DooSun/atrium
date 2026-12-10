@@ -76,7 +76,6 @@ import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams,
 import { excludedTeamRows, hideTeamWorktreeFolder, projectTeamLeaderRoot, mergedTeamFoldNode } from "./team/sidebar-logic";
 import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamRowPresentation, TeamProjectHeading, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
-import { openTeamPanel } from "./team/panel-bus";
 import {
   addToGroup,
   createGroup,
@@ -2184,12 +2183,8 @@ function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
 }
 
 function openManagedTeam(team: TeamRecord) {
-  const leader = team.leader;
-  if (leader?.agentId && leader.workspaceId && !["archived", "missing", "removed", "cancelled"].includes(leader.status)) {
-    openTeamPanel(team.hostId, leader.workspaceId, leader.agentId, { projectId: team.projectId, workspaceId: team.workspaceId ?? undefined, teamId: team.id });
-  } else {
-    openTeamScreen(team.hostId, team.projectId, team.workspaceId ?? undefined, team.id);
-  }
+  // Team management is a full-screen destination; ordinary leader/member rows still open chats.
+  openTeamScreen(team.hostId, team.projectId, team.workspaceId ?? undefined, team.id);
 }
 
 function WorkspaceRow({
