@@ -3,7 +3,8 @@ import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { indexTeamViews, type TeamAgentView } from "../shared/team/view";
 import { TEAM_SESSION_STATUS } from "../client/team/status";
-import { excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation } from "../client/team/sidebar-logic";
+import { excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation, projectTeamLeaderRoot, mergedTeamFoldNode } from "../client/team/sidebar-logic";
+import { ancestorRows, parentRowKeys } from "../client/collapse-logic";
 import type { TreeNode } from "../shared/tree";
 import * as viewModel from "../shared/team/view";
 import { createReact, findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox";
@@ -29,7 +30,8 @@ function client() {
   return loadClient<{
     TeamAgentMark: (props: { view: TeamAgentView; p: typeof p }) => unknown;
     TeamAnnotation: (props: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: typeof p }) => unknown;
-    TeamWaitingRows: (props: { team: typeof team; indent: number; p: typeof p }) => unknown;
+    TeamLeaderDetails: (props: { team: typeof team; customName?: string; checkout: unknown; p: typeof p }) => unknown;
+    TeamWaitingRows: (props: { team: typeof team; indent: number; compact?: boolean; p: typeof p }) => unknown;
     TeamProjectHeading: (props: { team: typeof team; open: boolean; foldable: boolean; toggleLabel: string; onToggle(): void; p: typeof p }) => unknown;
     TeamSidebarButton: (props: { action: "create" | "manage"; onPress(): void; p: typeof p }) => unknown;
   }>("client/team/sidebar.tsx", [], {
@@ -164,6 +166,37 @@ test("official team subtree uses role titles and custom subtitle; mixed tree kee
   const member = { ...leader, kind: "member" as const, role: team.composition.roles[0], session: { ...leader.session, launchTitle: "Reviewer" } };
   assert.deepEqual(teamSessionPresentation("Reviewer", member, "Reviewer", true), { title: "Reviewer", customName: undefined });
   assert.deepEqual(teamSessionPresentation("# Review renamed", member, "Reviewer", true), { title: "Reviewer", customName: "# Review renamed" });
+});
+
+test("merged leader uses the team title and retains a custom session name", () => {
+  const leader = indexTeamViews([team]).byAgent("host", "lead-agent")!;
+  assert.deepEqual(teamSessionPresentation(team.composition.name, leader, "Team lead", true, true), { title: team.composition.name, customName: undefined });
+  assert.deepEqual(teamSessionPresentation("Custom", leader, "Team lead", true, true), { title: team.composition.name, customName: "Custom" });
+  const { TeamLeaderDetails, TeamWaitingRows } = client();
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRole·main");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRole");
+  const waiting = TeamWaitingRows({ team, indent: 24, compact: true, p });
+  assert.equal(textOf(waiting), "Reviewer");
+  assert.equal(findAll(waiting, el => el.props.accessibilityLabel === "Reviewer · waitingRole").length, 1);
+});
+
+test("merged team fold tree shows independent roots exactly once, without changing real parentage", () => {
+  const child: TreeNode = { kind: "agent", key: "child", ownsWorkspace: false, children: [] };
+  const leader: TreeNode = { kind: "workspace", key: "leader-row", agentKey: "lead-key", children: [child] };
+  const peer: TreeNode = { kind: "agent", key: "peer", ownsWorkspace: false, children: [] };
+  const refs = new Map([["lead-key", { hostId: "host", id: "lead-agent" }]]);
+  const group = { team, roots: [peer, leader] };
+  assert.equal(projectTeamLeaderRoot(group, refs, () => false), leader);
+  assert.equal(projectTeamLeaderRoot(group, refs, node => node === leader), undefined);
+  assert.equal(projectTeamLeaderRoot(group, new Map([["lead-key", { hostId: "other", id: "lead-agent" }]]), () => false), undefined);
+  assert.equal(projectTeamLeaderRoot({ ...group, team: { ...team, leader: { ...team.leader, status: "missing" } } }, refs, () => false), undefined);
+  assert.equal(projectTeamLeaderRoot({ ...group, roots: [peer] }, refs, () => false), undefined);
+  const fold = mergedTeamFoldNode(leader, [peer]);
+  assert.deepEqual(fold.children, [child, peer]);
+  assert.deepEqual(leader.children, [child]);
+  assert.deepEqual(ancestorRows([fold], "peer"), ["leader-row"]);
+  assert.deepEqual(parentRowKeys([fold], () => false), ["leader-row"]);
+  assert.equal(mergedTeamFoldNode(leader, []), leader);
 });
 
 test("additional owned worktrees do not become ordinary empty workspace rows after archive", () => {

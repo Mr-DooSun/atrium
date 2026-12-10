@@ -1,5 +1,5 @@
 import type { TeamRecord } from "../../shared/team/model";
-import { teamListCategory, type TeamAgentView, type TeamViewIndex } from "../../shared/team/view";
+import { teamListCategory, type TeamAgentView, type TeamViewIndex, type ProjectTeamRows } from "../../shared/team/view";
 import type { TreeNode } from "../../shared/tree";
 
 type Ref = { hostId: string; id: string };
@@ -85,9 +85,26 @@ export function teamSessionTitle(title: string | null | undefined, view: TeamAge
 
 /** A team's own subtree names members by their role. Outside it the explicit affiliation
  * remains important; a customized name must also remain discoverable inside the subtree. */
-export function teamSessionPresentation(title: string | null | undefined, view: TeamAgentView, roleLabel: string, inOwnTeam: boolean) {
+export function teamSessionPresentation(title: string | null | undefined, view: TeamAgentView, roleLabel: string, inOwnTeam: boolean, mergedLeader = false) {
   const name = teamSessionTitle(title, view);
   const defaultName = view.session.launchTitle ?? (view.kind === "member" ? view.role?.name : view.team.composition.name);
   if (!inOwnTeam) return { title: name, customName: undefined };
-  return { title: roleLabel, customName: title && name !== defaultName && name !== roleLabel ? name : undefined };
+  return { title: mergedLeader && view.kind === "leader" ? view.team.composition.name : roleLabel, customName: title && name !== defaultName && name !== roleLabel ? name : undefined };
+}
+
+/** The current leader can replace the team heading only when it has a visible root row.
+ * Other roots are still independent sessions: callers may nest them for presentation only. */
+export function projectTeamLeaderRoot(group: ProjectTeamRows, agentRefs: ReadonlyMap<string, Ref>, hidden: (node: TreeNode) => boolean): TreeNode | undefined {
+  const leader = group.team.leader;
+  if (!leader?.agentId || ["archived", "missing", "removed", "cancelled"].includes(leader.status)) return undefined;
+  return group.roots.find(node => {
+    const key = node.kind === "agent" ? node.key : node.agentKey;
+    const ref = key ? agentRefs.get(key) : undefined;
+    return ref?.hostId === group.team.hostId && ref.id === leader.agentId && !hidden(node);
+  });
+}
+
+/** UI-only fold/reveal tree. Never pass this node to archive, delete or reorder operations. */
+export function mergedTeamFoldNode(leader: TreeNode, peers: readonly TreeNode[]): TreeNode {
+  return peers.length ? { ...leader, children: [...leader.children, ...peers] } : leader;
 }

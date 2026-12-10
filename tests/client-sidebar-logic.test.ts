@@ -49,7 +49,13 @@ describe("hidden projects are scoped to their host", () => {
     assert.equal(hidden.has(hiddenProjectKey("srv_b", "same")), false);
   });
 
-  test("the sidebar no longer has any project removal path", () => {
+  test("the sidebar hides projects without unregistering them and offers restoration", () => {
+    const sidebar = source("client/nested-sidebar.tsx");
+    assert.match(sidebar, /visibleProjectBlocks\(allBlocks, projectRefs, hiddenProjects\)/);
+    assert.match(sidebar, /<HiddenProjects hidden=\{order.hidden\}/);
+    assert.match(sidebar, /onHide=\{hide.begin\}/);
+    assert.doesNotMatch(sidebar, /DeleteWorkspaceModal|canDeleteProject|kind: "project" as const/);
+    assert.match(source("client/project-order.tsx"), /item\("EyeOff", t\("hide"\), onHide/);
     for (const file of ["client/nested-sidebar.tsx", "client/project-order.tsx", "client/hide-project.tsx", "index.client.tsx"]) {
       assert.doesNotMatch(source(file), /remove-project|project\.remove|useRemoveProject/, file);
     }
