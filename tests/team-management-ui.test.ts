@@ -5,6 +5,7 @@ import { DEFAULT_TEAM_LIMITS, teamMemberCounts, type TeamRecord, type TeamMember
 import * as operations from "../shared/team/operations-rpc.ts";
 import * as rpc from "../shared/team/rpc.ts";
 import * as logic from "../client/team/management-logic.ts";
+import * as graph from "../client/team/dashboard-logic.ts";
 import * as status from "../client/team/status.ts";
 import * as form from "../client/team/form.ts";
 import * as panelBus from "../client/team/panel-bus.ts";
@@ -157,6 +158,7 @@ function setup(teamData = team()) {
       "../../shared/team/operations-rpc": operations,
       "../../shared/team/model": { teamMemberCounts },
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
+      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" },
       "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
     },
   });
@@ -165,12 +167,16 @@ function setup(teamData = team()) {
   const actions = (label: string) => findAll(view.tree(), (el) => typeName(el) === "Action" && el.props.label === label);
   const action = (label: string) => actions(label)[0]!.props;
   const confirm = (label: string) => actions(label).at(-1)!.props;
-  return { mod, mount, props, view, actions, action, confirm, calls, saved, opened, setResponse: (next: unknown) => { response = next; } };
+  const map = () => findAll(view.tree(), (el) => typeName(el) === "TeamMap")[0]!.props;
+  const disclosure = (label: string) => findAll(view.tree(), el => typeName(el) === "Disclosure" && el.props.label === label)[0]!.props;
+  return { mod, mount, props, view, actions, action, confirm, calls, saved, opened, map, disclosure, setResponse: (next: unknown) => { response = next; } };
 }
 
 test("team controls use the exact record revision, and completion requires explicit current approval", async () => {
   const active = team();
   const h = setup(active);
+  assert.equal(h.actions("pauseTeam").length, 0);
+  h.action("teamActions").onPress();
   h.action("pauseTeam").onPress();
   await flush();
   assert.deepEqual(h.calls[0], { name: "team.command", input: { hostId: active.hostId, id: active.id, expectedRevision: 0, command: "pause" } });
@@ -203,12 +209,15 @@ test("team controls use the exact record revision, and completion requires expli
 test("replacement and abort are separate explicit confirmations; a queued cancel targets its exact session ID", async () => {
   const active = { ...team(), members: [queued()] };
   const h = setup(active);
+  assert.equal(h.actions("replaceLeader").length, 0);
+  h.action("teamActions").onPress();
   h.action("replaceLeader").onPress();
   assert.equal(h.calls.length, 0);
   h.confirm("replaceLeader").onPress();
   await flush();
   assert.equal(h.calls[0].input.command, "replace-leader");
 
+  h.map().onSelect({ kind: "session", id: "queued" });
   const card = findAll(h.view.tree(), (el) => typeName(el) === "SessionCard" && el.props.entry.session.id === "queued")[0]!;
   card.props.onArchive(card.props.entry);
   h.confirm("cancelQueued").onPress();
@@ -232,8 +241,8 @@ test("individual session messaging preserves its retry ID and native navigation 
     run: async (action: () => Promise<unknown>) => { await action(); }, onArchive() {},
   });
   const action = (label: string) => findAll(card.tree(), (el) => typeName(el) === "Action" && el.props.label === label)[0]!.props;
-  assert.equal(findAll(card.tree(), (el) => typeName(el) === "Field").length, 0);
-  action("directoryDetails").onPress();
+  assert.equal(findAll(card.tree(), (el) => typeName(el) === "ActualWorkspace").length, 0);
+  assert.equal(findAll(card.tree(), (el) => typeName(el) === "Field").length, 1);
   const message = findAll(card.tree(), (el) => typeName(el) === "Field" && el.props.label === "sessionMessage")[0]!;
   action("openConversation").onPress();
   assert.deepEqual(h.opened, [{ agentId: cardEntry.session.agentId, serverId: active.hostId }]);
@@ -321,22 +330,47 @@ test("operating overview distinguishes unassigned roles from real sessions and h
   active.composition.roles.push({ ...role, id: "design", name: "UX designer" });
   const h = setup(active);
   const first = h.view.tree();
-  assert.equal(findAll(first, el => typeName(el) === "SessionCard").length, 2);
-  assert.ok(findAll(first, el => typeName(el) === "Heading" && el.props.children === "UX designer").length === 1);
-  assert.ok(findAll(first, el => typeName(el) === "Note" && el.props.children === "waitingRole").length === 1);
+  assert.equal(findAll(first, el => typeName(el) === "SessionCard").length, 0);
+  assert.deepEqual(h.map().model.nodes.map((node: graph.GraphNode) => node.entry.session.id), [active.leader!.id, active.members[0].id]);
+  assert.deepEqual(h.map().model.waiting.map((item: typeof role) => item.id), ["design"]);
   assert.equal(findAll(first, el => typeName(el) === "TeamConfigurationSummary").length, 0);
-  h.action("directoryDetails").onPress();
+  h.map().onSelect({ kind: "role", id: "design" });
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "Note" && el.props.children === "waitingRole").length, 1);
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 0);
+  h.map().onSelect({ kind: "session", id: active.members[0].id });
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard")[0]!.props.entry.session.id, active.members[0].id);
+  h.disclosure("teamConfiguration").onPress();
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "TeamConfigurationSummary").length, 1);
-  h.action("directoryHideDetails").onPress();
+  h.disclosure("teamConfiguration").onPress();
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "TeamConfigurationSummary").length, 0);
 });
 
-test("archived planner history is folded below current and waiting roles", () => {
+test("archived planner history is folded outside the live delegation map", () => {
   const active = { ...team(), planner: { ...session("planner"), status: "archived" as const } };
   const h = setup(active);
-  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 2);
-  h.action("sessionHistory (1) · directoryDetails").onPress();
-  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 3);
-  h.action("sessionHistory (1) · directoryHideDetails").onPress();
-  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 2);
+  assert.equal(h.map().model.nodes.length, 2);
+  assert.equal(h.map().model.history.length, 1);
+  assert.equal(h.map().model.statusEntries.length, 2);
+  const history = () => h.disclosure("sessionHistory (1)");
+  assert.equal(history().expanded, false);
+  history().onPress();
+  assert.equal(history().expanded, true);
+  const row = findAll(h.view.tree(), el => typeName(el) === "Pressable" && el.props.accessibilityLabel === "planner · sessionArchived")[0]!;
+  row.props.onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard")[0]!.props.entry.session.id, "planner");
+  history().onPress();
+  assert.equal(history().expanded, false);
+});
+
+test("a single selected session opens its inspector; destructive actions are absent from the graph itself", () => {
+  const active = team();
+  const h = setup(active);
+  assert.equal(h.actions("archiveSession").length, 0);
+  h.map().onSelect({ kind: "session", id: active.members[0].id });
+  const selected = findAll(h.view.tree(), el => typeName(el) === "SessionCard")[0]!;
+  const card = h.mount(h.mod.SessionCard, selected.props);
+  assert.equal(findAll(card.tree(), el => typeName(el) === "Action" && el.props.label === "archiveSession").length, 0);
+  const details = findAll(card.tree(), el => typeName(el) === "Disclosure" && el.props.label === "directoryDetails")[0]!;
+  details.props.onPress();
+  assert.equal(findAll(card.tree(), el => typeName(el) === "Action" && el.props.label === "archiveSession").length, 1);
 });

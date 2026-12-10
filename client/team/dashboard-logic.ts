@@ -1,0 +1,169 @@
+import type { TeamRecord } from "../../shared/team/model";
+import { teamSessions, type TeamSessionEntry } from "./management-logic";
+import type { Palette } from "../theme";
+
+/** The graph is not an inferred workflow: only the recorded logical delegation edges are drawn. */
+export const historicalSession = (entry: TeamSessionEntry) =>
+  ["archived", "removed", "cancelled"].includes(entry.session.status);
+
+export type GraphNode = {
+  entry: TeamSessionEntry;
+  /** An ended ancestor is visible only to explain a live descendant's true lineage. */
+  historical: boolean;
+  parentId: string | null;
+};
+
+export function teamGraph(team: TeamRecord) {
+  const sessions = teamSessions(team);
+  const current = sessions.filter(entry => !historicalSession(entry));
+  const history = sessions.filter(historicalSession);
+  const delegated = sessions.filter(entry => entry.kind === "leader" || entry.kind === "member");
+  const byId = new Map(delegated.map(entry => [entry.session.id, entry]));
+  const parent = (entry: TeamSessionEntry): string | null => entry.kind === "member"
+    ? entry.session.parentMemberId ?? team.leader?.id ?? null : null;
+  const visible = new Set(current.filter(entry => entry.kind === "leader" || entry.kind === "member").map(entry => entry.session.id));
+  // Include ancestors, even when archived, instead of silently reparenting descendants.
+  for (const id of [...visible]) {
+    let cursor = byId.get(id);
+    const seen = new Set([id]);
+    while (cursor) {
+      const parentId = parent(cursor);
+      if (!parentId || seen.has(parentId) || !byId.has(parentId)) break;
+      seen.add(parentId);
+      visible.add(parentId);
+      cursor = byId.get(parentId);
+    }
+  }
+  const nodes = delegated.filter(entry => visible.has(entry.session.id)).map(entry => ({
+    entry, historical: historicalSession(entry), parentId: parent(entry),
+  }));
+  const waiting = ["starting", "active", "paused"].includes(team.status)
+    ? team.composition.roles.filter(role => !team.members.some(member => member.roleId === role.id && member.status !== "cancelled"))
+    : [];
+  return {
+    nodes, history, waiting,
+    other: current.filter(entry => entry.kind === "planner" || entry.kind === "previous-leader"),
+    // Operational counters exclude planning and old leaders, and never include unassigned roles.
+    statusEntries: current.filter(entry => entry.kind === "leader" || entry.kind === "member"),
+  };
+}
+
+export type GraphPlacement = { node: GraphNode; x: number; y: number; width: number; height: number };
+export type GraphStroke = { x: number; y: number; width: number; height: number; parentId: string; childId: string };
+export type GraphLayout = { width: number; height: number; mode: "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
+
+export const NODE_HEIGHT = 136;
+const WIDE_GAP = 18;
+const RANK_GAP = 34;
+const RAIL_INDENT = 24;
+const RAIL_GAP = 12;
+const MIN_CARD = 158;
+
+export const sessionTone = (status: string, p: Palette) =>
+  ["failed", "creation-failed", "missing"].includes(status) ? p.danger :
+    status === "blocked" || status === "queued" ? p.warning :
+      status === "running" || status === "creating" ? p.running : p.muted;
+
+/** Branch diagram when the whole tree fits; an indented rail diagram otherwise. No card collisions,
+ * artificial edges or truncated descendants. Extremely deep trees may scroll horizontally. */
+export function graphLayout(nodes: readonly GraphNode[], availableWidth: number): GraphLayout {
+  const width = Math.max(1, Math.floor(availableWidth));
+  const byId = new Map(nodes.map(node => [node.entry.session.id, node]));
+  const children = new Map<string, GraphNode[]>();
+  const roots: GraphNode[] = [];
+  for (const node of nodes) {
+    if (node.parentId && node.parentId !== node.entry.session.id && byId.has(node.parentId)) {
+      const siblings = children.get(node.parentId) ?? [];
+      siblings.push(node);
+      children.set(node.parentId, siblings);
+    } else roots.push(node);
+  }
+  const leafCounts = new Map<string, number>();
+  const seen = new Set<string>();
+  // Post-order without relying on the member array's storage order.
+  const count = (node: GraphNode): number => {
+    const id = node.entry.session.id;
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    const leaves = Math.max(1, (children.get(id) ?? []).reduce((sum, child) => sum + count(child), 0));
+    leafCounts.set(id, leaves);
+    return leaves;
+  };
+  let leaves = roots.reduce((sum, root) => sum + count(root), 0);
+  // The model rejects cycles, but corrupt input must not hide all nodes or hang rendering.
+  for (const node of nodes) if (!seen.has(node.entry.session.id)) {
+    roots.push(node);
+    leaves += count(node);
+  }
+  const useBranch = width >= 500 && leaves * MIN_CARD + Math.max(0, leaves - 1) * WIDE_GAP <= width;
+  const placements: GraphPlacement[] = [];
+  const strokes: GraphStroke[] = [];
+  const placed = new Set<string>();
+  const segment = (x1: number, y1: number, x2: number, y2: number, parentId: string, childId: string) =>
+    strokes.push({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.max(1, Math.abs(x2 - x1)), height: Math.max(1, Math.abs(y2 - y1)), parentId, childId });
+
+  if (useBranch) {
+    const cardWidth = Math.min(216, Math.floor((width - (leaves - 1) * WIDE_GAP) / Math.max(1, leaves)));
+    const slot = cardWidth + WIDE_GAP;
+    const start = (width - (leaves * slot - WIDE_GAP)) / 2;
+    function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
+      const id = node.entry.session.id;
+      if (placed.has(id)) return;
+      placed.add(id);
+      const n = leafCounts.get(id) ?? 1;
+      const x = Math.round(start + leaf * slot + (n - 1) * slot / 2);
+      const p = { node, x, y: depth * (NODE_HEIGHT + RANK_GAP), width: cardWidth, height: NODE_HEIGHT };
+      placements.push(p);
+      if (parentPlacement) {
+        const parentId = parentPlacement.node.entry.session.id;
+        const px = Math.round(parentPlacement.x + cardWidth / 2);
+        const cx = Math.round(x + cardWidth / 2);
+        const py = parentPlacement.y + NODE_HEIGHT;
+        const mid = py + RANK_GAP / 2;
+        segment(px, py, px, mid, parentId, id);
+        segment(px, mid, cx, mid, parentId, id);
+        segment(cx, mid, cx, p.y, parentId, id);
+      }
+      let next = leaf;
+      for (const child of children.get(id) ?? []) {
+        if (placed.has(child.entry.session.id)) continue;
+        place(child, next, depth + 1, p);
+        next += leafCounts.get(child.entry.session.id) ?? 1;
+      }
+    }
+    let leaf = 0;
+    for (const root of roots) {
+      place(root, leaf, 0);
+      leaf += leafCounts.get(root.entry.session.id) ?? 1;
+    }
+    return { width, mode: "branch", height: placements.reduce((max, p) => Math.max(max, p.y + p.height), 0), placements, strokes };
+  }
+
+  // Depth-first visual order retains the actual hierarchy even at narrow panel widths.
+  const ordered: { node: GraphNode; depth: number; parentIndex?: number }[] = [];
+  function order(node: GraphNode, depth: number, parentIndex?: number) {
+    const id = node.entry.session.id;
+    if (placed.has(id)) return;
+    placed.add(id);
+    const index = ordered.length;
+    ordered.push({ node, depth, parentIndex });
+    for (const child of children.get(id) ?? []) order(child, depth + 1, index);
+  }
+  for (const root of roots) order(root, 0);
+  const contentWidth = Math.max(width, ...ordered.map(({ depth }) => depth * RAIL_INDENT + MIN_CARD));
+  ordered.forEach(({ node, depth, parentIndex }, index) => {
+    const x = depth * RAIL_INDENT;
+    const p = { node, x, y: index * (NODE_HEIGHT + RAIL_GAP), width: contentWidth - x, height: NODE_HEIGHT };
+    placements.push(p);
+    if (parentIndex !== undefined) {
+      const parentPlacement = placements[parentIndex]!;
+      const parentId = parentPlacement.node.entry.session.id;
+      const id = node.entry.session.id;
+      const rail = parentPlacement.x + 10;
+      const y = p.y + NODE_HEIGHT / 2;
+      segment(rail, parentPlacement.y + NODE_HEIGHT, rail, y, parentId, id);
+      segment(rail, y, p.x, y, parentId, id);
+    }
+  });
+  return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_HEIGHT : 0, placements, strokes };
+}
