@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Reconcile archived team members whose live parent links have been cleared by Paseo, resume previously confirmed team closures on reconnect or refresh, and show closure progress and unresolved blockers without deleting worktrees.
+
 ## [0.21.0] - 2026-12-10
 
 ### Added

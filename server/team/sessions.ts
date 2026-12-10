@@ -217,9 +217,16 @@ function validateWorktreeTarget(target: TeamWorktreeTarget): void {
 
 function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof sessionMetadataSchema>): boolean {
   const actualParent = agent.labels["paseo.parent-agent-id"] ?? null;
+  // Paseo removes the live parent label when archiving a subagent. The
+  // persisted metadata still identifies its original parent. Only accept an
+  // absent label for a positively archived, quiescent member; a different
+  // non-null parent or any live session still requires the exact relationship.
+  const archivedDetachedMember = metadata.kind === "member" && metadata.parentAgentId !== null &&
+    actualParent === null && !!agent.archivedAt && !agent.activeTurn &&
+    !["running", "initializing"].includes(agent.status) && agent.pendingPermissions.length === 0;
   return agent.provider === metadata.ai.providerId && agent.model === metadata.resolvedModelId &&
     (metadata.ai.modelId === null || metadata.ai.modelId === metadata.resolvedModelId) &&
-    actualParent === metadata.parentAgentId &&
+    (actualParent === metadata.parentAgentId || archivedDetachedMember) &&
     (metadata.kind === "member" ? metadata.parentAgentId !== null : metadata.parentAgentId === null);
 }
 

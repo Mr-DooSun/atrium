@@ -375,6 +375,9 @@ export function createTeamOperations(deps: {
 
   async function refresh(team: TeamRecord, admitQueued = true, completed?: { sessionId: string; turnId: string }): Promise<TeamRecord> {
     if (team.status === "closed" || team.status === "cancelled") return team;
+    // A persisted closing state is the user's prior authorization. Re-enter
+    // the same idempotent finalizer under the existing team operation lock.
+    if (team.status === "closing") return deps.finalizeClosure ? deps.finalizeClosure(team.id) : team;
     for (const old of sessionEntries(team)) {
       // Queued members and members waiting for a worktree are not yet agents.
       if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived" || old.session.status === "removed") continue;

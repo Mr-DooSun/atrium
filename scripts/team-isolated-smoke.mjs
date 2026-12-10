@@ -160,15 +160,39 @@ async function requestMember(record, command) {
   await containedExistingPath(worktree.path);
   return settled;
 }
-async function finish(record, expectedWorktreeStatus) {
+async function finish(record, expectedWorktreeStatus, recoverAfterRestart = false) {
   await send(record.id, record.leader, "fixture complete");
   const reported = await waitTeam(record.id, "Completion report", current =>
     current.status === "completion-pending" && current.completionReport === "Fixture team completed." && idle(current.leader));
-  await rpc("team.command", { id: record.id, expectedRevision: reported.revision, command: "close" }, "saved");
+  let foreign;
+  if (recoverAfterRestart) {
+    // An ordinary descendant is not owned by this team and must be preserved.
+    foreign = await sdk.workspaces.ref(reported.workspaceId).agents.create({
+      config: { provider: "fixture-a/echo" }, parent: reported.leader.agentId, title: "Non-team fixture descendant",
+    });
+    await foreign.refresh();
+    requireFact(!foreign.archivedAt, "Unexpectedly archived foreign fixture");
+  }
+  const first = (await rpc("team.command", { id: record.id, expectedRevision: reported.revision, command: "close" }, "saved")).team;
+  if (foreign) {
+    requireFact(first.status === "closing", "Foreign descendant did not block closure");
+    await foreign.refresh();
+    requireFact(!foreign.archivedAt, "Closure archived foreign descendant");
+    const diagnostic = await rpc("team.closure.inspect", { id: record.id }, "ready");
+    requireFact(diagnostic.issues.some(issue => issue.sessionId === reported.leader.id && issue.reason === "descendants"),
+      "Missing foreign descendant diagnostic");
+    // The fixture owner ends their own non-team session. Reload/reconnect must
+    // resume the user's earlier close authorization, without another close command.
+    await foreign.archive();
+    await closeClients();
+    cli(["daemon", "stop"], "restart after partial closure", true);
+    cli(["daemon", "start"], "restart after partial closure", true);
+    await connect();
+  }
   const closed = await waitFor("Team closed", async () => {
     const current = await team(record.id);
     if (current.status !== "closing") return current;
-    return (await rpc("team.command", { id: current.id, expectedRevision: current.revision, command: "close" }, "saved")).team;
+    return (await rpc("team.list", {}, "ready")).collection.teams.find(item => item.id === current.id);
   }, current => current.status === "closed");
   if (expectedWorktreeStatus === null) {
     requireFact(closed.worktrees.length === 0, "Non-Git team unexpectedly acquired a worktree");
@@ -179,6 +203,7 @@ async function finish(record, expectedWorktreeStatus) {
     requireFact(session.status === "archived", "Team session was not archived");
     await assertAgent(session, session.ai.providerId, true);
   }
+  if (recoverAfterRestart) console.log("PASS: partial closure survives restart and automatically completes on list refresh");
   return closed;
 }
 async function archiveRemaining() {
@@ -378,7 +403,10 @@ try {
   await finish(await team(clean.id), management ? "retained" : "deleted");
   await finish(await team(dirty.id), "retained");
   await finish(await team(unmerged.id), "retained");
-  await finish(await team(nonGit.id), null);
+  // A foreign historical session deliberately blocks worktree cleanup as well.
+  // Use the non-Git fixture for interrupted closure, independently of the
+  // worktree-cleanup safety checks below.
+  await finish(await team(nonGit.id), null, true);
   requireFact(await readFile(join(unmergedPath, "fixture-unmerged.txt"), "utf8") === "Unmerged commit\n",
     "Unmerged worktree data not retained");
   requireFact(await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n",

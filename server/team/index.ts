@@ -3,12 +3,12 @@ import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamD
 import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
-import { approveTeam, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { createTeamOperations, operationFailure, serializeTeamOperation } from "./operations";
 import { createTeamSessionAdapter } from "./sessions";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
-import { finalizeTeamClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
+import { finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
 export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
@@ -102,8 +102,8 @@ export function registerTeam(server: PluginServerContext) {
     const collection = await store.list();
     for (const team of collection.teams) {
       if (["active", "paused", "starting", "completion-pending", "closing"].includes(team.status) || (team.status === "draft" && team.planner)) {
-        // A list or reconnect restores observed status only. It never re-creates a missing
-        // leader or launches queued work; lifecycle notifications and explicit refresh admit work.
+        // List/reconnect reconciles observations and resumes previously authorized closure.
+        // It never creates a leader or admits queued work.
         await operations.refreshTeam(team.id, false);
       }
     }
@@ -128,6 +128,19 @@ export function registerTeam(server: PluginServerContext) {
     const adapter = createTeamSessionAdapter(context.paseo, hostId);
     return { store, adapter, paseo: context.paseo, hostId, teamId };
   }
+  server.handle(inspectTeamClosure, async ({ hostId, id }, context) => {
+    try {
+      const options = await cleanupOptions(context, hostId, id);
+      return await serializeTeamOperation(hostId, id, async () => {
+        const team = await options.store.get(id);
+        if (!team) return { status: "not-found" as const };
+        return { status: "ready" as const, hostId, id, revision: team.revision, issues: await inspectRecordedClosure(options, team) };
+      });
+    } catch (error) {
+      const result = operationFailure(error);
+      return result.status === "error" ? result : { status: "error" as const, code: "invalid-team" as const };
+    }
+  });
   server.handle(inspectTeamWorktrees, async ({ hostId, id }, context) => {
     try {
       const options = await cleanupOptions(context, hostId, id);

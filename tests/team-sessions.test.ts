@@ -69,7 +69,9 @@ function fake(actualHost = hostId) {
     refresh: async () => agents.has(id) ? { agent: agents.get(id)!, project: null } : null,
     archive: async () => {
       archived.push(id);
-      agents.set(id, { ...agents.get(id)!, archivedAt: "2026-12-09T00:00:00Z" });
+      const current = agents.get(id)!;
+      const { "paseo.parent-agent-id": _parent, ...labels } = current.labels;
+      agents.set(id, { ...current, labels, status: "closed", archivedAt: "2026-12-09T00:00:00Z" });
       return { archivedAt: "2026-12-09T00:00:00Z" };
     },
     send: async (text: string, options: unknown) => { sends.push({ id, text, options }); },
@@ -525,4 +527,31 @@ test("fresh Git workspace may prove branch ownership through SDK checkout while 
   const conflicting = fake();
   conflicting.setCreatedWorkspaceFields({ gitRuntime: { currentBranch: "different", isPaseoOwnedWorktree: true }, project });
   await assert.rejects(conflicting.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+});
+
+test("archived detached member reconciles by historical ownership, not a live parent label", async () => {
+  const f = fake();
+  await f.adapter.createSession(leader);
+  const { agentId } = await f.adapter.createSession(member);
+  const original = f.agents.get(agentId)!;
+  const { "paseo.parent-agent-id": _parent, ...labels } = original.labels;
+  f.agents.set(agentId, { ...original, labels });
+  await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));
+  f.agents.set(agentId, { ...original, labels, archivedAt: "2026-12-09T00:00:00Z", status: "closed" });
+  assert.equal((await f.adapter.reconcileSession(member))?.status, "archived");
+  assert.equal((await f.adapter.archive(member)).status, "archived");
+  assert.deepEqual(f.archived, []);
+  await assert.rejects(f.adapter.reconcileSession({ ...member, parentAgentId: "foreign" }), errorCode("ownership-mismatch"));
+  const archived = f.agents.get(agentId)!;
+  for (const patch of [
+    { status: "running" as const },
+    { status: "initializing" as const },
+    { labels: { ...labels, "paseo.parent-agent-id": "foreign" } },
+    { workspaceId: "foreign" },
+    { metadata: {} },
+    { model: "foreign" },
+  ]) {
+    f.agents.set(agentId, { ...archived, ...patch });
+    await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));
+  }
 });

@@ -7,8 +7,8 @@ import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { TeamRecordSchema, type TeamRecord, type TeamSession, type TeamWorktree } from "../shared/team/model";
-import { finalizeTeamClosure, cleanRecordedWorktree, inspectRecordedWorktrees, type TeamClosureOptions } from "../server/team/cleanup";
-import { plannedAgentId, plannedTeamBranch, plannedTeamWorkspaceId, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
+import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, inspectRecordedWorktrees, type TeamClosureOptions } from "../server/team/cleanup";
+import { TeamSdkError, plannedAgentId, plannedTeamBranch, plannedTeamWorkspaceId, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
 
 const hostId = "host";
 const teamId = "team";
@@ -172,6 +172,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: 
   const cleanupOptions = (calledHost = hostId): TeamClosureOptions => ({ store, adapter, paseo, hostId: calledHost, teamId, overrides: {
     getOwnHostId: async () => hostId,
   } });
+  const inspectClosure = async () => inspectRecordedClosure(cleanupOptions(), team);
   const close = async (calledHost = hostId) => finalizeTeamClosure(cleanupOptions(calledHost));
   const clean = async () => cleanRecordedWorktree(cleanupOptions(), team, options.primary ? teamId : worktreeId, options.primary ? "primary" : "member");
   const inspect = async () => (await inspectRecordedWorktrees(cleanupOptions(), team)).find(item => item.kind === (options.primary ? "primary" : "member"))!;
@@ -180,7 +181,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: 
     pendingPermissions: [], labels: parent ? { "paseo.parent-agent-id": agentId(parent) } : {},
   });
   return {
-    source, worktree, candidateId, branch, agents, workspaces, terminals, archived, workspaceArchives, close, clean, inspect, foreign, adapter, get team() { return team; },
+    source, worktree, candidateId, branch, agents, workspaces, terminals, archived, workspaceArchives, close, clean, inspect, inspectClosure, foreign, adapter, get team() { return team; },
     failTerminalList() { failTerminalList = true; },
     scopedTerminalOnly() { scopedTerminalOnly = true; },
     openLateTerminal(terminal: TestTerminal) { lateTerminal = terminal; },
@@ -574,4 +575,39 @@ test("orphaned primary Git registration is not a confirmed deletion", async t =>
   assert.equal((await f.inspect()).state, "unknown");
   await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("closure diagnoses foreign descendants and SDK/ownership uncertainty without side effects", async t => {
+  const f = fixture({ withWorktree: false });
+  t.after(f.dispose);
+  f.agents.set("foreign", f.foreign(f.source, "lead"));
+  assert.ok((await f.inspectClosure()).some(issue => issue.sessionId === "lead" && issue.reason === "descendants"));
+  const reconcile = f.adapter.reconcileSession;
+  f.adapter.reconcileSession = async target => {
+    if (target.sessionId === "worker") throw new TeamSdkError("ownership-mismatch");
+    if (target.sessionId === "child") throw new TeamSdkError("sdk-failed");
+    return reconcile(target);
+  };
+  const issues = await f.inspectClosure();
+  assert.ok(issues.some(issue => issue.sessionId === "worker" && issue.reason === "ownership"));
+  assert.ok(issues.some(issue => issue.sessionId === "child" && issue.reason === "lookup"));
+  assert.equal(f.archived.length, 0);
+  assert.equal(f.workspaceArchives.length, 0);
+  assert.equal(f.team.revision, 0);
+});
+
+test("already archived sessions with stale team records settle without a duplicate archive", async t => {
+  const f = fixture({ withWorktree: false });
+  t.after(f.dispose);
+  for (const agent of f.agents.values()) {
+    agent.archivedAt = now;
+    agent.status = "closed";
+    agent.labels = {};
+  }
+  assert.ok((await f.inspectClosure()).every(issue => issue.reason === "pending"));
+  const record = await f.close();
+  assert.equal(record.status, "closed");
+  assert.equal(record.members.every(session => session.status === "archived"), true);
+  assert.equal(f.archived.length, 0);
+  assert.equal(f.workspaceArchives.length, 0);
 });
