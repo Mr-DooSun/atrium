@@ -35,7 +35,7 @@ const agent = (fields: Partial<Agent>) => ({
   id: "", workspaceId: "workspace-A", status: "idle", labels: {}, pendingPermissions: [], ...fields,
 }) as Agent;
 const workspace = (fields: Partial<Workspace>) => ({
-  id: "workspace-A", projectId: "project-A", workspaceDirectory: "/test/project",
+  id: "workspace-A", projectId: "project-A", projectRootPath: "/test/project", workspaceDirectory: "/test/project",
   workspaceKind: "checkout", projectKind: "git", ...fields,
 }) as Workspace;
 const ok = (stdout = ""): ExecResult => ({
@@ -503,4 +503,26 @@ test("Git teams fail closed without a committed HEAD or verified isolated worktr
   const wrongCommit = fake();
   wrongCommit.setWorktreeCommit("b".repeat(40));
   await assert.rejects(wrongCommit.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  await assert.rejects(wrongCommit.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  assert.equal(wrongCommit.workspaceCreates.length, 1);
+});
+
+
+test("fresh Git workspace may prove branch ownership through SDK checkout while Git runtime is pending", async () => {
+  const target = { projectId: "project-A", teamId: "team-A", title: "Team A" };
+  const directory = "/test/teams/" + plannedTeamWorktreeSlug(hostId, target.teamId);
+  const project = {
+    projectKey: target.projectId, projectName: "test",
+    checkout: { cwd: directory, isGit: true as const, currentBranch: plannedTeamBranch(hostId, target.teamId),
+      remoteUrl: null, worktreeRoot: directory, isPaseoOwnedWorktree: true as const, mainRepoRoot: "/test/project" },
+  };
+  const f = fake();
+  f.setCreatedWorkspaceFields({ gitRuntime: undefined, project });
+  assert.equal(await f.adapter.ensureTeamWorkspace(target), plannedTeamWorkspaceId(hostId, target.teamId));
+  const foreign = fake();
+  foreign.setCreatedWorkspaceFields({ gitRuntime: undefined, project: { ...project, checkout: { ...project.checkout, mainRepoRoot: "/wrong/repo" } } });
+  await assert.rejects(foreign.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
+  const conflicting = fake();
+  conflicting.setCreatedWorkspaceFields({ gitRuntime: { currentBranch: "different", isPaseoOwnedWorktree: true }, project });
+  await assert.rejects(conflicting.adapter.ensureTeamWorkspace(target), errorCode("ownership-mismatch"));
 });

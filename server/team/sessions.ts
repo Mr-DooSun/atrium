@@ -241,14 +241,26 @@ function verifySession(hostId: string, target: TeamSessionTarget, agent: AgentSn
   }
   return { agentId: agent.id, workspaceId: agent.workspaceId, status: teamSessionStatus(agent) };
 }
+/** Fresh workspaces can have a checkout observation before the async Git runtime
+ * observer publishes. Fall back only when the available runtime fields do not disagree. */
+function isVerifiedOwnedWorktree(workspace: WorkspaceSnapshot, branch: string): boolean {
+  const runtime = workspace.gitRuntime;
+  if (runtime?.isPaseoOwnedWorktree === false ||
+      (runtime?.currentBranch !== undefined && runtime.currentBranch !== branch)) return false;
+  if (runtime?.isPaseoOwnedWorktree === true && runtime.currentBranch === branch) return true;
+  const checkout = workspace.project?.checkout;
+  return checkout?.isGit === true && checkout.isPaseoOwnedWorktree === true &&
+    checkout.currentBranch === branch && checkout.worktreeRoot === workspace.workspaceDirectory &&
+    checkout.mainRepoRoot === workspace.projectRootPath;
+}
+
 function verifyWorktree(hostId: string, target: TeamWorktreeTarget, workspace: WorkspaceSnapshot): TeamWorktreeObservation {
   const actual = worktreeMetadataSchema.safeParse(workspace.metadata?.[worktreeMetadataKey]);
   const expected = worktreeMetadata(hostId, target);
   if (workspace.id !== plannedWorktreeWorkspaceId(hostId, target.teamId, target.worktreeId) ||
       workspace.projectId !== target.projectId || workspace.workspaceKind !== "worktree" ||
       !workspace.workspaceDirectory || workspace.archivingAt ||
-      workspace.gitRuntime?.isPaseoOwnedWorktree !== true ||
-      workspace.gitRuntime.currentBranch !== target.branch || workspace.worktreeSlug !== plannedWorktreeSlug(hostId, target.teamId, target.worktreeId) ||
+      !isVerifiedOwnedWorktree(workspace, target.branch) || workspace.worktreeSlug !== plannedWorktreeSlug(hostId, target.teamId, target.worktreeId) ||
       !actual.success || Object.keys(expected).some((key) =>
         actual.data[key as keyof typeof expected] !== expected[key as keyof typeof expected])) {
     refuse("ownership-mismatch");
@@ -353,14 +365,21 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
         if (workspace.workspaceKind === "worktree" || workspace.workspaceDirectory !== project!.projectRootPath) refuse("ownership-mismatch");
       } else if (project!.projectKind !== "git" || workspace.projectKind !== "git" || workspace.workspaceKind !== "worktree" ||
           metadata.data.branch !== branch || workspace.worktreeSlug !== slug ||
-          workspace.gitRuntime?.isPaseoOwnedWorktree !== true || workspace.gitRuntime.currentBranch !== branch ||
+          !isVerifiedOwnedWorktree(workspace, branch) ||
           !workspace.workspaceDirectory || workspace.workspaceDirectory === project!.projectRootPath) {
         refuse("ownership-mismatch");
       }
       return metadata.data;
     }
     const existing = await sdk(() => paseo.workspaces.ref(id).refresh());
-    if (existing) { verify(existing); return id; }
+    if (existing) {
+      const actual = verify(existing);
+      // An unbound worktree has not yet run a planner/leader. Verify the seed commit on
+      // an ambiguous-create retry as well; bound worktrees may legitimately advance HEAD.
+      if (target.existingWorkspaceId === undefined && actual.version === 2 &&
+          await readCommittedHead(existing.workspaceDirectory!) !== actual.baseRef) refuse("ownership-mismatch");
+      return id;
+    }
     if (target.existingWorkspaceId !== undefined) refuse("workspace-unavailable");
     const baseRef = project.projectKind === "git" ? await readCommittedHead(project.projectRootPath) : null;
     const expected = baseRef

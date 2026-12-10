@@ -79,7 +79,7 @@ async function connect() {
 }
 async function rpc(method, input, status) {
   const result = await client.invokePluginRpc(pluginId, method, { hostId, ...input });
-  requireFact(result?.status === status, method);
+  requireFact(result?.status === status, method + (result?.status === "error" && /^[a-z-]+$/.test(result.code ?? "") ? ": " + result.code : ""));
   return result;
 }
 async function team(id) {
@@ -257,8 +257,9 @@ try {
   const cleanPrimary = await sdk.workspaces.ref(clean.workspaceId).refresh();
   const dirtyPrimary = await sdk.workspaces.ref(dirty.workspaceId).refresh();
   requireFact(cleanPrimary?.workspaceKind === "worktree" && dirtyPrimary?.workspaceKind === "worktree" &&
-    cleanPrimary.gitRuntime?.isPaseoOwnedWorktree && dirtyPrimary.gitRuntime?.isPaseoOwnedWorktree &&
-    cleanPrimary.gitRuntime.currentBranch !== dirtyPrimary.gitRuntime.currentBranch &&
+    (cleanPrimary.gitRuntime ?? cleanPrimary.project?.checkout)?.isPaseoOwnedWorktree &&
+    (dirtyPrimary.gitRuntime ?? dirtyPrimary.project?.checkout)?.isPaseoOwnedWorktree &&
+    (cleanPrimary.gitRuntime ?? cleanPrimary.project?.checkout)?.currentBranch !== (dirtyPrimary.gitRuntime ?? dirtyPrimary.project?.checkout)?.currentBranch &&
     cleanPrimary.workspaceDirectory !== dirtyPrimary.workspaceDirectory &&
     cleanPrimary.workspaceDirectory !== workspace.workspaceDirectory && dirtyPrimary.workspaceDirectory !== workspace.workspaceDirectory,
     "Team primary worktrees are not isolated");
