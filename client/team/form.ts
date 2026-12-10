@@ -117,3 +117,12 @@ export function proposalState(team: TeamRecord | null): "proposalStarting" | "pr
   if (["creation-failed", "failed", "missing", "archived", "removed", "cancelled"].includes(planner.status)) return "proposalFailed";
   return team.composition.roles.length || team.composition.leaderInstructions.trim() ? "proposalReady" : "proposalMissing";
 }
+
+
+/** Durable visual stage; a saved draft with no launch reservation is still at Goal.
+ * A revision request stays in Review if an earlier proposal exists, so edits don't disappear. */
+export type TeamCreationPhase = "goal" | "composition" | "review";
+export function creationPhase(record: TeamRecord | null, requesting = false): TeamCreationPhase {
+  if (record?.planner?.agentId && (record.composition.roles.length || record.composition.leaderInstructions.trim())) return "review";
+  return requesting || record?.planner ? "composition" : "goal";
+}
