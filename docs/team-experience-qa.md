@@ -94,3 +94,31 @@ ATRIUM_PLAYWRIGHT_DIR="$BROWSER_DEPS" node scripts/team-browser-smoke.mjs \
 ```
 
 The runner exercises the Korean locale, wide and compact widths, light/dark themes, explicit review/approval, real ACP fixture role/session creation, nested delegation and running-to-idle observation. A screenshot is not a synthetic mockup. All fixture data is deliberately generated for this test.
+
+## Verified result (2026-12-10)
+
+Implementation tested from the isolated folder-source plugin at `e05c021` (production code at `111e6dc`); subsequent commits changed documentation and browser-test selectors only. The user’s existing worktrees and installed plugin were not modified.
+
+| Acceptance group | Evidence |
+| --- | --- |
+| E01–E03: entry, scope, discovery | Actual project menu, ordinary source-session row menu, native workspace New tab, and directory all open the same creation UI. Atrium Dev's nested sidebar hides ended teams, preserves distinct member worktrees and opens the team map via the leader shortcut; the separate row still opens the chat. Current/ended search scopes and project routing are tested by directory, sidebar, and creation tests, including duplicate names, unavailable projects, foreign hosts and lost streams. |
+| C01–C08: creation/repair/review | Actual browser flow with fixture providers: empty goal disabled; select profile; generate a real proposal; edit an instruction; only Save and Discard appear while dirty; save and explicitly approve in compact sheet; persisted leader becomes active. Additional actual no-proposal recovery: open saved draft, planner returns without proposing, manual roster edit, save, Start becomes enabled. Actual cloned ended configuration has no workspace, planner, leader or member. Source context disclosure is opt-in. Revision, profile errors, retry, limits and pending/edit races have targeted tests. |
+| D01–D06: operating | Actual UI selected a member, inspected its true task, paused and resumed team, and sent fixture messages to launch three roles plus a nested reviewer under the designer. Verified persisted membership has exactly those four members and the fourth has a parentMemberId. Running frontend node and its connecting edge appeared blue; the live label/counter returned to idle without refresh. Actual completion dialog was cancelled, reopened and confirmed, ending the team and archiving the lead. Replacement, stop/retry, conflict, configuration approval and closure retries have targeted management and backend tests. |
+| H01–H03: closure/history/worktree safety | Actual sidebar member archive confirmation states the target and that the team and worktree are retained. Reopened actual team remained active after only its member disappeared from the active graph; the dirty fixture file was verified present and the member record archived. Actual completion moved the team to ended history. Actual ended inspection and clone were exercised; backend isolated smoke verifies clean/dirty/unmerged/non-Git, wrong scope, stale revision, retained worktree, explicit cleanup and record-only deletion. |
+| R01: persistence | Isolated daemon and plugin reload/restart smoke preserved independent Git branches, roster identities and closure recovery. |
+| V01–V03: visual/locale/runtime | Actual Paseo 0.20.2 Web UI at 1440×1000, 1440×1200 and 420×900, Korean and English, dark and light. Native compact bottom sheet and fixed footer inspected. Graph and roster remain scrollable at small widths. Nine locale resource tables checked. Browser runner passed with no console/page errors; isolated plugin status was running with no load errors. Physical mobile hardware and arbitrary custom themes were not exercised. |
+
+Automated gates: `npm run typecheck`, `npm run typecheck:tests`, `npm run sync:common -- --check` and `npm test` passed (963 Atrium + 307 Toolbox = **1,270 tests**, zero failures). Isolated lifecycle smoke and the browser acceptance runner both passed, with no production data or real provider usage. The graph is driven by actual persisted state, not simulated progress; the test ACP provider is deterministic to make the end-to-end checks reproducible.
+
+### Actual screenshots
+
+These are captured from the isolated host, with synthetic names and data. The dark map highlights a truly running member; the light map is the same real team after it returned to idle.
+
+- [Current team directory](team-experience-evidence/team-directory.png)
+- [Goal step](team-experience-evidence/create-goal.png)
+- [Wide proposal review](team-experience-evidence/proposal-review.png) · [compact proposal review](team-experience-evidence/proposal-compact.png)
+- [Recovered proposal](team-experience-evidence/recovered-proposal.png) · [source-context opt-in](team-experience-evidence/source-context.png)
+- [Running delegation map](team-experience-evidence/dashboard-running.png) · [light map](team-experience-evidence/dashboard-light.png) · [compact map](team-experience-evidence/dashboard-compact.png) · [English map](team-experience-evidence/dashboard-english.png)
+- [Session inspector](team-experience-evidence/session-inspector.png)
+- [Member archive confirmation](team-experience-evidence/member-archive-confirm.png) · [active team after member archive](team-experience-evidence/member-archive-result.png)
+- [Ended history](team-experience-evidence/ended-history.png)
