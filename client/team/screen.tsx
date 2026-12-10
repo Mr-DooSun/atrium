@@ -592,17 +592,17 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        {showGoalForm && (record === null || plannerMayStart) && <Action label={t("startPlanner")} p={p} primary={!record || !dirty}
+        {showGoalForm && (record === null || plannerMayStart && !dirty) && <Action label={t("startPlanner")} p={p} primary
           disabled={locked || !canGenerate || (!!record && (dirty || changedRemotely))}
           onPress={record === null ? proposeNewTeam : start} />}
-        {draft && record && reviewable && <Action label={t("startTeam")} p={p} primary={!dirty && !refinementOpen && proposal !== "proposalBlocked" && !proposalInProgress}
+        {draft && record && reviewable && !dirty && <Action label={t("startTeam")} p={p} primary={!refinementOpen && proposal !== "proposalBlocked" && !proposalInProgress}
           disabled={locked || !canApprove || refinementOpen} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
         {draft && (record === null || dirty) && <Action label={t("saveDraft")} p={p} primary={record !== null && dirty}
           disabled={locked || !canSave} onPress={saveForm} />}
         {canEditActive && record && <Action label={t("approveChanges")} p={p} primary disabled={locked || !canUpdate}
           onPress={() => { if (composition && canUpdate) setConfirm({ action: "update", revision: record.revision, composition }); }} />}
         {record && dirty && <Action label={t("discardChanges")} p={p} quiet disabled={locked || proposalInProgress} onPress={resetForm} />}
-        {record && draft && <Action label={t("cancelDraft")} p={p} quiet danger disabled={locked} onPress={() => setConfirm({ action: "cancel", revision: record.revision })} />}
+        {record && draft && !dirty && <Action label={t("cancelDraft")} p={p} quiet danger disabled={locked} onPress={() => setConfirm({ action: "cancel", revision: record.revision })} />}
         {!draft && record?.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !executionPath} onPress={() => {
           if (executionPath) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
         }} />}

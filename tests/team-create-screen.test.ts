@@ -271,7 +271,7 @@ test("unsaved role and limit edits prevent approval and remote proposals require
   const overview = () => h.el("TeamProposalOverview", () => true)!;
   overview().editor.onPatch({ limits: { ...overview().editor.form.limits, concurrentMembers: null } });
   assert.equal(overview().editor.form.limits.concurrentMembers, null);
-  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.action("startTeam"), undefined);
   assert.equal(h.action("creationRefine").disabled, true);
   assert.equal(h.action("manualEdit"), undefined, "one unified roster, not a duplicate form");
   assert.equal(h.action("saveDraft").disabled, false);
@@ -777,7 +777,10 @@ test("inline role edits retain the proposal overview, persist the selected profi
   overview().editor.onRolePatch("review", { ai: codex, instructions: "Run manual checks" });
   assert.equal(overview().editor.form.roles[0].ai.providerId, codex.providerId);
   assert.equal(overview().editor.form.roles[0].instructions, "Run manual checks");
-  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.action("startTeam"), undefined);
+  assert.equal(h.action("cancelDraft"), undefined);
+  const footer = findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!;
+  assert.deepEqual(findAll(footer, el => typeName(el) === "Action").map(el => el.props.label), ["saveDraft", "discardChanges"]);
   assert.equal(h.action("creationRefine").disabled, true);
   assert.equal(h.action("saveDraft").disabled, false);
   h.action("saveDraft").onPress();
@@ -856,7 +859,7 @@ test("unavailable proposed role settings block the start action without dropping
   assert.equal(h.el("TeamProposalOverview", () => true)?.editor.form.roles[0].ai.providerId, "unavailable-profile");
   assert.ok(h.el("Note", props => props.children === "selectedUnavailable"));
   h.el("TeamProposalOverview", () => true)?.editor.onRolePatch("review", { ai: codex });
-  assert.equal(h.action("startTeam").disabled, true, "corrected local selection must be saved");
+  assert.equal(h.action("startTeam"), undefined, "corrected local selection must be saved");
   assert.equal(h.action("saveDraft").primary, true);
 });
 
