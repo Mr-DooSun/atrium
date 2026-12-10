@@ -73,12 +73,12 @@ async function prompt(text, servers) {
         permissions: { canDelegate: false, canCreateWorktree: false },
       }],
     });
-  } else if (text === "fixture request member" || text === "fixture request member b") {
-    const second = text.endsWith(" b");
+  } else if (text === "fixture request member" || text === "fixture request member b" || text === "fixture request member c") {
+    const suffix = text.endsWith(" b") ? "-b" : text.endsWith(" c") ? "-c" : "";
     await callMcp(servers, "team_request_member", {
-      requestId: second ? "fixture-member-b" : "fixture-member",
+      requestId: "fixture-member" + suffix,
       roleId: "reviewer", task: "Review sample source",
-      placement: { kind: "new-worktree", branch: second ? "fixture/team-managed-b" : "fixture/team-managed", baseRef: "main" },
+      placement: { kind: "new-worktree", branch: "fixture/team-managed" + suffix, baseRef: "main" },
     });
   } else if (text === "fixture complete") {
     await callMcp(servers, "team_report_completion", { report: "Fixture team completed." });

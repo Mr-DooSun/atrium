@@ -3,12 +3,12 @@ import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamD
 import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
-import { approveTeam, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
-import { createTeamOperations, operationFailure } from "./operations";
+import { approveTeam, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { createTeamOperations, operationFailure, serializeTeamOperation } from "./operations";
 import { createTeamSessionAdapter } from "./sessions";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
-import { finalizeTeamClosure } from "./cleanup";
+import { finalizeTeamClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
 export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
@@ -123,6 +123,37 @@ export function registerTeam(server: PluginServerContext) {
     perform(hostId, context, operations => operations.send(id, sessionId, message, messageId)));
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
+  async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {
+    const store = await teamStoreFor(context, hostId);
+    const adapter = createTeamSessionAdapter(context.paseo, hostId);
+    return { store, adapter, paseo: context.paseo, hostId, teamId };
+  }
+  server.handle(inspectTeamWorktrees, async ({ hostId, id }, context) => {
+    try {
+      const options = await cleanupOptions(context, hostId, id);
+      const team = await options.store.get(id);
+      if (!team) return { status: "not-found" as const };
+      return { status: "ready" as const, worktrees: await inspectRecordedWorktrees(options, team) };
+    } catch (error) { return failure(error); }
+  });
+  server.handle(cleanTeamWorktree, async ({ hostId, id, expectedRevision, worktreeId, kind }, context): Promise<TeamOperationResult> => {
+    try {
+      const options = await cleanupOptions(context, hostId, id);
+      return await serializeTeamOperation(hostId, id, async () => {
+        const team = await options.store.get(id);
+        if (!team) return { status: "not-found" as const };
+        if (team.revision !== expectedRevision) return { status: "conflict" as const, team };
+        return { status: "saved" as const, team: await cleanRecordedWorktree(options, team, worktreeId, kind ?? "member") };
+      });
+    } catch (error) { return operationFailure(error); }
+  });
+  server.handle(deleteTeamRecord, async ({ hostId, id, expectedRevision }, context) => {
+    try {
+      const options = await cleanupOptions(context, hostId, id);
+      return await serializeTeamOperation(hostId, id, () =>
+        options.store.deleteRecord(id, expectedRevision, team => canDeleteRecordedTeam(options, team)));
+    } catch (error) { return failure(error); }
+  });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
     try { return { status: "ready", collection: await (await refreshKnownTeams(context, hostId)).list() }; }
     catch (error) { return failure(error); }

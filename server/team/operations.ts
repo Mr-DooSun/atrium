@@ -27,7 +27,7 @@ export function operationFailure(error: unknown): TeamOperationResult {
 }
 
 const queues = new Map<string, Promise<unknown>>();
-function serialize<T>(hostId: string, id: string, operation: () => Promise<T>): Promise<T> {
+export function serializeTeamOperation<T>(hostId: string, id: string, operation: () => Promise<T>): Promise<T> {
   const key = JSON.stringify([hostId, id]);
   const next = (queues.get(key) ?? Promise.resolve()).then(operation);
   const tail = next.catch(() => {});
@@ -148,7 +148,7 @@ export function createTeamOperations(deps: {
   const newId = deps.newId ?? randomUUID;
 
   function operation(id: string, revision: number | null, run: (team: TeamRecord) => Promise<TeamRecord>): OperationResult {
-    return serialize(hostId, id, async () => {
+    return serializeTeamOperation(hostId, id, async () => {
       try {
         const team = await store.get(id);
         if (!team) return { status: "not-found" };
@@ -271,9 +271,18 @@ export function createTeamOperations(deps: {
 
   async function finishStart(team: TeamRecord): Promise<TeamRecord> {
     if (team.status !== "starting" || !team.leader) return refuse("invalid-state");
-    if (team.planner) team = await archiveOne(team, "planner", team.planner);
     team = await launch(team, "leader", team.leader!);
-    if (!team.leader?.agentId || team.leader.status === "archived") return refuse("agent-unavailable");
+    // Preserve the planning conversation until the reserved leader is positively
+    // reconciled. A failed or ambiguous initialization must not archive the planner.
+    const leader = team.leader!;
+    const actual = await adapter.reconcileSession(target(team, "leader", leader));
+    if (!actual || actual.agentId !== plannedAgentId(hostId, team.id, leader.id) ||
+        actual.agentId !== leader.agentId || actual.workspaceId !== leader.workspaceId) return refuse("agent-unavailable");
+    if (actual.status !== leader.status) team = await save(team, current => setSession(current, observed(leader, actual)));
+    if (!["idle", "running", "blocked"].includes(actual.status)) return refuse("agent-unavailable");
+    // Re-approval or the existing leader retry rechecks this same reservation;
+    // it never starts a second leader or replays the prompt for a known agent.
+    if (team.planner) team = await archiveOne(team, "planner", team.planner);
     return save(team, current => ({ ...current, status: "active" }));
   }
 
@@ -586,7 +595,7 @@ export function createTeamOperations(deps: {
       if (action === "close") {
         if (team.status !== "closing") {
           if (!["starting", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
-          // Only approval of the currently reported completion authorizes automatic worktree cleanup.
+          // Closing preserves all worktrees; cleanup requires a separate explicit request.
           const completed = team.status === "completion-pending";
           team = await save(team, current => ({ ...current, status: "closing", completionReport: completed ? current.completionReport : null }));
         }

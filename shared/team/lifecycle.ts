@@ -30,6 +30,7 @@ export function transitionTeam(
       ? completionReport ?? null
       : to === "active" || to === "paused" ? null : team.completionReport,
     updatedAt,
+    ...(to === "closed" || to === "cancelled" ? { closedAt: updatedAt } : {}),
     revision: team.revision + 1,
   });
 }

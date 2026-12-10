@@ -3,7 +3,7 @@ import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import type { TreeNode } from "../shared/tree";
 import { type TeamComposition, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, waitingRoles } from "../shared/team/view";
+import { applyTeamSidebarSnapshot, indexSidebarTeamViews, indexTeamViews, teamListCategory, teamClosedAt, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, waitingRoles } from "../shared/team/view";
 
 const ai = { providerId: "claude", modelId: null, thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
@@ -120,4 +120,24 @@ test("a team member with a missing parent appears only once as its own team root
   const result = partitionProjectTeams({ hostId: "host", id: "project" }, [lead, adopted], indexTeamViews([first]), agentRefs, new Map());
   assert.equal(result.roots.length, 0);
   assert.deepEqual(result.teams[0].roots, [lead, adopted]);
+});
+
+test("directory categories retain legacy records while project navigation excludes configuration and ended teams", () => {
+  const current = { ...team("current"), planner: session("planner", "workspace") };
+  const draft = { ...createTeamDraft({ id: "draft", hostId: "host", projectId: "project", workspaceId: "workspace", composition, createdAt: now }), planner: session("draft-planner", "workspace") };
+  const pending = { ...team("pending"), status: "completion-pending" as const };
+  const ended = { ...team("ended"), status: "closed" as const };
+  const remote = team("remote", "other");
+  const records = [current, draft, pending, ended, remote];
+  assert.deepEqual(records.map(teamListCategory), ["operating", "configuring", "completion-pending", "ended", "operating"]);
+  assert.equal(teamClosedAt(current), null);
+  assert.equal(teamClosedAt(ended), now);
+  assert.equal(teamClosedAt({ ...ended, closedAt: "2026-12-10T00:00:00.000Z" }), "2026-12-10T00:00:00.000Z");
+  const sidebar = indexSidebarTeamViews(records);
+  assert.deepEqual(sidebar.inProject("host", "project").map(t => t.id), ["current", "pending"]);
+  assert.equal(sidebar.byAgent("host", "planner-agent"), undefined);
+  assert.equal(sidebar.byAgent("host", "draft-planner-agent"), undefined);
+  assert.equal(sidebar.byAgent("host", "ended-lead-agent"), undefined);
+  assert.equal(sidebar.byAgent("host", "remote-lead-agent"), undefined);
+  assert.equal(sidebar.byAgent("other", "remote-lead-agent")?.team.id, "remote");
 });

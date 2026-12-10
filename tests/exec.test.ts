@@ -31,7 +31,9 @@ test("run: a non-zero exit code is reported with its output", async () => {
 });
 
 test("run: a missing command yields spawnError and no code, never a rejection", async () => {
-  const r = await run("atrium-definitely-not-installed-xyz", ["--version"]);
+  // An absolute missing path avoids EACCES from inaccessible entries in the host PATH.
+  const dir = await mkdtemp(join(tmpdir(), "atrium-exec-missing-"));
+  const r = await run(join(dir, "missing-command"), ["--version"]).finally(() => rm(dir, { recursive: true, force: true }));
   assert.equal(r.code, null);
   assert.ok(r.spawnError && /ENOENT/.test(r.spawnError), `spawnError: ${r.spawnError}`);
   assert.equal(r.timedOut, false);

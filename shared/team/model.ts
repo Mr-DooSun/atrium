@@ -164,6 +164,8 @@ export const TeamRecordSchema = z.strictObject({
   // Execution workspace only; ownership is the project. Legacy bindings remain valid.
   workspaceId: scopedIdSchema.nullable(),
   workspaceOwnership: z.literal("dedicated").optional(),
+  // Evidence of an explicit primary worktree cleanup attempt; historical workspace binding is preserved.
+  primaryWorktreeCleanup: z.strictObject({ workspaceId: scopedIdSchema, path: scopedIdSchema, branch: scopedIdSchema, status: z.enum(["cleaning", "deleted"]) }).optional(),
   origin: TeamOriginSchema.optional(),
   composition: TeamCompositionSchema,
   status: TeamStatusSchema,
@@ -175,10 +177,17 @@ export const TeamRecordSchema = z.strictObject({
   completionReport: z.string().nullable(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
+  closedAt: timestampSchema.optional(),
   revision: z.number().int().nonnegative(),
 }).superRefine((team, ctx) => {
   if (team.workspaceOwnership === "dedicated" && team.workspaceId === null) {
     ctx.addIssue({ code: "custom", path: ["workspaceId"], message: "missing-dedicated-workspace-id" });
+  }
+  if (team.closedAt && !["closed", "cancelled"].includes(team.status)) {
+    ctx.addIssue({ code: "custom", path: ["closedAt"], message: "non-terminal-team-closure-time" });
+  }
+  if (team.primaryWorktreeCleanup && (team.workspaceOwnership !== "dedicated" || team.primaryWorktreeCleanup.workspaceId !== team.workspaceId || !["closed", "cancelled"].includes(team.status))) {
+    ctx.addIssue({ code: "custom", path: ["primaryWorktreeCleanup"], message: "invalid-primary-cleanup-evidence" });
   }
   const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members].filter(
     (session): session is TeamSession | TeamMember => session !== null,

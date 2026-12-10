@@ -119,3 +119,19 @@ test("subscriptions receive a serialized first snapshot and committed writes onl
   assert.deepEqual(seen, [[], ["team-a:0"], ["team-a:1"]]);
   assert.equal((await a.list()).teams.length, 2);
 }));
+
+test("legacy terminal mutation freezes its old updatedAt as closedAt", async () => inTemp(async file => {
+  const original = createTeamStore(file, "host-a", now);
+  await original.create(input);
+  await original.mutate(input.id, 0, team => ({ ...team, status: "cancelled" }));
+  const stored = JSON.parse(await readFile(file, "utf8"));
+  delete stored.teams[0].closedAt;
+  await writeFile(file, JSON.stringify(stored));
+  const later = createTeamStore(file, "host-a", () => "2026-12-10T00:00:00.000Z");
+  const updated = await later.mutate(input.id, 1, team => ({ ...team }));
+  assert.equal(updated.status, "saved");
+  if (updated.status !== "saved") return;
+  assert.equal(updated.team.closedAt, now());
+  assert.equal(updated.team.updatedAt, "2026-12-10T00:00:00.000Z");
+  assert.equal((await later.get(input.id))?.closedAt, now());
+}));

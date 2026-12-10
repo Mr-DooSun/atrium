@@ -76,7 +76,6 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const project = useProject(projectRef);
   const records = useTeamRecords(scope.hostId);
   const clone = useRpc(cloneTeam);
-  const cancelDraft = useRpc(teamCommand);
   const preferences = useSettings(teamAiSettings);
   const defaults = preferences.status === "ready" && preferences.values.last?.hostId === scope.hostId
     ? preferences.values.last : null;
@@ -87,18 +86,18 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const workspaces = useMemo(() => workspaceGroups.flatMap(({ key, items }) => items.map((ref) => ({
     id: ref.id, ref, label: String(key),
   }))), [workspaceGroups]);
-  const scopedTeams = teamsInScope(records.records, scope.hostId, scope.projectId);
-  const teams = scopedTeams.filter(team => team.status !== "cancelled");
+  const teams = teamsInScope(records.records, scope.hostId, scope.projectId);
   const [selectedId, setSelectedId] = useState<string | null>(scope.teamId);
   const scrollRef = useRef<NativeScrollView>(null);
   useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
   const [view, setView] = useState<"management" | "configuration">(props.params.view === "configuration" ? "configuration" : "management");
-  const [draftId, setDraftId] = useState(newTeamId);
+  const [draftId] = useState(newTeamId);
   const [originAgentId, setOriginAgentId] = useState(scope.teamId ? undefined : scope.originAgentId);
   const selected = teams.find((team) => team.id === selectedId) ?? null;
   const [dirty, setDirty] = useState(false);
-  const [pending, setPending] = useState<{ run(): void } | null>(null);
   const [cloneSource, setCloneSource] = useState<TeamRecord | null>(null);
+  const requestedClone = useRef(false);
+  useEffect(() => { if (props.params.clone === "true" && selected && !requestedClone.current) { requestedClone.current = true; setCloneSource(selected); } }, [selected, props.params.clone]);
   const cloneId = useRef(newTeamId());
   const cloneBusyRef = useRef(false);
   const [cloneBusy, setCloneBusy] = useState(false);
@@ -106,61 +105,13 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const [editorBusy, setEditorBusy] = useState(false);
   const [managementBusy, setManagementBusy] = useState(false);
   const [preferencesFailed, setPreferencesFailed] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<TeamRecord | null>(null);
-  const deleteBusyRef = useRef(false);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState(false);
-  const resetSelection = () => {
-    setSelectedId(null);
-    setDraftId(newTeamId());
-    setOriginAgentId(undefined);
-    setView("management");
-    setDirty(false);
-  };
-  useEffect(() => {
-    if (scopedTeams.some(team => team.id === selectedId && team.status === "cancelled")) resetSelection();
-  }, [records.records, selectedId]);
-  const deleteCurrent = async () => {
-    const target = deleteTarget;
-    if (!target || deleteBusyRef.current || editorBusy || managementBusy || cloneBusy || records.status !== "ready") return;
-    deleteBusyRef.current = true;
-    setDeleteBusy(true);
-    setDeleteError(false);
-    try {
-      const result = await cancelDraft({ hostId: scope.hostId, id: target.id, expectedRevision: target.revision, command: "cancel" });
-      if ((result.status === "saved" || result.status === "conflict") && result.team.id === target.id &&
-          result.team.hostId === target.hostId && result.team.projectId === target.projectId) {
-        records.applyRecord(result.team);
-        if (result.team.status === "cancelled") {
-          setDeleteTarget(null);
-          if (selectedId === target.id) resetSelection();
-          return;
-        }
-      }
-      setDeleteError(true);
-    } catch { setDeleteError(true); }
-    finally { deleteBusyRef.current = false; setDeleteBusy(false); }
-  };
   const operational = !!selected && selected.status !== "draft";
   const showEditor = !operational || view === "configuration";
   const editingConfiguration = !!selected && canEditTeamConfiguration(selected.status) && dirty;
   const tab = props.tab;
   useEffect(() => {
-    tab?.setModified(dirty || editorBusy || managementBusy || cloneBusy || deleteBusy);
-  }, [tab, dirty, editorBusy, managementBusy, cloneBusy, deleteBusy]);
-  const switchTo = (id: string | null) => {
-    if (editorBusy || managementBusy || cloneBusyRef.current || deleteBusyRef.current || (id === selectedId && id !== null)) return;
-    const proceed = () => {
-      setDirty(false);
-      setPending(null);
-      setSelectedId(id);
-      setOriginAgentId(undefined);
-      setView("management");
-      if (id === null) setDraftId(newTeamId());
-    };
-    if (dirty) setPending({ run: proceed });
-    else proceed();
-  };
+    tab?.setModified(dirty || editorBusy || managementBusy || cloneBusy);
+  }, [tab, dirty, editorBusy, managementBusy, cloneBusy]);
   const openClone = (source: TeamRecord) => {
     setCloneSource(source);
     cloneId.current = newTeamId();
@@ -168,7 +119,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   };
   const cloneSelected = async () => {
     const source = cloneSource;
-    if (!source || cloneBusyRef.current || editorBusy || managementBusy || records.status !== "ready") return;
+    if (!source || dirty || !teams.some(team => team.id === source.id && team.revision === source.revision) || cloneBusyRef.current || editorBusy || managementBusy || records.status !== "ready") return;
     cloneBusyRef.current = true;
     setCloneBusy(true);
     setCloneError(false);
@@ -207,97 +158,49 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     } }, preferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
   };
 
-  const savedTeamList = (teams.length > 0 || records.status !== "ready" || records.stream === "error" || records.stream === "closed") && <TeamSection p={p} title={t("savedTeams")}>
-      <TeamCard p={p}>
-        {records.status === "error" ? <Note p={p} error>{t("teamsLoadFailed")}</Note> : null}
-        {records.status === "loading" ? <Note p={p}>{t("loadingTeams")}</Note> : null}
-        {records.status === "ready" && teams.length === 0 ? <Note p={p}>{t("noTeams")}</Note> : null}
-        {teams.map((team) => <View key={team.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 4 }}>
-          <Pressable testID={`team-record-${team.id}`} accessibilityRole="button" accessibilityState={{ selected: selectedId === team.id }} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy}
-            onPress={() => switchTo(team.id)} style={({ pressed }) => ({ flexGrow: 1, flexBasis: 180, minWidth: 0, padding: 8, borderRadius: 6, backgroundColor: selectedId === team.id ? p.selected : pressed ? p.pressed : p.background })}>
-            <Text numberOfLines={2} style={{ color: p.foreground, fontWeight: "600" }}>{team.composition.name}</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              {["proposalStarting", "proposalAnalyzing"].includes(proposalState(team) ?? "") && <ActivityIndicator size="small" color={p.running} />}
-              <Text style={{ color: proposalState(team) === "proposalReady" ? p.success : ["proposalStarting", "proposalAnalyzing"].includes(proposalState(team) ?? "") ? p.running : p.muted, fontSize: 12, fontWeight: "600", flexShrink: 1 }}>{t(proposalState(team) ?? TEAM_STATUS[team.status])}</Text>
-            </View>
-          </Pressable>
-          {team.status === "draft" && <>
-            <Action label={t("editConfiguration")} p={p} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} onPress={() => switchTo(team.id)} />
-            <Action label={t("cancelDraft")} p={p} danger disabled={editorBusy || managementBusy || cloneBusy || deleteBusy || records.status !== "ready"} onPress={() => {
-              setDeleteError(false); setDeleteTarget(team);
-            }} />
-          </>}
-          <Action label={t("cloneTeam")} p={p} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy || records.status !== "ready"} onPress={() => {
-            if (dirty) setPending({ run: () => { setPending(null); openClone(team); } });
-            else openClone(team);
-          }} />
-        </View>)}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
-          <Action label={t("newTeam")} p={p} onPress={() => switchTo(null)} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} />
-          <Action label={t("refreshTeams")} p={p} onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} />
-        </View>
-        {records.stream === "error" || records.stream === "closed" ? <Note p={p}>{t("updatesUnavailable")}</Note> : null}
-      </TeamCard>
-    </TeamSection>;
-
   return <ScrollView ref={scrollRef} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: 24, gap: 24, maxWidth: 760, width: "100%", alignSelf: "center" }}>
     <View style={{ gap: 4 }}>
-      <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 24, fontWeight: "700", lineHeight: 32 }}>{t(selected ? "manageTeam" : "createTeam")}</Text>
+      <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 24, fontWeight: "700", lineHeight: 32 }}>{t(selectedId !== null ? "manageTeam" : "createTeam")}</Text>
       {project?.displayName && <Note p={p}>{project.displayName}</Note>}
     </View>
     {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
-    {!selected && savedTeamList}
+    {selectedId === null && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
+    {(records.stream === "closed" || records.stream === "error") && <Note p={p}>{t("updatesUnavailable")}</Note>}
     {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-      {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy || deleteBusy }}
-        disabled={editorBusy || managementBusy || cloneBusy || deleteBusy} onPress={() => setView(item)}
+      {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
+        disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
         style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
         <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "manageTeam" : "teamConfiguration")}</Text>
       </Pressable>)}
     </View>}
     {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", gap: 24 }}>
       {selected.leader?.agentId && selected.leader.workspaceId && !["missing", "removed", "archived", "cancelled"].includes(selected.leader.status) &&
-        <Action label={t("openManagementPanel")} p={p} disabled={editorBusy || managementBusy || cloneBusy || deleteBusy || editingConfiguration}
+        <Action label={t("openManagementPanel")} p={p} disabled={editorBusy || managementBusy || cloneBusy || editingConfiguration}
           onPress={() => openTeamPanel(selected.hostId, selected.leader!.workspaceId!, selected.leader!.agentId!)} />}
       {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
-      <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || deleteBusy || editingConfiguration}
+      <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
         onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} />
     </View>}
     {selectedId !== null && selected === null
-      ? <Note p={p} error={records.status === "ready"}>{t(records.status === "ready" ? "teamMissing" : "loadingTeams")}</Note>
+      ? <Note p={p} error={records.status !== "loading"}>{t(records.status === "ready" ? "teamMissing" : records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>
       : selected === null && preferences.status === "loading"
         ? <Note p={p}>{t("loadingTeams")}</Note>
         : <View style={{ display: showEditor ? "flex" : "none", gap: 24 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
           rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation}
-          disabled={records.status !== "ready" || cloneBusy || managementBusy || deleteBusy} onDirty={setDirty} onBusy={setEditorBusy}
-          onRecord={(team) => { records.applyRecord(team); if (team.status === "cancelled") resetSelection(); else setSelectedId(team.id); }} onRemember={remember} /></View>}
-    {selected && savedTeamList}
-    <Modal title={t("discardChanges")} open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
-      <Modal.Content>
-        <Note p={p}>{t("discardChangesHint")}</Note>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-          <Action label={t("discardChanges")} p={p} danger onPress={() => pending?.run()} />
-          <Action label={t("keepEditing")} p={p} onPress={() => setPending(null)} />
-        </View>
-      </Modal.Content>
-    </Modal>
-    <Modal title={t("cancelDraft")} open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !deleteBusyRef.current) setDeleteTarget(null); }}>
-      <Modal.Content>
-        {deleteTarget && <Text style={{ color: p.foreground, fontWeight: "600" }}>{deleteTarget.composition.name}</Text>}
-        <Note p={p}>{t("cancelDraftHint")}</Note>
-        {deleteError && <Note p={p} error>{t("operationFailed")}</Note>}
-        {deleteTarget && !teams.some(team => team.id === deleteTarget.id && team.status === "draft" && team.revision === deleteTarget.revision) && <Note p={p} error>{t("conflict")}</Note>}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-          <Action label={t("cancelDraft")} p={p} danger disabled={deleteBusy || !deleteTarget || !teams.some(team => team.id === deleteTarget.id && team.status === "draft" && team.revision === deleteTarget.revision)} onPress={() => void deleteCurrent()} />
-          <Action label={t("cancel")} p={p} disabled={deleteBusy} onPress={() => setDeleteTarget(null)} />
-        </View>
-      </Modal.Content>
-    </Modal>
+          disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
+          onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
+    {(selectedId !== null || records.status !== "ready" || records.stream === "closed" || records.stream === "error") && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {selected && <Action label={t("cloneTeam")} p={p} disabled={dirty || editorBusy || managementBusy || cloneBusy || records.status !== "ready"} onPress={() => openClone(selected)} />}
+      {(records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || records.stream === "closed" || records.stream === "error") &&
+        <Action label={t("refreshTeams")} p={p} onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} /> }
+    </View>}
     <Modal title={t("cloneTeam")} open={cloneSource !== null} onOpenChange={(open) => { if (!open && !cloneBusyRef.current) setCloneSource(null); }}>
       <Modal.Content>
         <Note p={p}>{t("cloneHint")}</Note>
         {cloneError && <Note p={p} error>{t("operationFailed")}</Note>}
+        {cloneSource && !teams.some(team => team.id === cloneSource.id && team.revision === cloneSource.revision) && <Note p={p} error>{t("conflict")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Action label={t("cloneTeam")} p={p} disabled={cloneBusy} onPress={() => void cloneSelected()} />
+          <Action label={t("cloneTeam")} p={p} disabled={dirty || cloneBusy || records.status !== "ready" || !cloneSource || !teams.some(team => team.id === cloneSource.id && team.revision === cloneSource.revision)} onPress={() => void cloneSelected()} />
           <Action label={t("cancel")} p={p} disabled={cloneBusy} onPress={() => setCloneSource(null)} />
         </View>
       </Modal.Content>

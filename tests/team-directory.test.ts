@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox";
+import { createTeamDraft } from "../shared/team/lifecycle";
+import { DEFAULT_TEAM_LIMITS, type TeamRecord } from "../shared/team/model";
+import * as model from "../shared/team/model";
+import * as view from "../shared/team/view";
+import * as operations from "../shared/team/operations-rpc";
+import * as status from "../client/team/status";
+import * as openBus from "../client/team/open-bus";
+
+const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
+const now = "2026-12-09T00:00:00.000Z";
+function fixture(id: string, projectId: string, status: TeamRecord["status"], hostId = "host"): TeamRecord {
+  return { ...createTeamDraft({ id, hostId, projectId, workspaceId: null, createdAt: now,
+    composition: { name: id, goal: "Build", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } }), status };
+}
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+function setup() {
+  const { react, mount } = createReact();
+  let records = [fixture("alpha", "p1", "draft"), fixture("beta", "p2", "active"), fixture("ended", "p2", "closed"), fixture("foreign", "p2", "active", "other")];
+  const calls: any[] = [];
+  let inspectionRows: any[] = [];
+  let workspaceSnapshots: any[] = [];
+  const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
+        useProjects: () => [{ key: "One", items: [{ id: "p1" }] }, { key: "Two", items: [{ id: "p2" }] }],
+        useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
+        useRpc: (contract: { name: string }) => async (input: unknown) => {
+          calls.push([contract.name, plain(input)]);
+          return contract.name === "team.worktree.inspect" ? { status: "ready", worktrees: inspectionRows } : contract.name === "team.record.delete" ? { status: "deleted" } : { status: "error", code: "invalid-state" };
+        },
+      },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
+      "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
+      "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
+      "../theme": { palette: () => ({}) },
+    },
+  });
+  const screen = mount(mod.Directory, { host: { id: "host" }, theme: { colors: {} }, params: { projectId: "p2" } });
+  const elements = (name: string) => findAll(screen.tree(), el => typeName(el) === name);
+  const action = (label: string) => elements("Action").filter(el => el.props.label === label);
+  const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
+  const details = (index = 0) => elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryDetails")[index]!.props.onPress();
+  return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; } };
+}
+test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
+  const h = setup();
+  assert.deepEqual(h.titles(), ["alpha", "beta"]);
+  h.elements("Field")[0]!.props.onChange("Two");
+  assert.deepEqual(h.titles(), ["beta"]);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  assert.deepEqual(h.titles(), ["ended"]);
+});
+test("new team starts with selected project and navigation does not launch sessions", () => {
+  const h = setup();
+  const opened: unknown[] = [];
+  const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
+  try {
+    h.action("newTeam")[0]!.props.onPress();
+    assert.equal(h.action("Two")[0]!.props.primary, true);
+    h.action("createTeam")[0]!.props.onPress();
+    assert.deepEqual(opened, [{ hostId: "host", projectId: "p2" }]);
+    assert.equal(h.calls.length, 0);
+  } finally { stop(); }
+});
+test("ended record deletion requires confirmation with expected revision", async () => {
+  const h = setup();
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.details();
+  h.action("directoryDelete")[0]!.props.onPress();
+  assert.equal(h.calls.length, 0);
+  h.action("directoryDelete").at(-1)!.props.onPress();
+  await flush();
+  assert.deepEqual(h.calls, [["team.record.delete", { hostId: "host", id: "ended", expectedRevision: 0 }]]);
+  assert.deepEqual(h.titles(), []);
+});
+test("primary and member inspections with colliding IDs do not authorize the wrong cleanup", async () => {
+  const h = setup();
+  const ended: TeamRecord = {
+    ...fixture("ended", "p2", "closed"), workspaceId: "workspace", workspaceOwnership: "dedicated",
+    primaryWorktreeCleanup: { workspaceId: "workspace", path: "/primary", branch: "primary", status: "cleaning" },
+    worktrees: [{ id: "ended", status: "retained", workspaceId: "member-workspace", path: "/member", branch: "member", baseRef: "main" }],
+  };
+  h.setRecords([ended]);
+  h.setInspectionRows([
+    { id: "ended", kind: "member", state: "dirty" },
+    { id: "ended", kind: "primary", state: "safe", branch: "primary", path: "/primary" },
+  ]);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.details();
+  assert.match(JSON.stringify(h.elements("Note").map(note => note.props.children)), /primary.*inspectionUnknown/);
+  h.action("directoryInspect")[0]!.props.onPress();
+  await flush();
+  assert.equal(h.action("directoryClean").length, 1);
+  h.action("directoryClean")[0]!.props.onPress();
+  assert.equal(h.calls.length, 1);
+  h.action("directoryClean").at(-1)!.props.onPress();
+  await flush();
+  assert.deepEqual(h.calls[1], ["team.worktree.clean", { hostId: "host", id: "ended", expectedRevision: 0, kind: "primary", worktreeId: "ended" }]);
+});
+test("already absent worktrees allow explicit reconciliation only while the ledger is unfinalized", async () => {
+  const h = setup();
+  const ended: TeamRecord = {
+    ...fixture("ended", "p2", "closed"), workspaceId: "workspace", workspaceOwnership: "dedicated",
+    primaryWorktreeCleanup: { workspaceId: "workspace", path: "/primary", branch: "primary", status: "cleaning" },
+    worktrees: [{ id: "ended", status: "retained", workspaceId: "member-workspace", path: "/member", branch: "member", baseRef: "main" }],
+  };
+  h.setRecords([ended]);
+  h.setInspectionRows([
+    { id: "ended", kind: "primary", state: "deleted", branch: "primary", path: "/primary" },
+    { id: "ended", kind: "member", state: "deleted", branch: "member", path: "/member" },
+  ]);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded")!.props.onPress();
+  h.details();
+  h.action("directoryInspect")[0]!.props.onPress();
+  await flush();
+  assert.equal(h.action("directoryReconcile").length, 2);
+  h.action("directoryReconcile")[0]!.props.onPress();
+  assert.equal(h.calls.length, 1);
+  h.action("directoryReconcile").at(-1)!.props.onPress();
+  await flush();
+  assert.deepEqual(h.calls[1], ["team.worktree.clean", { hostId: "host", id: "ended", expectedRevision: 0, kind: "primary", worktreeId: "ended" }]);
+});
+
+test("directory displays actual running leader/member sessions and primary workspace branch/path without raw foreign IDs", () => {
+  const h = setup();
+  const session = (id: string, status: "running" | "creation-failed" | "missing") =>
+    ({ id, status, ai, agentId: "agent-" + id, workspaceId: "workspace", createdAt: now });
+  const team: TeamRecord = {
+    ...fixture("alpha", "p1", "active"), workspaceId: "workspace", workspaceOwnership: "dedicated", leader: session("leader", "running"),
+    members: ["running", "creation-failed", "missing"].map((status, i) => ({
+      ...session("member" + i, status as ReturnType<typeof session>["status"]), roleId: "role", task: "Task", parentMemberId: null,
+    })),
+  };
+  h.setRecords([team, fixture("orphan", "raw-project-id", "active")]);
+  h.setWorkspaces([
+    { ref: { id: "workspace", hostId: "other" }, branch: "foreign-branch", directory: "/foreign", projectKind: "git", projectId: "p1" },
+    { ref: { id: "workspace", hostId: "host" }, branch: "team-branch", directory: "/team-worktree", projectKind: "git", projectId: "p1" },
+  ]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  h.details();
+  const notes = h.elements("Note").map(note => note.props.children).join("\n");
+  assert.match(notes, /directoryCounts:.*"total":"3","running":"2"/);
+  assert.match(notes, /team-branch.*\/team-worktree/);
+  assert.ok(h.elements("Text").some(el => el.props.children === "directoryProjectUnavailable"));
+  assert.doesNotMatch(notes, /foreign-branch|raw-project-id/);
+});
+
+
+test("long goals stay out of the list and render as a bounded preview on demand", () => {
+  const h = setup();
+  const team = fixture("long-team", "p1", "active");
+  const goal = "# Long team\n\n## 1. Background\n" + "Useful purpose and context. ".repeat(100) + "NEVER IN PREVIEW";
+  h.setRecords([{ ...team, composition: { ...team.composition, name: "Long team", goal } }, fixture("second", "p2", "active")]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.ok(!h.elements("Text").some(el => String(el.props.children).includes("Useful purpose")));
+  assert.ok(!h.elements("Note").some(el => String(el.props.children).includes("directoryCreated")));
+  assert.equal(h.action("cloneTeam").length, 0);
+  h.details();
+  const previews = h.elements("Text").filter(el => el.props.numberOfLines === 2 && typeof el.props.children === "string");
+  const preview = previews.find(el => el.props.children.startsWith("Useful purpose"))!;
+  assert.ok(preview);
+  assert.ok(Array.from(preview.props.children).length <= 180);
+  assert.ok(!preview.props.children.includes("NEVER IN PREVIEW"));
+  assert.equal(h.action("cloneTeam").length, 1);
+  assert.ok(h.elements("Note").some(el => String(el.props.children).includes("directoryCreated")));
+  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryHideDetails").length, 1);
+  h.details();
+  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryHideDetails").length, 1);
+  assert.equal(h.elements("Note").filter(el => String(el.props.children).includes("directoryCreated")).length, 1);
+});
+
+test("team title opens management and disclosure does not navigate", () => {
+  const h = setup();
+  const opened: any[] = [];
+  const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
+  try {
+    h.details();
+    assert.equal(opened.length, 0);
+    h.elements("Pressable").find(el => el.props.accessibilityLabel === "beta")!.props.onPress();
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0].teamId, "beta");
+    assert.equal(h.calls.length, 0);
+  } finally { stop(); }
+});

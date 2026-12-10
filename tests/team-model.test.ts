@@ -221,8 +221,10 @@ test("team transitions are explicit; approval starts a leader, idle doesn't comp
   assert.throws(() => transitionTeam(closing, "closed", later));
   const closed = transitionTeam({ ...closing, leader: { ...closing.leader!, status: "archived" } }, "closed", later);
   assert.equal(closed.status, "closed");
+  assert.equal(closed.closedAt, later);
   assert.equal(canTransitionTeam("closed", "active"), false);
   assert.equal(transitionTeam(d, "cancelled", later).status, "cancelled");
+  assert.equal(transitionTeam(d, "cancelled", later).closedAt, later);
   assert.deepEqual(evaluateMemberCreation(reported, { roleId: "developer", parentMemberId: null }), {
     allowed: false, reason: "team-not-active",
   });
@@ -277,4 +279,20 @@ test("terminal transitions preserve cancelled records only once failed creations
   assert.equal(TeamWorktreeSchema.safeParse({
     ...closed.worktrees[0], path: "/example/actual-worktree",
   }).success, false);
+});
+
+test("primary cleanup evidence is optional for legacy records and scoped to a terminal dedicated workspace", () => {
+  const current = active("primary");
+  const evidence = { workspaceId: "original-workspace", path: "/tmp/team-worktree", branch: "atrium-team/example", status: "deleted" as const };
+  assert.equal(TeamRecordSchema.safeParse({ ...current, workspaceOwnership: "dedicated", primaryWorktreeCleanup: evidence }).success, false);
+  assert.equal(TeamRecordSchema.safeParse({ ...current, closedAt: later }).success, false);
+  const closed = { ...current, workspaceOwnership: "dedicated", status: "closed", leader: { ...current.leader!, status: "archived" }, closedAt: later };
+  assert.equal(TeamRecordSchema.safeParse(closed).success, true);
+  assert.equal(TeamRecordSchema.safeParse({ ...closed, primaryWorktreeCleanup: evidence }).success, true);
+  assert.equal(TeamRecordSchema.safeParse({ ...closed, primaryWorktreeCleanup: { ...evidence, status: "cleaning" } }).success, true);
+  const copied = cloneTeamDraft(TeamRecordSchema.parse({ ...closed, primaryWorktreeCleanup: evidence }), { id: "copy-primary", projectId: "another-project", createdAt: later });
+  assert.equal(copied.primaryWorktreeCleanup, undefined);
+  assert.equal(copied.closedAt, undefined);
+  assert.equal(copied.workspaceId, null);
+  assert.equal(TeamRecordSchema.safeParse({ ...closed, primaryWorktreeCleanup: { ...evidence, workspaceId: "foreign" } }).success, false);
 });

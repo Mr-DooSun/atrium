@@ -8,8 +8,13 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- A host-scoped Agent Teams directory with project selection, search, lifecycle filters, and access to team details and retained worktree management.
+
 ### Changed
 
+- Separate team creation, operational navigation, and lifecycle management. Preserve worktrees on closure and require a separate explicit cleanup action. Keep terminal records outside the default active list.
 - Scope agent teams to projects, automatically provision independent execution workspaces, and allow creating a team from a session with explicitly reviewed context. New Git teams automatically receive independent branches and worktrees; ordinary folders use the project root. Existing teams retain their workspace bindings.
 
 ## [0.20.0] - 2026-12-09

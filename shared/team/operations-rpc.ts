@@ -60,3 +60,36 @@ export const refreshTeam = defineRpc({
   input: z.strictObject(scope),
   output: TeamOperationResultSchema,
 });
+
+/** Worktree inspection is read-only and reports uncertainty instead of inferring safety. */
+export const TeamWorktreeInspectionSchema = z.strictObject({
+  id: TeamIdSchema,
+  kind: z.enum(["primary", "member"]),
+  branch: z.string().optional(),
+  path: z.string().optional(),
+  state: z.enum(["safe", "dirty", "unmerged", "in-use", "unknown", "deleted", "not-applicable"]),
+});
+export const inspectTeamWorktrees = defineRpc({
+  name: "team.worktree.inspect",
+  input: z.strictObject(scope),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("ready"), worktrees: z.array(TeamWorktreeInspectionSchema) }),
+    z.strictObject({ status: z.literal("not-found") }),
+    z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  ]),
+});
+export const cleanTeamWorktree = defineRpc({
+  name: "team.worktree.clean",
+  input: z.strictObject({ ...withRevision, worktreeId: TeamIdSchema, kind: z.enum(["primary", "member"]).optional() }),
+  output: TeamOperationResultSchema,
+});
+export const deleteTeamRecord = defineRpc({
+  name: "team.record.delete",
+  input: z.strictObject(withRevision),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("deleted") }),
+    z.strictObject({ status: z.literal("conflict"), team: TeamRecordSchema }),
+    z.strictObject({ status: z.literal("not-found") }),
+    z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  ]),
+});

@@ -56,18 +56,19 @@ export interface TeamViewIndex {
 }
 
 /** View-only joins. No parent links are inferred or rewritten here. */
-export function indexTeamViews(teams: readonly TeamRecord[]): TeamViewIndex {
+export function indexTeamViews(teams: readonly TeamRecord[], options: { sidebar?: boolean } = {}): TeamViewIndex {
   const agents = new Map<string, TeamAgentView>();
   const workspaces = new Map<string, TeamRecord[]>();
   const projects = new Map<string, TeamRecord[]>();
   for (const team of teams) {
     if (!isVisibleTeam(team)) continue;
+    if (options.sidebar && teamListCategory(team) === "configuring") continue;
     const addSession = (session: TeamSession | TeamMember | null, kind: TeamAgentView["kind"], role?: TeamRole) => {
       if (session?.agentId && session.status !== "archived" && session.status !== "removed") {
         agents.set(entityKey(team.hostId, session.agentId), { team, session, kind, ...(role ? { role } : {}) });
       }
     };
-    addSession(team.planner, "planner");
+    if (!options.sidebar) addSession(team.planner, "planner");
     addSession(team.leader, "leader");
     for (const leader of team.previousLeaders) addSession(leader, "previous-leader");
     const roles = new Map(team.composition.roles.map(role => [role.id, role]));
@@ -161,4 +162,24 @@ export function resetTeamSidebarHost(snapshot: TeamSidebarSnapshot, hostId: stri
 export function applyTeamSidebarSnapshot(snapshot: TeamSidebarSnapshot, generation: number, records: readonly TeamRecord[]): TeamSidebarSnapshot {
   if (snapshot.generation !== generation || snapshot.hostId === null) return snapshot;
   return { ...snapshot, records: records.filter(team => team.hostId === snapshot.hostId) };
+}
+
+/** Management categories are independent from observed agent activity. */
+export type TeamListCategory = "operating" | "completion-pending" | "configuring" | "ended";
+
+export function teamListCategory(team: TeamRecord): TeamListCategory {
+  if (!isVisibleTeam(team)) return "ended";
+  if (team.status === "completion-pending") return "completion-pending";
+  if (team.status === "draft" || team.status === "starting") return "configuring";
+  return "operating";
+}
+
+/** Legacy terminal records used updatedAt as their last known closure time. */
+export function teamClosedAt(team: TeamRecord): string | null {
+  return isVisibleTeam(team) ? null : team.closedAt ?? team.updatedAt;
+}
+
+/** Project navigation includes operational teams only; management retains every record. */
+export function indexSidebarTeamViews(teams: readonly TeamRecord[]): TeamViewIndex {
+  return indexTeamViews(teams, { sidebar: true });
 }

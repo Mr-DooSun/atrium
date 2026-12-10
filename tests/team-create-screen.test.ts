@@ -82,10 +82,11 @@ test("screen registration passes correct scope and optional source session ID to
     },
   });
   const cleanup = registerTeam({
-    addScreen: (value: unknown) => { assert.equal((value as { id: string }).id, "team-create"); return () => { disposed++; }; },
+    addScreen: (value: unknown) => { assert.ok(["team-create", "team-directory"].includes((value as { id: string }).id)); return () => { disposed++; }; },
     openScreen: (value: unknown) => received.push(plain(value)),
     addWorkspacePanel: (panel: { id: string; locations: readonly string[]; title: string; Component: unknown }) => { assert.equal(panel.id, "agent-team"); assert.deepEqual(plain(panel.locations), ["workspace"]); assert.equal(panel.title, "agentTeam"); assert.equal(typeof panel.Component, "function"); return () => { disposed++; }; },
     addAgentPanel: () => () => { disposed++; },
+    addSidebarHeaderItem: () => () => { disposed++; },
   } as unknown as Parameters<typeof registerTeam>[0]);
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-2");
   openBus.openTeamScreen("host-1", "project-1");
@@ -98,7 +99,7 @@ test("screen registration passes correct scope and optional source session ID to
   cleanup();
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-1");
   assert.equal(received.length, 3);
-  assert.equal(disposed, 3);
+  assert.equal(disposed, 5);
 });
 
 const availableCatalog = {
@@ -371,6 +372,8 @@ test("the live record hook refuses foreign snapshots and never exposes old-host 
   callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
   assert.equal(view.tree().records.length, 1);
   assert.equal(view.tree().records[0].hostId, "host-2");
+  callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [] } });
+  assert.equal(view.tree().records.length, 0);
 });
 
 test("active configuration changes require explicit approval and referenced roles cannot be removed", async () => {
@@ -498,7 +501,7 @@ test("operating teams separate management and configuration while preserving edi
   assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 1);
 });
 
-test("saved drafts can be reopened and deleted from the list after confirmation, cancelled drafts stay hidden", async () => {
+test("explicit draft detail delegates cancellation and refresh to the editor without duplicate bottom actions", async () => {
   const { react, mount } = createReact();
   const record = draft();
   const cancelled = { ...draft("deleted"), status: "cancelled" as const };
@@ -519,18 +522,21 @@ test("saved drafts can be reopened and deleted from the list after confirmation,
       "./management-panel": { TeamManagementView: "TeamManagementView" },
     },
   });
-  const screen = mount(mod.TeamProjectScreen, { scope, props: { params: {} }, p: palette, projectRef: {} });
+  const screen = mount(mod.TeamProjectScreen, { scope: { ...scope, teamId: record.id }, props: { params: {} }, p: palette, projectRef: {} });
   const action = (label: string) => findAll(screen.tree(), el => typeName(el) === "Action" && el.props.label === label);
   assert.equal(findAll(screen.tree(), el => el.props.testID === "team-record-deleted").length, 0);
-  action("editConfiguration")[0]!.props.onPress();
   assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor")[0]!.props.record.id, record.id);
-  action("cancelDraft")[0]!.props.onPress();
+  assert.equal(action("cancelDraft").length, 0);
+  assert.equal(action("refreshTeams").length, 0);
   assert.equal(calls.length, 0);
-  action("cancelDraft").at(-1)!.props.onPress();
+  const h = setup(record);
+  h.action("cancelDraft").onPress();
+  assert.equal(h.calls.length, 0);
+  h.setResult({ status: "saved", team: { ...record, status: "cancelled", revision: 1 } });
+  h.confirm("cancelDraft");
   await flush();
-  assert.deepEqual(calls, [{ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, command: "cancel" }]);
-  assert.equal(findAll(screen.tree(), el => el.props.testID === "team-record-team-1").length, 0);
-  assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor")[0]!.props.record, null);
+  assert.deepEqual(h.calls, [{ name: "team.command", input: { hostId: scope.hostId, id: record.id, expectedRevision: record.revision, command: "cancel" } }]);
+  assert.equal(h.saved.at(-1)?.status, "cancelled");
 });
 
 test("proposal progress follows persisted planner status and exposes retry when no proposal arrived", async () => {
@@ -598,7 +604,7 @@ test("an unavailable source session does not prevent creating an independent tea
   assert.equal("origin" in h.calls.at(-1)!.input, false);
 });
 
-test("a session workspace panel lists every team in the project; cloning keeps only its configuration", async () => {
+test("a session workspace panel has no saved team list; explicit detail cloning keeps only its configuration", async () => {
   const { react, mount } = createReact();
   const source = { ...draft(), origin: { agentId: "source-agent", context: "Approved context" } };
   const otherTeam = draft("team-2", "host-1", "project-1", "workspace-2");
@@ -623,10 +629,10 @@ test("a session workspace panel lists every team in the project; cloning keeps o
       "./management-panel": { TeamManagementView: "TeamManagementView" },
     },
   });
-  const screen = mount(mod.TeamProjectScreen, { scope: { ...scope, workspaceId: "workspace-1" }, props: { params: {} }, p: palette, projectRef: {} });
+  const screen = mount(mod.TeamProjectScreen, { scope: { ...scope, workspaceId: "workspace-1", teamId: source.id }, props: { params: {} }, p: palette, projectRef: {} });
   const teamItem = (id: string) => findAll(screen.tree(), el => el.props.testID === "team-record-" + id).length;
-  assert.equal(teamItem("team-1"), 1);
-  assert.equal(teamItem("team-2"), 1);
+  assert.equal(teamItem("team-1"), 0);
+  assert.equal(teamItem("team-2"), 0);
   assert.equal(teamItem("foreign"), 0);
   assert.equal(teamItem("other-project"), 0);
   const cloneActions = () => findAll(screen.tree(), el => typeName(el) === "Action" && el.props.label === "cloneTeam");
@@ -642,4 +648,32 @@ test("a session workspace panel lists every team in the project; cloning keeps o
   assert.equal(cloned.workspaceId, null);
   assert.equal(cloned.origin, undefined);
   assert.deepEqual(plain(cloned.composition), composition);
+});
+
+test("a missing selected team never renders a new draft and shows explicit loading/error/not-found guidance", () => {
+  const { react, mount } = createReact();
+  let status = "loading";
+  const mod = loadClient<{ TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useProject: () => ({ displayName: "Fixture", rootPath: "/fixture" }),
+        useRpc: () => async () => { throw Error("Unexpected action"); },
+        useWorkspaces: () => [{ key: "Main", items: [workspace.ref] }],
+        useSettings: () => ({ status: "ready", values: {} }),
+      },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
+      "./form": form, "./status": {}, "./management-logic": managementLogic,
+      "./use-team-records": { useTeamRecords: () => ({ records: [], status, refresh: () => {} }) },
+    },
+  });
+  const props = { scope: { ...scope, teamId: "deleted" }, props: { params: {} }, p: palette, projectRef: {} };
+  const screen = mount(mod.TeamProjectScreen, props);
+  for (const [state, message] of [["loading", "loadingTeams"], ["error", "teamsLoadFailed"], ["ready", "teamMissing"]]) {
+    status = state;
+    screen.update(props);
+    assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 0);
+    assert.ok(findAll(screen.tree(), el => typeName(el) === "Note" && el.props.children === message).length);
+    assert.ok(findAll(screen.tree(), el => el.props.accessibilityRole === "header" && el.props.children === "manageTeam").length);
+  }
 });
