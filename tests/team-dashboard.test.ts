@@ -80,6 +80,19 @@ test("wide tree and narrow rail preserve every delegation edge with nonintersect
   }
 });
 
+test("sparse wide maps use a compact left-to-right flow with larger readable cards", () => {
+  const team = record();
+  team.members = [member("review-a"), member("review-b")];
+  const flow = graphLayout(teamGraph(team).nodes, 1024);
+  assert.equal(flow.mode, "flow");
+  assertUnclipped(flow);
+  assert.deepEqual(links(flow), ["lead>review-a", "lead>review-b"]);
+  const lead = flow.placements.find(({ node }) => node.entry.kind === "leader")!;
+  const children = flow.placements.filter(({ node }) => node.entry.kind === "member");
+  assert.ok(children.every(child => child.x > lead.x + lead.width && child.width >= 220));
+  assert.ok(children[0]!.y < lead.y && children[1]!.y > lead.y);
+});
+
 test("very wide rosters gracefully fall back without horizontal clipping; deep chains remain navigable", () => {
   const team = record();
   team.members = Array.from({ length: 20 }, (_, index) => member(String(index)));

@@ -18,7 +18,7 @@ export function SessionStatus({ status, p }: { status: TeamSessionEntry["session
   const color = sessionTone(status, p);
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
-    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: p.foreground, fontSize: 11, lineHeight: 15, flexShrink: 1 }}>{t(TEAM_SESSION_STATUS[status])}</Text>
+    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: p.foreground, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{t(TEAM_SESSION_STATUS[status])}</Text>
   </View>;
 }
 
@@ -32,25 +32,30 @@ function NodeCard({ entry, team, p, historical, onPress }: {
   const mark = providerMark(session.ai.providerId);
   const color = sessionTone(session.status, p);
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const attention = !historical && ["running", "blocked", "failed", "creation-failed", "missing", "creating", "queued"].includes(session.status);
   return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), session.ai.providerId, session.ai.modelId, kind === "member" ? entry.session.task : null].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: 12, borderWidth: focused ? 2 : 1,
-      borderColor: focused ? p.running : historical ? p.guide : kind === "leader" ? p.foreground : p.guide,
-      borderStyle: historical ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : p.background,
-      paddingHorizontal: focused ? 9 : 10, paddingVertical: focused ? 7 : 8, gap: 5, justifyContent: "center" })}>
+      borderColor: focused || hovered ? p.running : historical ? p.muted : attention ? color : kind === "leader" ? p.muted : p.guide,
+      borderStyle: historical ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : hovered ? p.selected : p.hover,
+      paddingHorizontal: focused ? 11 : 12, paddingVertical: focused ? 7 : 8, gap: 5, justifyContent: "center",
+      shadowColor: attention ? color : p.background, shadowOpacity: attention ? 0.14 : 0.2, shadowRadius: attention ? 13 : 6, shadowOffset: { width: 0, height: 3 }, overflow: "hidden" })}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-      <View style={{ width: 27, height: 27, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: p.hover }}>
-        <Icon name={kind === "leader" ? "Network" : "Bot"} color={p.foreground} size={15} />
+      <View style={{ width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: attention ? color : p.background }}>
+        <Icon name={kind === "leader" ? "Network" : "Bot"} color={attention ? p.background : p.foreground} size={17} />
       </View>
-      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontWeight: "700", fontSize: 13 }}>{title}</Text>
-      {kind === "leader" && <View style={{ width: 5, height: 15, borderRadius: 3, backgroundColor: color }} />}
+      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontWeight: "700", fontSize: 15 }}>{title}</Text>
+      <Icon name="ChevronRight" color={hovered ? p.running : p.muted} size={14} />
     </View>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
       {mark && <Icon icon={{ svg: mark.svg }} size={12} color={mark.color ?? p.muted} />}
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.muted, fontSize: 11, lineHeight: 14, flex: 1, minWidth: 0 }}>{session.ai.modelId ?? session.ai.providerId}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.muted, fontSize: 12, lineHeight: 16, flex: 1, minWidth: 0 }}>{session.ai.modelId ?? session.ai.providerId}</Text>
     </View>
     <SessionStatus status={session.status} p={p} />
-    {kind === "member" && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, fontSize: 11, lineHeight: 15 }}>{entry.session.task}</Text>}
+    {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 12, bottom: 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
+    {kind === "member" && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, fontSize: 12, lineHeight: 16 }}>{entry.session.task}</Text>}
   </Pressable>;
 }
 
@@ -77,16 +82,40 @@ export function TeamMap({ team, model, p, onSelect }: {
 }) {
   const { t } = useTranslation(teamText);
   const [width, setWidth] = useState(0);
-  const layout = useMemo(() => graphLayout(model.nodes, width || 220), [model.nodes, width]);
+  const layout = useMemo(() => graphLayout(model.nodes, Math.max(1, (width || 220) - 24)), [model.nodes, width]);
   const onLayout = (event: LayoutChangeEvent) => {
     const next = Math.floor(event.nativeEvent.layout.width);
     if (next > 0 && next !== width) setWidth(next);
   };
-  const graph = <View testID="atrium-team-delegation-graph" style={{ width: layout.width, height: layout.height, position: "relative" }}>
-    {layout.strokes.map((edge, index) => <View key={index} pointerEvents="none" style={{ position: "absolute", left: edge.x, top: edge.y,
-      width: edge.width, height: edge.height, backgroundColor: p.guide }} />)}
+  const runningIds = new Set(model.nodes.filter(node => node.entry.session.status === "running").map(node => node.entry.session.id));
+  // Draw neutral edges first so shared stems cannot obscure a real running connection.
+  const strokes = [...layout.strokes].sort((a, b) => Number(runningIds.has(a.childId)) - Number(runningIds.has(b.childId)));
+  const graph = <View testID="atrium-team-delegation-graph" style={{ width: layout.width, height: layout.height + 36, position: "relative", backgroundColor: p.background, marginHorizontal: 12 }}>
+    {/* Subtle native grid, bounded in complexity even for large/deep teams. */}
+    {Array.from({ length: Math.min(64, Math.ceil(layout.width / 28)) }, (_, index) => {
+      const x = index * Math.max(28, Math.ceil(layout.width / 64));
+      return <View key={"x:" + index} pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: x, width: 1, backgroundColor: p.muted, opacity: 0.075 }} />;
+    })}
+    {Array.from({ length: Math.min(80, Math.ceil((layout.height + 36) / 28)) }, (_, index) => {
+      const y = index * Math.max(28, Math.ceil((layout.height + 36) / 80));
+      return <View key={"y:" + index} pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: y, height: 1, backgroundColor: p.muted, opacity: 0.075 }} />;
+    })}
+    {strokes.map((edge, index) => {
+      const running = runningIds.has(edge.childId);
+      // Every connector is a persisted delegation link; accent only if its actual child is running.
+      return <View key={index} pointerEvents="none" style={{ position: "absolute", left: edge.x, top: edge.y + 18,
+        width: edge.width === 1 ? running ? 3 : 2 : edge.width, height: edge.height === 1 ? running ? 3 : 2 : edge.height,
+        backgroundColor: running ? p.running : p.muted, opacity: running ? 0.9 : 0.46 }} />;
+    })}
+    {layout.placements.filter(({ node }) => node.parentId && layout.strokes.some(edge => edge.childId === node.entry.session.id)).map(({ node, x, y, width, height }) => {
+      const branch = layout.mode === "branch";
+      const running = runningIds.has(node.entry.session.id);
+      return <View key={"port:" + node.entry.session.id} pointerEvents="none" style={{ position: "absolute",
+        left: branch ? x + width / 2 - 4 : x - 4, top: 18 + (branch ? y - 4 : y + height / 2 - 4), width: 8, height: 8,
+        borderRadius: 4, borderWidth: 2, borderColor: running ? p.running : p.muted, backgroundColor: p.background }} />;
+    })}
     {layout.placements.map(({ node, x, y, width, height }) => <View key={node.entry.session.id}
-      style={{ position: "absolute", left: x, top: y, width, height }}>
+      style={{ position: "absolute", left: x, top: y + 18, width, height }}>
       <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
     </View>)}
   </View>;
@@ -100,9 +129,9 @@ export function TeamMap({ team, model, p, onSelect }: {
         <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{t("teamGraphHint")}</Text>
       </View>
     </View>
-    {model.nodes.length > 0 && <View onLayout={onLayout} style={{ alignSelf: "stretch", minWidth: 0, minHeight: NODE_HEIGHT }}>
+    {model.nodes.length > 0 && <View onLayout={onLayout} style={{ alignSelf: "stretch", minWidth: 0, minHeight: NODE_HEIGHT + 36, borderRadius: 12, backgroundColor: p.background, overflow: "hidden" }}>
       {/* Wait for the actual container measure; the panel can be narrower than the window. */}
-      {width > 0 && (layout.width > width
+      {width > 0 && (layout.width + 24 > width
         ? <ScrollView horizontal showsHorizontalScrollIndicator>{graph}</ScrollView>
         : graph)}
     </View>}

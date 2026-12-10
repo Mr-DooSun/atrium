@@ -50,11 +50,11 @@ export function teamGraph(team: TeamRecord) {
 
 export type GraphPlacement = { node: GraphNode; x: number; y: number; width: number; height: number };
 export type GraphStroke = { x: number; y: number; width: number; height: number; parentId: string; childId: string };
-export type GraphLayout = { width: number; height: number; mode: "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
+export type GraphLayout = { width: number; height: number; mode: "flow" | "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
 
-export const NODE_HEIGHT = 136;
-const WIDE_GAP = 18;
-const RANK_GAP = 34;
+export const NODE_HEIGHT = 148;
+const WIDE_GAP = 24;
+const RANK_GAP = 44;
 const RAIL_INDENT = 24;
 const RAIL_GAP = 12;
 const MIN_CARD = 158;
@@ -80,12 +80,14 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number)
   }
   const leafCounts = new Map<string, number>();
   const seen = new Set<string>();
+  let maxDepth = 0;
   // Post-order without relying on the member array's storage order.
-  const count = (node: GraphNode): number => {
+  const count = (node: GraphNode, depth = 0): number => {
     const id = node.entry.session.id;
     if (seen.has(id)) return 0;
     seen.add(id);
-    const leaves = Math.max(1, (children.get(id) ?? []).reduce((sum, child) => sum + count(child), 0));
+    maxDepth = Math.max(maxDepth, depth);
+    const leaves = Math.max(1, (children.get(id) ?? []).reduce((sum, child) => sum + count(child, depth + 1), 0));
     leafCounts.set(id, leaves);
     return leaves;
   };
@@ -102,8 +104,50 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number)
   const segment = (x1: number, y1: number, x2: number, y2: number, parentId: string, childId: string) =>
     strokes.push({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.max(1, Math.abs(x2 - x1)), height: Math.max(1, Math.abs(y2 - y1)), parentId, childId });
 
+  // Shallow/sparse trees benefit from a left-to-right flow, using width instead of a tall,
+  // mostly empty vertical canvas. Deeper or fan-out trees retain the ranked branch layout.
+  const ranks = maxDepth + 1;
+  if (width >= 620 && leaves <= 2 && ranks >= 2 && ranks * 220 + (ranks - 1) * 64 + 32 <= width) {
+    const cardWidth = Math.min(300, Math.floor((width - (ranks - 1) * 64 - 32) / ranks));
+    const rankGap = Math.min(132, Math.floor((width - ranks * cardWidth - 32) / (ranks - 1)));
+    const pitch = NODE_HEIGHT + WIDE_GAP;
+    const start = Math.round((width - (ranks * cardWidth + (ranks - 1) * rankGap)) / 2);
+    function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
+      const id = node.entry.session.id;
+      if (placed.has(id)) return;
+      placed.add(id);
+      const n = leafCounts.get(id) ?? 1;
+      const x = start + depth * (cardWidth + rankGap);
+      const y = Math.round(leaf * pitch + (n - 1) * pitch / 2);
+      const p = { node, x, y, width: cardWidth, height: NODE_HEIGHT };
+      placements.push(p);
+      if (parentPlacement) {
+        const parentId = parentPlacement.node.entry.session.id;
+        const px = parentPlacement.x + cardWidth;
+        const py = Math.round(parentPlacement.y + NODE_HEIGHT / 2);
+        const cy = Math.round(y + NODE_HEIGHT / 2);
+        const mid = Math.round(px + rankGap / 2);
+        segment(px, py, mid, py, parentId, id);
+        segment(mid, py, mid, cy, parentId, id);
+        segment(mid, cy, x, cy, parentId, id);
+      }
+      let next = leaf;
+      for (const child of children.get(id) ?? []) {
+        if (placed.has(child.entry.session.id)) continue;
+        place(child, next, depth + 1, p);
+        next += leafCounts.get(child.entry.session.id) ?? 1;
+      }
+    }
+    let leaf = 0;
+    for (const root of roots) {
+      place(root, leaf, 0);
+      leaf += leafCounts.get(root.entry.session.id) ?? 1;
+    }
+    return { width, mode: "flow", height: placements.reduce((max, p) => Math.max(max, p.y + p.height), 0), placements, strokes };
+  }
+
   if (useBranch) {
-    const cardWidth = Math.min(216, Math.floor((width - (leaves - 1) * WIDE_GAP) / Math.max(1, leaves)));
+    const cardWidth = Math.min(282, Math.floor((width - (leaves - 1) * WIDE_GAP) / Math.max(1, leaves)));
     const slot = cardWidth + WIDE_GAP;
     const start = (width - (leaves * slot - WIDE_GAP)) / 2;
     function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
