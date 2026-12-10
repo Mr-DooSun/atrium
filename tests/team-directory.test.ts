@@ -19,6 +19,8 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 function setup() {
   const { react, mount } = createReact();
+  let listStatus: "ready" | "loading" | "error" = "ready";
+  let stream: "open" | "closed" | "error" = "open";
   let records = [fixture("alpha", "p1", "draft"), fixture("beta", "p2", "active"), fixture("ended", "p2", "closed"), fixture("foreign", "p2", "active", "other")];
   const calls: any[] = [];
   let inspectionRows: any[] = [];
@@ -36,7 +38,7 @@ function setup() {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
-      "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
+      "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
   });
@@ -45,7 +47,7 @@ function setup() {
   const action = (label: string) => elements("Action").filter(el => el.props.label === label);
   const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
   const details = (index = 0) => elements("Pressable").filter(el => el.props.accessibilityLabel === "directoryDetails")[index]!.props.onPress();
-  return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; } };
+  return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
 }
 test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
   const h = setup();
@@ -186,4 +188,23 @@ test("team title opens management and disclosure does not navigate", () => {
     assert.equal(opened[0].teamId, "beta");
     assert.equal(h.calls.length, 0);
   } finally { stop(); }
+});
+
+test("the directory keeps two scopes and no competing refresh or manage action in a healthy state", () => {
+  const h = setup();
+  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityRole === "tab").length, 2);
+  assert.equal(h.action("newTeam").length, 1);
+  assert.equal(h.action("refreshTeams").length, 0);
+  h.details();
+  assert.equal(h.action("manageTeam").length, 0);
+  assert.equal(h.action("cloneTeam").length, 1);
+});
+
+test("a lost stream retains last known teams and reveals a refresh action", () => {
+  const h = setup();
+  h.setAvailability("ready", "closed");
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.deepEqual(h.titles(), ["alpha", "beta"]);
+  assert.equal(h.action("refreshTeams").length, 1);
+  assert.ok(h.elements("Note").some(el => el.props.children === "updatesUnavailable"));
 });

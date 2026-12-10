@@ -226,7 +226,6 @@ function Directory(props: PluginScreenProps) {
         <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
         {!confirmValid && <Note p={p} error>{t("conflict")}</Note>}
         {error && <Note p={p} error>{t("operationFailed")}</Note>}
-    {(records.status === "error" || records.stream === "error" || records.stream === "closed") && <Action p={p} compact label={t("refreshTeams")} onPress={() => void records.refresh()} disabled={busy} />}
         <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid} onPress={confirmAction} />
         <Action p={p} label={t("cancel")} disabled={busy} onPress={() => setConfirmation(null)} />
       </Modal.Content>
