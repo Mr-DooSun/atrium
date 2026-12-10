@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+- Edit provider profiles, models, role instructions, permissions, goals and limits inline on generated team proposal cards, without leaving the review screen.
+
 - Prefer equivalent Claude account profiles with fresh remaining weekly and five-hour quota when proposing new roles, while preserving explicit account choices and approved teams.
 
 ### Changed

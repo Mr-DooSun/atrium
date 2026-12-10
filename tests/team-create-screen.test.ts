@@ -703,7 +703,7 @@ test("a missing selected team never renders a new draft and shows explicit loadi
 test("proposal overview makes each model/profile selection and role count visible before manual editing", () => {
   const { react, mount } = createReact();
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette });
   const roles = findAll(overview.tree(), el => typeName(el) === "ProposalRole");
@@ -722,7 +722,7 @@ test("proposal overview makes each model/profile selection and role count visibl
 test("proposal member card truncates instructions until expanded and then discloses permissions", () => {
   const { react, mount } = createReact();
   const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const role = composition.roles[0];
   const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions,
@@ -737,4 +737,47 @@ test("proposal member card truncates instructions until expanded and then disclo
   assert.equal(findAll(card.tree(), el => el.props.numberOfLines === 2).length, 0);
   assert.ok(textOf(card.tree()).includes("canDelegate · permissionDenied"));
   assert.ok(textOf(card.tree()).includes("reasoning · High"));
+});
+
+test("inline role edits retain the proposal overview, persist the selected profile and lock revision or approval until saved", async () => {
+  const plan = planned();
+  const h = setup(plan);
+  const overview = () => h.el("TeamProposalOverview", () => true)!;
+  overview().editor.onRolePatch("review", { ai: codex, instructions: "Run manual checks" });
+  assert.equal(overview().editor.form.roles[0].ai.providerId, codex.providerId);
+  assert.equal(overview().editor.form.roles[0].instructions, "Run manual checks");
+  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.el("TeamRefinement", () => true)?.unsaved, true);
+  assert.equal(h.action("saveDraft").disabled, false);
+  h.action("saveDraft").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.draft.save");
+  assert.equal(h.calls[0].input.expectedRevision, plan.revision);
+  assert.deepEqual(h.calls[0].input.composition.roles[0].ai, codex);
+  assert.equal(h.calls[0].input.composition.roles[0].instructions, "Run manual checks");
+  assert.equal(h.calls.length, 1);
+});
+
+test("expanded proposal role exposes editable AI, role, instructions and permission controls directly on the card", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
+      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const role = composition.roles[0];
+  const changes: unknown[] = [];
+  const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions,
+    catalog: availableCatalog, p: palette, edit: { disabled: false,
+      onAiChange: (v: unknown) => changes.push(v), onNameChange: (v: unknown) => changes.push(v),
+      onInstructionsChange: (v: unknown) => changes.push(v), onPermissionsChange: (v: unknown) => changes.push(v) } });
+  const header = () => findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
+  assert.equal(header().accessibilityLabel, "Reviewer · manualEdit");
+  header().onPress();
+  const props = (name: string, label?: string) => findAll(card.tree(), el => typeName(el) === name && (!label || el.props.label === label))[0]!.props;
+  props("TeamAiSelect").onChange(codex);
+  props("Field", "roleName").onChange("Verifier");
+  props("Field", "instructions").onChange("Test locally");
+  props("SettingsSwitch", "canDelegate").onValueChange(true);
+  assert.deepEqual(plain(changes), [codex, "Verifier", "Test locally", { canDelegate: true, canCreateWorktree: false }]);
 });

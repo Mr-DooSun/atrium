@@ -361,7 +361,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   // A generated draft opens as a concise review, not a long page of editable fields.
   // Keep local edits visible even when a newer proposal arrives from the planner.
   const reviewable = draft && hasPlanner && !!record && Boolean(record.composition.roles.length || record.composition.leaderInstructions.trim());
-  const reviewing = reviewable && !manualEditing && !dirty;
+  const reviewing = reviewable && !manualEditing;
   const retryProposal = () => {
     if (!record || !planner?.agentId || !canSend || proposalInProgress || locked || dirty || changedRemotely || conflict) return;
     const request = buildProposalRetryPrompt();
@@ -423,13 +423,24 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {record && <Action label={t("refreshTeam")} p={p} disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
         {(proposal === "proposalMissing" || proposal === "proposalFailed") && canSend && <Action label={t("retry")} p={p} primary disabled={locked || dirty || changedRemotely || conflict} onPress={retryProposal} />}
         {record && (proposal === "proposalReady" || reviewable) && <Action label={t("startTeam")} p={p} primary disabled={locked || !canApprove} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
+        {reviewing && dirty && <Action label={t("saveDraft")} p={p} primary disabled={locked || proposalInProgress || conflict || !composition} onPress={saveForm} />}
+        {reviewing && dirty && record && <Action label={t("discardChanges")} p={p} disabled={locked || proposalInProgress} onPress={() => {
+          setBaseline(record.composition); setForm(editTeamForm(record.composition)); setConfirm(null); setError(null);
+        }} />}
         {reviewable && <Action label={t(reviewing ? "manualEdit" : "reviewProposal")} p={p} disabled={locked || dirty || proposalInProgress}
           onPress={() => setManualEditing(reviewing)} />}
       </View>
     </View>}
     {reviewing && record ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12 }}>
       <View style={{ flexBasis: 360, flexGrow: 2, flexShrink: 1, maxWidth: "100%", minWidth: 0 }}>
-        <TeamProposalOverview composition={record.composition} catalog={catalog} p={p} />
+        <Note p={p}>{t("inlineProposalEditHint")}</Note>
+        <TeamProposalOverview composition={record.composition} catalog={catalog} p={p}
+          editor={{ form: shownForm, disabled: !editable || conflict,
+            onPatch: patch,
+            onRolePatch: (id, values) => setForm(current => ({ ...current, roles: current.roles.map(role => role.id === id ? { ...role, ...values } : role) })),
+            onAddRole: () => setForm(current => ({ ...current, roles: [...current.roles, roleForm(defaults?.roleAi ?? current.leaderAi ?? current.plannerAi)] })),
+            onRemoveRole: id => setForm(current => ({ ...current, roles: current.roles.filter(role => role.id !== id) })),
+          }} />
       </View>
       <View style={{ flexBasis: 260, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minWidth: 0, gap: 8 }}>
         {refinement}
@@ -550,7 +561,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     </>}
     {draft && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {record === null && <Action label={t("startPlanner")} p={p} primary disabled={locked || !composition || !plannerAvailable || !executionPath || originLoading} onPress={proposeNewTeam} />}
-        {!reviewing && <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || originLoading : !dirty)} onPress={saveForm} />}
+        {(!reviewing || dirty) && <Action label={t("saveDraft")} p={p} primary={record !== null && dirty} disabled={locked || proposalInProgress || conflict || !composition || (record === null ? !plannerAvailable || originLoading : !dirty)} onPress={saveForm} />}
         {reviewable && record && dirty && <Action label={t("discardChanges")} p={p} disabled={locked || proposalInProgress} onPress={() => {
           setBaseline(record.composition); setForm(editTeamForm(record.composition)); setConfirm(null); setError(null); setManualEditing(false);
         }} />}
