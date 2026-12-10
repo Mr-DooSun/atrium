@@ -4,11 +4,11 @@ import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord } from "../../shared/team/model";
 import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
-import { teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
+import { teamDisplayState, waitingRoles, type TeamAgentView } from "../../shared/team/view";
 import { TITLE_LINE, type Palette } from "../look";
 import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
-import { TEAM_SESSION_STATUS } from "./status";
+import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "./status";
 import { activeTeamMembers, teamSessionPresentation } from "./sidebar-logic";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
@@ -49,28 +49,14 @@ export function TeamSidebarButton({ action, onPress, p }: { action: "create" | "
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress}
+      onPress={event => { event.stopPropagation(); onPress(); }}
       hitSlop={4}
       style={({ pressed }) => ({ width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}
     >
-      <Icon name={action === "create" ? "Users" : "Settings2"} size={14} color={p.muted} />
+      <Icon name={action === "create" ? "Users" : "Network"} size={14} color={p.muted} />
     </Pressable>
   );
 }
-const stateLabel = {
-  draft: "statusDraft",
-  running: "sessionRunning",
-  waiting: "waitingRole",
-  idle: "sessionIdle",
-  blocked: "sessionBlocked",
-  error: "sessionFailed",
-  paused: "statusPaused",
-  "completion-pending": "statusCompletionPending",
-  closing: "statusClosing",
-  closed: "statusClosed",
-  cancelled: "statusCancelled",
-} as const satisfies Record<TeamDisplayState, string>;
-
 /** The model logo says which AI runs the session; a small corner badge says it belongs to a team (crown for the lead). */
 export function TeamAgentMark({ view, provider, p }: { view: TeamAgentView; provider?: string | null; p: Palette }) {
   const mark = provider ? providerMark(provider) : null;
@@ -124,13 +110,11 @@ export function TeamLeaderDetails({ team, customName, checkout, p }: {
   return (
     <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(stateLabel[state])}</Text>
-        {checkout ? <View style={{ flex: 1, minWidth: 0, flexDirection: "row", overflow: "hidden", alignItems: "center", gap: 5 }}>
-          <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
-          <View style={{ flex: 1, minWidth: 0 }}>{checkout}</View>
-        </View> : null}
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+        <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(TEAM_DISPLAY_STATUS[state])}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted, flexShrink: 1 }}>{ "· " + t("teamMemberSummary", activeTeamMembers(team))}</Text>
       </View>
-      <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{t("teamMemberSummary", activeTeamMembers(team))}</Text>
+      {checkout ? <View style={{ minWidth: 0, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
       {customName ? <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{customName}</Text> : null}
     </>
   );
@@ -155,9 +139,9 @@ export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle
         <Text selectable={false} numberOfLines={1} style={{ fontSize: 14, color: p.foreground }}>{team.composition.name}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {foldable ? <Icon name="Users" size={12} color={color} /> : null}
-          <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(stateLabel[state])}</Text>
+          <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(TEAM_DISPLAY_STATUS[state])}</Text>
+          <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted, flexShrink: 1 }}>{ "· " + t("teamMemberSummary", activeTeamMembers(team))}</Text>
         </View>
-        <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{t("teamMemberSummary", activeTeamMembers(team))}</Text>
       </View>
     </>
   );

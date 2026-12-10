@@ -25,3 +25,11 @@ export const TEAM_WORKTREE_STATUS = {
   queued: "sessionQueued", creating: "worktreeCreating", created: "worktreeCreated", "creation-failed": "sessionCreationFailed",
   retained: "worktreeRetained", deleted: "worktreeDeleted", cancelled: "sessionCancelled",
 } as const satisfies Record<TeamWorktree["status"], string>;
+
+/** Aggregate observed activity, distinct from the persisted lifecycle status. */
+export const TEAM_DISPLAY_STATUS = {
+  draft: "statusDraft", running: "sessionRunning", waiting: "waitingRole", idle: "sessionIdle",
+  blocked: "sessionBlocked", error: "sessionFailed", paused: "statusPaused",
+  "completion-pending": "statusCompletionPending", closing: "statusClosing",
+  closed: "statusClosed", cancelled: "statusCancelled",
+} as const satisfies Record<import("../../shared/team/view").TeamDisplayState, string>;

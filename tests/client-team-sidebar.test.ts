@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { indexTeamViews, type TeamAgentView } from "../shared/team/view";
-import { TEAM_SESSION_STATUS } from "../client/team/status";
-import { activeTeamMembers, excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation, projectTeamLeaderRoot, mergedTeamFoldNode } from "../client/team/sidebar-logic";
+import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "../client/team/status";
+import { activeTeamMembers, showTeamCheckout, excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation, projectTeamLeaderRoot, mergedTeamFoldNode } from "../client/team/sidebar-logic";
 import { ancestorRows, parentRowKeys } from "../client/collapse-logic";
 import type { TreeNode } from "../shared/tree";
 import * as viewModel from "../shared/team/view";
@@ -42,7 +42,7 @@ function client() {
       "../../shared/team/rpc": { teamSnapshots: {} },
       "../../shared/team/view": viewModel,
       "./strings": { teamText: {} },
-      "./status": { TEAM_SESSION_STATUS },
+      "./status": { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS },
       "./sidebar-logic": { activeTeamMembers, teamSessionPresentation },
       "../look": { TITLE_LINE: 20 },
       "../provider-icons": { providerMark: (id: string) => id === "claude" ? { svg: "<svg/>", color: null } : null },
@@ -78,7 +78,9 @@ test("create and manage buttons have independent accessible actions", () => {
     const rendered = model.TeamSidebarButton({ action, p, onPress: () => calls.push(action) });
     const button = findAll(rendered, el => el.props.accessibilityRole === "button")[0];
     assert.equal(button.props.accessibilityLabel, action === "create" ? "createTeam" : "manageTeam");
-    button.props.onPress();
+    let stopped = false;
+    button.props.onPress({ stopPropagation() { stopped = true; } });
+    assert.equal(stopped, true);
   }
   assert.deepEqual(calls, ["create", "manage"]);
 });
@@ -87,7 +89,7 @@ test("create and manage buttons have independent accessible actions", () => {
 test("project team heading displays its own name and state and folds without navigation", () => {
   let calls = 0;
   const rendered = client().TeamProjectHeading({ team, open: true, foldable: true, toggleLabel: "Collapse", onToggle: () => calls++, p });
-  assert.equal(textOf(rendered), "Independent teamwaitingRoleteamMemberSummary:0");
+  assert.equal(textOf(rendered), "Independent teamwaitingRole· teamMemberSummary:0");
   const button = findAll(rendered, el => el.props.accessibilityRole === "button")[0];
   assert.equal(button.props.accessibilityLabel, "Collapse");
   assert.equal(button.props.accessibilityState.expanded, true);
@@ -178,8 +180,8 @@ test("merged leader uses the team title and retains a custom session name", () =
   assert.deepEqual(teamSessionPresentation(team.composition.name, leader, "Team lead", true, true), { title: team.composition.name, customName: undefined });
   assert.deepEqual(teamSessionPresentation("Custom", leader, "Team lead", true, true), { title: team.composition.name, customName: "Custom" });
   const { TeamLeaderDetails, TeamWaitingRows } = client();
-  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRole·mainteamMemberSummary:0");
-  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRoleteamMemberSummary:0");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRole· teamMemberSummary:0main");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRole· teamMemberSummary:0");
   const waiting = TeamWaitingRows({ team, indent: 24, compact: true, p });
   assert.equal(textOf(waiting), "Reviewer");
   assert.equal(findAll(waiting, el => el.props.accessibilityLabel === "Reviewer · waitingRole").length, 1);
@@ -281,4 +283,19 @@ test("team member summary excludes ended, missing and queued members while count
     member("active", "running"), member("idle", "idle"), member("historical", "archived"),
     member("missing", "missing"), member("queued", "queued"),
   ] }), { n: 2, running: 1 });
+});
+
+test("team sidebar hides only a checkout inherited from its explicit logical parent", () => {
+  const member = { ...team.leader, id: "member", agentId: "member-agent", roleId: "review", parentMemberId: null, task: "Review" };
+  const child = { ...member, id: "child", agentId: "child-agent", parentMemberId: member.id };
+  const own = { ...team, members: [member, child] };
+  const index = indexTeamViews([own]);
+  const memberView = index.byAgent("host", "member-agent")!;
+  const childView = index.byAgent("host", "child-agent")!;
+  assert.equal(showTeamCheckout(memberView, "workspace", true), false);
+  assert.equal(showTeamCheckout(memberView, "different", true), true);
+  assert.equal(showTeamCheckout(memberView, "workspace", false), true);
+  assert.equal(showTeamCheckout(childView, "workspace", true), false);
+  assert.equal(showTeamCheckout(index.byAgent("host", "lead-agent"), "workspace", true), true);
+  assert.equal(showTeamCheckout(undefined, "workspace", false), true);
 });

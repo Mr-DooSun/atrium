@@ -31,19 +31,20 @@ export function canRequestRefinement({ record, disabled, dirty, revising, messag
     !!record.planner?.agentId && ["idle", "failed"].includes(record.planner.status) && !record.planner.pendingMessage;
 }
 
-export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConversation, disabled, revising, unsaved }: {
+export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConversation, onClose, disabled, revising, unsaved }: {
   p: Palette;
   message: string;
   onMessageChange(message: string): void;
   onSend(): void;
   onOpenConversation?: () => void;
+  onClose?: () => void;
   disabled: boolean;
   revising: boolean;
   unsaved: boolean;
 }) {
   const { t } = useTranslation(teamText);
   const locked = disabled || revising || unsaved;
-  return <View style={{ gap: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 12, padding: 14, backgroundColor: p.hover, minWidth: 0 }}>
+  return <View style={{ gap: 12, borderWidth: 1, borderColor: p.guide, borderRadius: 12, padding: 16, backgroundColor: p.background, minWidth: 0 }}>
     <Text accessibilityRole="header" style={{ color: p.foreground, fontWeight: "600", fontSize: 15, lineHeight: 21 }}>{t("refinementTitle")}</Text>
     <Note p={p}>{t("refinementHint")}</Note>
     <Field label={t("plannerMessage")} p={p} value={message} onChange={onMessageChange} disabled={locked}
@@ -56,7 +57,8 @@ export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConv
       <Action label={t("refinementSend")} p={p} primary compact disabled={locked || !message.trim()} onPress={() => {
         if (!locked && message.trim()) onSend();
       }} />
-      {onOpenConversation && <Action label={t("refinementConversation")} p={p} compact onPress={onOpenConversation} />}
+      {onOpenConversation && <Action label={t("refinementConversation")} p={p} quiet compact onPress={onOpenConversation} />}
+      {onClose && <Action label={t("cancel")} p={p} quiet compact disabled={revising} onPress={onClose} />}
     </View>
   </View>;
 }

@@ -163,7 +163,11 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
     assert.ok(choices.length >= 2);
     choices.at(-1)!.props.onPress();
   };
-  return { calls, saved, remembered, action, field, el, component, props, confirm, setResult: (value: unknown) => { result = value; } };
+  const disclose = (testID: string) => {
+    const row = el("Pressable", params => params.testID === testID)!;
+    row.onPress();
+  };
+  return { calls, saved, remembered, action, field, el, disclose, component, props, confirm, setResult: (value: unknown) => { result = value; } };
 }
 
 function planned(team = draft()): TeamRecord {
@@ -173,6 +177,8 @@ function planned(team = draft()): TeamRecord {
 test("creating the draft is separate from starting any session; first creation retains its retry ID", async () => {
   const h = setup(null);
   assert.equal(h.action("saveDraft").disabled, true);
+  assert.equal(h.field("teamName"), undefined);
+  h.disclose("team-creation-advanced");
   h.field("teamName").onChange("Draft");
   h.field("goal").onChange("Implement a feature");
   h.el("TeamAiSelect", () => true)!.onChange(ai);
@@ -209,7 +215,7 @@ test("feature description can create a draft and request a proposal with one act
 
 test("the planner has a separate start action; only a confirmed start action approves the team", async () => {
   const h = setup(draft());
-  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.action("startTeam"), undefined, "team start isn't shown before a proposal");
   assert.equal(h.action("startPlanner").disabled, false);
   h.action("startPlanner").onPress();
   await flush();
@@ -229,6 +235,8 @@ test("planner conversations use the explicit planner session ID and keep the sam
   const h = setup(planned());
   const chat = () => h.el("TeamRefinement", () => true)!;
   assert.equal(h.field("plannerMessage"), undefined, "don't duplicate the hidden form input");
+  assert.equal(chat(), undefined);
+  h.action("creationRefine").onPress();
   chat().onMessageChange("Add a separate reviewer role.");
   chat().onSend();
   assert.equal(chat().revising, true);
@@ -246,6 +254,8 @@ test("planner conversations use the explicit planner session ID and keep the sam
   assert.match(h.calls[0].input.message, /team_propose/);
   chat().onSend();
   await flush();
+  assert.equal(chat(), undefined);
+  h.action("creationRefine").onPress();
   assert.equal(chat().message, "");
   chat().onMessageChange("Review the limits.");
   chat().onSend();
@@ -258,12 +268,12 @@ test("unsaved role and limit edits prevent approval and remote proposals require
   const h = setup(plan);
   assert.equal(h.el("TeamProposalOverview", () => true)?.composition.name, plan.composition.name);
   assert.equal(h.el("TeamAiSelect", () => true), undefined);
-  h.action("manualEdit").onPress();
-  assert.equal(h.el("TeamProposalOverview", () => true), undefined);
-  h.el("SettingsSwitch", (params) => params.label === "maxConcurrent · unlimited")!.onValueChange(true);
-  assert.equal(h.action("startTeam").disabled, true);
-  assert.equal(h.el("TeamRefinement", () => true)?.unsaved, true);
-  assert.equal(h.action("reviewProposal").disabled, true);
+  const overview = () => h.el("TeamProposalOverview", () => true)!;
+  overview().editor.onPatch({ limits: { ...overview().editor.form.limits, concurrentMembers: null } });
+  assert.equal(overview().editor.form.limits.concurrentMembers, null);
+  assert.equal(h.action("startTeam"), undefined);
+  assert.equal(h.action("creationRefine").disabled, true);
+  assert.equal(h.action("manualEdit"), undefined, "one unified roster, not a duplicate form");
   assert.equal(h.action("saveDraft").disabled, false);
   const remote = { ...plan, revision: 2, composition: { ...plan.composition, leaderInstructions: "New proposal" } };
   h.component.update({ ...h.props, record: remote });
@@ -402,10 +412,11 @@ test("active configuration changes require explicit approval and referenced role
   const runningTeam: TeamRecord = { ...plan, status: "active", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" },
     members: [{ id: "member-1", roleId: "review", parentMemberId: null, agentId: "agent-member", workspaceId: "workspace-1", ai, status: "idle", task: "Review", createdAt: now }] };
   const h = setup(runningTeam);
-  assert.equal(h.action("removeRole").disabled, true);
-  h.action("removeRole").onPress();
-  assert.equal(h.action("removeRole").disabled, true);
-  h.el("SettingsSwitch", (params) => params.label === "maxConcurrent · unlimited")!.onValueChange(true);
+  const overview = () => h.el("TeamProposalOverview", () => true)!;
+  assert.equal(overview().editor.canRemoveRole("review"), false);
+  overview().editor.onRemoveRole("review");
+  assert.equal(overview().editor.form.roles.length, 1);
+  overview().editor.onPatch({ limits: { ...overview().editor.form.limits, concurrentMembers: null } });
   assert.equal(h.action("approveChanges").disabled, false);
   h.action("approveChanges").onPress();
   assert.equal(h.calls.length, 0);
@@ -457,15 +468,20 @@ test("a remote completion report shows the saved goal rather than unsaved local 
 test("new team shows ordered creation guidance and advances only as required inputs are completed", () => {
   const h = setup(null);
   const note = (key: string) => !!h.el("Note", (props) => props.children === key);
-  assert.ok(note("goalRequired"));
+  assert.equal(h.field("goal").requiredMessage, "goalRequired");
+  assert.equal(h.action("startPlanner").disabled, true);
   assert.equal(note("invalidForm"), false);
   assert.equal(h.action("startPlanner").primary, true);
+  assert.equal(h.field("teamName"), undefined);
+  h.disclose("team-creation-advanced");
   h.field("teamName").onChange("Fixture");
-  assert.ok(note("goalRequired"));
+  h.disclose("team-creation-advanced");
+  assert.equal(h.field("teamName"), undefined);
+  assert.equal(h.action("startPlanner").disabled, true);
   h.field("goal").onChange("Review the fixture");
   assert.ok(note("plannerRequired"));
   h.el("TeamAiSelect", () => true)!.onChange(ai);
-  assert.ok(note("draftHint"));
+  assert.ok(note("workspaceAutoCreated"));
   assert.equal(h.action("saveDraft").disabled, false);
 });
 
@@ -568,11 +584,13 @@ test("proposal progress follows persisted planner status and exposes retry when 
   assert.equal(form.proposalState(pending), "proposalMissing");
   assert.equal(form.proposalState(planned()), "proposalReady");
   const h = setup(running);
-  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.action("startTeam"), undefined);
+  assert.equal(h.action("startPlanner"), undefined);
   assert.ok(h.el("Note", props => props.children === "proposalProgressHint"));
-  assert.equal(h.field("goal").disabled, true);
-  assert.equal(h.el("TeamSection", props => props.title === "roles"), undefined);
-  assert.equal(h.action("sendMessage").disabled, true);
+  assert.equal(h.field("goal"), undefined);
+  assert.equal(h.el("TeamProposalOverview", () => true), undefined);
+  assert.equal(h.action("creationRefine"), undefined);
+  assert.equal(h.el("TeamRefinement", () => true), undefined);
   const idle = { ...pending, revision: 1 };
   h.component.update({ ...h.props, record: idle });
   assert.ok(h.action("retry"));
@@ -593,18 +611,24 @@ test("live proposal fills the editor and enables review without a manual refresh
   assert.equal(overview.composition.roles[0].name, composition.roles[0].name);
   assert.equal(h.field("roleName"), undefined);
   assert.equal(h.action("startTeam").disabled, false);
+  assert.equal(h.el("TeamRefinement", () => true), undefined);
+  assert.ok(h.action("creationRefine"));
+  h.action("creationRefine").onPress();
   assert.ok(h.el("TeamRefinement", () => true));
-  h.action("manualEdit").onPress();
-  assert.equal(h.field("roleName").value, composition.roles[0].name);
-  h.action("reviewProposal").onPress();
-  assert.equal(h.field("roleName"), undefined);
-  assert.ok(h.el("Note", props => props.children === "proposalReadyHint"));
+  h.el("TeamRefinement", () => true)?.onClose();
+  assert.equal(h.el("TeamRefinement", () => true), undefined);
+  assert.equal(h.action("startTeam").disabled, false);
+  assert.equal(h.el("TeamProposalOverview", () => true)?.editor.form.roles[0].name, composition.roles[0].name);
+  assert.ok(h.el("Note", props => props.children === "creationReviewIntro"));
 });
 
 test("session creation previews recent conversation without sharing it unless explicitly included", async () => {
   const h = setup(null, true, { originAgentId: "origin-agent", preview: { status: "ready", context: "User: private draft" } });
   await flush();
   assert.deepEqual(h.calls[0], { name: "team.origin.preview", input: { hostId: "host-1", projectId: "project-1", agentId: "origin-agent" } });
+  assert.equal(h.field("originContext"), undefined);
+  assert.ok(h.el("Note", params => params.children === "originContextExcluded"));
+  h.disclose("team-origin-disclosure");
   assert.equal(h.field("originContext").value, "User: private draft");
   assert.equal(h.el("SettingsSwitch", params => params.label === "includeOriginContext")!.value, false);
   h.field("goal").onChange("Build a local feature");
@@ -633,7 +657,7 @@ test("an unavailable source session does not prevent creating an independent tea
 });
 
 test("a session workspace panel has no saved team list; explicit detail cloning keeps only its configuration", async () => {
-  const { react, mount } = createReact();
+  const { react, mount } = createReact({ runEffects: true });
   const source = { ...draft(), origin: { agentId: "source-agent", context: "Approved context" } };
   const otherTeam = draft("team-2", "host-1", "project-1", "workspace-2");
   let records = [source, otherTeam, draft("foreign", "host-2"), draft("other-project", "host-1", "project-2")];
@@ -657,14 +681,14 @@ test("a session workspace panel has no saved team list; explicit detail cloning 
       "./management-panel": { TeamManagementView: "TeamManagementView" },
     },
   });
-  const screen = mount(mod.TeamProjectScreen, { scope: { ...scope, workspaceId: "workspace-1", teamId: source.id }, props: { params: {} }, p: palette, projectRef: {} });
+  const screen = mount(mod.TeamProjectScreen, { scope: { ...scope, workspaceId: "workspace-1", teamId: source.id }, props: { params: { clone: "true" } }, p: palette, projectRef: {} });
   const teamItem = (id: string) => findAll(screen.tree(), el => el.props.testID === "team-record-" + id).length;
   assert.equal(teamItem("team-1"), 0);
   assert.equal(teamItem("team-2"), 0);
   assert.equal(teamItem("foreign"), 0);
   assert.equal(teamItem("other-project"), 0);
   const cloneActions = () => findAll(screen.tree(), el => typeName(el) === "Action" && el.props.label === "cloneTeam");
-  cloneActions()[0]!.props.onPress();
+  assert.equal(cloneActions().length, 1, "explicit directory clone route opens the dialog, no redundant screen action");
   assert.equal(calls.length, 0);
   assert.equal(findAll(screen.tree(), el => typeName(el) === "WorkspaceSelect").length, 0);
   cloneActions().at(-1)!.props.onPress();
@@ -753,8 +777,11 @@ test("inline role edits retain the proposal overview, persist the selected profi
   overview().editor.onRolePatch("review", { ai: codex, instructions: "Run manual checks" });
   assert.equal(overview().editor.form.roles[0].ai.providerId, codex.providerId);
   assert.equal(overview().editor.form.roles[0].instructions, "Run manual checks");
-  assert.equal(h.action("startTeam").disabled, true);
-  assert.equal(h.el("TeamRefinement", () => true)?.unsaved, true);
+  assert.equal(h.action("startTeam"), undefined);
+  assert.equal(h.action("cancelDraft"), undefined);
+  const footer = findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!;
+  assert.deepEqual(findAll(footer, el => typeName(el) === "Action").map(el => el.props.label), ["saveDraft", "discardChanges"]);
+  assert.equal(h.action("creationRefine").disabled, true);
   assert.equal(h.action("saveDraft").disabled, false);
   h.action("saveDraft").onPress();
   await flush();
@@ -789,20 +816,130 @@ test("expanded proposal role exposes editable AI, role, instructions and permiss
   assert.deepEqual(plain(changes), [codex, "Verifier", "Test locally", { canDelegate: true, canCreateWorktree: false }]);
 });
 
-test("execution limits are edited in place on their cards without a separate edit button", () => {
+test("creation rail derives stage from persisted planner and proposals, not editor toggles", () => {
+  const empty = { ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } };
+  assert.equal(form.creationPhase(null), "goal");
+  assert.equal(form.creationPhase(null, true), "composition");
+  assert.equal(form.creationPhase(draft()), "goal");
+  assert.equal(form.creationPhase(planned(empty)), "composition");
+  assert.equal(form.creationPhase(planned()), "review");
+  assert.equal(form.creationPhase({ ...planned(), planner: { ...planned().planner!, status: "running" } }), "review");
+});
+
+test("creation stage exposes a single primary action; a blocked planner has no actionable start or refinement", () => {
+  const primary = (h: ReturnType<typeof setup>) => findAll(h.component.tree(), el => typeName(el) === "Action" && el.props.primary).map(el => el.props.label);
+  const fresh = setup(null);
+  assert.deepEqual(primary(fresh), ["startPlanner"]);
+  const plannedDraft = planned();
+  const ready = setup(plannedDraft);
+  assert.deepEqual(primary(ready), ["startTeam"]);
+  assert.equal(ready.action("startTeam").disabled, false);
+  // Starting a team should not accidentally discard an unsent revision request.
+  ready.action("creationRefine").onPress();
+  ready.el("TeamRefinement", () => true)?.onMessageChange("Add a verifier");
+  assert.equal(ready.action("startTeam").disabled, true);
+  ready.el("TeamRefinement", () => true)?.onClose();
+  assert.equal(ready.action("startTeam").disabled, false);
+  const blocked = setup({ ...plannedDraft, planner: { ...plannedDraft.planner!, status: "blocked" } });
+  assert.equal(blocked.action("startTeam").disabled, true);
+  assert.equal(blocked.action("creationRefine"), undefined);
+  assert.ok(blocked.el("Note", props => props.children === "proposalBlockedHint"));
+  const pendingMessage = { id: "pending", digest: "a".repeat(64), acknowledged: true };
+  const pending = setup({ ...plannedDraft, planner: { ...plannedDraft.planner!, pendingMessage } });
+  assert.equal(pending.action("startTeam").disabled, true);
+  assert.equal(pending.action("creationRefine"), undefined);
+});
+
+test("unavailable proposed role settings block the start action without dropping the saved configuration", () => {
+  const plan = planned();
+  const h = setup({ ...plan, composition: { ...plan.composition, roles: plan.composition.roles.map(role => ({
+    ...role, ai: { ...role.ai, providerId: "unavailable-profile" },
+  })) } });
+  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.el("TeamProposalOverview", () => true)?.editor.form.roles[0].ai.providerId, "unavailable-profile");
+  assert.ok(h.el("Note", props => props.children === "selectedUnavailable"));
+  h.el("TeamProposalOverview", () => true)?.editor.onRolePatch("review", { ai: codex });
+  assert.equal(h.action("startTeam"), undefined, "corrected local selection must be saved");
+  assert.equal(h.action("saveDraft").primary, true);
+});
+
+test("proposal overview hides limit controls initially and allows disclosing them without resetting values", () => {
   const { react, mount } = createReact();
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
+      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
-  const patches: any[] = [];
-  const editorForm = form.editTeamForm(composition);
-  const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette,
-    editor: { form: editorForm, disabled: false, onPatch: (v: unknown) => patches.push(v), onRolePatch() {}, onAddRole() {}, onRemoveRole() {} } });
-  assert.equal(findAll(overview.tree(), el => typeName(el) === "Action" && el.props.label === "manualEdit").length, 0);
-  const input = findAll(overview.tree(), el => typeName(el) === "TextInput" && el.props.accessibilityLabel === "maxConcurrent")[0]!.props;
-  assert.equal(input.value, String(editorForm.limits.concurrentMembers));
-  input.onChangeText("7");
-  input.onChangeText(" ");
-  assert.equal(patches[0].limits.concurrentMembers, "7");
-  assert.equal(patches[1].limits.concurrentMembers, null);
+  const initial = form.editTeamForm(composition);
+  const patches: Partial<form.TeamForm>[] = [];
+  const h = mount(mod.TeamProposalOverview, {
+    composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette,
+    editor: { form: initial, disabled: false, onPatch: value => patches.push(value), onAddRole() {}, onRemoveRole() {}, onRolePatch() {} },
+  });
+  const fields = () => findAll(h.tree(), el => typeName(el) === "Field" && ["maxConcurrent", "maxTotal", "maxDepth"].includes(el.props.label));
+  const toggle = () => findAll(h.tree(), el => el.props.testID === "team-limits-disclosure")[0]!.props.onPress();
+  assert.equal(fields().length, 0);
+  toggle();
+  assert.equal(fields().length, 3);
+  const input = fields()[0]!.props;
+  assert.equal(input.value, String(initial.limits.concurrentMembers));
+  assert.equal(input.placeholder, "unlimited");
+  input.onChange("7");
+  input.onChange(" ");
+  assert.deepEqual(plain(patches[0]?.limits), { ...initial.limits, concurrentMembers: "7" });
+  assert.deepEqual(plain(patches[1]?.limits), { ...initial.limits, concurrentMembers: null });
+  toggle();
+  assert.equal(fields().length, 0);
+});
+
+test("proposal transition action stays in one anchored footer outside the scrolling roster", () => {
+  const plan = planned();
+  const roles = Array.from({ length: 12 }, (_, index) => ({
+    ...plan.composition.roles[0]!, id: `role-${index}`, name: `Specialist ${index}`,
+  }));
+  const h = setup({ ...plan, composition: { ...plan.composition, roles } });
+  const tree = h.component.tree();
+  const footer = findAll(tree, el => el.props.testID === "team-creation-footer");
+  const content = findAll(tree, el => el.props.testID === "team-creation-content");
+  assert.equal(footer.length, 1);
+  assert.equal(content.length, 1);
+  assert.equal(findAll(content[0]!, el => el.props.testID === "team-creation-footer").length, 0);
+  assert.equal(findAll(content[0]!, el => typeName(el) === "TeamProposalOverview")[0]!.props.editor.form.roles.length, 12);
+  assert.equal(findAll(footer[0]!, el => typeName(el) === "Action" && el.props.label === "startTeam").length, 1);
+  assert.equal(findAll(content[0]!, el => typeName(el) === "Action" && el.props.label === "startTeam").length, 0);
+});
+
+test("a planner that returns no proposal still offers a manual recovery path with explicit save and approval", async () => {
+  for (const status of ["idle", "failed"] as const) {
+    const empty = { ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } };
+    const plan = { ...planned(empty), planner: { ...planned(empty).planner!, status } };
+    const h = setup(plan);
+    assert.equal(h.el("TeamProposalOverview", () => true), undefined);
+    assert.equal(h.action("startTeam"), undefined);
+    h.action("manualEdit").onPress();
+    const overview = () => h.el("TeamProposalOverview", () => true)!;
+    assert.ok(overview());
+    assert.equal(h.action("retry").primary, false, "manual recovery gets the next save transition");
+    overview().editor.onPatch({ leaderInstructions: "Coordinate manual plan", goal: "Recover the team proposal" });
+    overview().editor.onAddRole();
+    const roleId = overview().editor.form.roles[0].id;
+    overview().editor.onRolePatch(roleId, { name: "Reviewer", instructions: "Check the work" });
+    assert.equal(h.action("saveDraft").primary, true);
+    assert.equal(h.action("saveDraft").disabled, false);
+    assert.equal(h.action("startTeam"), undefined, "unsaved manual plan cannot start");
+    const manual = form.buildTeamComposition(overview().editor.form)!;
+    const saved = { ...plan, revision: 1, composition: manual };
+    h.setResult({ status: "saved", team: saved });
+    h.action("saveDraft").onPress();
+    await flush();
+    assert.equal(h.calls[0]?.name, "team.draft.save");
+    assert.equal(h.calls[0]?.input.composition.roles[0].id, roleId);
+    h.component.update({ ...h.props, record: saved });
+    assert.equal(h.action("startTeam").disabled, false);
+    h.action("startTeam").onPress();
+    assert.equal(h.calls.length, 1, "review requires a confirmation");
+    h.confirm("startTeam");
+    await flush();
+    assert.deepEqual(h.calls[1], { name: "team.approve", input: { hostId: saved.hostId, id: saved.id, expectedRevision: 1 } });
+  }
 });

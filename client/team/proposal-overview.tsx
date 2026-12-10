@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
@@ -10,7 +10,7 @@ import { isTeamAiSelectionAvailable, selectedTeamModel } from "./ai-selection";
 import { Action, Field, Note, TeamSection } from "./controls";
 import { teamText } from "./strings";
 
-/** Show actual profile IDs alongside friendly names (several accounts may share a display label). */
+/** Exact profile IDs remain visible because several accounts can share a friendly name. */
 function profileName(catalog: TeamProviderCatalog, id: string): string {
   const provider = catalog.providers.find(entry => entry.id === id);
   return provider && provider.label !== id ? `${provider.label} (${id})` : id;
@@ -23,8 +23,10 @@ interface RoleEditor {
   onNameChange?(name: string): void;
   onPermissionsChange?(permissions: TeamRolePermissions): void;
   onRemove?(): void;
+  removeDisabled?: boolean;
 }
 
+/** A roster row, not a separate dashboard card. The entire row expands for model and role edits. */
 function ProposalRole({ title, ai, instructions, permissions, leader = false, catalog, p, edit }: {
   title: string; ai: AiSelection | null; instructions: string; permissions?: TeamRolePermissions;
   leader?: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor;
@@ -38,44 +40,48 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
   const reasoning = model?.thinkingOptions.find(entry => entry.id === ai?.thinkingOptionId)?.label ?? ai?.thinkingOptionId;
   const mode = provider?.modes.find(entry => entry.id === ai?.modeId)?.label ?? ai?.modeId;
   const heading = title.trim() || t("roleName");
-  const expansionLabel = expanded ? t("directoryHideDetails") : edit ? t("manualEdit") : t("directoryDetails");
-  return <View style={{ backgroundColor: p.background, borderWidth: 1, borderColor: leader ? p.running : p.guide, borderRadius: 10, overflow: "hidden", minWidth: 0 }}>
+  const expansionLabel = expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
+  return <View style={{ minWidth: 0, borderBottomWidth: 1, borderBottomColor: p.guide }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${heading} · ${expansionLabel}`}
       accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
-      style={({ pressed }) => ({ padding: 12, gap: 6, minHeight: 44, backgroundColor: pressed ? p.pressed : p.background })}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      style={({ pressed }) => ({ paddingVertical: 12, paddingHorizontal: 14, gap: 6, minHeight: 56, backgroundColor: pressed ? p.pressed : leader ? p.hover : p.background })}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+        <View style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: p.guide,
+          borderRadius: 10, backgroundColor: p.background }}>
+          <Icon name={leader ? "Network" : "Bot"} size={18} color={p.foreground} />
+        </View>
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text style={{ color: p.foreground, fontSize: 15, lineHeight: 20, fontWeight: "700" }}>{heading}</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-            <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600", flexShrink: 1, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 5, backgroundColor: p.hover }}>{modelLabel}</Text>
-            <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 17, flexShrink: 1 }}>{ai ? profileName(catalog, ai.providerId) : t("selectedUnavailable")}</Text>
-          </View>
+          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{modelLabel} · {ai ? profileName(catalog, ai.providerId) : t("selectProvider")}</Text>
+          {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, lineHeight: 19, marginTop: 2 }}>{instructions}</Text>}
+          {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
         </View>
-        <Text style={{ color: edit && !expanded ? p.running : p.muted, fontSize: 12, fontWeight: "600" }}>{edit ? expansionLabel + (expanded ? " ▾" : " ▸") : expanded ? "▾" : "▸"}</Text>
+        <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
       </View>
-      {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.muted, fontSize: 13, lineHeight: 19 }}>{instructions}</Text>}
-      {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
     </Pressable>
-    {expanded && <View style={{ padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: p.guide }}>
+    {expanded && <View style={{ padding: 16, gap: 16, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: p.background }}>
       {edit ? <>
-        {edit.onNameChange && <Field label={t("roleName")} p={p} value={title} onChange={edit.onNameChange} disabled={edit.disabled} />}
-        <TeamAiSelect catalog={catalog} value={ai} onChange={edit.onAiChange} disabled={edit.disabled} />
+        {edit.onNameChange && <Field label={t("roleName")} p={p} value={title} onChange={edit.onNameChange} disabled={edit.disabled} requiredMessage={t("invalidForm")} />}
         <Field label={t("instructions")} p={p} value={instructions} onChange={edit.onInstructionsChange} multiline disabled={edit.disabled} />
-        {permissions && edit.onPermissionsChange && <>
+        <TeamAiSelect catalog={catalog} value={ai} onChange={edit.onAiChange} disabled={edit.disabled} />
+        {permissions && edit.onPermissionsChange && <View style={{ gap: 4, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 8 }}>
           <SettingsSwitch label={t("canDelegate")} value={permissions.canDelegate} disabled={edit.disabled}
             onValueChange={(canDelegate) => edit.onPermissionsChange?.({ ...permissions, canDelegate })} />
           <SettingsSwitch label={t("canCreateWorktree")} value={permissions.canCreateWorktree} disabled={edit.disabled}
             onValueChange={(canCreateWorktree) => edit.onPermissionsChange?.({ ...permissions, canCreateWorktree })} />
-        </>}
-        {edit.onRemove && <Action label={t("removeRole")} p={p} danger compact disabled={edit.disabled} onPress={edit.onRemove} />}
+        </View>}
+        {edit.onRemove && <View style={{ gap: 4 }}>
+          <Action label={t("removeRole")} p={p} danger quiet compact disabled={edit.disabled || edit.removeDisabled} onPress={edit.onRemove} />
+          {edit.removeDisabled && <Note p={p}>{t("roleInUse")}</Note>}
+        </View>}
       </> : <>
-      {!!instructions.trim() && <Text selectable style={{ color: p.foreground, fontSize: 13, lineHeight: 20 }}>{instructions}</Text>}
-      <Note p={p}>{`${t("reasoning")} · ${reasoning ?? t("providerDefault")}`}</Note>
-      <Note p={p}>{`${t("mode")} · ${mode ?? t("providerDefault")}`}</Note>
-      {permissions && <>
-        <Note p={p}>{`${t("canDelegate")} · ${t(permissions.canDelegate ? "permissionAllowed" : "permissionDenied")}`}</Note>
-        <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
-      </>}
+        {!!instructions.trim() && <Text selectable style={{ color: p.foreground, fontSize: 13, lineHeight: 20 }}>{instructions}</Text>}
+        <Note p={p}>{`${t("reasoning")} · ${reasoning ?? t("providerDefault")}`}</Note>
+        <Note p={p}>{`${t("mode")} · ${mode ?? t("providerDefault")}`}</Note>
+        {permissions && <>
+          <Note p={p}>{`${t("canDelegate")} · ${t(permissions.canDelegate ? "permissionAllowed" : "permissionDenied")}`}</Note>
+          <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
+        </>}
       </>}
     </View>}
   </View>;
@@ -88,13 +94,15 @@ interface ProposalEditor {
   onRolePatch(id: string, values: Partial<RoleForm>): void;
   onAddRole(): void;
   onRemoveRole(id: string): void;
+  canRemoveRole?(id: string): boolean;
 }
 
-export function TeamProposalOverview({ composition, catalog, p, editor }: {
-  composition: TeamComposition; catalog: TeamProviderCatalog; p: Palette; editor?: ProposalEditor;
+export function TeamProposalOverview({ composition, catalog, p, editor, includeGoal = true }: {
+  composition: TeamComposition; catalog: TeamProviderCatalog; p: Palette; editor?: ProposalEditor; includeGoal?: boolean;
 }) {
   const { t } = useTranslation(teamText);
   const [goalExpanded, setGoalExpanded] = useState(false);
+  const [limitsExpanded, setLimitsExpanded] = useState(false);
   const shown = editor?.form ?? composition;
   const profileCounts = new Map<string, number>();
   for (const ai of [shown.leaderAi, ...shown.roles.map(role => role.ai)]) {
@@ -102,51 +110,61 @@ export function TeamProposalOverview({ composition, catalog, p, editor }: {
   }
   const labels = { concurrentMembers: t("maxConcurrent"), totalMembers: t("maxTotal"), delegationDepth: t("maxDepth") };
   const limits = LIMIT_FIELDS.map(key => ({ key, label: labels[key], value: shown.limits[key] }));
-  return <View testID="team-proposal-overview" style={{ gap: 16 }}>
-    <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 10, backgroundColor: p.hover, padding: 14, gap: 10 }}>
-      <View style={{ gap: 4 }}>
-        <Note p={p}>{t("goal")}</Note>
-        <Text style={{ color: p.foreground, fontSize: 19, fontWeight: "700", lineHeight: 26 }}>{shown.name || t("teamName")}</Text>
-      </View>
+  return <View testID="team-proposal-overview" style={{ gap: 20, minWidth: 0 }}>
+    {includeGoal && <View style={{ borderRadius: 12, backgroundColor: p.hover, padding: 16, gap: 10 }}>
       <Pressable accessibilityRole="button" accessibilityLabel={t(goalExpanded ? "directoryHideDetails" : editor ? "manualEdit" : "directoryDetails")}
-        accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: 4, minHeight: 44 }}>
-        <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{shown.goal}</Text>
-        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{t(goalExpanded ? "directoryHideDetails" : editor ? "manualEdit" : "directoryDetails")} {goalExpanded ? "▾" : "▸"}</Text>
+        accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: 8, minHeight: 44 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
+            <Note p={p}>{t("goal")}</Note>
+            <Text style={{ color: p.foreground, fontSize: 22, fontWeight: "700", lineHeight: 29, letterSpacing: -0.4 }}>{shown.name || t("teamName")}</Text>
+          </View>
+          <Icon name={goalExpanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
+        </View>
+        {(goalExpanded || shown.goal.trim() !== shown.name.trim()) && <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{shown.goal}</Text>}
       </Pressable>
-      {goalExpanded && editor && <View style={{ gap: 8 }}>
+      {goalExpanded && editor && <View style={{ gap: 12 }}>
         <Field label={t("teamName")} p={p} value={shown.name} disabled={editor.disabled} onChange={name => editor.onPatch({ name })} />
         <Field label={t("goal")} p={p} value={shown.goal} disabled={editor.disabled} multiline onChange={goal => editor.onPatch({ goal })} />
       </View>}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {[...profileCounts].map(([id, count]) => <View key={id} style={{ borderRadius: 6, backgroundColor: p.background, borderWidth: 1, borderColor: p.guide, paddingHorizontal: 8, paddingVertical: 5, maxWidth: "100%" }}>
-          <Text style={{ color: p.foreground, fontSize: 12, lineHeight: 17 }}>{profileName(catalog, id)} · {count}</Text>
-        </View>)}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        {[...profileCounts].map(([id, count]) => <Text key={id} style={{ color: p.muted, fontSize: 12, lineHeight: 17, maxWidth: "100%" }}>{profileName(catalog, id)} · {count}</Text>)}
       </View>
-    </View>
-    <TeamSection p={p} title={t("leader")}>
-      <ProposalRole leader title={t("leader")} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
-        edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
+    </View>}
+    <TeamSection p={p} title={`${t("roles")} · ${shown.roles.length + 1}`}>
+      <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: 12, overflow: "hidden" }}>
+        <ProposalRole leader title={t("leader")} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
+          edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
+        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
+          edit={editor && { disabled: editor.disabled, onAiChange: ai => editor.onRolePatch(role.id, { ai }),
+            onNameChange: name => editor.onRolePatch(role.id, { name }), onInstructionsChange: instructions => editor.onRolePatch(role.id, { instructions }),
+            onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }), onRemove: () => editor.onRemoveRole(role.id),
+            removeDisabled: editor.canRemoveRole ? !editor.canRemoveRole(role.id) : false }} />)}
+        {shown.roles.length === 0 && <View style={{ padding: 14 }}><Note p={p}>{t("noRoles")}</Note></View>}
+        {editor && !editor.disabled && <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
+          <Action label={t("addRole")} p={p} compact quiet onPress={editor.onAddRole} />
+        </View>}
+      </View>
     </TeamSection>
-    <TeamSection p={p} title={`${t("roles")} · ${shown.roles.length}`}>
-      {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
-        edit={editor && { disabled: editor.disabled, onAiChange: ai => editor.onRolePatch(role.id, { ai }),
-          onNameChange: name => editor.onRolePatch(role.id, { name }), onInstructionsChange: instructions => editor.onRolePatch(role.id, { instructions }),
-          onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }), onRemove: () => editor.onRemoveRole(role.id) }} />)}
-      {shown.roles.length === 0 && <Note p={p}>{t("noRoles")}</Note>}
-      {editor && <Action label={t("addRole")} p={p} compact disabled={editor.disabled} onPress={editor.onAddRole} />}
-    </TeamSection>
-    <TeamSection p={p} title={t("limits")}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {limits.map(({ key, label, value }) => <View key={key} style={{ flexBasis: 120, flexGrow: 1, minWidth: 0, gap: 4, padding: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 8, backgroundColor: p.hover }}>
+    <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 12 }}>
+      <Pressable testID="team-limits-disclosure" accessibilityRole="button" accessibilityLabel={t("limits")} accessibilityState={{ expanded: limitsExpanded }}
+        onPress={() => setLimitsExpanded(value => !value)}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, backgroundColor: pressed ? p.pressed : p.background })}>
+        <Icon name="SlidersHorizontal" size={16} color={p.muted} />
+        <Text style={{ flex: 1, color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t("limits")}</Text>
+        <Icon name={limitsExpanded ? "ChevronUp" : "ChevronDown"} color={p.muted} size={16} />
+      </Pressable>
+      {limitsExpanded && <View style={{ paddingHorizontal: 8, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {limits.map(({ key, label, value }) => <View key={key} style={{ flexBasis: 160, flexGrow: 1, minWidth: 0, gap: 4, padding: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 10, backgroundColor: p.hover }}>
           {editor
-            // Edit in place: clearing the number means unlimited, so no separate edit form is needed.
-            ? <TextInput accessibilityLabel={label} value={value === null ? "" : String(value)} placeholder={t("unlimited")} placeholderTextColor={p.muted}
-              keyboardType="numeric" editable={!editor.disabled} onChangeText={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next.trim() ? next : null } })}
-              style={{ color: p.foreground, fontSize: 15, fontWeight: "600", padding: 0, margin: 0, opacity: editor.disabled ? 0.75 : 1 }} />
-            : <Text style={{ color: p.foreground, fontSize: 15, fontWeight: "600" }}>{value ?? t("unlimited")}</Text>}
-          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{label}</Text>
+            ? <Field label={label} p={p} value={value === null ? "" : String(value)} placeholder={t("unlimited")} numeric disabled={editor.disabled}
+                onChange={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next.trim() ? next : null } })} />
+            : <>
+                <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{label}</Text>
+                <Text style={{ color: p.foreground, fontSize: 15, fontWeight: "600" }}>{value ?? t("unlimited")}</Text>
+              </>}
         </View>)}
-      </View>
-    </TeamSection>
+      </View>}
+    </View>
   </View>;
 }

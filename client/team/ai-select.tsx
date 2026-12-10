@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getPaseoClient, useTranslation } from "@getpaseo/plugin/client";
 import { SettingsRow, SettingsSelect, SettingsAction } from "@getpaseo/plugin/client/ui";
@@ -63,6 +64,7 @@ export function TeamAiSelect({
   disabled?: boolean;
 }) {
   const { t } = useTranslation(teamText);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   if (catalog.state !== "ready") {
     return catalog.state === "loading"
       ? <SettingsRow label={t("loadingProviders")} />
@@ -76,7 +78,7 @@ export function TeamAiSelect({
   const defaultOption = { label: t("providerDefault"), value: "" };
   const providerOptions = [
     ...(providerId === "" ? [{ value: "", label: t("selectProvider") }] : []),
-    ...available.map((entry) => ({ value: entry.id, label: entry.label })),
+    ...available.map((entry) => ({ value: entry.id, label: entry.label === entry.id ? entry.id : `${entry.label} (${entry.id})` })),
   ];
   const model = provider && value ? selectedTeamModel(provider, value.modelId) : undefined;
   const models = provider ? selectableTeamModels(provider) : [];
@@ -116,7 +118,20 @@ export function TeamAiSelect({
         error={model ? undefined : t(models.length === 0 ? "noModels" : "modelRequired")}
       />
       {models.length === 0 && <SettingsAction label={t("noModels")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
-      {(thinkingOptions.length > 0 || value.thinkingOptionId !== null) && <SettingsSelect
+      {(thinkingOptions.length > 0 || value.thinkingOptionId !== null || modes.length > 0 || value.modeId !== null) && <SettingsAction
+        testID="team-ai-advanced"
+        label={[
+          thinkingOptions.length > 0 || value.thinkingOptionId !== null ? t("reasoning") : null,
+          modes.length > 0 || value.modeId !== null ? t("mode") : null,
+        ].filter(Boolean).join(" · ")}
+        hint={[
+          thinkingOptions.find(option => option.id === value.thinkingOptionId)?.label ?? value.thinkingOptionId,
+          modes.find(option => option.id === value.modeId)?.label ?? value.modeId,
+        ].filter(Boolean).join(" · ") || t("providerDefault")}
+        actionLabel={t(advancedOpen ? "directoryHideDetails" : "directoryDetails")}
+        onPress={() => setAdvancedOpen(open => !open)}
+      />}
+      {advancedOpen && (thinkingOptions.length > 0 || value.thinkingOptionId !== null) && <SettingsSelect
         testID="team-effort"
         label={t("reasoning")}
         value={value.thinkingOptionId ?? ""}
@@ -126,7 +141,7 @@ export function TeamAiSelect({
         }}
         disabled={disabled}
       />}
-      {(modes.length > 0 || value.modeId !== null) && <SettingsSelect
+      {advancedOpen && (modes.length > 0 || value.modeId !== null) && <SettingsSelect
         testID="team-mode"
         label={t("mode")}
         value={value.modeId ?? ""}

@@ -126,6 +126,9 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
   const ids = (testID: string) => Array.from(control(testID).options, (option) => (option as { value: string }).value);
   assert.deepEqual(ids("team-provider"), ["claude-profile-a", "claude-profile-b", "codex-profile-a"]);
   assert.deepEqual(ids("team-model"), ["", "sonnet", "haiku"]);
+  assert.equal(findAll(view.tree(), el => el.props.testID === "team-effort").length, 0, "advanced effort hidden initially");
+  assert.equal(findAll(view.tree(), el => el.props.testID === "team-mode").length, 0);
+  control("team-ai-advanced").onPress();
   assert.deepEqual(ids("team-effort"), ["", "high"]);
   control("team-provider").onValueChange("unavailable");
   control("team-model").onValueChange("old");
@@ -156,6 +159,7 @@ test("disabled and loading/unavailable selectors do not accept changes", () => {
   let retries = 0;
   const catalog = { state: "ready" as const, providers, refresh() { retries++; } };
   const view = mount<Parameters<SelectorModule["TeamAiSelect"]>[0]>(mod.TeamAiSelect, { catalog, value: approved, onChange: () => changes++, disabled: true });
+  findAll(view.tree(), el => el.props.testID === "team-ai-advanced")[0]!.props.onPress();
   for (const el of findAll(view.tree(), (element) => element.type === "SettingsSelect")) {
     assert.equal(el.props.disabled, true);
     el.props.onValueChange("");

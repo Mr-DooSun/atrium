@@ -16,14 +16,14 @@ export const TEAM_WORKSPACE_PANEL = "agent-team";
 
 export function TeamDirectorySidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   const { t } = useTranslation(teamText);
-  return <SidebarRow icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN}
+  return <SidebarRow icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN || currentScreen?.screenId === TEAM_SCREEN}
     onPress={() => openScreen({ screenId: TEAM_DIRECTORY_SCREEN })} />;
 }
 
 export function registerTeam(client: PluginClientContext): () => void {
   const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: TeamDirectoryScreen });
   const removeDirectoryItem = client.addSidebarHeaderItem({ id: "agent-team", title: teamText.message("agentTeam"), Component: TeamDirectorySidebarItem });
-  const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: (params) => teamText.message(params.teamId ? "manageTeam" : "createTeam"), Component: TeamScreen });
+  const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: teamText.message("agentTeam"), Component: TeamScreen });
   const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId, clone }) => {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
       hostId, projectId,

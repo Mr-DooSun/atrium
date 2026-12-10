@@ -114,3 +114,15 @@ export function activeTeamMembers(team: Pick<TeamRecord, "members">): { n: numbe
   const current = team.members.filter(member => !!member.agentId && !["archived", "removed", "cancelled", "missing"].includes(member.status));
   return { n: current.length, running: current.filter(member => member.status === "running").length };
 }
+
+/** The team tree already shows its parent checkout. Suppress only a member's identical
+ * inherited workspace in its own team section; keep distinct or unresolved checkouts visible. */
+export function showTeamCheckout(view: TeamAgentView | undefined, workspaceId: string | undefined, inOwnTeam: boolean): boolean {
+  if (!inOwnTeam || !workspaceId || view?.kind !== "member") return true;
+  const member = view.team.members.find(entry => entry.id === view.session.id);
+  if (!member) return true;
+  const parentWorkspace = member.parentMemberId
+    ? view.team.members.find(entry => entry.id === member.parentMemberId)?.workspaceId
+    : view.team.leader?.workspaceId ?? view.team.workspaceId;
+  return !parentWorkspace || parentWorkspace !== workspaceId;
+}
