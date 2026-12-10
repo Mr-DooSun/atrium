@@ -788,3 +788,21 @@ test("expanded proposal role exposes editable AI, role, instructions and permiss
   props("SettingsSwitch", "canDelegate").onValueChange(true);
   assert.deepEqual(plain(changes), [codex, "Verifier", "Test locally", { canDelegate: true, canCreateWorktree: false }]);
 });
+
+test("execution limits are edited in place on their cards without a separate edit button", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const patches: any[] = [];
+  const editorForm = form.editTeamForm(composition);
+  const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette,
+    editor: { form: editorForm, disabled: false, onPatch: (v: unknown) => patches.push(v), onRolePatch() {}, onAddRole() {}, onRemoveRole() {} } });
+  assert.equal(findAll(overview.tree(), el => typeName(el) === "Action" && el.props.label === "manualEdit").length, 0);
+  const input = findAll(overview.tree(), el => typeName(el) === "TextInput" && el.props.accessibilityLabel === "maxConcurrent")[0]!.props;
+  assert.equal(input.value, String(editorForm.limits.concurrentMembers));
+  input.onChangeText("7");
+  input.onChangeText(" ");
+  assert.equal(patches[0].limits.concurrentMembers, "7");
+  assert.equal(patches[1].limits.concurrentMembers, null);
+});

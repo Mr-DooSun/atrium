@@ -2048,15 +2048,18 @@ function Leading({
   open,
   hovered,
   ctx,
+  keepMark = false,
 }: {
   node: TreeNode;
   mark: ReactNode;
   open: boolean;
   hovered: boolean;
   ctx: Ctx;
+  /** Team rows keep their model logo while folded; the child count beside the title already says there is more. */
+  keepMark?: boolean;
 }) {
   const { t } = useTranslation(sidebarText);
-  if (!ctx.compact && foldable(node, ctx) && (hovered || !open)) {
+  if (!ctx.compact && foldable(node, ctx) && (hovered || (!open && !keepMark))) {
     return (
       <Pressable
         accessibilityRole="button"
@@ -2364,7 +2367,7 @@ function WorkspaceRow({
           <Leading
             node={foldNode}
             mark={
-              membership ? <TeamAgentMark view={membership} p={p} /> : rootAgent && root?.provider ? (
+              membership ? <TeamAgentMark view={membership} provider={root?.provider} p={p} /> : rootAgent && root?.provider ? (
                 <ProviderMark provider={root.provider} p={ctx.p} />
               ) : (
                 <Glyph name="FolderGit2" ctx={ctx} />
@@ -2373,6 +2376,7 @@ function WorkspaceRow({
             open={open}
             hovered={hovered}
             ctx={ctx}
+            keepMark={!!membership}
           />
           <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
             <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
@@ -2548,10 +2552,11 @@ function AgentRow({
           ) : null}
           <Leading
             node={foldNode}
-            mark={membership ? <TeamAgentMark view={membership} p={p} /> : <ProviderMark provider={agent.provider} p={ctx.p} />}
+            mark={membership ? <TeamAgentMark view={membership} provider={agent.provider} p={p} /> : <ProviderMark provider={agent.provider} p={ctx.p} />}
             open={open}
             hovered={hovered}
             ctx={ctx}
+            keepMark={!!membership}
           />
           <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
             <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>

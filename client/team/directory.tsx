@@ -8,7 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette } from "../theme";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_STATUS, TEAM_WORKTREE_STATUS } from "./status";
+import { TEAM_WORKTREE_STATUS, isTeamGenerating, teamStatusLabel } from "./status";
 import { teamText } from "./strings";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
@@ -139,7 +139,7 @@ function Directory(props: PluginScreenProps) {
       const projectAvailable = options.some(option => option.id === team.projectId);
       const expanded = expandedId === team.id;
       const tone = team.status === "completion-pending" ? p.warning : team.status === "active" ? p.success
-        : team.status === "starting" || team.status === "closing" ? p.running : p.muted;
+        : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
       return <View key={team.id} testID="team-directory-row" style={{ borderTopWidth: index ? 1 : 0, borderTopColor: p.guide }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 8 }}>
           <Pressable accessibilityRole="button" accessibilityLabel={team.composition.name} disabled={!projectAvailable || busy}
@@ -153,7 +153,7 @@ function Directory(props: PluginScreenProps) {
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "32%" }}>
             <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />
-            <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{t(TEAM_STATUS[team.status])}</Text>
+            <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{t(teamStatusLabel(team))}</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel={t(expanded ? "directoryHideDetails" : "directoryDetails")} accessibilityState={{ expanded }}
             onPress={() => setExpandedId(expanded ? null : team.id)} style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 6, backgroundColor: pressed ? p.pressed : "transparent", justifyContent: "center", alignItems: "center" })}>

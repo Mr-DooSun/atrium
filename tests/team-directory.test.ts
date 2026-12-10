@@ -187,3 +187,15 @@ test("team title opens management and disclosure does not navigate", () => {
     assert.equal(h.calls.length, 0);
   } finally { stop(); }
 });
+
+test("a draft whose planner is still starting or designing shows as generating", () => {
+  const draft = fixture("gen", "p1", "draft");
+  const planner = (plannerStatus: string, extra = {}) => ({ ...draft, planner: { id: "planner-1", agentId: "agent-1", workspaceId: null, ai, status: plannerStatus, createdAt: now, ...extra } }) as TeamRecord;
+  assert.equal(status.teamStatusLabel(draft), "statusDraft");
+  assert.equal(status.teamStatusLabel(planner("creating")), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("running")), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("idle", { pendingMessage: { id: "m", message: "x", createdAt: now } })), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("idle")), "statusDraft");
+  assert.equal(status.teamStatusLabel(planner("blocked")), "statusDraft");
+  assert.equal(status.teamStatusLabel(fixture("act", "p1", "active")), "statusActive");
+});
