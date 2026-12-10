@@ -232,6 +232,8 @@ test("individual session messaging preserves its retry ID and native navigation 
     run: async (action: () => Promise<unknown>) => { await action(); }, onArchive() {},
   });
   const action = (label: string) => findAll(card.tree(), (el) => typeName(el) === "Action" && el.props.label === label)[0]!.props;
+  assert.equal(findAll(card.tree(), (el) => typeName(el) === "Field").length, 0);
+  action("directoryDetails").onPress();
   const message = findAll(card.tree(), (el) => typeName(el) === "Field" && el.props.label === "sessionMessage")[0]!;
   action("openConversation").onPress();
   assert.deepEqual(h.opened, [{ agentId: cardEntry.session.agentId, serverId: active.hostId }]);
@@ -312,4 +314,29 @@ test("closing progress reads scoped diagnostics and only retries transient failu
   await flush();
   assert.ok(notes().some(value => value === closing.members[0].id + ": closingOwnership"));
   assert.equal(timers.size, 0);
+});
+
+test("operating overview distinguishes unassigned roles from real sessions and hides technical configuration initially", () => {
+  const active = team();
+  active.composition.roles.push({ ...role, id: "design", name: "UX designer" });
+  const h = setup(active);
+  const first = h.view.tree();
+  assert.equal(findAll(first, el => typeName(el) === "SessionCard").length, 2);
+  assert.ok(findAll(first, el => typeName(el) === "Heading" && el.props.children === "UX designer").length === 1);
+  assert.ok(findAll(first, el => typeName(el) === "Note" && el.props.children === "waitingRole").length === 1);
+  assert.equal(findAll(first, el => typeName(el) === "TeamConfigurationSummary").length, 0);
+  h.action("directoryDetails").onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "TeamConfigurationSummary").length, 1);
+  h.action("directoryHideDetails").onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "TeamConfigurationSummary").length, 0);
+});
+
+test("archived planner history is folded below current and waiting roles", () => {
+  const active = { ...team(), planner: { ...session("planner"), status: "archived" as const } };
+  const h = setup(active);
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 2);
+  h.action("sessionHistory (1) · directoryDetails").onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 3);
+  h.action("sessionHistory (1) · directoryHideDetails").onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 2);
 });

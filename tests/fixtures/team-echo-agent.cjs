@@ -60,15 +60,25 @@ async function callMcp(servers, name, args) {
   if (!list?.result?.tools?.some(tool => tool.name === name)) throw new Error("Fixture tool missing");
   const result = await rpc("tools/call", { name, arguments: args });
   if (result?.error || result?.result?.isError) throw new Error("Fixture tool failed");
+  return result.result.structuredContent;
 }
 
 async function prompt(text, servers) {
   // Only fixed, harmless requests are accepted. Never interpret arbitrary prompt content.
-  if (text === "fixture propose") {
+  const isRevision = text === "fixture revise" || (text.startsWith("The user requests changes to the team draft for review (not execution).") &&
+    text.endsWith("\n\nUser request:\n\nfixture revise"));
+  if (text === "fixture propose" || isRevision) {
+    const roster = await callMcp(servers, "team_roster", {});
+    const groups = roster?.result?.providerCatalog?.groups;
+    if (roster?.result?.providerCatalog?.status !== "ready" || !groups?.some(group =>
+      group.profiles.some(profile => profile.providerId === "fixture-a") &&
+      group.models.some(model => model.id === "echo")) || !groups.some(group =>
+      group.profiles.some(profile => profile.providerId === "fixture-b") &&
+      group.models.some(model => model.id === "echo"))) throw new Error("Fixture provider catalog missing");
     await callMcp(servers, "team_propose", {
       leaderInstructions: "Coordinate fixture review",
       roles: [{
-        id: "reviewer", name: "Reviewer", instructions: "Review fixture work",
+        id: "reviewer", name: "Reviewer", instructions: isRevision ? "Review fixture work and report test results" : "Review fixture work",
         ai: { providerId: "fixture-b", modelId: "echo", thinkingOptionId: null, modeId: null },
         permissions: { canDelegate: false, canCreateWorktree: false },
       }],

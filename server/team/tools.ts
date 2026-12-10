@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { TeamIdSchema, TeamRoleSchema, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, leaderAiSource, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -43,7 +43,9 @@ function answer(result: TeamOperationResult, project: (team: TeamRecord) => unkn
 
 function roster(team: TeamRecord) {
   return {
-    teamId: team.id, goal: team.composition.goal, status: team.status, limits: team.composition.limits,
+    teamId: team.id, revision: team.revision, goal: team.composition.goal, status: team.status, limits: team.composition.limits,
+    // The planner's own selection is omitted: it is not a team member and only anchors role choices.
+    leaderAi: team.composition.leaderAi, leaderAiSource: leaderAiSource(team.composition),
     leaderInstructions: team.composition.leaderInstructions,
     roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions })),
     leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,
@@ -58,7 +60,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
   async function call(
     context: AgentToolContext,
     operation: (operations: OperationContext["operations"], actor: TeamActor) => Promise<TeamOperationResult>,
-    project?: (team: TeamRecord) => unknown,
+    project?: (team: TeamRecord, operations: OperationContext["operations"]) => unknown | Promise<unknown>,
   ): Promise<AgentToolResult> {
     if (context.signal.aborted || context.agent.id !== expected.agentId)
       return answer({ status: "error", code: "session-unavailable" });
@@ -68,23 +70,31 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
       if (!actor || actor.teamId !== expected.teamId || actor.sessionId !== expected.sessionId || actor.kind !== expected.kind)
         return answer({ status: "error", code: "session-unavailable" });
       if (context.signal.aborted) return answer({ status: "error", code: "session-unavailable" });
-      return answer(await operation(operations, actor), project);
+      const result = await operation(operations, actor);
+      if (result.status === "saved" && project) {
+        const projected = await project(result.team, operations);
+        return answer(result, () => projected);
+      }
+      return answer(result);
     } catch (error) { return answer(operationFailure(error)); }
   }
 
   const readRoster = defineAgentTool({
     name: "team_roster",
-    description: "Read this team's current draft or approved roles, limits, session IDs and status. IDs are used for team messages.",
+    description: "Read this team's current draft or approved roles, limits, session IDs and status. In planner sessions this also includes the current available provider/account-profile/model catalog for proposing suitable AI selections. IDs are used for team messages.",
     input: z.strictObject({}),
-    execute: (_, context) => call(context, (operations, actor) => operations.roster(actor), roster),
+    execute: (_, context) => call(context, (operations, actor) => operations.roster(actor),
+      async (team, operations) => expected.kind === "planner"
+        ? { ...roster(team), providerCatalog: await operations.providerCatalog(team) }
+        : roster(team)),
   });
   if (expected.kind === "planner") {
     return [
       readRoster,
       defineAgentTool({
         name: "team_propose",
-        description: "Save the proposed role definitions and coordinator instructions for user review in the team editor. The planner should call this on its first turn after analyzing the goal, and again when the user requests revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
-        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema) }),
+        description: "Save proposed roles and coordinator instructions for review. Optionally suggest a lead AI selection when requested or when the first draft inherited the planner default; preserve other lead settings. Use exact provider/model IDs from team_roster. By default mix Claude and GPT when both are available and roles fit; prefer profiles with the largest usable quota headroom and distribute equivalent healthy profiles rather than copying the planner. Set preserveProfileAssignments only for explicit user-requested account profiles. For a single-family proposal, give singleFamilyReason only when explicitly requested by the user or justified by the actual tasks. If mixed-provider-required is returned, select complementary available models or explain the justified exception. Call this on the first proposal and on user-requested revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
+        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema), leaderAi: AiSelectionSchema.optional(), singleFamilyReason: z.string().trim().min(1).max(1000).optional(), preserveProfileAssignments: z.boolean().optional() }),
         execute: (input, context) => call(context, (operations, actor) => operations.propose(actor, input), team => ({ revision: team.revision })),
       }),
     ];

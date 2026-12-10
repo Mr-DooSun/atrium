@@ -137,9 +137,20 @@ async function makeTeam(id, workspace) {
   const planned = await waitTeam(id, "Planner idle", record => idle(record.planner));
   await assertAgent(planned.planner, "fixture-a");
   await send(id, planned.planner, "fixture propose");
-  const proposed = await waitTeam(id, "Planner proposal", record =>
+  let proposed = await waitTeam(id, "Planner proposal", record =>
     idle(record.planner) && record.composition.leaderInstructions === "Coordinate fixture review" &&
     record.composition.roles.length === 1 && record.composition.roles[0].ai.providerId === "fixture-b");
+  if (id === ids[0]) {
+    const previousRevision = proposed.revision;
+    await rpc("team.message.send", { id, sessionId: proposed.planner.id, message: "fixture revise", messageId: randomUUID(), expectedRevision: previousRevision }, "saved");
+    proposed = await waitTeam(id, "Revised proposal", record => idle(record.planner) &&
+      record.composition.roles[0]?.instructions === "Review fixture work and report test results");
+    requireFact(proposed.revision > previousRevision && proposed.status === "draft" &&
+      proposed.leader === null && proposed.members.length === 0 && proposed.composition.roles[0].ai.providerId === "fixture-b",
+      "Refinement changed approval state, role profile or started a session");
+    await rpc("team.approve", { id, expectedRevision: previousRevision }, "conflict");
+    console.log("PASS: planner sees actual provider catalog; revision chat saves an unapproved draft and invalidates stale approvals");
+  }
   await rpc("team.approve", { id, expectedRevision: proposed.revision }, "saved");
   const active = await waitTeam(id, "Approved leader idle", record => record.status === "active" && idle(record.leader));
   requireFact(active.planner.status === "archived", "Planner was not archived on approval");

@@ -10,7 +10,7 @@ import * as openBus from "../client/team/open-bus.ts";
 import * as status from "../client/team/status.ts";
 import * as managementLogic from "../client/team/management-logic.ts";
 import * as panelBus from "../client/team/panel-bus.ts";
-import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
 import type { Palette } from "../client/theme.ts";
 
 const ai: AiSelection = { providerId: "claude-profile", modelId: "sonnet", thinkingOptionId: "high", modeId: "plan" };
@@ -36,8 +36,15 @@ test("draft form requires goal and profile, supports optional name and independe
   assert.equal(parsed.goal, "Goal");
   assert.deepEqual(parsed.plannerAi, ai);
   assert.deepEqual(parsed.leaderAi, ai);
-  assert.deepEqual(form.buildTeamComposition({ ...filled, leaderAi: codex })?.leaderAi, codex);
-  assert.deepEqual(form.blankTeamForm({ plannerAi: ai, leaderAi: codex, roleAi: ai }).leaderAi, codex);
+  assert.equal(parsed.leaderAiSource, "inherited");
+  const chosen = form.buildTeamComposition({ ...filled, leaderAi: codex, leaderAiSource: "user" })!;
+  assert.deepEqual(chosen.leaderAi, codex);
+  assert.equal(chosen.leaderAiSource, "user");
+  // A lead remembered from an earlier team must not reach a new planner as an apparent choice.
+  const remembered = form.blankTeamForm({ plannerAi: ai });
+  assert.deepEqual(remembered.plannerAi, ai);
+  assert.equal(remembered.leaderAi, null);
+  assert.equal(form.buildTeamComposition({ ...remembered, goal: "Goal" })?.leaderAiSource, "inherited");
 });
 
 test("form supports unlimited per-limit, rejects malformed numbers and preserves independent role choices", () => {
@@ -117,6 +124,7 @@ const palette: Palette = {
 
 type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (props: unknown) => unknown };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const refinement = loadClient<typeof import("../client/team/refinement.tsx")>("client/team/refinement.tsx");
 function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean } = {}) {
   const { react, mount } = createReact({ runEffects });
   const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
@@ -136,7 +144,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
       "../../shared/team/model": { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT },
       "../theme": { palette: () => palette }, "./status": status,
       "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => availableCatalog },
-      "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {},
+      "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {}, "./refinement": refinement,
       "./management-logic": managementLogic, "./management-panel": { TeamManagementView: () => null }, "./panel-bus": panelBus,
     },
   });
@@ -219,21 +227,28 @@ test("the planner has a separate start action; only a confirmed start action app
 
 test("planner conversations use the explicit planner session ID and keep the same message ID for retry", async () => {
   const h = setup(planned());
-  h.field("plannerMessage").onChange("Add a separate reviewer role.");
-  h.action("sendMessage").onPress();
+  const chat = () => h.el("TeamRefinement", () => true)!;
+  assert.equal(h.field("plannerMessage"), undefined, "don't duplicate the hidden form input");
+  chat().onMessageChange("Add a separate reviewer role.");
+  chat().onSend();
+  assert.equal(chat().revising, true);
+  assert.equal(h.action("startTeam").disabled, true);
   await flush();
-  h.action("sendMessage").onPress();
+  chat().onSend();
   await flush();
   assert.equal(h.calls[0].name, "team.message.send");
   assert.deepEqual(h.calls[0], h.calls[1]);
   assert.equal(h.calls[0].input.sessionId, "planner-1");
   assert.equal(h.calls[0].input.id, "team-1");
   h.setResult({ status: "saved", team: planned() });
-  h.action("sendMessage").onPress();
+  assert.equal(h.calls[0].input.expectedRevision, 0);
+  assert.match(h.calls[0].input.message, /Add a separate reviewer role\./);
+  assert.match(h.calls[0].input.message, /team_propose/);
+  chat().onSend();
   await flush();
-  assert.equal(h.field("plannerMessage").value, "");
-  h.field("plannerMessage").onChange("Review the limits.");
-  h.action("sendMessage").onPress();
+  assert.equal(chat().message, "");
+  chat().onMessageChange("Review the limits.");
+  chat().onSend();
   await flush();
   assert.notEqual(h.calls[0].input.messageId, h.calls.at(-1)!.input.messageId);
 });
@@ -241,8 +256,14 @@ test("planner conversations use the explicit planner session ID and keep the sam
 test("unsaved role and limit edits prevent approval and remote proposals require explicit review", async () => {
   const plan = planned();
   const h = setup(plan);
+  assert.equal(h.el("TeamProposalOverview", () => true)?.composition.name, plan.composition.name);
+  assert.equal(h.el("TeamAiSelect", () => true), undefined);
+  h.action("manualEdit").onPress();
+  assert.equal(h.el("TeamProposalOverview", () => true), undefined);
   h.el("SettingsSwitch", (params) => params.label === "maxConcurrent · unlimited")!.onValueChange(true);
   assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.el("TeamRefinement", () => true)?.unsaved, true);
+  assert.equal(h.action("reviewProposal").disabled, true);
   assert.equal(h.action("saveDraft").disabled, false);
   const remote = { ...plan, revision: 2, composition: { ...plan.composition, leaderInstructions: "New proposal" } };
   h.component.update({ ...h.props, record: remote });
@@ -568,8 +589,15 @@ test("live proposal fills the editor and enables review without a manual refresh
   const h = setup(running, true);
   const completed = { ...planned(), revision: 3 };
   h.component.update({ ...h.props, record: completed });
-  assert.equal(h.field("roleName").value, composition.roles[0].name);
+  const overview = h.el("TeamProposalOverview", () => true)!;
+  assert.equal(overview.composition.roles[0].name, composition.roles[0].name);
+  assert.equal(h.field("roleName"), undefined);
   assert.equal(h.action("startTeam").disabled, false);
+  assert.ok(h.el("TeamRefinement", () => true));
+  h.action("manualEdit").onPress();
+  assert.equal(h.field("roleName").value, composition.roles[0].name);
+  h.action("reviewProposal").onPress();
+  assert.equal(h.field("roleName"), undefined);
   assert.ok(h.el("Note", props => props.children === "proposalReadyHint"));
 });
 
@@ -676,4 +704,87 @@ test("a missing selected team never renders a new draft and shows explicit loadi
     assert.ok(findAll(screen.tree(), el => typeName(el) === "Note" && el.props.children === message).length);
     assert.ok(findAll(screen.tree(), el => el.props.accessibilityRole === "header" && el.props.children === "manageTeam").length);
   }
+});
+
+
+test("proposal overview makes each model/profile selection and role count visible before manual editing", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette });
+  const roles = findAll(overview.tree(), el => typeName(el) === "ProposalRole");
+  assert.equal(roles.length, 2);
+  assert.equal(roles[0].props.leader, true);
+  assert.equal(roles[0].props.ai.providerId, codex.providerId);
+  assert.equal(roles[1].props.ai.providerId, ai.providerId);
+  assert.ok(textOf(overview.tree()).includes("claude-profile"));
+  assert.ok(textOf(overview.tree()).includes("codex-profile"));
+  const goal = () => findAll(overview.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
+  assert.equal(goal().accessibilityState.expanded, false);
+  goal().onPress();
+  assert.equal(goal().accessibilityState.expanded, true);
+});
+
+test("proposal member card truncates instructions until expanded and then discloses permissions", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const role = composition.roles[0];
+  const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions,
+    catalog: availableCatalog, p: palette });
+  const header = () => findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
+  assert.equal(header().accessibilityState.expanded, false);
+  assert.ok(textOf(card.tree()).includes("Sonnet"));
+  assert.ok(textOf(card.tree()).includes("claude-profile"));
+  assert.ok(findAll(card.tree(), el => el.props.numberOfLines === 2).length);
+  header().onPress();
+  assert.equal(header().accessibilityState.expanded, true);
+  assert.equal(findAll(card.tree(), el => el.props.numberOfLines === 2).length, 0);
+  assert.ok(textOf(card.tree()).includes("canDelegate · permissionDenied"));
+  assert.ok(textOf(card.tree()).includes("reasoning · High"));
+});
+
+test("inline role edits retain the proposal overview, persist the selected profile and lock revision or approval until saved", async () => {
+  const plan = planned();
+  const h = setup(plan);
+  const overview = () => h.el("TeamProposalOverview", () => true)!;
+  overview().editor.onRolePatch("review", { ai: codex, instructions: "Run manual checks" });
+  assert.equal(overview().editor.form.roles[0].ai.providerId, codex.providerId);
+  assert.equal(overview().editor.form.roles[0].instructions, "Run manual checks");
+  assert.equal(h.action("startTeam").disabled, true);
+  assert.equal(h.el("TeamRefinement", () => true)?.unsaved, true);
+  assert.equal(h.action("saveDraft").disabled, false);
+  h.action("saveDraft").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.draft.save");
+  assert.equal(h.calls[0].input.expectedRevision, plan.revision);
+  assert.deepEqual(h.calls[0].input.composition.roles[0].ai, codex);
+  assert.equal(h.calls[0].input.composition.roles[0].instructions, "Run manual checks");
+  assert.equal(h.calls.length, 1);
+});
+
+test("expanded proposal role exposes editable AI, role, instructions and permission controls directly on the card", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
+      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const role = composition.roles[0];
+  const changes: unknown[] = [];
+  const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions,
+    catalog: availableCatalog, p: palette, edit: { disabled: false,
+      onAiChange: (v: unknown) => changes.push(v), onNameChange: (v: unknown) => changes.push(v),
+      onInstructionsChange: (v: unknown) => changes.push(v), onPermissionsChange: (v: unknown) => changes.push(v) } });
+  const header = () => findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
+  assert.equal(header().accessibilityLabel, "Reviewer · manualEdit");
+  header().onPress();
+  const props = (name: string, label?: string) => findAll(card.tree(), el => typeName(el) === name && (!label || el.props.label === label))[0]!.props;
+  props("TeamAiSelect").onChange(codex);
+  props("Field", "roleName").onChange("Verifier");
+  props("Field", "instructions").onChange("Test locally");
+  props("SettingsSwitch", "canDelegate").onValueChange(true);
+  assert.deepEqual(plain(changes), [codex, "Verifier", "Test locally", { canDelegate: true, canCreateWorktree: false }]);
 });

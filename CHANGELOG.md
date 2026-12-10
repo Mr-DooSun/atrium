@@ -8,6 +8,20 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+- Edit provider profiles, models, role instructions, permissions, goals and limits inline on generated team proposal cards, without leaving the review screen.
+
+- Prefer equivalent Claude account profiles with fresh remaining weekly and five-hour quota when proposing new roles, while preserving explicit account choices and approved teams.
+
+### Changed
+
+- Plan role-specific AI selections from the current host's available provider profiles and models, favoring complementary Claude and GPT/Codex roles when appropriate rather than copying the team lead. Validate proposed selections against the actual execution workspace catalog.
+- Review generated teams in a compact role roster with model/profile summaries, expandable instructions, explicit manual configuration and a dedicated chat-based refinement request before approval. Show operating teams with compact session status cards and unassigned roles, with technical details on demand.
+
+### Fixed
+
+- Prevent approval of a stale team proposal while the planner is processing a revision. Keep existing running sessions unchanged by draft edits.
+- Stop team proposals from drifting to a single provider family. A new team no longer pre-fills the lead AI remembered from an earlier team. The planner prompt and roster record whether the lead was inherited, chosen by the user or proposed, without quoting the lead's or the planner's model IDs. A first proposal with two or more roles must spread the roles themselves across Claude and GPT/Codex unless a single-family reason is given.
+
 ## [0.22.0] - 2026-12-10
 
 ### Changed

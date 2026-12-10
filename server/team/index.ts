@@ -7,7 +7,9 @@ import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
 import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOperationError, sessionEntries } from "./operations";
-import { createTeamSessionAdapter, plannedAgentId } from "./sessions";
+import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessions";
+import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
+import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
@@ -88,6 +90,15 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
   const adapter = requireIdleArchive ? { ...rawAdapter, archive: (target: Parameters<typeof rawAdapter.archive>[0]) => rawAdapter.archive(target, true) } : rawAdapter;
   return { store, operations: createTeamOperations({
     hostId, store, adapter,
+    async readProviderCatalog(team) {
+      await validateTeamScope(context, team.projectId, team.workspaceId);
+      if (!team.workspaceId) throw new TeamSdkError("workspace-unavailable");
+      const workspace = await context.paseo.workspaces.ref(team.workspaceId).refresh();
+      if (!workspace?.workspaceDirectory || workspace.id !== team.workspaceId || workspace.projectId !== team.projectId ||
+          workspace.archivingAt || workspace.internal || workspace.background) throw new TeamSdkError("workspace-unavailable");
+      const catalog = await readProviderCatalog(context.paseo, workspace.workspaceDirectory);
+      return attachProfileQuotas(catalog, await cachedProviderUsage());
+    },
     finalizeClosure: teamId => finalizeTeamClosure({ store, adapter, paseo: context.paseo, hostId, teamId }),
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
     confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),
@@ -167,8 +178,8 @@ export function registerTeam(server: PluginServerContext) {
     perform(hostId, context, operations => operations.command(id, expectedRevision, command)));
   server.handle(teamSessionCommand, ({ hostId, id, sessionId, command, expectedRevision }, context) =>
     perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command, expectedRevision)));
-  server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId }, context) =>
-    perform(hostId, context, operations => operations.send(id, sessionId, message, messageId)));
+  server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId, expectedRevision }, context) =>
+    perform(hostId, context, operations => operations.send(id, sessionId, message, messageId, expectedRevision)));
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
   async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {
