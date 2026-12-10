@@ -254,7 +254,22 @@ try {
   const clean = await makeTeam(ids[0], workspace);
   const dirty = await makeTeam(ids[1], workspace);
   requireFact(clean.workspaceId !== dirty.workspaceId && clean.leader.agentId !== dirty.leader.agentId, "Teams not independent");
-  console.log("PASS: two planned and approved teams have independent project workspaces");
+  const cleanPrimary = await sdk.workspaces.ref(clean.workspaceId).refresh();
+  const dirtyPrimary = await sdk.workspaces.ref(dirty.workspaceId).refresh();
+  requireFact(cleanPrimary?.workspaceKind === "worktree" && dirtyPrimary?.workspaceKind === "worktree" &&
+    cleanPrimary.gitRuntime?.isPaseoOwnedWorktree && dirtyPrimary.gitRuntime?.isPaseoOwnedWorktree &&
+    cleanPrimary.gitRuntime.currentBranch !== dirtyPrimary.gitRuntime.currentBranch &&
+    cleanPrimary.workspaceDirectory !== dirtyPrimary.workspaceDirectory &&
+    cleanPrimary.workspaceDirectory !== workspace.workspaceDirectory && dirtyPrimary.workspaceDirectory !== workspace.workspaceDirectory,
+    "Team primary worktrees are not isolated");
+  const cleanPrimaryPath = await containedExistingPath(cleanPrimary.workspaceDirectory);
+  const dirtyPrimaryPath = await containedExistingPath(dirtyPrimary.workspaceDirectory);
+  await writeFile(join(cleanPrimaryPath, "primary-only.txt"), "Isolated change\n");
+  for (const folder of [dirtyPrimaryPath, repo]) {
+    requireFact(await stat(join(folder, "primary-only.txt")).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null,
+      "Primary team changes leaked into another checkout");
+  }
+  console.log("PASS: two planned and approved teams have separate Git branches, worktrees and files");
 
   step = "separate member profiles and owned worktrees";
   const cleanWithMember = await requestMember(await team(clean.id), "fixture request member");
@@ -288,7 +303,9 @@ try {
   });
   requireFact(cleanStat === null, "Clean worktree still exists");
   requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Dirty data not retained");
-  console.log("PASS: fixture sessions archived; clean worktree deleted; dirty worktree retained");
+  requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
+    (await stat(dirtyPrimaryPath)).isDirectory(), "Primary worktree work was not retained");
+  console.log("PASS: fixture sessions archived; primary worktrees retained; clean member worktree deleted; dirty member worktree retained");
   success = true;
 } catch (error) {
   // Never print raw daemon, SDK, provider or filesystem errors.

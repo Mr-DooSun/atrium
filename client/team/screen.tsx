@@ -511,7 +511,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     <TeamSection p={p} title={record === null ? `1. ${t("teamConfiguration")}` : t("teamConfiguration")}>
       <TeamCard p={p}>
         <View style={{ gap: 4 }}>
-          <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t("executionPath")}</Text>
+          <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t(workspaceId === null ? "projectSourcePath" : "executionPath")}</Text>
           {executionPath ? <Text selectable style={{ color: p.muted, fontSize: 13 }}>{executionPath}</Text>
             : <Note p={p} error>{t(workspaceId === null ? "scopeUnavailable" : "workspaceUnavailable")}</Note>}
           {workspaceId === null && <Note p={p}>{t("workspaceAutoCreated")}</Note>}

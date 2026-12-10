@@ -10,7 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- Scope agent teams to projects, automatically provision independent execution workspaces, and allow creating a team from a session with explicitly reviewed context. Existing teams retain their workspace bindings.
+- Scope agent teams to projects, automatically provision independent execution workspaces, and allow creating a team from a session with explicitly reviewed context. New Git teams automatically receive independent branches and worktrees; ordinary folders use the project root. Existing teams retain their workspace bindings.
 
 ## [0.20.0] - 2026-12-09
 
