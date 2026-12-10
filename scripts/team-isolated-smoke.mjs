@@ -400,10 +400,13 @@ try {
 
   step = "completion approval, archival and worktree safety";
   await writeFile(join(await containedExistingPath(dirtyWorktree.path), "fixture-dirty.txt"), "Retain me\n");
-  await finish(await team(clean.id), management ? "retained" : "deleted", true);
+  await finish(await team(clean.id), management ? "retained" : "deleted");
   await finish(await team(dirty.id), "retained");
   await finish(await team(unmerged.id), "retained");
-  await finish(await team(nonGit.id), null);
+  // A foreign historical session deliberately blocks worktree cleanup as well.
+  // Use the non-Git fixture for interrupted closure, independently of the
+  // worktree-cleanup safety checks below.
+  await finish(await team(nonGit.id), null, true);
   requireFact(await readFile(join(unmergedPath, "fixture-unmerged.txt"), "utf8") === "Unmerged commit\n",
     "Unmerged worktree data not retained");
   requireFact(await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n",
