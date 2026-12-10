@@ -1,0 +1,75 @@
+import type { TeamRecord } from "../../shared/team/model";
+import { hasTeamOwnershipHint, type TeamArchivePlan, type TeamArchiveTarget } from "../../shared/team/archive-rpc";
+import { collectDescendants } from "../delete";
+import { allAgents, allWorkspaces } from "./cleanup";
+import { sessionEntries } from "./operations";
+import { plannedAgentId, plannedTeamWorkspaceId, plannedWorktreeWorkspaceId } from "./sessions";
+
+type Agent = Awaited<ReturnType<typeof allAgents>>[number];
+type Workspace = Awaited<ReturnType<typeof allWorkspaces>>[number];
+const historical = (status: string) => ["archived", "removed", "cancelled"].includes(status);
+const terminal = (team: TeamRecord) => ["closed", "cancelled"].includes(team.status);
+const busy = (agent: Agent) => !agent.archivedAt && (!["idle", "closed", "error", "failed"].includes(agent.status) ||
+  !!agent.activeTurn || !!agent.pendingPermissions.length || agent.attentionReason === "permission");
+
+/** Full daemon snapshot + owner records. No labels, UI parent adoption, or workspace co-location
+ * can confer team ownership. Labels can only deny an otherwise ordinary operation. */
+export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly TeamRecord[], agents: readonly Agent[], workspaces: readonly Workspace[]): TeamArchivePlan {
+  const hostTeams = teams.filter(team => team.hostId === target.hostId);
+  const plain = (blockedReason: TeamArchivePlan["blockedReason"] = null, agentIds: string[] = []): TeamArchivePlan => ({
+    kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: agentIds.sort(), blockedReason,
+  });
+  const records = hostTeams.flatMap(team => sessionEntries(team).map(({session, kind}) => ({team, session, kind,
+    agentId: plannedAgentId(team.hostId, team.id, session.id)})));
+  const members = (id: string) => records.filter(r => r.agentId === id || r.session.agentId === id);
+  const owners = (id: string) => hostTeams.filter(team =>
+    team.workspaceOwnership === "dedicated" && (team.workspaceId === id || plannedTeamWorkspaceId(team.hostId, team.id) === id) ||
+    team.worktrees.some(w => w.status !== "deleted" && (w.workspaceId === id || plannedWorktreeWorkspaceId(team.hostId, team.id, w.id) === id)));
+  let team: TeamRecord | undefined;
+  let entry: typeof records[number] | undefined;
+  let kind: TeamArchivePlan["kind"] = "close";
+  if (target.kind === "team") {
+    team = hostTeams.find(t => t.id === target.id);
+    if (!team) return plain("unavailable");
+  } else if (target.kind === "agent") {
+    const matches = members(target.id);
+    if (matches.length > 1) return plain("ambiguous");
+    entry = matches[0]; team = entry?.team;
+    if (entry && team) kind = entry.session.id === team.leader?.id || entry.kind === "planner" ? "close" : "member";
+  } else {
+    const matches = owners(target.id);
+    if (matches.length > 1) return plain("ambiguous");
+    team = matches[0];
+  }
+  const active = agents.filter(agent => !agent.archivedAt);
+  const descendants = (id: string) => collectDescendants(id, agents).filter(agent => !agent.archivedAt);
+  if (!team) {
+    const agent = agents.find(a => a.id === target.id);
+    const workspace = workspaces.find(w => w.id === target.id);
+    if (target.kind === "agent" && !agent || target.kind === "workspace" && !workspace) return plain("unavailable");
+    const affected = target.kind === "agent" ? descendants(target.id) : active.filter(a => a.workspaceId === target.id);
+    // Workspace rows may first archive their root, which cascades across workspaces.
+    const all = [...new Map(affected.flatMap(a => descendants(a.id)).map(a => [a.id, a])).values()];
+    if (all.some(a => members(a.id).length || hasTeamOwnershipHint(a) || a.workspaceId && owners(a.workspaceId).length) ||
+        target.kind === "agent" && !!agent && hasTeamOwnershipHint(agent) || target.kind === "workspace" && !!workspace && hasTeamOwnershipHint(workspace))
+      return plain(target.kind === "workspace" ? "shared-workspace" : "foreign-descendants", all.map(a => a.id));
+    // A legacy shared binding can have queued/no visible sessions; do not archive it under the team.
+    if (target.kind === "workspace" && hostTeams.some(t => !terminal(t) && (t.workspaceId === target.id || sessionEntries(t).some(e => e.session.workspaceId === target.id))))
+      return plain("shared-workspace", all.map(a => a.id));
+    return plain(all.some(busy) || target.kind === "workspace" && !!workspace && (workspace.archivingAt || ["running", "needs_input"].includes(workspace.status)) ? "busy" : null, all.map(a => a.id));
+  }
+  const selected = kind === "member" && entry ? [entry] : records.filter(r => r.team.id === team!.id);
+  const ids = new Set(selected.map(r => r.agentId));
+  const actual = active.filter(a => ids.has(a.id));
+  const plan: TeamArchivePlan = {kind, teamId: team.id, revision: team.revision,
+    sessionId: kind === "member" ? entry!.session.id : null,
+    agentIds: actual.map(a => a.id).sort(), blockedReason: null};
+  if (terminal(team) || entry && historical(entry.session.status)) return {...plan, blockedReason: "historical-session"};
+  if (selected.some(r => r.session.agentId !== null && r.session.agentId !== r.agentId) ||
+      actual.some(a => members(a.id).length !== 1 || selected.find(r => r.agentId === a.id)?.session.workspaceId !== a.workspaceId))
+    return {...plan, blockedReason: "ambiguous"};
+  if (actual.some(a => descendants(a.id).some(child => !ids.has(child.id)))) return {...plan, blockedReason: "foreign-descendants"};
+  if (actual.some(busy) || selected.some(r => !historical(r.session.status) && !!r.session.pendingMessage)) return {...plan, blockedReason: "busy"};
+  if (kind === "member" && team.status === "closing") return {...plan, blockedReason: "unavailable"};
+  return plan;
+}

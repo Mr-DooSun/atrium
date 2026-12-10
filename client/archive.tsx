@@ -1,9 +1,18 @@
 import { useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { usePaseo, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { usePaseo, useRpc, useAgents, useWorkspaces, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
+import { teamText } from "./team/strings";
+import { useOwnHost } from "./own-host";
+import { remoteArchiveIsOrdinary } from "./team/remote-archive";
+import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
+const archiveBlockText = {
+  busy: "archiveBlockedBusy", "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
+  "historical-session": "archiveBlockedHistorical", ambiguous: "archiveBlockedAmbiguous", unavailable: "archiveUnavailable",
+} as const;
+type TeamArchiveTarget = { kind: "team"; ref: { hostId: string; id: string }; emptied: EmptiedWorkspaces };
 
 /** Workspaces the archive leaves with no agent; archived right after it. */
 export interface EmptiedWorkspaces {
@@ -28,6 +37,11 @@ export type ArchiveTarget = (
 
 export interface ArchiveState {
   confirming: boolean;
+  plan?: ArchivePlan | null;
+  affectedTitles?: readonly string[];
+  previewPending?: boolean;
+  error?: string | null;
+  confirmHidden?: boolean;
   pending: boolean;
   begin(): void;
   cancel(): void;
@@ -40,24 +54,109 @@ export interface ArchiveState {
  * every archive asks, and the question says what goes with it.
  */
 export function useArchive(
-  target: ArchiveTarget | null,
+  target: ArchiveTarget | TeamArchiveTarget | null,
   project: ProjectRef | null,
   openProject: (ref: ProjectRef) => void,
+  affectedAgentKeys?: ReadonlySet<string>,
 ): ArchiveState {
   const paseo = usePaseo();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
+  const { t: tt } = useTranslation(teamText);
+  const ownHost = useOwnHost();
+  const preview = useRpc(previewTeamArchive);
+  const execute = useRpc(executeTeamArchive);
+  const agentEvidence = useAgents({ where: a => !!target && a.hostId === target.ref.hostId && (
+    (target.kind === "agent" && a.id === target.ref.id) ||
+    (target.kind === "workspace" && a.workspaceId === target.ref.id) ||
+    affectedAgentKeys?.has(a.ref.key) === true
+  ) && hasTeamOwnershipHint(a) }).length > 0;
+  const workspaceEvidence = useWorkspaces({ where: w => !!target && w.hostId === target.ref.hostId &&
+    ((target.kind === "workspace" && w.id === target.ref.id) || target.emptied.refs.some(ref => ref.key === w.ref.key)) && hasTeamOwnershipHint(w) }).length > 0;
+  const evidence = agentEvidence || workspaceEvidence;
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
+  const [previewPending, setPreviewPending] = useState(false);
+  const [plan, setPlan] = useState<ArchivePlan | null>(null);
+  const affectedGroups = useAgents({ where: a => !!target && a.hostId === target.ref.hostId && (plan?.agentIds.includes(a.id) ?? false), groupBy: a => a.title || a.id });
+  const affectedTitles = plan?.agentIds.map(id => affectedGroups.find(group => group.items?.some(ref => ref.id === id))?.key ?? id);
+  const [remoteOrdinary, setRemoteOrdinary] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const generation = useRef(0);
+  const key = target ? JSON.stringify([target.ref.hostId, target.kind, target.ref.id]) : "";
+  const currentKey = useRef(key);
+  currentKey.current = key;
+  const previewKey = useRef("");
+  const scope = target ? { hostId: target.ref.hostId, kind: target.kind, id: target.ref.id } : null;
+  const begin = async () => {
+    if (!scope || inFlight.current) return;
+    const attempt = ++generation.current;
+    previewKey.current = key;
+    setConfirming(true); setPlan(null); setRemoteOrdinary(false); setError(null);
+    setPreviewPending(false);
+    if (ownHost !== scope.hostId) {
+      if (!ownHost || evidence || scope.kind === "team" || (target?.kind === "workspace" && !target.rootAgent)) {
+        setError(tt("archiveUnavailable")); return;
+      }
+      setPreviewPending(true);
+      const ordinary = await remoteArchiveIsOrdinary(scope);
+      if (attempt !== generation.current || key !== currentKey.current) return;
+      setPreviewPending(false);
+      if (ordinary) setRemoteOrdinary(true);
+      else setError(tt("archiveUnavailable"));
+      return;
+    }
+    setPreviewPending(true);
+    try {
+      const result = await preview(scope);
+      if (attempt !== generation.current || key !== currentKey.current) return;
+      if (result.status === "ready") setPlan(result.plan);
+      else setError(tt("archiveUnavailable"));
+    } catch {
+      if (attempt === generation.current) setError(tt("archiveUnavailable"));
+    } finally {
+      if (attempt === generation.current) setPreviewPending(false);
+    }
+  };
+  const cancel = () => {
+    if (inFlight.current) return;
+    generation.current++;
+    setConfirming(false); setPreviewPending(false); setPlan(null); setRemoteOrdinary(false); setError(null);
+  };
 
   const confirm = useCallback(async () => {
-    if (!target || inFlight.current) return;
+    if (!target || !scope || inFlight.current || previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || plan?.blockedReason) return;
     inFlight.current = true;
     setPending(true);
-    const agent = target.kind === "workspace" ? target.rootAgent : target.ref;
+    const agent = target.kind === "workspace" ? target.rootAgent : target.kind === "agent" ? target.ref : null;
     let archived = false;
+    let ordinaryStarted = false;
     try {
+      setError(null);
+      if (plan) {
+        if (ownHost !== scope.hostId) throw new Error(tt("archiveUnavailable"));
+        const result = await execute({ ...scope, plan });
+        if (result.status === "completed" && (plan.kind === "close" ? result.team.status === "closed" || result.team.status === "cancelled" : plan.kind === "member" && [...result.team.members, ...result.team.previousLeaders, result.team.planner].some(session => session?.id === plan.sessionId && ["archived", "removed", "cancelled"].includes(session.status)))) {
+          toast.show(tt(plan.kind === "close" ? "archiveTeamDone" : "archiveMemberDone"));
+          setConfirming(false);
+          if (project) openProject(project);
+          return;
+        }
+        if (result.status === "pending") {
+          setError(tt("archiveTeamPending")); setPlan(null);
+          toast.error(tt("archiveTeamPending"));
+          return;
+        }
+        if (result.status !== "ordinary" || plan.kind !== "ordinary" || evidence) {
+          setError(tt("archiveUnavailable")); setPlan(null);
+          return;
+        }
+      } else if (!remoteOrdinary || !ownHost || ownHost === scope.hostId || evidence || !await remoteArchiveIsOrdinary(scope)) {
+        setError(tt("archiveUnavailable")); setRemoteOrdinary(false); return;
+      }
+      if (target.kind === "team") return;
+      ordinaryStarted = true;
       if (agent) {
         await paseo.agents.ref(agent).archive();
         archived = true;
@@ -72,26 +171,36 @@ export function useArchive(
       // archived here, so a failure on one of these is reported apart and the rest still go.
       let failed = 0;
       for (const ref of target.emptied.refs) {
+        if (ownHost !== ref.hostId) { failed++; continue; }
+        if (ownHost === ref.hostId) {
+          try {
+            const extra = { hostId: ref.hostId, kind: "workspace" as const, id: ref.id };
+            const check = await preview(extra);
+            if (check.status !== "ready" || check.plan.kind !== "ordinary" || check.plan.blockedReason ||
+                (await execute({ ...extra, plan: check.plan })).status !== "ordinary") { failed++; continue; }
+          } catch { failed++; continue; }
+        }
         const result = await paseo.workspaces.ref(ref).archive().catch(() => ({ error: "failed" }));
         if (result.error) failed += 1;
       }
       if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
       else toast.show(t("archiveDone"));
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : t("archiveFailed"));
+      if (!ordinaryStarted) { setError(tt("archiveUnavailable")); setPlan(null); }
+      toast.error(ordinaryStarted && error instanceof Error ? error.message : !ordinaryStarted ? tt("archiveUnavailable") : t("archiveFailed"));
     } finally {
       inFlight.current = false;
       setPending(false);
-      setConfirming(false);
+      if (ordinaryStarted) setConfirming(false);
     }
     if (archived && project) openProject(project);
-  }, [paseo, target, project, openProject, toast, t]);
+  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key]);
 
   return {
     confirming,
     pending,
-    begin: useCallback(() => target && setConfirming(true), [target]),
-    cancel: useCallback(() => setConfirming(false), []),
+    begin, cancel, plan, affectedTitles, previewPending, error,
+    confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || !!plan?.blockedReason,
     confirm,
   };
 }
@@ -146,9 +255,20 @@ export function ArchiveModal({
   labels?: { heading: string; icon: string; confirm: string; pending: string; cancel: string };
 } & ({ warning: string } | { target: ArchiveTarget; descendants: number })) {
   const { t } = useTranslation(sidebarText);
-  const l = labels ?? { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") };
+  const { t: tt } = useTranslation(teamText);
+  const teamPlan = state.plan && state.plan.kind !== "ordinary" ? state.plan : null;
+  danger = teamPlan ? true : danger;
+  const l = labels ?? (teamPlan ? { heading: tt(teamPlan.kind === "close" ? "archiveTeamTitle" : "archiveSession"), icon: "Archive", confirm: tt(teamPlan.kind === "close" ? "archiveTeam" : "archiveSession"), pending: t("archiving"), cancel: t("cancel") } : { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") });
   let warning: string;
-  if ("warning" in content) {
+  if (state.previewPending) {
+    warning = tt("archiveChecking");
+  } else if (state.plan?.blockedReason) {
+    warning = tt("archiveUnavailable") + " · " + tt(archiveBlockText[state.plan.blockedReason]);
+  } else if (teamPlan) {
+    warning = tt(teamPlan.kind === "close" ? "archiveTeamHint" : "archiveMemberHint", { n: teamPlan.agentIds.length });
+  } else if (state.error && state.confirmHidden) {
+    warning = "";
+  } else if ("warning" in content) {
     warning = content.warning;
   } else {
     const { target, descendants } = content;
@@ -179,9 +299,14 @@ export function ArchiveModal({
         <Text style={{ color: danger ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>
           {warning}
         </Text>
-        {error ? (
+        {teamPlan && !teamPlan.blockedReason && !!state.affectedTitles?.length ? (
+          <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }} numberOfLines={8}>
+            {state.affectedTitles.join("\n")}
+          </Text>
+        ) : null}
+        {(error ?? state.error) ? (
           <Text selectable style={{ color: p.danger, fontSize: 13, lineHeight: 19 }}>
-            {error}
+            {error ?? state.error}
           </Text>
         ) : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
@@ -201,7 +326,7 @@ export function ArchiveModal({
           >
             <Text style={{ color: p.foreground, fontSize: 13 }}>{l.cancel}</Text>
           </Pressable>
-          {confirmHidden ? null : <Pressable
+          {confirmHidden || state.confirmHidden ? null : <Pressable
             accessibilityRole="button"
             accessibilityLabel={l.confirm}
             disabled={state.pending}

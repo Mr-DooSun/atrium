@@ -108,3 +108,9 @@ export function projectTeamLeaderRoot(group: ProjectTeamRows, agentRefs: Readonl
 export function mergedTeamFoldNode(leader: TreeNode, peers: readonly TreeNode[]): TreeNode {
   return peers.length ? { ...leader, children: [...leader.children, ...peers] } : leader;
 }
+
+/** Active roster counts do not include queue reservations, historical sessions or the leader. */
+export function activeTeamMembers(team: Pick<TeamRecord, "members">): { n: number; running: number } {
+  const current = team.members.filter(member => !!member.agentId && !["archived", "removed", "cancelled", "missing"].includes(member.status));
+  return { n: current.length, running: current.filter(member => member.status === "running").length };
+}

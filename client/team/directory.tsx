@@ -10,6 +10,7 @@ import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_STATUS, TEAM_WORKTREE_STATUS } from "./status";
 import { teamText } from "./strings";
+import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
 
 const categories = ["all", "operating", "completion-pending", "configuring", "ended"] as const;
@@ -75,9 +76,10 @@ function Directory(props: PluginScreenProps) {
   const clean = useRpc(cleanTeamWorktree);
   const remove = useRpc(deleteTeamRecord);
   const locked = busy || records.status !== "ready";
-  const visible = records.records.filter(team => team.hostId === hostId &&
-    (filter === "all" ? teamListCategory(team) !== "ended" : teamListCategory(team) === filter) &&
+  const matching = records.records.filter(team => team.hostId === hostId &&
     [team.composition.name, projectName(team.projectId)].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  const inCategory = (team: TeamRecord, category: Filter) => category === "all" ? teamListCategory(team) !== "ended" : teamListCategory(team) === category;
+  const visible = matching.filter(team => inCategory(team, filter));
   const run = async (task: () => Promise<void>) => {
     if (busyRef.current || locked) return;
     busyRef.current = true; setBusy(true); setError(false);
@@ -115,9 +117,9 @@ function Directory(props: PluginScreenProps) {
     </View>
     <Field p={p} label={t("directorySearch")} value={query} onChange={setQuery} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {categories.map(category => <Pressable key={category} accessibilityRole="button" accessibilityLabel={t(categoryLabels[category])} accessibilityState={{ selected: filter === category }}
+      {categories.map(category => <Pressable key={category} accessibilityRole="button" accessibilityLabel={t(categoryLabels[category]) + " (" + matching.filter(team => inCategory(team, category)).length + ")"} accessibilityState={{ selected: filter === category }}
         onPress={() => { setFilter(category); setExpandedId(null); }} style={({ pressed }) => ({ paddingHorizontal: 10, minHeight: 34, justifyContent: "center", borderRadius: 6, backgroundColor: filter === category ? p.selected : pressed ? p.pressed : "transparent" })}>
-        <Text style={{ color: filter === category ? p.foreground : p.muted, fontSize: 13, fontWeight: filter === category ? "600" : "400" }}>{t(categoryLabels[category])}</Text>
+        <Text style={{ color: filter === category ? p.foreground : p.muted, fontSize: 13, fontWeight: filter === category ? "600" : "400" }}>{t(categoryLabels[category])} ({matching.filter(team => inCategory(team, category)).length})</Text>
       </Pressable>)}
     </View>
     {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
@@ -128,7 +130,7 @@ function Directory(props: PluginScreenProps) {
     {visible.length > 0 && <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 10, overflow: "hidden" }}>
     {visible.map((team, index) => {
       const ended = teamListCategory(team) === "ended";
-      const running = [team.leader, ...team.members].filter(session => session?.status === "running").length;
+      const members = activeTeamMembers(team);
       const primary = workspaceInfo.find(workspace => workspace.id === team.workspaceId && workspace.projectId === team.projectId);
       const closedAt = teamClosedAt(team);
       const states = inspection?.id === team.id && inspection.revision === team.revision ? inspection.states : null;
@@ -146,7 +148,7 @@ function Directory(props: PluginScreenProps) {
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, flexShrink: 1 }}>{projectName(team.projectId)}</Text>
               <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
-              <Note p={p}>{t("directoryCounts", { total: String(team.members.length), running: String(running) })}</Note>
+              <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running) })}</Note>
             </View>
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "32%" }}>

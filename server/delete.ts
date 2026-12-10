@@ -1,3 +1,7 @@
+import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
+import { createTeamStore, teamStorePath } from "./team/store";
+import { plannedAgentId, plannedTeamWorkspaceId, plannedWorktreeWorkspaceId } from "./team/sessions";
+import type { TeamRecord } from "../shared/team/model";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
@@ -17,6 +21,10 @@ export type DeleteAgentRecord = {
   parentAgentId?: string | null;
   workspaceId?: string | null;
   archivedAt?: string | null;
+  metadata?: unknown;
+  pendingPermissions?: readonly unknown[];
+  activeTurn?: unknown;
+  attentionReason?: string | null;
 };
 
 class DeleteRefusal extends Error {
@@ -64,11 +72,31 @@ export function isDeleteIdle(status: string): boolean {
 function checkAgents(agents: readonly DeleteAgentRecord[]): void {
   for (const agent of agents) {
     if (!deleteIdSchema.safeParse(agent.id).success) refuse("cli-failed", "Paseo returned an invalid session ID.");
-    if (!isDeleteIdle(agent.status)) refuse("agent-running", "A session is not idle.");
+    if (!isDeleteIdle(agent.status) || agent.activeTurn || agent.pendingPermissions?.length || agent.attentionReason === "permission") refuse("agent-running", "A session is not idle.");
   }
 }
 
 type Paseo = PluginHandlerContext["paseo"];
+async function recordedTeams(paseo: Paseo): Promise<TeamRecord[]> {
+  const host = await ownHostId(paseo);
+  const home = process.env.PASEO_HOME;
+  if (!host || !home) refuse("cli-failed", "Team ownership could not be verified.");
+  return (await createTeamStore(teamStorePath(home, host), host).list()).teams;
+}
+function teamSessions(team: TeamRecord) {
+  return [team.planner, team.leader, ...team.previousLeaders, ...team.members].filter(session => session !== null);
+}
+function teamWorkspaceProtected(team: TeamRecord, id: string): boolean {
+  return (team.workspaceOwnership === "dedicated" && (team.workspaceId === id || plannedTeamWorkspaceId(team.hostId, team.id) === id)) ||
+    team.worktrees.some(w => w.status !== "deleted" && (w.workspaceId === id || plannedWorktreeWorkspaceId(team.hostId, team.id, w.id) === id)) ||
+    (!["closed", "cancelled"].includes(team.status) && (team.workspaceId === id || teamSessions(team).some(s => s.workspaceId === id)));
+}
+async function checkTeamDelete(paseo: Paseo, targets: readonly DeleteAgentRecord[]) {
+  const teams = await recordedTeams(paseo);
+  if (targets.some(a => hasTeamOwnershipHint(a) || teams.some(t => teamSessions(t).some(s => s.agentId === a.id || plannedAgentId(t.hostId, t.id, s.id) === a.id))))
+    refuse("cli-failed", "Team sessions must be managed through their team.");
+}
+
 
 async function listAgents(paseo: Paseo): Promise<DeleteAgentRecord[]> {
   // paseo ls --all --global includes archived/background but does not request internal agents.
@@ -180,6 +208,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
     const targets = collectDescendants(agentId, await listAgents(paseo));
     if (!targets.length) refuse("not-found", "Session not found.");
     checkAgents(targets);
+    await checkTeamDelete(paseo, targets);
     // Inspect every target BEFORE the first delete, rejecting CLI prefix matches.
     // Paseo's hard-delete removes its snapshot/timeline, not the checkout or other files.
     const inspect = async (id: string) => {
@@ -194,6 +223,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
       // created descendants before each destructive command, not only once for the parent.
       const remaining = collectDescendants(agentId, await listAgents(paseo));
       checkAgents(remaining);
+      await checkTeamDelete(paseo, remaining);
       const expected = new Set(targets.map((agent) => agent.id).filter((id) => !deleted.includes(id)));
       if (remaining.length !== expected.size || remaining.some((agent) => !expected.has(agent.id))) {
         refuse("cli-failed", "The session tree changed during deletion.");
@@ -237,6 +267,10 @@ export async function archiveEmptiedWorkspaces(
     const workspaces = (await listWorkspaces(paseo)).filter((workspace) => candidates.has(workspace.id));
     let kept = 0;
     for (const workspace of workspaces) {
+      if (hasTeamOwnershipHint(workspace) || (await recordedTeams(paseo)).some(team => teamWorkspaceProtected(team, workspace.id))) {
+        kept += 1;
+        continue;
+      }
       if (workspace.status === "running" || workspace.status === "needs_input" || workspace.archivingAt) {
         kept += 1;
         continue;
@@ -266,7 +300,14 @@ export async function handleProjectDelete(input: z.infer<typeof projectDeleteInp
     if (!project) refuse("not-found", "Project not found.");
     const workspaces = await listWorkspaces(paseo, projectId);
     const ids = new Set(workspaces.map((workspace) => workspace.id));
-    const checkProjectAgents = async () => checkAgents((await listAgents(paseo)).filter((agent) => agent.workspaceId && ids.has(agent.workspaceId)));
+    const checkProjectAgents = async () => {
+      const all = await listAgents(paseo);
+      const agents = all.filter((agent) => agent.workspaceId && ids.has(agent.workspaceId));
+      checkAgents(agents);
+      await checkTeamDelete(paseo, agents.flatMap(agent => collectDescendants(agent.id, all)));
+      if (workspaces.some(hasTeamOwnershipHint) || (await recordedTeams(paseo)).some(team => team.projectId === projectId || [...ids].some(id => teamWorkspaceProtected(team, id))))
+        refuse("cli-failed", "Manage the project's teams before removing the project.");
+    };
     await checkProjectAgents();
     if (workspaces.some((workspace) => workspace.status === "running" || workspace.status === "needs_input" || workspace.archivingAt)) {
       refuse("agent-running", "A workspace is busy.");

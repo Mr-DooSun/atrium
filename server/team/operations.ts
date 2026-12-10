@@ -243,7 +243,7 @@ export function createTeamOperations(deps: {
       });
     }
     if (!session.workspaceId) return refuse("workspace-unavailable");
-    const actual = await adapter.reconcileSession(target(team, kind, session));
+    const actual = await adapter.reconcileSession(target(team, kind, session), true);
     if (!actual) {
       // Only an unused reservation may be cancelled. A vanished known agent stays visible for review.
       if (session.agentId) return refuse("agent-unavailable");
@@ -543,8 +543,9 @@ export function createTeamOperations(deps: {
     });
   }
 
-  function sessionCommand(id: string, sessionId: string, command: "stop" | "archive" | "retry", expectedRevision: number | null = null): OperationResult {
+  function sessionCommand(id: string, sessionId: string, command: "stop" | "archive" | "retry", expectedRevision: number | null = null, precondition?: (team: TeamRecord) => Promise<void>): OperationResult {
     return operation(id, expectedRevision, async team => {
+      await precondition?.(team);
       if (["closed", "cancelled"].includes(team.status)) return refuse("invalid-state");
       const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
       if (!entry) return refuse("session-unavailable");
@@ -587,8 +588,9 @@ export function createTeamOperations(deps: {
     return launch(team, "leader", leader);
   }
 
-  function command(id: string, expectedRevision: number, action: "cancel" | "pause" | "resume" | "close" | "replace-leader"): OperationResult {
+  function command(id: string, expectedRevision: number, action: "cancel" | "pause" | "resume" | "close" | "replace-leader", precondition?: (team: TeamRecord) => Promise<void>): OperationResult {
     return operation(id, expectedRevision, async team => {
+      await precondition?.(team);
       if (action === "cancel") {
         if (team.status !== "draft") return refuse("invalid-state");
         if (team.planner) team = await archiveOne(team, "planner", team.planner);

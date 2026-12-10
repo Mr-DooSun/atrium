@@ -1,3 +1,4 @@
+import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 
 /** Reopen the original workspace before reloading the agent. Reloading alone clears archivedAt
@@ -10,7 +11,7 @@ export async function restoreArchivedSession(client: ReturnType<typeof getPaseoC
   const before = await agent.refresh();
   const workspaceId = agent.workspaceId;
   const cwd = agent.cwd;
-  if (!before || !workspaceId || !cwd) throw new Error("Original session workspace is unavailable");
+  if (!before || hasTeamOwnershipHint(before.agent ?? {}) || !workspaceId || !cwd) throw new Error("Original session workspace is unavailable");
   if (!await client.workspaces.ref(workspaceId).refresh()) {
     // Opening an archived workspace can restore its other archived sessions too. Do not
     // widen a single-session Restore to a whole workspace or reopen a completed team.

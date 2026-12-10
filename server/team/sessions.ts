@@ -215,7 +215,7 @@ function validateWorktreeTarget(target: TeamWorktreeTarget): void {
   }
 }
 
-function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof sessionMetadataSchema>): boolean {
+function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof sessionMetadataSchema>, forArchive = false): boolean {
   const actualParent = agent.labels["paseo.parent-agent-id"] ?? null;
   // Paseo removes the live parent label when archiving a subagent. The
   // persisted metadata still identifies its original parent. Only accept an
@@ -224,13 +224,17 @@ function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof ses
   const archivedDetachedMember = metadata.kind === "member" && metadata.parentAgentId !== null &&
     actualParent === null && !!agent.archivedAt && !agent.activeTurn &&
     !["running", "initializing"].includes(agent.status) && agent.pendingPermissions.length === 0;
+  // Owner-driven archive is safe for a live detached member as well: the deterministic ID,
+  // stored ownership metadata and workspace are still checked, and archive separately checks
+  // actual descendants. Never treat a detached live session as authenticated for team work.
+  const liveDetachedMember = forArchive && metadata.kind === "member" && metadata.parentAgentId !== null && actualParent === null && !agent.archivedAt;
   return agent.provider === metadata.ai.providerId && agent.model === metadata.resolvedModelId &&
     (metadata.ai.modelId === null || metadata.ai.modelId === metadata.resolvedModelId) &&
-    (actualParent === metadata.parentAgentId || archivedDetachedMember) &&
+    (actualParent === metadata.parentAgentId || archivedDetachedMember || liveDetachedMember) &&
     (metadata.kind === "member" ? metadata.parentAgentId !== null : metadata.parentAgentId === null);
 }
 
-function verifySession(hostId: string, target: TeamSessionTarget, agent: AgentSnapshot): TeamSessionObservation {
+function verifySession(hostId: string, target: TeamSessionTarget, agent: AgentSnapshot, forArchive = false): TeamSessionObservation {
   const parsed = sessionMetadataSchema.safeParse(agent.metadata?.[sessionMetadataKey]);
   if (!parsed.success) refuse("ownership-mismatch");
   const actual = parsed.data;
@@ -243,7 +247,7 @@ function verifySession(hostId: string, target: TeamSessionTarget, agent: AgentSn
       actual.ai.providerId !== expected.ai.providerId || actual.ai.modelId !== expected.ai.modelId ||
       actual.ai.thinkingOptionId !== expected.ai.thinkingOptionId || actual.ai.modeId !== expected.ai.modeId ||
       (target.parentAgentId !== undefined && actual.parentAgentId !== target.parentAgentId) ||
-      !verifySessionRuntime(agent, actual)) {
+      !verifySessionRuntime(agent, actual, forArchive)) {
     refuse("ownership-mismatch");
   }
   return { agentId: agent.id, workspaceId: agent.workspaceId, status: teamSessionStatus(agent) };
@@ -301,8 +305,8 @@ export function teamSessionStatus(agent: Pick<AgentSnapshot, "status" | "archive
   "pendingPermissions" | "attentionReason" | "providerUnavailable" | "activeTurn">): TeamSessionStatus {
   if (agent.archivedAt) return "archived";
   if (agent.pendingPermissions.length || agent.attentionReason === "permission") return "blocked";
-  if (agent.status === "error" || agent.providerUnavailable) return "failed";
   if (agent.status === "running" || agent.status === "initializing" || agent.activeTurn) return "running";
+  if (agent.status === "error" || agent.providerUnavailable) return "failed";
   return "idle";
 }
 
@@ -433,14 +437,14 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return id;
   }
 
-  async function readSession(target: TeamSessionTarget): Promise<{ handle: AgentHandle; observation: TeamSessionObservation } | null> {
+  async function readSession(target: TeamSessionTarget, forArchive = false): Promise<{ handle: AgentHandle; observation: TeamSessionObservation } | null> {
     await guardHost();
     validateSessionTarget(target);
     const id = plannedAgentId(hostId, target.teamId, target.sessionId);
     const handle = paseo.agents.ref(id);
     const snapshot = (await sdk(() => handle.refresh()))?.agent;
     if (!snapshot) return null;
-    return { handle, observation: verifySession(hostId, target, snapshot) };
+    return { handle, observation: verifySession(hostId, target, snapshot, forArchive) };
   }
 
   async function readParent(agentId: string, target: { teamId: string; projectId: string }) {
@@ -476,8 +480,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     };
   }
 
-  async function reconcileSession(target: TeamSessionTarget): Promise<TeamSessionObservation | null> {
-    return (await readSession(target))?.observation ?? null;
+  async function reconcileSession(target: TeamSessionTarget, forArchive = false): Promise<TeamSessionObservation | null> {
+    return (await readSession(target, forArchive))?.observation ?? null;
   }
 
   async function createSession(target: TeamSessionCreate): Promise<TeamSessionObservation> {
@@ -557,8 +561,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return verifyWorktree(hostId, target, snapshot);
   }
 
-  async function requireSession(target: TeamSessionTarget) {
-    const found = await readSession(target);
+  async function requireSession(target: TeamSessionTarget, forArchive = false) {
+    const found = await readSession(target, forArchive);
     if (!found) refuse("agent-unavailable");
     return found;
   }
@@ -624,8 +628,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return agents;
   }
 
-  async function archive(target: TeamSessionTarget): Promise<TeamSessionObservation> {
-    const found = await requireSession(target);
+  async function archive(target: TeamSessionTarget, requireIdle = false): Promise<TeamSessionObservation> {
+    const found = await requireSession(target, true);
     if (found.observation.status === "archived") return found.observation;
     // Paseo's archive cascades down the real parent hierarchy. Team coordinators must archive
     // leaf-first; never intentionally archive another team's agent just because its parent is
@@ -635,8 +639,13 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     const descendants = collectDescendants(id, await listAllAgents());
     if (!descendants.some((agent) => agent.id === id)) refuse("agent-unavailable");
     if (descendants.some((agent) => agent.id !== id && !agent.archivedAt)) refuse("has-descendants");
+    if (requireIdle) {
+      const latest = await requireSession(target, true);
+      if (latest.observation.status === "archived") return latest.observation;
+      if (latest.observation.status !== "idle" && latest.observation.status !== "failed") refuse("sdk-failed");
+    }
     await sdk(() => found.handle.archive());
-    const observed = await requireSession(target);
+    const observed = await requireSession(target, true);
     if (observed.observation.status !== "archived") refuse("sdk-failed");
     return observed.observation;
   }

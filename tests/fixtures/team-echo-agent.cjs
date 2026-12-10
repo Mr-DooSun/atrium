@@ -73,8 +73,8 @@ async function prompt(text, servers) {
         permissions: { canDelegate: false, canCreateWorktree: false },
       }],
     });
-  } else if (text === "fixture request member" || text === "fixture request member b" || text === "fixture request member c") {
-    const suffix = text.endsWith(" b") ? "-b" : text.endsWith(" c") ? "-c" : "";
+  } else if (text === "fixture request member" || text === "fixture request member b" || text === "fixture request member c" || text === "fixture request member ui") {
+    const suffix = text.endsWith(" b") ? "-b" : text.endsWith(" c") ? "-c" : text.endsWith(" ui") ? "-ui" : "";
     await callMcp(servers, "team_request_member", {
       requestId: "fixture-member" + suffix,
       roleId: "reviewer", task: "Review sample source",

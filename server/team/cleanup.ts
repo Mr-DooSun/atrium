@@ -91,14 +91,14 @@ async function allPages<T>(fetch: (cursor: string | undefined) => Promise<Page<T
   return entries;
 }
 
-async function allAgents(paseo: Paseo): Promise<Agent[]> {
+export async function allAgents(paseo: Paseo): Promise<Agent[]> {
   return (await allPages(cursor => paseo.agents.list({
     filter: { includeArchived: true, includeBackground: true, includeInternal: true },
     includeBackground: true, page: { limit: 200, cursor },
   }), entry => entry.agent.id)).map(entry => entry.agent);
 }
 
-async function allWorkspaces(paseo: Paseo): Promise<Workspace[]> {
+export async function allWorkspaces(paseo: Paseo): Promise<Workspace[]> {
   return allPages(cursor => paseo.workspaces.list({
     filter: { includeBackground: true, includeInternal: true },
     includeBackground: true, page: { limit: 200, cursor },
@@ -273,7 +273,7 @@ export async function inspectRecordedClosure(options: TeamClosureOptions, team: 
     const target = sessionTarget(team, entry);
     if (!target) { report(!item && session.status === "queued" && !session.agentId ? "pending" : "lookup"); continue; }
     try {
-      const observed = await adapter.reconcileSession(target);
+      const observed = await adapter.reconcileSession(target, true);
       if (!observed) { report(item ? "lookup" : "pending"); continue; }
       if (observed.agentId !== id || observed.workspaceId !== target.workspaceId) { report("ownership"); continue; }
       if (!item) { report("lookup"); continue; }
@@ -406,7 +406,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
         continue;
       }
       let observed: Awaited<ReturnType<Adapter["reconcileSession"]>>;
-      try { observed = await adapter.reconcileSession(target); } catch { continue; }
+      try { observed = await adapter.reconcileSession(target, true); } catch { continue; }
       if (!observed) {
         if (!item && !terminalSession(session)) {
           // Both the complete daemon listing and exact-ID reconciliation confirmed
@@ -448,7 +448,7 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
     const target = sessionTarget(team, entry);
     if (!target) return team;
     try {
-      const observed = await adapter.reconcileSession(target);
+      const observed = await adapter.reconcileSession(target, true);
       if (observed?.agentId !== id || observed.workspaceId !== target.workspaceId || observed.status !== "archived") return team;
     } catch { return team; }
   }

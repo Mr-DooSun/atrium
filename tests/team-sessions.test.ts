@@ -555,3 +555,24 @@ test("archived detached member reconciles by historical ownership, not a live pa
     await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));
   }
 });
+
+
+test("owner archive alone may settle a verified live detached member without reauthenticating it for work", async () => {
+  const f = fake();
+  await f.adapter.createSession(leader);
+  const { agentId } = await f.adapter.createSession(member);
+  const original = f.agents.get(agentId)!;
+  const { "paseo.parent-agent-id": _parent, ...labels } = original.labels;
+  f.agents.set(agentId, { ...original, labels, status: "idle" });
+  await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));
+  await assert.rejects(f.adapter.send(member, "Must not deliver", { messageId: "message-id" }), errorCode("ownership-mismatch"));
+  assert.equal((await f.adapter.reconcileSession(member, true))?.status, "idle");
+  f.agents.set(agentId, { ...original, labels: { ...labels, "paseo.parent-agent-id": "foreign" } });
+  await assert.rejects(f.adapter.archive(member, true), errorCode("ownership-mismatch"));
+  f.agents.set(agentId, { ...original, labels, status: "running" });
+  await assert.rejects(f.adapter.archive(member, true), errorCode("sdk-failed"));
+  assert.deepEqual(f.archived, []);
+  f.agents.set(agentId, { ...original, labels, status: "idle" });
+  assert.equal((await f.adapter.archive(member, true)).status, "archived");
+  assert.deepEqual(f.archived, [agentId]);
+});

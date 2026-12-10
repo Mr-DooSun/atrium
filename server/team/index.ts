@@ -1,14 +1,16 @@
+import { previewTeamArchive, executeTeamArchive, type TeamArchiveTarget, type TeamArchivePlan } from "../../shared/team/archive-rpc";
+import { calculateTeamArchive } from "./archive";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
 import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
 import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
-import { createTeamOperations, operationFailure, serializeTeamOperation } from "./operations";
-import { createTeamSessionAdapter } from "./sessions";
+import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOperationError, sessionEntries } from "./operations";
+import { createTeamSessionAdapter, plannedAgentId } from "./sessions";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
-import { finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
+import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
 export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
@@ -78,11 +80,12 @@ function failure(error: unknown): { status: "error"; code: TeamRpcErrorCode } {
   return { status: "error", code: error instanceof TeamStoreError ? error.code : "invalid-team" };
 }
 
-export async function teamOperationsFor(context: PluginHandlerContext, expectedHostId?: string) {
+export async function teamOperationsFor(context: PluginHandlerContext, expectedHostId?: string, requireIdleArchive = false) {
   const hostId = await ownHostId(context?.paseo);
   if (!hostId) throw new TeamStoreError("host-unavailable");
   const store = await teamStoreFor(context, expectedHostId);
-  const adapter = createTeamSessionAdapter(context.paseo, hostId);
+  const rawAdapter = createTeamSessionAdapter(context.paseo, hostId);
+  const adapter = requireIdleArchive ? { ...rawAdapter, archive: (target: Parameters<typeof rawAdapter.archive>[0]) => rawAdapter.archive(target, true) } : rawAdapter;
   return { store, operations: createTeamOperations({
     hostId, store, adapter,
     finalizeClosure: teamId => finalizeTeamClosure({ store, adapter, paseo: context.paseo, hostId, teamId }),
@@ -97,6 +100,51 @@ export function registerTeam(server: PluginServerContext) {
     catch (error) { return operationFailure(error); }
   }
   const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  async function archivePlan(context: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
+    const store = await teamStoreFor(context, input.hostId);
+    const [collection, agents, workspaces] = await Promise.all([store.list(), allAgents(context.paseo), allWorkspaces(context.paseo)]);
+    return calculateTeamArchive(input, collection.teams, agents, workspaces);
+  }
+  server.handle(previewTeamArchive, async (input, context) => {
+    try { return { status: "ready" as const, plan: await archivePlan(context, input) }; }
+    catch (error) { return failure(error); }
+  });
+  server.handle(executeTeamArchive, async ({ plan, ...target }, context) => {
+    try {
+      const latest = await archivePlan(context, target);
+      if (latest.blockedReason) return { status: "error" as const, code: latest.blockedReason };
+      const same = (other: TeamArchivePlan) => JSON.stringify(other) === JSON.stringify(plan);
+      if (!same(latest)) return { status: "error" as const, code: "request-conflict" };
+      if (latest.kind === "ordinary") return { status: "ordinary" as const };
+      if (!latest.teamId || latest.revision === null) return { status: "error" as const, code: "invalid-team" };
+      const { operations, store } = await teamOperationsFor(context, target.hostId, true);
+      const team = await store.get(latest.teamId);
+      if (!team) return { status: "error" as const, code: "not-found" };
+      // Run the latest membership and busy-state check under the owner's team operation lock.
+      const precondition = async (current: typeof team) => {
+        if (!same(await archivePlan(context, target))) throw new TeamOperationError("request-conflict");
+        const adapter = createTeamSessionAdapter(context.paseo, target.hostId);
+        // No partial start on a known identity mismatch. The finalizer repeats its own checks.
+        for (const { kind, session } of sessionEntries(current)) {
+          if (latest.kind === "member" && session.id !== latest.sessionId) continue;
+          const id = plannedAgentId(current.hostId, current.id, session.id);
+          if (!latest.agentIds.includes(id)) continue;
+          if (!session.workspaceId) throw new TeamOperationError("workspace-unavailable");
+          const actual = await adapter.reconcileSession({ teamId: current.id, projectId: current.projectId,
+            sessionId: session.id, kind, workspaceId: session.workspaceId, ai: session.ai,
+            ...("roleId" in session ? { roleId: session.roleId } : {}), ...(session.parentAgentId ? { parentAgentId: session.parentAgentId } : {}) }, true);
+          if (!actual || actual.agentId !== id || !["idle", "failed"].includes(actual.status)) throw new TeamOperationError("request-conflict");
+        }
+      };
+      const result = latest.kind === "close"
+        ? await operations.command(team.id, latest.revision, team.status === "draft" ? "cancel" : "close", precondition)
+        : await operations.sessionCommand(team.id, latest.sessionId!, "archive", latest.revision, precondition);
+      if (result.status !== "saved") return { status: "error" as const, code: result.status === "error" ? result.code : result.status === "conflict" ? "request-conflict" : "not-found" };
+      const done = latest.kind === "close" ? ["closed", "cancelled"].includes(result.team.status) :
+        [...result.team.members, ...result.team.previousLeaders].some(session => session.id === latest.sessionId && session.status === "archived");
+      return { status: done ? "completed" as const : "pending" as const, team: result.team };
+    } catch (error) { return failure(error); }
+  });
   async function refreshKnownTeams(context: PluginHandlerContext, hostId: string) {
     const { store, operations } = await teamOperationsFor(context, hostId);
     const collection = await store.list();

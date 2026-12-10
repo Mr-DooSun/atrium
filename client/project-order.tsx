@@ -375,6 +375,7 @@ export function SessionMenu({
   onManageTeam,
   onCreateTeam,
   onArchive,
+  archiveTeamKind,
   onDelete,
   p,
 }: {
@@ -390,6 +391,7 @@ export function SessionMenu({
   onManageTeam?: () => void;
   onCreateTeam?: () => void;
   onArchive?: () => void;
+  archiveTeamKind?: "close" | "member";
   onDelete?: () => void;
   p: Palette;
 }) {
@@ -433,7 +435,7 @@ export function SessionMenu({
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onGroup ? item("MessagesSquare", t("addToGroup"), onGroup) : null}
-        {onArchive ? item("Archive", t("archive"), onArchive) : null}
+        {onArchive ? item("Archive", archiveTeamKind ? teamT(archiveTeamKind === "close" ? "archiveTeam" : "archiveSession") : t("archive"), onArchive) : null}
         {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 3 }}>{item("Trash2", t("deleteSession"), onDelete, true)}</View> : null}
         </View>
       </View>
