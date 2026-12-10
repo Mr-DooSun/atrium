@@ -31,7 +31,7 @@ function client() {
     TeamAgentMark: (props: { view: TeamAgentView; provider?: string; p: typeof p }) => unknown;
     TeamAnnotation: (props: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: typeof p }) => unknown;
     TeamLeaderDetails: (props: { team: typeof team; customName?: string; checkout: unknown; p: typeof p }) => unknown;
-    TeamWaitingRows: (props: { team: typeof team; indent: number; compact?: boolean; p: typeof p }) => unknown;
+    TeamWaitingRows: (props: { team: typeof team; indent: number; compact?: boolean; guides?: number[]; laneColor?: string | null; p: typeof p }) => unknown;
     TeamProjectHeading: (props: { team: typeof team; open: boolean; foldable: boolean; toggleLabel: string; onToggle(): void; p: typeof p }) => unknown;
     TeamSidebarButton: (props: { action: "create" | "manage"; onPress(): void; p: typeof p }) => unknown;
   }>("client/team/sidebar.tsx", [], {
@@ -44,7 +44,7 @@ function client() {
       "./strings": { teamText: {} },
       "./status": { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS },
       "./sidebar-logic": { activeTeamMembers, teamSessionPresentation },
-      "../look": { TITLE_LINE: 20 },
+      "../look": { TITLE_LINE: 20, ROW: { gap: 2 } },
       "../provider-icons": { providerMark: (id: string) => id === "claude" ? { svg: "<svg/>", color: null } : null },
     },
   });
@@ -54,10 +54,15 @@ test("leader annotation displays explicit team, role and session state", () => {
   const { TeamAnnotation, TeamAgentMark } = client();
   const membership = indexTeamViews([team]).byAgent("host", "lead-agent")!;
   const rendered = TeamAnnotation({ view: membership, p });
-  assert.equal(textOf(rendered), "Independent team · leader · sessionIdle");
-  assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "Independent team", p})), "leader · sessionIdle");
-  assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "leader", inOwnTeam: true, p})), "sessionIdle");
-  assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "leader", customName: "# My name", inOwnTeam: true, p})), "# My name · sessionIdle");
+  // Idle and running are left to the status orb; only states that need attention are spelled out.
+  assert.equal(textOf(rendered), "Independent team · leader");
+  assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "Independent team", p})), "leader");
+  assert.equal(TeamAnnotation({view: membership, rowTitle: "leader", inOwnTeam: true, p}), null);
+  assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "leader", customName: "# My name", inOwnTeam: true, p})), "# My name");
+  for (const status of ["running", "idle"] as const) {
+    assert.equal(TeamAnnotation({view: { ...membership, session: { ...membership.session, status } }, rowTitle: "leader", inOwnTeam: true, p}), null, status);
+  }
+  assert.equal(textOf(TeamAnnotation({view: { ...membership, session: { ...membership.session, status: "blocked" } }, rowTitle: "leader", inOwnTeam: true, p})), "sessionBlocked");
   assert.equal(findAll(TeamAgentMark({ view: membership, p }), el => typeName(el) === "Icon")[0]?.props.name, "Crown");
   const branded = findAll(TeamAgentMark({ view: membership, provider: "claude", p }), el => typeName(el) === "Icon");
   assert.equal(branded[0]?.props.icon?.svg, "<svg/>", "the model logo leads");
@@ -69,6 +74,10 @@ test("planned roles are plain decoration rows with no press or drag targets", ()
   assert.equal(textOf(rendered), "Reviewer · waitingRole");
   assert.equal(findAll(rendered, el => typeName(el) === "Pressable").length, 0);
   assert.equal(findAll(rendered, el => el.props.onPress !== undefined).length, 0);
+  // Between real child rows, a planned role carries the tree guides and checkout bar through.
+  const joined = client().TeamWaitingRows({ team, indent: 24, guides: [16, 40], laneColor: "#0af", p });
+  assert.equal(findAll(joined, el => el.props.style?.width === 1).length, 2);
+  assert.equal(findAll(joined, el => el.props.style?.backgroundColor === "#0af").length, 1);
 });
 
 test("create and manage buttons have independent accessible actions", () => {
@@ -89,7 +98,7 @@ test("create and manage buttons have independent accessible actions", () => {
 test("project team heading displays its own name and state and folds without navigation", () => {
   let calls = 0;
   const rendered = client().TeamProjectHeading({ team, open: true, foldable: true, toggleLabel: "Collapse", onToggle: () => calls++, p });
-  assert.equal(textOf(rendered), "Independent teamwaitingRole· teamMemberSummary:0");
+  assert.equal(textOf(rendered), "Independent teamwaitingRole");
   const button = findAll(rendered, el => el.props.accessibilityRole === "button")[0];
   assert.equal(button.props.accessibilityLabel, "Collapse");
   assert.equal(button.props.accessibilityState.expanded, true);
@@ -180,8 +189,8 @@ test("merged leader uses the team title and retains a custom session name", () =
   assert.deepEqual(teamSessionPresentation(team.composition.name, leader, "Team lead", true, true), { title: team.composition.name, customName: undefined });
   assert.deepEqual(teamSessionPresentation("Custom", leader, "Team lead", true, true), { title: team.composition.name, customName: "Custom" });
   const { TeamLeaderDetails, TeamWaitingRows } = client();
-  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRole· teamMemberSummary:0main");
-  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRole· teamMemberSummary:0");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: "main", p })), "waitingRolemain");
+  assert.equal(textOf(TeamLeaderDetails({ team, checkout: null, p })), "waitingRole");
   const waiting = TeamWaitingRows({ team, indent: 24, compact: true, p });
   assert.equal(textOf(waiting), "Reviewer");
   assert.equal(findAll(waiting, el => el.props.accessibilityLabel === "Reviewer · waitingRole").length, 1);

@@ -4,12 +4,12 @@ import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord } from "../../shared/team/model";
 import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
-import { teamDisplayState, waitingRoles, type TeamAgentView } from "../../shared/team/view";
-import { TITLE_LINE, type Palette } from "../look";
+import { teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
+import { ROW, TITLE_LINE, type Palette } from "../look";
 import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
 import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "./status";
-import { activeTeamMembers, teamSessionPresentation } from "./sidebar-logic";
+import { teamSessionPresentation } from "./sidebar-logic";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
   const [attempt, setAttempt] = useState(0);
@@ -73,6 +73,9 @@ export function TeamAgentMark({ view, provider, p }: { view: TeamAgentView; prov
   );
 }
 
+const QUIET_SESSION_STATES = new Set<string>(["idle", "running"]);
+const QUIET_TEAM_STATES = new Set<TeamDisplayState>(["idle", "running"]);
+
 function roleTitle(view: TeamAgentView, t: (key: "leader" | "previousLeader" | "planner" | "role") => string) {
   return view.kind === "leader" ? t("leader") : view.kind === "previous-leader" ? t("previousLeader")
     : view.kind === "planner" ? t("planner") : view.role?.name ?? t("role");
@@ -89,8 +92,10 @@ export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, 
   const state = view.session.status;
   const color = ["failed", "creation-failed", "missing"].includes(state) ? p.danger : state === "running" || state === "creating" ? p.running : state === "blocked" ? p.warning : p.muted;
   const parts = (inOwnTeam ? [customName ?? ""] : [view.team.composition.name, role]).filter((part, i, all) => !!part && part !== rowTitle && all.indexOf(part) === i);
-  parts.push(t(TEAM_SESSION_STATUS[view.session.status]));
+  // Idle and running already show in the row's status orb; only states that need attention get words.
+  if (!QUIET_SESSION_STATES.has(state)) parts.push(t(TEAM_SESSION_STATUS[state]));
   // The row title already names the team or role when Paseo displays that same name.
+  if (!parts.length) return null;
   return (
     <View style={{ flexDirection: "row", gap: 4, alignItems: "center", minWidth: 0 }}>
       <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>
@@ -100,20 +105,21 @@ export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, 
   );
 }
 
-/** A merged leader shows the aggregate team state, and keeps checkout information on the same line. */
+/** A merged leader shows the aggregate team state only when it needs attention, and keeps checkout
+ * information on the same line. Member counts are left to the rows below and the fold count. */
 export function TeamLeaderDetails({ team, customName, checkout, p }: {
   team: TeamRecord; customName?: string; checkout: ReactNode; p: Palette;
 }) {
   const { t } = useTranslation(teamText);
   const state = teamDisplayState(team);
   const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
+  const label = QUIET_TEAM_STATES.has(state) ? null : t(TEAM_DISPLAY_STATUS[state]);
   return (
     <>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+      {label ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
-        <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(TEAM_DISPLAY_STATUS[state])}</Text>
-        <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted, flexShrink: 1 }}>{ "· " + t("teamMemberSummary", activeTeamMembers(team))}</Text>
-      </View>
+        <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{label}</Text>
+      </View> : null}
       {checkout ? <View style={{ minWidth: 0, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
       {customName ? <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{customName}</Text> : null}
     </>
@@ -140,7 +146,6 @@ export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {foldable ? <Icon name="Users" size={12} color={color} /> : null}
           <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(TEAM_DISPLAY_STATUS[state])}</Text>
-          <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted, flexShrink: 1 }}>{ "· " + t("teamMemberSummary", activeTeamMembers(team))}</Text>
         </View>
       </View>
     </>
@@ -153,12 +158,17 @@ export function TeamWorkspaceSummary({ teams, p }: { teams: readonly TeamRecord[
   return <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{t("teamCount", { n: teams.length })}</Text>;
 }
 
-export function TeamWaitingRows({ team, indent, compact = false, p }: { team: TeamRecord; indent: number; compact?: boolean; p: Palette }) {
+/** Planned roles sit among real child rows, so they carry the tree guides and the checkout bar through. */
+export function TeamWaitingRows({ team, indent, compact = false, guides = [], laneColor = null, p }: {
+  team: TeamRecord; indent: number; compact?: boolean; guides?: readonly number[]; laneColor?: string | null; p: Palette;
+}) {
   const { t } = useTranslation(teamText);
   return (
     <>
       {waitingRoles(team).map(({ role, queued }) => (
-        <View key={role.id} accessible accessibilityLabel={role.name + " · " + (queued ? t("queuedCount", { n: queued }) : t("waitingRole"))} style={{ paddingLeft: indent, paddingVertical: compact ? 3 : 5, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View key={role.id} accessible accessibilityLabel={role.name + " · " + (queued ? t("queuedCount", { n: queued }) : t("waitingRole"))} style={{ paddingLeft: indent, paddingVertical: compact ? 3 : 5, marginBottom: ROW.gap, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {guides.map(x => <View key={x} pointerEvents="none" style={{ position: "absolute", left: x - 0.5, top: -2, bottom: -2, width: 1, backgroundColor: p.guide }} />)}
+          {laneColor ? <View pointerEvents="none" style={{ position: "absolute", left: 2, top: 0, bottom: -ROW.gap, width: 3, backgroundColor: laneColor, opacity: 0.8 }} /> : null}
           <Icon name="Clock" size={13} color={p.muted} />
           <Text selectable={false} numberOfLines={1} style={{ fontSize: 12, color: p.muted, flexShrink: 1 }}>
             {role.name}{queued ? " · " + t("queuedCount", { n: queued }) : compact ? "" : " · " + t("waitingRole")}
