@@ -120,8 +120,14 @@ export function TeamAiSelect({
       {models.length === 0 && <SettingsAction label={t("noModels")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
       {(thinkingOptions.length > 0 || value.thinkingOptionId !== null || modes.length > 0 || value.modeId !== null) && <SettingsAction
         testID="team-ai-advanced"
-        label={t("creationAdvanced")}
-        hint={[value.thinkingOptionId, value.modeId].filter(Boolean).join(" · ") || t("providerDefault")}
+        label={[
+          thinkingOptions.length > 0 || value.thinkingOptionId !== null ? t("reasoning") : null,
+          modes.length > 0 || value.modeId !== null ? t("mode") : null,
+        ].filter(Boolean).join(" · ")}
+        hint={[
+          thinkingOptions.find(option => option.id === value.thinkingOptionId)?.label ?? value.thinkingOptionId,
+          modes.find(option => option.id === value.modeId)?.label ?? value.modeId,
+        ].filter(Boolean).join(" · ") || t("providerDefault")}
         actionLabel={t(advancedOpen ? "directoryHideDetails" : "directoryDetails")}
         onPress={() => setAdvancedOpen(open => !open)}
       />}
