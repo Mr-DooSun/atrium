@@ -48,7 +48,7 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
         <View style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: p.guide,
           borderRadius: 10, backgroundColor: p.background }}>
-          <Icon name={leader ? "network" : "bot"} size={18} color={p.foreground} />
+          <Icon name={leader ? "Network" : "Bot"} size={18} color={p.foreground} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text style={{ color: p.foreground, fontSize: 15, lineHeight: 20, fontWeight: "700" }}>{heading}</Text>
@@ -56,7 +56,7 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
           {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, lineHeight: 19, marginTop: 2 }}>{instructions}</Text>}
           {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
         </View>
-        <Icon name={expanded ? "chevron-up" : "chevron-down"} size={16} color={p.muted} />
+        <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
       </View>
     </Pressable>
     {expanded && <View style={{ padding: 16, gap: 16, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: p.background }}>
@@ -119,7 +119,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
             <Note p={p}>{t("goal")}</Note>
             <Text style={{ color: p.foreground, fontSize: 22, fontWeight: "700", lineHeight: 29, letterSpacing: -0.4 }}>{shown.name || t("teamName")}</Text>
           </View>
-          <Icon name={goalExpanded ? "chevron-up" : "chevron-down"} size={16} color={p.muted} />
+          <Icon name={goalExpanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </View>
         <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{shown.goal}</Text>
       </Pressable>
@@ -150,9 +150,9 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
       <Pressable testID="team-limits-disclosure" accessibilityRole="button" accessibilityLabel={t("limits")} accessibilityState={{ expanded: limitsExpanded }}
         onPress={() => setLimitsExpanded(value => !value)}
         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, backgroundColor: pressed ? p.pressed : p.background })}>
-        <Icon name="sliders-horizontal" size={16} color={p.muted} />
+        <Icon name="SlidersHorizontal" size={16} color={p.muted} />
         <Text style={{ flex: 1, color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t("limits")}</Text>
-        <Icon name={limitsExpanded ? "chevron-up" : "chevron-down"} color={p.muted} size={16} />
+        <Icon name={limitsExpanded ? "ChevronUp" : "ChevronDown"} color={p.muted} size={16} />
       </Pressable>
       {limitsExpanded && <View style={{ paddingHorizontal: 8, gap: 16 }}>
         {limits.map(({ key, label, value }) => editor

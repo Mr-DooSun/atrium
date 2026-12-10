@@ -153,7 +153,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   return <ScrollView ref={scrollRef} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 12 : 24, gap: 16, maxWidth: operational && view === "management" ? 1260 : 760, width: "100%", alignSelf: "center" }}>
     <View style={{ gap: 8 }}>
       {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name="folder" size={15} color={p.muted} />
+        <Icon name="Folder" size={15} color={p.muted} />
         <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
       </View>}
       {(!operational || view === "configuration") && <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: props.layout?.compact ? 26 : 30, fontWeight: "700", lineHeight: 38, letterSpacing: -0.8 }}>
@@ -431,14 +431,14 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       accessibilityState={{ expanded: contextOpen }} onPress={() => setContextOpen(open => !open)}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 50, padding: 12, borderWidth: 1,
         borderColor: p.guide, borderRadius: 12, backgroundColor: pressed ? p.pressed : p.background })}>
-      <Icon name="message-square" color={p.muted} size={18} />
+      <Icon name="MessageSquare" color={p.muted} size={18} />
       <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
         <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13 }}>{t("originContext")}</Text>
         <Note p={p}>{record?.origin ? t(record.origin.context ? "originSavedHint" : "originContextExcluded")
           : t(originPreview.state === "loading" ? "originPreviewLoading" : originPreview.state === "error" ? "originPreviewFailed"
             : originPreview.include ? "includeOriginContext" : "originContextExcluded")}</Note>
       </View>
-      <Icon name={contextOpen ? "chevron-up" : "chevron-down"} color={p.muted} size={16} />
+      <Icon name={contextOpen ? "ChevronUp" : "ChevronDown"} color={p.muted} size={16} />
     </Pressable>
     {contextOpen && <TeamCard p={p} compact>
       {record?.origin ? <>
@@ -486,9 +486,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         <Pressable testID="team-creation-advanced" accessibilityRole="button" accessibilityLabel={t("creationAdvanced")}
           accessibilityState={{ expanded: advanced }} onPress={() => setAdvanced(open => !open)}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: pressed ? p.pressed : p.background })}>
-          <Icon name="sliders-horizontal" size={16} color={p.muted} />
+          <Icon name="SlidersHorizontal" size={16} color={p.muted} />
           <Text style={{ flex: 1, color: p.muted, fontSize: 13, fontWeight: "600" }}>{t("creationAdvanced")}</Text>
-          <Icon name={advanced ? "chevron-up" : "chevron-down"} size={16} color={p.muted} />
+          <Icon name={advanced ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </Pressable>
         {advanced && <View style={{ gap: 16 }}>
           <Field label={t("teamName")} placeholder={t("nameRequired")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
@@ -507,7 +507,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: p.background, borderWidth: 1, borderColor: p.guide, alignItems: "center", justifyContent: "center" }}>
           {proposalInProgress ? <ActivityIndicator size="small" color={p.running} />
-            : <Icon name={proposal === "proposalBlocked" ? "message-circle" : "alert-circle"} size={20} color={proposal === "proposalFailed" ? p.danger : p.warning} />}
+            : <Icon name={proposal === "proposalBlocked" ? "MessageCircle" : "AlertCircle"} size={20} color={proposal === "proposalFailed" ? p.danger : p.warning} />}
         </View>
         <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
           <Text style={{ color: p.foreground, fontSize: 16, fontWeight: "700", lineHeight: 22 }}>{t(proposal!)}</Text>
@@ -525,7 +525,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {reviewable && record && <>
       <View style={{ gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {proposal === "proposalReady" && <Icon name="check-circle-2" size={18} color={p.success} />}
+          {proposal === "proposalReady" && <Icon name="CheckCircle2" size={18} color={p.success} />}
           <Text accessibilityRole="header" style={{ color: p.foreground, flexShrink: 1, fontSize: 20, fontWeight: "700", lineHeight: 27 }}>{t("reviewProposal")}</Text>
         </View>
         <Note p={p}>{t("creationReviewIntro")}</Note>
@@ -567,7 +567,6 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {!usedRolesRetained && <Note p={p} error>{t("roleInUse")}</Note>}
     {/* Exactly one primary transition per stage; dirty changes must be saved before continuing. */}
     <View testID="team-creation-footer" style={{ gap: 12, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 16 }}>
-      {showGoalForm && !form.goal.trim() && <Note p={p}>{t("goalRequired")}</Note>}
       {showGoalForm && !!form.goal.trim() && !plannerAvailable && <Note p={p}>{t("plannerRequired")}</Note>}
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
@@ -628,7 +627,7 @@ function CreationRail({ phase, p }: { phase: TeamCreationPhase; p: Palette }) {
       style={{ flex: 1, minWidth: 0, gap: 7 }}>
       <View style={{ height: 3, borderRadius: 2, backgroundColor: index < current ? p.foreground : index === current ? p.running : p.guide }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-        {index < current ? <Icon name="check" size={12} color={p.foreground} /> : <Text style={{ color: index === current ? p.foreground : p.muted, fontSize: 11, fontWeight: "700" }}>0{index + 1}</Text>}
+        {index < current ? <Icon name="Check" size={12} color={p.foreground} /> : <Text style={{ color: index === current ? p.foreground : p.muted, fontSize: 11, fontWeight: "700" }}>0{index + 1}</Text>}
         <Text style={{ flex: 1, minWidth: 0, color: index <= current ? p.foreground : p.muted, fontSize: 12, lineHeight: 17, fontWeight: index === current ? "700" : "500" }}>{label}</Text>
       </View>
     </View>)}

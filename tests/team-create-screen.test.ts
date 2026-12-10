@@ -468,7 +468,8 @@ test("a remote completion report shows the saved goal rather than unsaved local 
 test("new team shows ordered creation guidance and advances only as required inputs are completed", () => {
   const h = setup(null);
   const note = (key: string) => !!h.el("Note", (props) => props.children === key);
-  assert.ok(note("goalRequired"));
+  assert.equal(h.field("goal").requiredMessage, "goalRequired");
+  assert.equal(h.action("startPlanner").disabled, true);
   assert.equal(note("invalidForm"), false);
   assert.equal(h.action("startPlanner").primary, true);
   assert.equal(h.field("teamName"), undefined);
@@ -476,7 +477,7 @@ test("new team shows ordered creation guidance and advances only as required inp
   h.field("teamName").onChange("Fixture");
   h.disclose("team-creation-advanced");
   assert.equal(h.field("teamName"), undefined);
-  assert.ok(note("goalRequired"));
+  assert.equal(h.action("startPlanner").disabled, true);
   h.field("goal").onChange("Review the fixture");
   assert.ok(note("plannerRequired"));
   h.el("TeamAiSelect", () => true)!.onChange(ai);

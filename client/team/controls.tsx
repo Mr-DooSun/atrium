@@ -18,13 +18,13 @@ export function TeamSection({ title, children, p }: { title: string; children: R
 
 export function Action({ label, onPress, p, disabled = false, danger = false, primary = false, compact = false, quiet = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean; compact?: boolean; quiet?: boolean }) {
   const [focused, setFocused] = useState(false);
-  const filled = primary && !danger && !disabled;
+  const filled = primary && !danger;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: compact ? 36 : 44, justifyContent: "center", paddingHorizontal: compact ? 10 : 16, paddingVertical: compact ? 5 : 8, borderRadius: 10,
-      backgroundColor: filled ? p.foreground : pressed ? p.pressed : "transparent",
-      borderWidth: 1, borderColor: focused ? p.running : filled ? p.foreground : quiet ? "transparent" : p.guide, opacity: disabled ? 0.55 : 1 })}>
-    <Text style={{ color: filled ? p.background : danger ? p.danger : quiet ? p.muted : p.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600", textAlign: "center" }}>{label}</Text>
+      backgroundColor: filled ? disabled ? p.pressed : p.foreground : pressed ? p.pressed : "transparent",
+      borderWidth: 1, borderColor: focused ? p.running : filled && !disabled ? p.foreground : quiet ? "transparent" : p.guide, opacity: disabled ? 0.65 : 1 })}>
+    <Text style={{ color: filled ? disabled ? p.muted : p.background : danger ? p.danger : quiet ? p.muted : p.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600", textAlign: "center" }}>{label}</Text>
   </Pressable>;
 }
 
