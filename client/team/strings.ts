@@ -1268,7 +1268,7 @@ const es: typeof en = {
 
 const fr: typeof en = {
   creationGoalStep: "Objectif",
-  creationPlanStep: "Composition",
+  creationPlanStep: "Équipe",
   creationReviewStep: "Validation",
   creationGoalHint: "Décrivez le résultat attendu. Nous proposerons une équipe adaptée.",
   creationAdvanced: "Options avancées",
