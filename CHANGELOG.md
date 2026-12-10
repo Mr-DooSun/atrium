@@ -8,13 +8,15 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-10
+
 ### Added
 
 - A host-scoped Agent Teams directory with project selection, search, lifecycle filters, and access to team details and retained worktree management.
 
 ### Changed
 
-- Separate team creation, operational navigation, and lifecycle management. Preserve worktrees on closure and require a separate explicit cleanup action. Keep terminal records outside the default active list.
+- Separate team creation, operational navigation, and lifecycle management. Show teams in a compact list with details on demand, and automatically archive the temporary planner after successful leader initialization. Preserve worktrees on closure and require a separate explicit cleanup action. Keep terminal records outside the default active list.
 - Scope agent teams to projects, automatically provision independent execution workspaces, and allow creating a team from a session with explicitly reviewed context. New Git teams automatically receive independent branches and worktrees; ordinary folders use the project root. Existing teams retain their workspace bindings.
 
 ## [0.20.0] - 2026-12-09
@@ -336,7 +338,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.21.0
 [0.20.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.20.0
 [0.19.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.19.1
 [0.19.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.19.0
