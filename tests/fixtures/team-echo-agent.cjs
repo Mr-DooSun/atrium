@@ -67,7 +67,9 @@ async function prompt(text, servers) {
   // Only fixed, harmless requests are accepted. Never interpret arbitrary prompt content.
   const isRevision = text === "fixture revise" || (text.startsWith("The user requests changes to the team draft for review (not execution).") &&
     text.endsWith("\n\nUser request:\n\nfixture revise"));
-  if (text === "fixture propose" || isRevision) {
+  const uiPlan = text.startsWith("You are a team composition planner for the user's authorized software project, not an implementation agent.") &&
+    text.endsWith("\n\nGoal: Atrium UX browser fixture");
+  if (text === "fixture propose" || isRevision || uiPlan) {
     const roster = await callMcp(servers, "team_roster", {});
     const groups = roster?.result?.providerCatalog?.groups;
     if (roster?.result?.providerCatalog?.status !== "ready" || !groups?.some(group =>
@@ -81,7 +83,10 @@ async function prompt(text, servers) {
         id: "reviewer", name: "Reviewer", instructions: isRevision ? "Review fixture work and report test results" : "Review fixture work",
         ai: { providerId: "fixture-b", modelId: "echo", thinkingOptionId: null, modeId: null },
         permissions: { canDelegate: false, canCreateWorktree: false },
-      }],
+      }, ...(uiPlan ? [
+        { id: "designer", name: "Product designer", instructions: "Design the fixture interface", ai: { providerId: "fixture-a", modelId: "echo", thinkingOptionId: null, modeId: null }, permissions: { canDelegate: true, canCreateWorktree: false } },
+        { id: "engineer", name: "Frontend engineer", instructions: "Implement the fixture interface", ai: { providerId: "fixture-b", modelId: "echo", thinkingOptionId: null, modeId: null }, permissions: { canDelegate: false, canCreateWorktree: false } },
+      ] : [])],
     });
   } else if (text === "fixture request member" || text === "fixture request member b" || text === "fixture request member c" || text === "fixture request member ui") {
     const suffix = text.endsWith(" b") ? "-b" : text.endsWith(" c") ? "-c" : text.endsWith(" ui") ? "-ui" : "";
@@ -89,6 +94,12 @@ async function prompt(text, servers) {
       requestId: "fixture-member" + suffix,
       roleId: "reviewer", task: "Review sample source",
       placement: { kind: "new-worktree", branch: "fixture/team-managed" + suffix, baseRef: "main" },
+    });
+  } else if (["fixture ui reviewer", "fixture ui designer", "fixture ui engineer"].includes(text)) {
+    const role = text.split(" ").at(-1);
+    await callMcp(servers, "team_request_member", {
+      requestId: "browser-fixture-" + role, roleId: role, task: "Verify the synthetic " + role + " task",
+      placement: { kind: "inherit" },
     });
   } else if (text === "fixture complete") {
     await callMcp(servers, "team_report_completion", { report: "Fixture team completed." });
