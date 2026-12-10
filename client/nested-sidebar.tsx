@@ -73,8 +73,8 @@ import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
-import { excludedTeamRows, hideTeamWorktreeFolder, projectTeamLeaderRoot, mergedTeamFoldNode } from "./team/sidebar-logic";
-import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamRowPresentation, TeamProjectHeading, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
+import { excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode } from "./team/sidebar-logic";
+import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamRowPresentation, TeamProjectHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import {
   addToGroup,
@@ -2387,7 +2387,7 @@ function WorkspaceRow({
               ) : null}
               {!archive.confirming && !del.confirming && !rename.editing ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
-                  {rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
+                  {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !root?.teamHint && rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
                   <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
                   <StatusMark bucket={bucket} p={p} />
                 </View>
@@ -2402,7 +2402,7 @@ function WorkspaceRow({
               <>
                 {membership ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : <TeamWorkspaceSummary teams={workspaceTeams} p={p} />}
                 {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
-                {checkout}
+                {showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null}
               </>
             )}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
@@ -2559,7 +2559,7 @@ function AgentRow({
               </Text>
               {!archive.confirming && !del.confirming ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
-                  <ChildAgentButton parent={reference} workspace={agent.workspace} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} />
+                  {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !agent.teamHint ? <ChildAgentButton parent={reference} workspace={agent.workspace} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
                   <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
                   <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
                 </View>
@@ -2574,7 +2574,7 @@ function AgentRow({
               <>
                 {membership ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null}
                 {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
-                {checkout}
+                {showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null}
               </>
             )}
             <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />

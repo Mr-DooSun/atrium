@@ -3,7 +3,7 @@ import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { indexTeamViews, type TeamAgentView } from "../shared/team/view";
 import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "../client/team/status";
-import { activeTeamMembers, excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation, projectTeamLeaderRoot, mergedTeamFoldNode } from "../client/team/sidebar-logic";
+import { activeTeamMembers, showTeamCheckout, excludedTeamRows, hideTeamWorktreeFolder, teamSessionTitle, teamSessionPresentation, projectTeamLeaderRoot, mergedTeamFoldNode } from "../client/team/sidebar-logic";
 import { ancestorRows, parentRowKeys } from "../client/collapse-logic";
 import type { TreeNode } from "../shared/tree";
 import * as viewModel from "../shared/team/view";
@@ -73,7 +73,9 @@ test("create and manage buttons have independent accessible actions", () => {
     const rendered = model.TeamSidebarButton({ action, p, onPress: () => calls.push(action) });
     const button = findAll(rendered, el => el.props.accessibilityRole === "button")[0];
     assert.equal(button.props.accessibilityLabel, action === "create" ? "createTeam" : "manageTeam");
-    button.props.onPress();
+    let stopped = false;
+    button.props.onPress({ stopPropagation() { stopped = true; } });
+    assert.equal(stopped, true);
   }
   assert.deepEqual(calls, ["create", "manage"]);
 });
@@ -276,4 +278,19 @@ test("team member summary excludes ended, missing and queued members while count
     member("active", "running"), member("idle", "idle"), member("historical", "archived"),
     member("missing", "missing"), member("queued", "queued"),
   ] }), { n: 2, running: 1 });
+});
+
+test("team sidebar hides only a checkout inherited from its explicit logical parent", () => {
+  const member = { ...team.leader, id: "member", agentId: "member-agent", roleId: "review", parentMemberId: null, task: "Review" };
+  const child = { ...member, id: "child", agentId: "child-agent", parentMemberId: member.id };
+  const own = { ...team, members: [member, child] };
+  const index = indexTeamViews([own]);
+  const memberView = index.byAgent("host", "member-agent")!;
+  const childView = index.byAgent("host", "child-agent")!;
+  assert.equal(showTeamCheckout(memberView, "workspace", true), false);
+  assert.equal(showTeamCheckout(memberView, "different", true), true);
+  assert.equal(showTeamCheckout(memberView, "workspace", false), true);
+  assert.equal(showTeamCheckout(childView, "workspace", true), false);
+  assert.equal(showTeamCheckout(index.byAgent("host", "lead-agent"), "workspace", true), true);
+  assert.equal(showTeamCheckout(undefined, "workspace", false), true);
 });

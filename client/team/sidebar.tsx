@@ -48,11 +48,11 @@ export function TeamSidebarButton({ action, onPress, p }: { action: "create" | "
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress}
+      onPress={event => { event.stopPropagation(); onPress(); }}
       hitSlop={4}
       style={({ pressed }) => ({ width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? p.pressed : "transparent" })}
     >
-      <Icon name={action === "create" ? "Users" : "Settings2"} size={14} color={p.muted} />
+      <Icon name={action === "create" ? "Users" : "Network"} size={14} color={p.muted} />
     </Pressable>
   );
 }
