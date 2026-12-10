@@ -42,10 +42,10 @@ const page = await context.newPage();
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
 page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-const btn = name => page.getByRole("button", { name, exact: typeof name === "string" });
-const exactText = name => page.getByText(name, { exact: true });
+const btn = name => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true });
+const exactText = name => page.getByText(name, { exact: true }).filter({ visible: true });
 const row = name => page.getByTestId("team-directory-row").filter({ hasText: name }).filter({ visible: true }).first();
-const graph = page.getByTestId("atrium-team-delegation-graph");
+const graph = page.getByTestId("atrium-team-delegation-graph").filter({ visible: true }).last();
 const shot = async name => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, name + ".png") });
