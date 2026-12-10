@@ -14,11 +14,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- Rebuild team creation as a goal, composition and review journey. Keep the first step focused on the goal and planner; disclose execution details and optional context separately. Review role summaries, edit only the settings needed, and approve the saved proposal before execution.
+- Replace the team directory's overlapping lifecycle filters with current and ended views, project search and a single creation entry. Open team dashboards directly from team management actions while keeping ordinary session navigation unchanged.
+- Add a live delegation map to team management with actual leader/member relationships, assigned tasks, provider models and session states. Select a session or unassigned role for its details; retain historical sessions, worktrees, limits and secondary operations behind disclosures. The map adapts to narrow layouts without inventing links or progress.
 - Plan role-specific AI selections from the current host's available provider profiles and models, favoring complementary Claude and GPT/Codex roles when appropriate rather than copying the team lead. Validate proposed selections against the actual execution workspace catalog.
-- Review generated teams in a compact role roster with model/profile summaries, expandable instructions, explicit manual configuration and a dedicated chat-based refinement request before approval. Show operating teams with compact session status cards and unassigned roles, with technical details on demand.
 
 ### Fixed
 
+- Reopen terminal team snapshot subscriptions and retain the last known roster during reconnect. Distinguish planning and proposal-ready drafts, identify duplicate project names by their paths, and prevent selection of a filtered-out project.
 - Prevent approval of a stale team proposal while the planner is processing a revision. Keep existing running sessions unchanged by draft edits.
 - Stop team proposals from drifting to a single provider family. A new team no longer pre-fills the lead AI remembered from an earlier team. The planner prompt and roster record whether the lead was inherited, chosen by the user or proposed, without quoting the lead's or the planner's model IDs. A first proposal with two or more roles must spread the roles themselves across Claude and GPT/Codex unless a single-family reason is given.
 
