@@ -11,7 +11,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Changed
 
 - Merge an operating team's title into its leader row, show the team status and checkout together, and present team members one level below without changing session ownership.
-- Replace project settings with an anchored menu and dedicated rename dialog. Hide projects from the sidebar instead of unregistering them; restore hidden projects from the sidebar footer without affecting their sessions or files.
+- Replace project settings with an anchored menu and dedicated rename dialog. Remove projects only from the sidebar instead of unregistering them; add them again via list options without affecting their sessions or files.
 
 ### Fixed
 

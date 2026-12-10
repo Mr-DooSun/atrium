@@ -95,7 +95,7 @@ export function HideProjectModal({
       p={p}
       labels={{
         heading: t("hideTitle"),
-        icon: "EyeOff",
+        icon: "FolderMinus",
         confirm: t("hideConfirm"),
         pending: t("hiding"),
         cancel: t("cancel"),
@@ -132,7 +132,7 @@ export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]
         })}
       >
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
-        <Icon name="EyeOff" size={13} color={p.muted} />
+        <Icon name="FolderPlus" size={13} color={p.muted} />
         <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 13, textAlign: "left" }}>
           {t("hiddenProjects", { n: hidden.length })}
         </Text>
