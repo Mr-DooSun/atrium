@@ -1,0 +1,166 @@
+// Browser-level acceptance test for the disposable --hold-ui daemon only.
+// Run after scripts/team-isolated-smoke.mjs prints UI READY and UI HOME.
+// Usage: ATRIUM_PLAYWRIGHT_DIR=/tmp/... node scripts/team-browser-smoke.mjs <url> <fixture-home> <artifact-dir>
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+
+const [uri, homeArg, artifactArg] = process.argv.slice(2);
+if (!uri || !homeArg || !artifactArg || !process.env.ATRIUM_PLAYWRIGHT_DIR) {
+  throw new Error("Specify the isolated fixture URL, UI HOME, artifact directory, and ATRIUM_PLAYWRIGHT_DIR.");
+}
+const origin = new URL(uri);
+const home = await realpath(homeArg);
+const temp = await realpath(tmpdir());
+assert.equal(origin.protocol, "http:");
+assert.equal(origin.hostname, "127.0.0.1");
+assert.ok(origin.port && origin.port !== "6767");
+assert.equal(origin.pathname, "/");
+assert.equal(dirname(home), temp);
+assert.match(basename(home), /^atrium-team-smoke-/);
+const config = JSON.parse(await readFile(join(home, "config.json"), "utf8"));
+assert.equal(config.daemon.listen, origin.host);
+assert.equal(config.daemon.relay.enabled, false);
+assert.equal(config.agents.providers.claude.enabled, false);
+assert.equal(config.agents.providers.codex.enabled, false);
+assert.ok(config.agents.providers["fixture-a"].command.some(value => value.endsWith("team-echo-agent.cjs")));
+assert.ok(config.agents.providers["fixture-b"].command.some(value => value.endsWith("team-echo-agent.cjs")));
+const hostId = (await readFile(join(home, "server-id"), "utf8")).trim();
+assert.ok(hostId);
+const out = resolve(artifactArg);
+await mkdir(out, { recursive: true });
+const require = createRequire(join(resolve(process.env.ATRIUM_PLAYWRIGHT_DIR), "package.json"));
+const { chromium } = require("playwright-core");
+const browser = await chromium.launch({
+  executablePath: process.env.ATRIUM_CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  headless: true,
+});
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", locale: "ko-KR" });
+const page = await context.newPage();
+const errors = [];
+page.on("pageerror", error => errors.push(error.message));
+page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+const btn = name => page.getByRole("button", { name, exact: typeof name === "string" });
+const exactText = name => page.getByText(name, { exact: true });
+const row = name => page.getByTestId("team-directory-row").filter({ hasText: name }).filter({ visible: true }).first();
+const graph = page.getByTestId("atrium-team-delegation-graph");
+const shot = async name => {
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, name + ".png") });
+  console.log("PASS:", name);
+};
+const directory = async () => {
+  await btn("에이전트 팀").click();
+  await row("fixture-ui-active").waitFor({ timeout: 20_000 });
+  assert.ok(page.url().includes(hostId + "/plugin/atrium-dev/surface/team-directory"));
+};
+const openTeam = async name => {
+  await row(name).getByRole("button", { name: new RegExp(name) }).first().click();
+  await graph.waitFor({ timeout: 20_000 });
+};
+const closeModal = async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+  const close = page.locator("#overlay-root").getByRole("button", { name: "닫기", exact: true });
+  if (await close.count()) await close.click();
+};
+const send = async (role, message) => {
+  await graph.getByRole("button", { name: role }).first().click();
+  await page.getByRole("textbox", { name: "세션에 보낼 메시지", exact: true }).fill(message);
+  await btn("메시지 보내기").click();
+  await page.waitForTimeout(200);
+  await closeModal();
+};
+
+try {
+  await page.goto(origin.href);
+  await btn("허용").click({ timeout: 25_000 });
+  await directory();
+  assert.equal(await row("Atrium UX browser fixture").count(), 0, "Use a fresh UI fixture, not an earlier smoke run");
+  await shot("01-directory");
+  await page.getByRole("tab", { name: /종료됨/ }).click();
+  await row("fixture-unmerged").getByRole("button", { name: /상세 보기/ }).click();
+  await btn("워크트리 확인").click();
+  await page.waitForTimeout(750);
+  await shot("02-history-inspection");
+  await page.getByRole("tab", { name: /현재 팀/ }).click();
+  await openTeam("fixture-ui-active");
+  await graph.getByRole("button", { name: /Reviewer/ }).click();
+  await page.locator("#overlay-root").getByText("Review sample source", { exact: true }).waitFor();
+  await shot("03-session-inspector");
+  await closeModal();
+  await btn("팀 작업").click();
+  await btn("팀 일시 중단").click();
+  await btn("팀 재개").waitFor({ timeout: 20_000 });
+  await shot("04-paused");
+  await btn("팀 재개").click();
+  await btn("팀 일시 중단").waitFor({ timeout: 20_000 });
+  await directory();
+  await openTeam("fixture-ui-completion");
+  await btn("완료 승인 및 종료").click();
+  await shot("05-completion-confirmation");
+  await btn("취소").click();
+  await directory();
+  await btn("새 팀").click();
+  await page.getByRole("radio", { name: "fixture-repo", exact: true }).click();
+  await shot("06-project-picker");
+  await btn("팀 만들기").click();
+  await page.getByTestId("team-creation-progress").waitFor();
+  await shot("07-goal");
+  assert.equal(await btn("팀 구성 제안받기").isEnabled(), false);
+  await page.getByRole("textbox", { name: "팀 목표", exact: true }).fill("Atrium UX browser fixture");
+  await page.getByTestId("team-provider").getByRole("button").click();
+  await exactText("fixture-a").click();
+  await btn("팀 구성 제안받기").click();
+  await shot("08-planning");
+  await page.getByTestId("team-proposal-overview").waitFor({ timeout: 45_000 });
+  await exactText("Frontend engineer").waitFor();
+  const box = await page.getByTestId("team-creation-footer").boundingBox();
+  assert.ok(box && box.y + box.height <= 1000.5);
+  await shot("09-proposal");
+  await page.setViewportSize({ width: 420, height: 900 });
+  await page.waitForTimeout(500);
+  const compactBox = await page.getByTestId("team-creation-footer").boundingBox();
+  assert.ok(compactBox && compactBox.y + compactBox.height <= 900.5);
+  await shot("10-proposal-compact");
+  await btn(/Reviewer ·/).click();
+  await page.getByRole("textbox", { name: "지시 사항", exact: true }).fill("Review fixture work and verify the UI");
+  assert.ok(!(await btn("팀 시작").count()) || !(await btn("팀 시작").isEnabled()), "Dirty proposal must not be approvable");
+  await shot("11-role-edit");
+  await btn("초안 저장").click();
+  await btn("팀 시작").waitFor();
+  await btn("팀 시작").click();
+  await shot("12-approval-compact");
+  await btn("팀 시작").last().click();
+  await graph.waitFor({ timeout: 45_000 });
+  await shot("13-team-started");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.waitForTimeout(500);
+  for (const [message, role] of [["fixture ui reviewer", "Reviewer"], ["fixture ui designer", "Product designer"], ["fixture ui engineer", "Frontend engineer"]]) {
+    await send(/팀장/, message);
+    await graph.getByRole("button", { name: new RegExp(role) }).waitFor({ timeout: 20_000 });
+  }
+  await send(/Product designer/, "fixture ui nested");
+  await graph.getByRole("button", { name: /Verify nested delegation/ }).waitFor({ timeout: 20_000 });
+  await shot("14-nested-map");
+  await send(/Frontend engineer/, "fixture ui running");
+  await graph.getByRole("button", { name: /Frontend engineer · 실행 중/ }).waitFor({ timeout: 15_000 });
+  await shot("15-live-map");
+  await graph.getByRole("button", { name: /Frontend engineer · 대기 상태/ }).waitFor({ timeout: 20_000 });
+  await shot("16-idle-map");
+  await page.setViewportSize({ width: 420, height: 900 });
+  await graph.scrollIntoViewIfNeeded();
+  await shot("17-map-compact");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await shot("18-map-light");
+  assert.deepEqual(errors, [], "Browser console errors");
+  console.log("PASS: Team browser smoke");
+} catch (error) {
+  await page.screenshot({ path: join(out, "failure.png") }).catch(() => {});
+  throw error;
+} finally {
+  await browser.close();
+}
