@@ -261,3 +261,55 @@ test("workspace presentation uses the actual member workspace/branch and ordinar
   assert.equal(findAll(panel.tree(), (el) => typeName(el) === "TeamManagementView").length, 0);
   assert.equal(findAll(panel.tree(), (el) => typeName(el) === "Note")[0]!.props.children, "noTeamForSession");
 });
+
+test("closing progress reads scoped diagnostics and only retries transient failures a bounded number of times", async () => {
+  const active = team();
+  const closing: TeamRecord = { ...active, status: "closing", leader: { ...active.leader!, status: "archived" } };
+  const { react, mount } = createReact({ runEffects: true });
+  const calls: string[] = [];
+  const timers = new Map<number, () => Promise<void>>();
+  let sequence = 0;
+  let issues: operations.TeamClosureIssue[] = [{ sessionId: closing.members[0].id, reason: "lookup" }];
+  const mod = loadClient<{ TeamClosureProgress: (props: any) => unknown }>("client/team/management-panel.tsx", ["TeamClosureProgress"], {
+    react,
+    globals: {
+      setTimeout: (fn: () => Promise<void>) => { const id = ++sequence; timers.set(id, fn); return id; },
+      clearTimeout: (id: number) => timers.delete(id),
+    },
+    modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string, values?: object) => values ? key + JSON.stringify(values) : key }),
+        useRpc: (contract: { name: string }) => async (input: unknown) => {
+          calls.push(contract.name);
+          assert.deepEqual(plain(input), { hostId: closing.hostId, id: closing.id });
+          return contract.name === "team.closure.inspect"
+            ? { status: "ready", hostId: closing.hostId, id: closing.id, revision: closing.revision, issues }
+            : { status: "saved", team: closing };
+        },
+      },
+      "../../shared/team/operations-rpc": operations,
+      "./management-logic": logic,
+      "./strings": {},
+    },
+  });
+  const props = { team: closing, p, disabled: false, onRecord: () => {} };
+  const view = mount(mod.TeamClosureProgress, props);
+  await flush();
+  const notes = () => findAll(view.tree(), el => typeName(el) === "Note").map(el => el.props.children);
+  assert.ok(notes().some(value => value === 'closingProgress{"done":1,"total":2}'));
+  assert.ok(notes().some(value => value === closing.members[0].id + ": closingLookup"));
+  assert.equal(timers.size, 1);
+  for (let i = 0; i < 3; i++) {
+    const [id, fn] = [...timers][0];
+    timers.delete(id);
+    await fn();
+  }
+  assert.equal(calls.filter(name => name === "team.refresh").length, 3);
+  assert.equal(timers.size, 0);
+  issues = [{ sessionId: closing.members[0].id, reason: "ownership" }];
+  view.update({ ...props, disabled: true });
+  view.update(props);
+  await flush();
+  assert.ok(notes().some(value => value === closing.members[0].id + ": closingOwnership"));
+  assert.equal(timers.size, 0);
+});
