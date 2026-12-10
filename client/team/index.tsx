@@ -16,7 +16,7 @@ export const TEAM_WORKSPACE_PANEL = "agent-team";
 
 export function TeamDirectorySidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   const { t } = useTranslation(teamText);
-  return <SidebarRow icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN}
+  return <SidebarRow icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN || currentScreen?.screenId === TEAM_SCREEN}
     onPress={() => openScreen({ screenId: TEAM_DIRECTORY_SCREEN })} />;
 }
 
