@@ -5,7 +5,8 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord } from "../../shared/team/model";
 import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
 import { teamDisplayState, waitingRoles, type TeamAgentView } from "../../shared/team/view";
-import type { Palette } from "../look";
+import { TITLE_LINE, type Palette } from "../look";
+import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
 import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "./status";
 import { activeTeamMembers, teamSessionPresentation } from "./sidebar-logic";
@@ -56,8 +57,20 @@ export function TeamSidebarButton({ action, onPress, p }: { action: "create" | "
     </Pressable>
   );
 }
-export function TeamAgentMark({ view, p }: { view: TeamAgentView; p: Palette }) {
-  return <Icon name={view.kind === "leader" ? "Crown" : view.kind === "previous-leader" ? "UserRound" : "Users"} size={15} color={p.muted} />;
+/** The model logo says which AI runs the session; a small corner badge says it belongs to a team (crown for the lead). */
+export function TeamAgentMark({ view, provider, p }: { view: TeamAgentView; provider?: string | null; p: Palette }) {
+  const mark = provider ? providerMark(provider) : null;
+  const badge = view.kind === "leader" ? "Crown" : view.kind === "previous-leader" ? "UserRound" : "Users";
+  return (
+    <View accessible accessibilityLabel={provider ?? badge} style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}>
+      {mark ? <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} /> : <Icon name={badge} size={15} color={p.muted} />}
+      {mark ? (
+        <View style={{ position: "absolute", right: -4, bottom: 0, width: 10, height: 10, borderRadius: 5, alignItems: "center", justifyContent: "center", backgroundColor: p.background }}>
+          <Icon name={badge} size={8} color={view.kind === "leader" ? p.warning : p.muted} />
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function roleTitle(view: TeamAgentView, t: (key: "leader" | "previousLeader" | "planner" | "role") => string) {

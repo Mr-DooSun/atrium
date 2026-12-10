@@ -28,7 +28,7 @@ const p = { muted: "#777", danger: "#f00", running: "#00f", warning: "#fa0", pre
 function client() {
   const { react } = createReact();
   return loadClient<{
-    TeamAgentMark: (props: { view: TeamAgentView; p: typeof p }) => unknown;
+    TeamAgentMark: (props: { view: TeamAgentView; provider?: string; p: typeof p }) => unknown;
     TeamAnnotation: (props: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: typeof p }) => unknown;
     TeamLeaderDetails: (props: { team: typeof team; customName?: string; checkout: unknown; p: typeof p }) => unknown;
     TeamWaitingRows: (props: { team: typeof team; indent: number; compact?: boolean; p: typeof p }) => unknown;
@@ -44,6 +44,8 @@ function client() {
       "./strings": { teamText: {} },
       "./status": { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS },
       "./sidebar-logic": { activeTeamMembers, teamSessionPresentation },
+      "../look": { TITLE_LINE: 20 },
+      "../provider-icons": { providerMark: (id: string) => id === "claude" ? { svg: "<svg/>", color: null } : null },
     },
   });
 }
@@ -57,6 +59,9 @@ test("leader annotation displays explicit team, role and session state", () => {
   assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "leader", inOwnTeam: true, p})), "sessionIdle");
   assert.equal(textOf(TeamAnnotation({view: membership, rowTitle: "leader", customName: "# My name", inOwnTeam: true, p})), "# My name · sessionIdle");
   assert.equal(findAll(TeamAgentMark({ view: membership, p }), el => typeName(el) === "Icon")[0]?.props.name, "Crown");
+  const branded = findAll(TeamAgentMark({ view: membership, provider: "claude", p }), el => typeName(el) === "Icon");
+  assert.equal(branded[0]?.props.icon?.svg, "<svg/>", "the model logo leads");
+  assert.equal(branded[1]?.props.name, "Crown", "the team role stays as a corner badge");
 });
 
 test("planned roles are plain decoration rows with no press or drag targets", () => {

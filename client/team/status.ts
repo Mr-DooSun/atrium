@@ -1,9 +1,20 @@
-import type { TeamMemberStatus, TeamSessionStatus, TeamStatus, TeamWorktree } from "../../shared/team/model";
+import type { TeamMemberStatus, TeamRecord, TeamSessionStatus, TeamStatus, TeamWorktree } from "../../shared/team/model";
+import { proposalState } from "./form";
 
 export const TEAM_STATUS = {
   draft: "statusDraft", starting: "statusStarting", active: "statusActive", paused: "statusPaused", "completion-pending": "statusCompletionPending",
   closing: "statusClosing", closed: "statusClosed", cancelled: "statusCancelled",
 } as const satisfies Record<TeamStatus, string>;
+
+/** A draft whose planner is still starting or designing the team reads as "generating", not a plain draft. */
+export function isTeamGenerating(team: TeamRecord): boolean {
+  const state = proposalState(team);
+  return state === "proposalStarting" || state === "proposalAnalyzing";
+}
+
+export function teamStatusLabel(team: TeamRecord): (typeof TEAM_STATUS)[TeamStatus] | "statusGenerating" {
+  return isTeamGenerating(team) ? "statusGenerating" : TEAM_STATUS[team.status];
+}
 export const TEAM_SESSION_STATUS = {
   creating: "sessionCreating", "creation-failed": "sessionCreationFailed", idle: "sessionIdle", running: "sessionRunning",
   blocked: "sessionBlocked", failed: "sessionFailed", missing: "sessionMissing", archived: "sessionArchived", cancelled: "sessionCancelled",

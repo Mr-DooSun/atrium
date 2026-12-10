@@ -17,6 +17,7 @@ features or behavior changes go in a minor release (0.2.0).
 - Rebuild team creation as a goal, composition and review journey. Keep the first step focused on the goal and planner; disclose execution details and optional context separately. Review role summaries, edit only the settings needed, and approve the saved proposal before execution.
 - Replace the team directory's overlapping lifecycle filters with current and ended views, project search and a single creation entry. Open team dashboards directly from team management actions while keeping ordinary session navigation unchanged.
 - Add a live delegation map to team management with actual leader/member relationships, assigned tasks, provider models and session states. Select a session or unassigned role for its details; retain historical sessions, worktrees, limits and secondary operations behind disclosures. The map adapts to narrow layouts without inventing links or progress.
+- Show generating status for drafts whose planner is active, edit limits in place after opening the limits disclosure (a blank value means unlimited), and show provider marks with team-role badges on sidebar rows.
 - Plan role-specific AI selections from the current host's available provider profiles and models, favoring complementary Claude and GPT/Codex roles when appropriate rather than copying the team lead. Validate proposed selections against the actual execution workspace catalog.
 
 ### Fixed

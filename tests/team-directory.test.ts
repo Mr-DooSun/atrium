@@ -217,7 +217,7 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   const planner = { id: "planner", ai, agentId: "planner-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
   h.setRecords([{ ...draft, planner }]);
   h.elements("Field")[0]!.props.onChange(" ");
-  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalAnalyzing")));
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusGenerating")));
   h.setRecords([{ ...draft, planner: { ...planner, status: "blocked" } }]);
   h.elements("Field")[0]!.props.onChange("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
@@ -236,4 +236,16 @@ test("duplicate projects are distinguishable and a filtered-away project cannot 
   assert.equal(h.action("createTeam")[0]!.props.disabled, true);
   h.elements("Pressable").find(el => el.props.accessibilityLabel === "Project 5")!.props.onPress();
   assert.equal(h.action("createTeam")[0]!.props.disabled, false);
+});
+
+test("a draft whose planner is still starting or designing shows as generating", () => {
+  const draft = fixture("gen", "p1", "draft");
+  const planner = (plannerStatus: string, extra = {}) => ({ ...draft, planner: { id: "planner-1", agentId: "agent-1", workspaceId: null, ai, status: plannerStatus, createdAt: now, ...extra } }) as TeamRecord;
+  assert.equal(status.teamStatusLabel(draft), "statusDraft");
+  assert.equal(status.teamStatusLabel(planner("creating")), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("running")), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("idle", { pendingMessage: { id: "m", message: "x", createdAt: now } })), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("idle")), "statusDraft");
+  assert.equal(status.teamStatusLabel(planner("blocked")), "statusDraft");
+  assert.equal(status.teamStatusLabel(fixture("act", "p1", "active")), "statusActive");
 });

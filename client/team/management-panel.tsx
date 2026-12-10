@@ -9,7 +9,7 @@ import { Action, Field, Note } from "./controls";
 import { newTeamId } from "./form";
 import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, type TeamSessionEntry } from "./management-logic";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_SESSION_STATUS, TEAM_STATUS, TEAM_WORKTREE_STATUS } from "./status";
+import { TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, teamStatusLabel, isTeamGenerating } from "./status";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
 import { sessionTone, teamGraph } from "./dashboard-logic";
@@ -337,12 +337,12 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const openLeader = team.leader && sessionControlAvailability(team, { kind: "leader", session: team.leader }).open && navigation;
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
   const titleColor = team.status === "active" ? p.success :
-    completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" ? p.running : p.muted;
+    completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   return <View style={{ gap: 20 }}>
     <View style={{ gap: 12 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: titleColor }} />
-        <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t(TEAM_STATUS[team.status])}</Text>
+        <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t(teamStatusLabel(team))}</Text>
       </View>
       <Text selectable accessibilityRole="header" style={{ color: p.foreground, fontSize: 27, fontWeight: "700", lineHeight: 34 }}>{team.composition.name}</Text>
       <Text selectable numberOfLines={longGoal && !goalExpanded ? 3 : undefined} style={{ color: p.muted, fontSize: 14, lineHeight: 21 }}>{team.composition.goal}</Text>

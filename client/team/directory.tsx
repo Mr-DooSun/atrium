@@ -8,7 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette } from "../theme";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS } from "./status";
+import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, isTeamGenerating } from "./status";
 import { teamText } from "./strings";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
@@ -150,7 +150,7 @@ function Directory(props: PluginScreenProps) {
       const expanded = expandedId === team.id;
       const state = teamDisplayState(team);
       const proposal = proposalState(team);
-      const statusLabel = t(proposal ?? TEAM_DISPLAY_STATUS[state]);
+      const statusLabel = t(isTeamGenerating(team) ? "statusGenerating" : proposal ?? TEAM_DISPLAY_STATUS[state]);
       const tone = proposal === "proposalFailed" || state === "error" ? p.danger : proposal === "proposalBlocked" || state === "blocked" || state === "completion-pending" ? p.warning
         : proposal === "proposalAnalyzing" || proposal === "proposalStarting" || state === "running" || state === "closing" ? p.running : state === "closed" ? p.success : p.muted;
       return <View key={team.id} testID="team-directory-row" style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 14, overflow: "hidden", backgroundColor: p.background }}>

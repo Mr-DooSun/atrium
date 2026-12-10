@@ -876,13 +876,18 @@ test("proposal overview hides limit controls initially and allows disclosing the
     composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette,
     editor: { form: initial, disabled: false, onPatch: value => patches.push(value), onAddRole() {}, onRemoveRole() {}, onRolePatch() {} },
   });
-  const fields = () => findAll(h.tree(), el => typeName(el) === "SettingsSwitch");
+  const fields = () => findAll(h.tree(), el => typeName(el) === "Field" && ["maxConcurrent", "maxTotal", "maxDepth"].includes(el.props.label));
   const toggle = () => findAll(h.tree(), el => el.props.testID === "team-limits-disclosure")[0]!.props.onPress();
   assert.equal(fields().length, 0);
   toggle();
   assert.equal(fields().length, 3);
-  fields()[0]!.props.onValueChange(true);
-  assert.deepEqual(plain(patches[0]?.limits), { ...initial.limits, concurrentMembers: null });
+  const input = fields()[0]!.props;
+  assert.equal(input.value, String(initial.limits.concurrentMembers));
+  assert.equal(input.placeholder, "unlimited");
+  input.onChange("7");
+  input.onChange(" ");
+  assert.deepEqual(plain(patches[0]?.limits), { ...initial.limits, concurrentMembers: "7" });
+  assert.deepEqual(plain(patches[1]?.limits), { ...initial.limits, concurrentMembers: null });
   toggle();
   assert.equal(fields().length, 0);
 });

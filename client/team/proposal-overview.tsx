@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { DEFAULT_TEAM_LIMITS, type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
+import { type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, type TeamForm, type RoleForm } from "./form";
@@ -154,18 +154,16 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
         <Text style={{ flex: 1, color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t("limits")}</Text>
         <Icon name={limitsExpanded ? "ChevronUp" : "ChevronDown"} color={p.muted} size={16} />
       </Pressable>
-      {limitsExpanded && <View style={{ paddingHorizontal: 8, gap: 16 }}>
-        {limits.map(({ key, label, value }) => editor
-          ? <View key={key} style={{ gap: 4 }}>
-            <SettingsSwitch label={label + " · " + t("unlimited")} disabled={editor.disabled} value={value === null}
-              onValueChange={(unlimited) => editor.onPatch({ limits: { ...editor.form.limits, [key]: unlimited ? null : String(DEFAULT_TEAM_LIMITS[key]) } })} />
-            {value !== null && <Field label={label} p={p} value={String(value)} numeric disabled={editor.disabled}
-              onChange={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next } })} />}
-          </View>
-          : <View key={key} style={{ flexDirection: "row", gap: 12 }}>
-            <Text style={{ color: p.muted, flex: 1, fontSize: 13, lineHeight: 20 }}>{label}</Text>
-            <Text style={{ color: p.foreground, flexShrink: 1, fontSize: 13, fontWeight: "600" }}>{value ?? t("unlimited")}</Text>
-          </View>)}
+      {limitsExpanded && <View style={{ paddingHorizontal: 8, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {limits.map(({ key, label, value }) => <View key={key} style={{ flexBasis: 160, flexGrow: 1, minWidth: 0, gap: 4, padding: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 10, backgroundColor: p.hover }}>
+          {editor
+            ? <Field label={label} p={p} value={value === null ? "" : String(value)} placeholder={t("unlimited")} numeric disabled={editor.disabled}
+                onChange={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next.trim() ? next : null } })} />
+            : <>
+                <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{label}</Text>
+                <Text style={{ color: p.foreground, fontSize: 15, fontWeight: "600" }}>{value ?? t("unlimited")}</Text>
+              </>}
+        </View>)}
       </View>}
     </View>
   </View>;
