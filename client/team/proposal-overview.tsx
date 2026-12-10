@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { DEFAULT_TEAM_LIMITS, type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
+import { type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, type TeamForm, type RoleForm } from "./form";
@@ -95,7 +95,6 @@ export function TeamProposalOverview({ composition, catalog, p, editor }: {
 }) {
   const { t } = useTranslation(teamText);
   const [goalExpanded, setGoalExpanded] = useState(false);
-  const [limitsExpanded, setLimitsExpanded] = useState(false);
   const shown = editor?.form ?? composition;
   const profileCounts = new Map<string, number>();
   for (const ai of [shown.leaderAi, ...shown.roles.map(role => role.ai)]) {
@@ -138,22 +137,16 @@ export function TeamProposalOverview({ composition, catalog, p, editor }: {
     </TeamSection>
     <TeamSection p={p} title={t("limits")}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {limits.map(({ label, value }) => <View key={label} style={{ flexBasis: 120, flexGrow: 1, minWidth: 0, gap: 4, padding: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 8, backgroundColor: p.hover }}>
-          <Text style={{ color: p.foreground, fontSize: 15, fontWeight: "600" }}>{value ?? t("unlimited")}</Text>
+        {limits.map(({ key, label, value }) => <View key={key} style={{ flexBasis: 120, flexGrow: 1, minWidth: 0, gap: 4, padding: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 8, backgroundColor: p.hover }}>
+          {editor
+            // Edit in place: clearing the number means unlimited, so no separate edit form is needed.
+            ? <TextInput accessibilityLabel={label} value={value === null ? "" : String(value)} placeholder={t("unlimited")} placeholderTextColor={p.muted}
+              keyboardType="numeric" editable={!editor.disabled} onChangeText={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next.trim() ? next : null } })}
+              style={{ color: p.foreground, fontSize: 15, fontWeight: "600", padding: 0, margin: 0, opacity: editor.disabled ? 0.75 : 1 }} />
+            : <Text style={{ color: p.foreground, fontSize: 15, fontWeight: "600" }}>{value ?? t("unlimited")}</Text>}
           <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{label}</Text>
         </View>)}
       </View>
-      {editor && <>
-        <Action label={t(limitsExpanded ? "directoryHideDetails" : "manualEdit")} p={p} compact onPress={() => setLimitsExpanded(value => !value)} />
-        {limitsExpanded && <View style={{ gap: 8 }}>
-          {limits.map(({ key, label, value }) => <View key={key} style={{ gap: 4 }}>
-            <SettingsSwitch label={label + " · " + t("unlimited")} disabled={editor.disabled} value={value === null}
-              onValueChange={(unlimited) => editor.onPatch({ limits: { ...editor.form.limits, [key]: unlimited ? null : String(DEFAULT_TEAM_LIMITS[key]) } })} />
-            {value !== null && <Field label={label} p={p} value={String(value)} numeric disabled={editor.disabled}
-              onChange={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next } })} />}
-          </View>)}
-        </View>}
-      </>}
     </TeamSection>
   </View>;
 }

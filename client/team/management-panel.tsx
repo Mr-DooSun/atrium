@@ -9,7 +9,7 @@ import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
 import { newTeamId } from "./form";
 import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, type TeamSessionEntry } from "./management-logic";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_SESSION_STATUS, TEAM_STATUS, TEAM_WORKTREE_STATUS } from "./status";
+import { TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, teamStatusLabel } from "./status";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
 
@@ -323,7 +323,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     <TeamSection p={p} title={team.composition.name}>
       <TeamCard p={p}>
         <View style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: 6, backgroundColor: p.background, paddingHorizontal: 8, paddingVertical: 4 }}>
-          <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: team.status === "active" ? p.success : team.status === "completion-pending" || team.status === "paused" ? p.warning : p.foreground }}>{t(TEAM_STATUS[team.status])}</Text>
+          <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: team.status === "active" ? p.success : team.status === "completion-pending" || team.status === "paused" ? p.warning : p.foreground }}>{t(teamStatusLabel(team))}</Text>
         </View>
         <Detail label={t("goal")} value={team.composition.goal} p={p} />
         <View accessibilityLabel={t("executionState")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
