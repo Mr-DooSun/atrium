@@ -215,7 +215,7 @@ function Directory(props: PluginScreenProps) {
       <Modal.Content>
         <Note p={p}>{t("directoryChooseProject")}</Note>
         {options.length > 6 && <Field p={p} label={t("directoryProjectSearch")} value={projectQuery} onChange={setProjectQuery} />}
-        <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 6 }}>
+        <ScrollView style={{ maxHeight: 320, flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 6 }}>
           <View accessibilityRole="radiogroup" style={{ gap: 6 }}>
           {visibleProjects.map(option => <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ checked: option.id === projectId }} accessibilityLabel={distinctName(option)} onPress={() => setProjectId(option.id)}
             style={({ pressed }) => ({ flexDirection: "row", gap: 12, alignItems: "center", padding: 12, minHeight: 48, borderWidth: 1, borderColor: option.id === projectId ? p.running : p.guide, backgroundColor: pressed || option.id === projectId ? p.hover : p.background, borderRadius: 10 })}>
@@ -228,8 +228,10 @@ function Directory(props: PluginScreenProps) {
           </View>
         </ScrollView>
         {!options.length && <Note p={p}>{t("scopeUnavailable")}</Note>}
-        <Action p={p} primary label={t("createTeam")} disabled={!visibleProjects.some(option => option.id === projectId)} onPress={() => { setCreating(false); openTeamScreen(hostId, projectId); }} />
-        <Action p={p} label={t("cancel")} onPress={() => setCreating(false)} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>
+          <Action p={p} label={t("cancel")} onPress={() => setCreating(false)} />
+          <Action p={p} primary label={t("createTeam")} disabled={!visibleProjects.some(option => option.id === projectId)} onPress={() => { setCreating(false); openTeamScreen(hostId, projectId); }} />
+        </View>
       </Modal.Content>
     </Modal>
     <Modal title={t(confirmLabel)} open={!!confirmation} onOpenChange={open => { if (!open && !busyRef.current) setConfirmation(null); }}>
@@ -239,8 +241,10 @@ function Directory(props: PluginScreenProps) {
         <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
         {!confirmValid && <Note p={p} error>{t("conflict")}</Note>}
         {error && <Note p={p} error>{t("operationFailed")}</Note>}
-        <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid} onPress={confirmAction} />
-        <Action p={p} label={t("cancel")} disabled={busy} onPress={() => setConfirmation(null)} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+          <Action p={p} label={t("cancel")} disabled={busy} onPress={() => setConfirmation(null)} />
+          <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid} onPress={confirmAction} />
+        </View>
       </Modal.Content>
     </Modal>
   </ScrollView>;

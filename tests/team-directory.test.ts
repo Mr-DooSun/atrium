@@ -26,11 +26,12 @@ function setup() {
   const calls: any[] = [];
   let inspectionRows: any[] = [];
   let workspaceSnapshots: any[] = [];
+  let projectSnapshots = [{ id: "p1", displayName: "One", rootPath: "/one" }, { id: "p2", displayName: "Two", rootPath: "/two" }];
   const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
     react, modules: {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
-        useProjects: ({ groupBy }: any) => [{ key: groupBy({ displayName: "One", rootPath: "/one" }), items: [{ id: "p1" }] }, { key: groupBy({ displayName: "Two", rootPath: "/two" }), items: [{ id: "p2" }] }],
+        useProjects: ({ groupBy }: any) => projectSnapshots.map(project => ({ key: groupBy(project), items: [{ id: project.id }] })),
         useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
         useRpc: (contract: { name: string }) => async (input: unknown) => {
           calls.push([contract.name, plain(input)]);
@@ -48,7 +49,7 @@ function setup() {
   const action = (label: string) => elements("Action").filter(el => el.props.label === label);
   const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
   const details = (index = 0) => elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryDetails · "))[index]!.props.onPress();
-  return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
+  return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
 }
 test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
   const h = setup();
@@ -208,4 +209,31 @@ test("a lost stream retains last known teams and reveals a refresh action", () =
   assert.deepEqual(h.titles(), ["alpha", "beta"]);
   assert.equal(h.action("refreshTeams").length, 1);
   assert.ok(h.elements("Note").some(el => el.props.children === "updatesUnavailable"));
+});
+
+test("planning drafts distinguish running, blocked and ready proposals", () => {
+  const h = setup();
+  const draft = fixture("planning", "p1", "draft");
+  const planner = { id: "planner", ai, agentId: "planner-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
+  h.setRecords([{ ...draft, planner }]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalAnalyzing")));
+  h.setRecords([{ ...draft, planner: { ...planner, status: "blocked" } }]);
+  h.elements("Field")[0]!.props.onChange("");
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
+  h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalReady")));
+});
+
+test("duplicate projects are distinguishable and a filtered-away project cannot be submitted", () => {
+  const h = setup();
+  h.setProjects(Array.from({ length: 7 }, (_, i) => ({ id: "p" + i, displayName: i < 3 ? "Same" : "Project " + i, rootPath: "/repo/" + i })));
+  h.elements("Field")[0]!.props.onChange(" ");
+  h.action("newTeam")[0]!.props.onPress();
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel === "Same · /repo/2" && el.props.accessibilityState.checked));
+  h.elements("Field").find(el => el.props.label === "directoryProjectSearch")!.props.onChange("Project 5");
+  assert.equal(h.action("createTeam")[0]!.props.disabled, true);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "Project 5")!.props.onPress();
+  assert.equal(h.action("createTeam")[0]!.props.disabled, false);
 });
