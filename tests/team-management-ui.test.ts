@@ -330,3 +330,13 @@ test("operating overview distinguishes unassigned roles from real sessions and h
   h.action("directoryHideDetails").onPress();
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "TeamConfigurationSummary").length, 0);
 });
+
+test("archived planner history is folded below current and waiting roles", () => {
+  const active = { ...team(), planner: { ...session("planner"), status: "archived" as const } };
+  const h = setup(active);
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 2);
+  h.action("sessionHistory (1) · directoryDetails").onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 3);
+  h.action("sessionHistory (1) · directoryHideDetails").onPress();
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 2);
+});

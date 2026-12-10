@@ -252,10 +252,13 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [configurationExpanded, setConfigurationExpanded] = useState(false);
   const [worktreesExpanded, setWorktreesExpanded] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const locked = disabled || busy;
   const controls = teamControlAvailability(team);
   const counts = teamMemberCounts(team);
   const sessions = teamSessions(team);
+  const historical = sessions.filter(({ session }) => ["archived", "removed", "cancelled"].includes(session.status));
+  const current = sessions.filter(({ session }) => !["archived", "removed", "cancelled"].includes(session.status));
   const completion = team.status === "completion-pending";
   const sessionState = (states: readonly string[]) => sessions.filter(({ session }) => states.includes(session.status)).length;
   const stateSummary = [
@@ -355,7 +358,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       </TeamCard>
     </TeamSection>
     <TeamSection p={p} title={t("sessions")}>
-      {sessions.map((entry) => <SessionCard key={entry.session.id} team={team} entry={entry} p={p} navigation={navigation} disabled={locked} run={run}
+      {current.map((entry) => <SessionCard key={entry.session.id} team={team} entry={entry} p={p} navigation={navigation} disabled={locked} run={run}
         onArchive={(selected) => {
           if (!locked && sessionControlAvailability(team, selected).archive) {
             setConfirm({ command: "archive", revision: team.revision, sessionId: selected.session.id, agentId: selected.session.agentId, queued: selected.session.status === "queued" });
@@ -368,7 +371,10 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         </View>
         <AiSummary ai={role.ai} p={p} />
       </TeamCard>)}
-      {sessions.length === 0 && waiting.length === 0 && <Note p={p}>{t("noSessions")}</Note>}
+      {current.length === 0 && waiting.length === 0 && historical.length === 0 && <Note p={p}>{t("noSessions")}</Note>}
+      {historical.length > 0 && <Action p={p} compact label={t("sessionHistory") + " (" + historical.length + ") · " + t(historyExpanded ? "directoryHideDetails" : "directoryDetails")} onPress={() => setHistoryExpanded(value => !value)} />}
+      {historyExpanded && historical.map(entry => <SessionCard key={entry.session.id} entry={entry} team={team} p={p} navigation={navigation} disabled={locked} run={run}
+        onArchive={() => { /* Historical sessions cannot be archived again. */ }} />)}
     </TeamSection>
     <TeamSection p={p} title={t("worktrees")}>
       {team.worktrees.length > 0 && <Action compact label={t(worktreesExpanded ? "directoryHideDetails" : "directoryDetails") + " (" + team.worktrees.length + ")"} p={p} onPress={() => setWorktreesExpanded(value => !value)} />}
