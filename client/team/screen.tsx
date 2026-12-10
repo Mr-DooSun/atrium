@@ -499,7 +499,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {record !== null && !waitingForFirstProposal && <>
       <TeamSection p={p} title={t("leader")}>
         <TeamCard p={p}>
-          <TeamAiSelect catalog={catalog} value={shownForm.leaderAi} onChange={(leaderAi) => patch({ leaderAi })} disabled={!editable} />
+          <TeamAiSelect catalog={catalog} value={shownForm.leaderAi} onChange={(leaderAi) => patch({ leaderAi, leaderAiSource: "user" })} disabled={!editable} />
           <Field label={t("instructions")} p={p} value={shownForm.leaderInstructions} onChange={(leaderInstructions) => patch({ leaderInstructions })} multiline disabled={!editable} />
           {record.leader?.agentId && navigation && <Action label={t("openConversation")} p={p} onPress={() => openAgent(record.leader!.agentId!)} />}
         </TeamCard>

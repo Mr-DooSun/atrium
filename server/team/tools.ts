@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, leaderAiSource, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -44,7 +44,8 @@ function answer(result: TeamOperationResult, project: (team: TeamRecord) => unkn
 function roster(team: TeamRecord) {
   return {
     teamId: team.id, revision: team.revision, goal: team.composition.goal, status: team.status, limits: team.composition.limits,
-    plannerAi: team.composition.plannerAi, leaderAi: team.composition.leaderAi,
+    // The planner's own selection is omitted: it is not a team member and only anchors role choices.
+    leaderAi: team.composition.leaderAi, leaderAiSource: leaderAiSource(team.composition),
     leaderInstructions: team.composition.leaderInstructions,
     roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions })),
     leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,

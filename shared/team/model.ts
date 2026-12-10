@@ -50,6 +50,8 @@ export const TeamCompositionSchema = z.strictObject({
   goal: textSchema,
   plannerAi: AiSelectionSchema,
   leaderAi: AiSelectionSchema,
+  /** Where the lead AI came from. Absent on drafts saved before this field existed. */
+  leaderAiSource: z.enum(["inherited", "user", "planner"]).optional(),
   leaderInstructions: z.string(),
   limits: TeamLimitsSchema,
   roles: z.array(TeamRoleSchema),
@@ -61,6 +63,14 @@ export const TeamCompositionSchema = z.strictObject({
   }
 });
 export type TeamComposition = z.infer<typeof TeamCompositionSchema>;
+export type LeaderAiSource = NonNullable<TeamComposition["leaderAiSource"]>;
+
+/** A lead AI that nobody chose is only a placeholder copied from the planner. Older drafts have
+ * no source; treat a lead identical to the planner as inherited and anything else as chosen. */
+export function leaderAiSource(composition: Pick<TeamComposition, "plannerAi" | "leaderAi" | "leaderAiSource">): LeaderAiSource {
+  if (composition.leaderAiSource) return composition.leaderAiSource;
+  return JSON.stringify(composition.leaderAi) === JSON.stringify(composition.plannerAi) ? "inherited" : "user";
+}
 
 /** Team lifecycle is independent of the observed status of its sessions. */
 export const TeamStatusSchema = z.enum([

@@ -15,7 +15,7 @@ import { registerTeamAgentTools } from "../server/team/tools.ts";
 import { projectProviderCatalog, type CatalogProvider } from "../server/team/provider-catalog.ts";
 import { completedTurnContainsMessage } from "../server/team/turn-message.ts";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
-import { DEFAULT_TEAM_LIMITS, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
+import { DEFAULT_TEAM_LIMITS, leaderAiSource, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
 import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
 
 const hostId = "test-host";
@@ -161,7 +161,10 @@ test("planner proposes only a draft, approval archives planner and starts only l
   assert.match(planner.planner!.launchPrompt!, /actually call team_propose before ending your turn/);
   assert.match(planner.planner!.launchPrompt!, /Choose AI per role, not per planner/);
   assert.match(planner.planner!.launchPrompt!, /Claude and GPT\/Codex/);
-  assert.ok(planner.planner!.launchPrompt!.includes(JSON.stringify(composition.leaderAi)));
+  // The prompt describes the lead's provenance but never quotes an AI selection that could anchor role choices.
+  assert.ok(!planner.planner!.launchPrompt!.includes(JSON.stringify(composition.leaderAi)));
+  assert.ok(!planner.planner!.launchPrompt!.includes(composition.leaderAi.providerId));
+  assert.match(planner.planner!.launchPrompt!, /Lead \(coordinator\) AI: not chosen yet/);
   const actor = f.actor(planner, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, workspaceId)?.kind, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, "foreign-workspace"), null);
@@ -385,6 +388,9 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   const readRoster = result.tools.find(tool => tool.name === "team_roster")!;
   const roster = await readRoster.execute({}, context as never);
   assert.match(JSON.stringify(roster.structuredContent), /providerCatalog.*example-profile.*example-model/);
+  const rosterResult = (roster.structuredContent as { result: Record<string, unknown> }).result;
+  assert.equal("plannerAi" in rosterResult, false);
+  assert.equal(rosterResult.leaderAiSource, "inherited");
   const unauthorized = await propose.execute({ leaderInstructions: "x", roles: [] }, { ...context, agent: { ...context.agent, id: "foreign" } } as never);
   assert.equal(unauthorized.isError, true);
   const ok = await propose.execute({ leaderInstructions: "Approved draft.", roles: [role] }, context as never);
@@ -787,4 +793,35 @@ test("automatic proposal allocates equivalent Claude profiles by quota, preservi
   assert.deepEqual(pinned.composition.roles.map(role => role.ai), [low, low]);
   const revised = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [...pinned.composition.roles, { ...role, id: "new-role", ai: low }] }));
   assert.deepEqual(revised.composition.roles.map(role => role.ai), [low, low, high]);
+});
+
+test("lead provenance: a user-chosen lead is described without IDs, a remembered lead no longer counts as inherited, and a proposed lead is recorded", async t => {
+  const gpt = { providerId: "codex", modelId: "gpt-coding", thinkingOptionId: null, modeId: null };
+  const claude = { providerId: "claude-profile", modelId: "claude-model", thinkingOptionId: null, modeId: null };
+  const catalog = projectProviderCatalog([
+    { provider: gpt.providerId, status: "ready", enabled: true, models: [{ provider: gpt.providerId, id: gpt.modelId, label: "GPT" }] },
+    { provider: claude.providerId, status: "ready", enabled: true, models: [{ provider: claude.providerId, id: claude.modelId, label: "Claude" }] },
+  ]);
+  const f = await fixture(t, { ...composition, plannerAi: claude, leaderAi: gpt, leaderAiSource: "user", roles: [] }, undefined, { catalog });
+  const planner = saved(await f.operations.startPlanner(teamId, 0));
+  assert.match(planner.planner!.launchPrompt!, /Lead \(coordinator\) AI: chosen by the user/);
+  assert.ok(!planner.planner!.launchPrompt!.includes(gpt.modelId));
+  const actor = f.actor(planner, "planner");
+  const build = { ...role, ai: gpt };
+  const review = { ...role, id: "reviewer", name: "Independent reviewer", ai: gpt };
+  // A lead from the other family does not excuse two roles that share one family.
+  assert.deepEqual(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [build, review], leaderAi: claude }),
+    { status: "error", code: "mixed-provider-required" });
+  const mixed = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [build, { ...review, ai: claude }] }));
+  assert.deepEqual(mixed.composition.leaderAi, gpt);
+  assert.equal(mixed.composition.leaderAiSource, "user");
+  const relead = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: mixed.composition.roles, leaderAi: claude }));
+  assert.deepEqual(relead.composition.leaderAi, claude);
+  assert.equal(relead.composition.leaderAiSource, "planner");
+});
+
+test("legacy drafts without a recorded source treat a lead equal to the planner as inherited", () => {
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai }), "inherited");
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: { ...ai, providerId: "other" } }), "user");
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "planner" }), "planner");
 });

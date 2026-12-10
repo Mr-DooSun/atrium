@@ -36,8 +36,15 @@ test("draft form requires goal and profile, supports optional name and independe
   assert.equal(parsed.goal, "Goal");
   assert.deepEqual(parsed.plannerAi, ai);
   assert.deepEqual(parsed.leaderAi, ai);
-  assert.deepEqual(form.buildTeamComposition({ ...filled, leaderAi: codex })?.leaderAi, codex);
-  assert.deepEqual(form.blankTeamForm({ plannerAi: ai, leaderAi: codex, roleAi: ai }).leaderAi, codex);
+  assert.equal(parsed.leaderAiSource, "inherited");
+  const chosen = form.buildTeamComposition({ ...filled, leaderAi: codex, leaderAiSource: "user" })!;
+  assert.deepEqual(chosen.leaderAi, codex);
+  assert.equal(chosen.leaderAiSource, "user");
+  // A lead remembered from an earlier team must not reach a new planner as an apparent choice.
+  const remembered = form.blankTeamForm({ plannerAi: ai });
+  assert.deepEqual(remembered.plannerAi, ai);
+  assert.equal(remembered.leaderAi, null);
+  assert.equal(form.buildTeamComposition({ ...remembered, goal: "Goal" })?.leaderAiSource, "inherited");
 });
 
 test("form supports unlimited per-limit, rejects malformed numbers and preserves independent role choices", () => {

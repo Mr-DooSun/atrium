@@ -126,7 +126,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor }: {
     </View>
     <TeamSection p={p} title={t("leader")}>
       <ProposalRole leader title={t("leader")} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
-        edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
+        edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
     </TeamSection>
     <TeamSection p={p} title={`${t("roles")} · ${shown.roles.length}`}>
       {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}

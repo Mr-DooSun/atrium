@@ -1,4 +1,4 @@
-import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, type AiSelection, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 
 export const LIMIT_FIELDS = ["concurrentMembers", "totalMembers", "delegationDepth"] as const;
@@ -17,6 +17,8 @@ export interface TeamForm {
   goal: string;
   plannerAi: AiSelection | null;
   leaderAi: AiSelection | null;
+  /** Absent only for drafts saved before the source was recorded. */
+  leaderAiSource?: LeaderAiSource;
   leaderInstructions: string;
   limits: LimitInput;
   roles: RoleForm[];
@@ -32,11 +34,13 @@ export function newTeamId(): string {
   return newGroupId();
 }
 
-export function blankTeamForm(defaults: LastAiSelections | null = null): TeamForm {
+/** Only the planner is remembered. A lead remembered from an earlier team would reach the new
+ * planner as an apparent choice and pull every proposed role toward that provider family. */
+export function blankTeamForm(defaults: Pick<LastAiSelections, "plannerAi"> | null = null): TeamForm {
   return {
     name: "", goal: "",
     plannerAi: defaults?.plannerAi ?? null,
-    leaderAi: defaults?.leaderAi ?? null,
+    leaderAi: null, leaderAiSource: "inherited",
     leaderInstructions: "",
     limits: { concurrentMembers: String(DEFAULT_TEAM_LIMITS.concurrentMembers), totalMembers: String(DEFAULT_TEAM_LIMITS.totalMembers), delegationDepth: String(DEFAULT_TEAM_LIMITS.delegationDepth) },
     roles: [],
@@ -76,6 +80,7 @@ export function buildTeamComposition(form: TeamForm): TeamComposition | null {
     name: form.name.trim() || Array.from(form.goal.trim().split(/\n/)[0]).slice(0, 80).join(""),
     goal: form.goal.trim(),
     leaderAi: form.leaderAi ?? form.plannerAi,
+    ...(form.leaderAi === null ? { leaderAiSource: "inherited" } : form.leaderAiSource ? { leaderAiSource: form.leaderAiSource } : {}),
     limits: limits as TeamLimits,
   });
   return parsed.success ? parsed.data : null;
