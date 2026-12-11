@@ -283,6 +283,7 @@ export function TileArea(props: TileAreaProps) {
             style={[{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height, display: props.maximizedKey && props.maximizedKey !== pane.key ? "none" : "flex" }, slide]}
           >
             <Pane
+              touch={Platform.OS !== "web"}
               agent={props.refFor(pane)}
               width={rect.width}
               gap={gap}

@@ -6,7 +6,7 @@ import { FlatList, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui"
 import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/chat/rpc";
 import { panesText } from "../chat-strings";
 import { TITLE_LINE, type Palette } from "../look";
-import { SPACE, TYPE } from "../tokens";
+import { SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
@@ -55,6 +55,8 @@ export interface PaneProps {
   onMoveFamily?(agent: AgentRef, delta: -1 | 1): void;
   /** Draw the family band above the pane (the row layout); the tiled layout leaves it out. */
   band?: boolean;
+  /** Touch layout (compact or native): header buttons get a 44pt target (standards §8.3). */
+  touch?: boolean;
   /** Drag-to-reorder from the header grip, in page coordinates. Omitted: no grip. */
   reorder?: PaneReorderHandlers;
   /** Resize from the right-edge handle. Omitted: no handle. */
@@ -120,6 +122,7 @@ export const Pane = memo(function Pane({
   onResize,
   dragging,
   band = true,
+  touch = false,
 }: PaneProps) {
   const { t } = useTranslation(panesText);
   const info = useAgent(agent, (a) => ({
@@ -233,13 +236,13 @@ export const Pane = memo(function Pane({
           {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
           {showControls && first && onMoveFamily ? (
             <>
-              <HeaderButton icon="ChevronLeft" label={t("moveLeft")} p={p} disabled={!link.canMoveLeft} onPress={() => onMoveFamily(agent, -1)} />
-              <HeaderButton icon="ChevronRight" label={t("moveRight")} p={p} disabled={!link.canMoveRight} onPress={() => onMoveFamily(agent, 1)} />
+              <HeaderButton icon="ChevronLeft" label={t("moveLeft")} p={p} touch={touch} disabled={!link.canMoveLeft} onPress={() => onMoveFamily(agent, -1)} />
+              <HeaderButton icon="ChevronRight" label={t("moveRight")} p={p} touch={touch} disabled={!link.canMoveRight} onPress={() => onMoveFamily(agent, 1)} />
             </>
           ) : null}
-          {showControls && onMaximize ? <HeaderButton icon={maximized ? "Minimize2" : "Maximize2"} label={t(maximized ? "restorePane" : "maximizePane")} p={p} onPress={() => onMaximize(agent)} /> : null}
-          {showControls ? <HeaderButton icon="ExternalLink" label={t("openInPaseo")} p={p} onPress={() => onOpen(agent)} /> : null}
-          <HeaderButton icon="X" label={t("close")} p={p} onPress={() => onClose(agent)} />
+          {showControls && onMaximize ? <HeaderButton icon={maximized ? "Minimize2" : "Maximize2"} label={t(maximized ? "restorePane" : "maximizePane")} p={p} touch={touch} onPress={() => onMaximize(agent)} /> : null}
+          {showControls ? <HeaderButton icon="ExternalLink" label={t("openInPaseo")} p={p} touch={touch} onPress={() => onOpen(agent)} /> : null}
+          <HeaderButton icon="X" label={t("close")} p={p} touch={touch} onPress={() => onClose(agent)} />
         </View>
         {showHostRefused(hostRefused, gone) ? <HostRefusedBanner onOpen={() => onOpen(agent)} onDismiss={() => setHostRefused(false)} p={p} /> : null}
         {/* Waiting with nothing to answer here (the request hasn't arrived yet): point to Paseo. */}
@@ -764,7 +767,7 @@ function HostRefusedBanner({ onOpen, onDismiss, p }: { onOpen(): void; onDismiss
       <Icon name="ServerOff" size={14} color={p.warning} />
       <Text style={{ flex: 1, color: p.foreground, fontSize: 12, lineHeight: 17 }}>{t("hostRefused")}</Text>
       <TextButton label={t("openInPaseo")} onPress={onOpen} p={p} />
-      <HeaderButton icon="X" label={t("close")} p={p} onPress={onDismiss} />
+      <HeaderButton icon="X" label={t("close")} p={p} touch={Platform.OS !== "web"} onPress={onDismiss} />
     </View>
   );
 }
@@ -921,7 +924,7 @@ function Composer({
   );
 }
 
-function HeaderButton({ icon, label, p, onPress, disabled = false }: { icon: string; label: string; p: Palette; onPress(): void; disabled?: boolean }) {
+function HeaderButton({ icon, label, p, onPress, disabled = false, touch = false }: { icon: string; label: string; p: Palette; onPress(): void; disabled?: boolean; touch?: boolean }) {
   const [hovered, setHovered] = useState(false);
   return (
     <Pressable
@@ -930,13 +933,15 @@ function HeaderButton({ icon, label, p, onPress, disabled = false }: { icon: str
       accessibilityState={{ disabled }}
       aria-disabled={disabled}
       disabled={disabled}
-      hitSlop={4}
+      hitSlop={touch ? 0 : 4}
       onPress={onPress}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       style={({ pressed }) => ({
-        width: 22,
-        height: TITLE_LINE,
+        // Touch: a 44pt square, pulled back by negative margins so the header keeps its height.
+        width: touch ? TOUCH_TARGET : 22,
+        height: touch ? TOUCH_TARGET : TITLE_LINE,
+        ...(touch ? { marginVertical: -(TOUCH_TARGET - TITLE_LINE) / 2, marginHorizontal: -6 } : {}),
         borderRadius: 5,
         alignItems: "center",
         justifyContent: "center",

@@ -672,6 +672,7 @@ export function PanesScreen(props: PluginScreenProps) {
             {mounted.map(({ pane, index }) => (
               <Slot key={pane.key} fresh={fresh.current.has(pane.key)} style={[{ position: "absolute", left: leftOf(index), top: 0, bottom: 0, width: widths[index] }, slide]}>
                 <Pane
+                  touch={compact || Platform.OS !== "web"}
                   agent={refFor(pane)}
                   width={widths[index]}
                   gap={GAP}

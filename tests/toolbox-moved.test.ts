@@ -59,3 +59,26 @@ describe("the dismissal setting", () => {
     assert.match(source, /!sidebarPrefs\.values\.toolboxMovedDismissed \? \(\s*<ToolboxMovedNotice/);
   });
 });
+
+describe("touch targets (standards §8.3)", () => {
+  test("on touch layouts both buttons are at least 44pt; the desktop look is unchanged", () => {
+    const size = (touch: boolean) => {
+      const { react, mount } = createReact();
+      const { ToolboxMovedNotice } = loadClient<Any>("client/toolbox-moved.tsx", [], {
+        react,
+        modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) } },
+      });
+      const tree = mount(ToolboxMovedNotice, { p, onDismiss() {}, touch }).tree();
+      return findAll(tree, (el) => el.props.accessibilityRole === "button").map((el) => {
+        const style = el.props.style({ pressed: false });
+        return { label: el.props.accessibilityLabel, width: style.width, height: style.height ?? style.minHeight, hitSlop: el.props.hitSlop };
+      });
+    };
+    const touch = size(true);
+    assert.ok(touch.every((b) => b.height >= 44), JSON.stringify(touch));
+    assert.equal(touch.find((b) => b.label === "toolboxMovedDismiss")!.width, 44);
+    const desk = size(false);
+    assert.equal(desk.find((b) => b.label === "toolboxMovedDismiss")!.width, 20);
+    assert.equal(desk.find((b) => b.label === "toolboxMovedDismiss")!.hitSlop, 6);
+  });
+});

@@ -1,5 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
+import { PanResponder, Platform, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -1129,6 +1129,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       {!reordering && sidebarPrefs.status === "ready" && !sidebarPrefs.values.toolboxMovedDismissed ? (
         <ToolboxMovedNotice
           p={p}
+          touch={ctx.compact || Platform.OS !== "web"}
           onDismiss={() => {
             if (sidebarPrefs.status === "ready" && !sidebarPrefs.saving) {
               void sidebarPrefs.save({ ...sidebarPrefs.values, toolboxMovedDismissed: true }, sidebarPrefs.revision);
