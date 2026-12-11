@@ -15,6 +15,7 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { chatLinks } from "../../shared/chat/rpc";
 import { panesText } from "../chat-strings";
 import { palette, type Palette } from "../look";
+import { RADIUS, SPACE, TYPE } from "../tokens";
 import { onOpenInPanes, registerDropZone, useSessionDrag, type Rect, type SessionDragPayload } from "./drop-bus";
 import {
   addFamilyMembers,
@@ -607,18 +608,19 @@ export function PanesScreen(props: PluginScreenProps) {
           style={{
             flex: 1,
             margin: PAD,
-            borderRadius: 12,
+            // The drop outline appears only while something is being dragged in (standards §6).
+            borderRadius: RADIUS.lg,
             borderWidth: 2,
             borderStyle: "dashed",
-            borderColor: dragging ? p.running : p.guide,
+            borderColor: dragging ? p.running : "transparent",
             alignItems: "center",
             justifyContent: "center",
-            padding: 24,
-            gap: 10,
+            padding: SPACE.xl,
+            gap: SPACE.sm,
           }}
         >
-          <Icon name="Columns3" size={28} color={dragging ? p.running : p.muted} />
-          <Text style={{ color: dragging ? p.running : p.muted, fontSize: 13, textAlign: "center", maxWidth: 360 }}>
+          <Icon name="Columns3" size={20} color={dragging ? p.running : p.muted} />
+          <Text style={{ color: dragging ? p.running : p.muted, ...TYPE.body, textAlign: "center", maxWidth: 520 }}>
             {dragging ? t("dropHere") : t(compact ? "emptyCompact" : "empty")}
           </Text>
         </View>
@@ -759,8 +761,9 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
   const [confirming, setConfirming] = useState(false);
   return (
     <View style={{ height: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-      <Icon name="Columns3" size={15} color={p.muted} />
-      <Text style={{ flex: 1, color: p.muted, fontSize: 13, textAlign: "left" }}>{t("count", { n: count })}</Text>
+      {/* No "0 panes": the empty screen below already says so. */}
+      {count > 0 ? <Icon name="Columns3" size={15} color={p.muted} /> : null}
+      <Text style={{ flex: 1, color: p.muted, ...TYPE.control, fontWeight: "400", textAlign: "left" }}>{count > 0 ? t("count", { n: count }) : ""}</Text>
       {groups}
       {onRestore ? <Pressable accessibilityRole="button" accessibilityLabel={t("restorePane")} onPress={onRestore} hitSlop={6}><Icon name="Minimize2" size={18} color={p.foreground} /></Pressable> : null}
       {count > 1 ? <>

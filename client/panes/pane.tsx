@@ -6,6 +6,7 @@ import { FlatList, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui"
 import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/chat/rpc";
 import { panesText } from "../chat-strings";
 import { TITLE_LINE, type Palette } from "../look";
+import { SPACE, TYPE } from "../tokens";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
@@ -89,11 +90,12 @@ const FOCUS_HIGHLIGHT_MS = 1600;
 /** Why another host's chat shows nothing here, naming the host as the sidebar does (its label). */
 function OtherHostNotice({ hostId, p }: { hostId: string; p: Palette }) {
   const { t } = useTranslation(panesText);
-  const host = useHosts().find((h) => h.serverId === hostId)?.label || hostId;
+  // Never the raw server id (srv_…): without a label the notice just says "another host".
+  const host = useHosts().find((h) => h.serverId === hostId)?.label?.trim();
   return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, gap: 8 }}>
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE.lg, gap: SPACE.sm }}>
       <Icon name="ServerOff" size={20} color={p.muted} />
-      <Text style={{ color: p.muted, fontSize: 12, textAlign: "center" }}>{t("otherHost", { host })}</Text>
+      <Text style={{ color: p.muted, ...TYPE.meta, textAlign: "center" }}>{host ? t("otherHost", { host }) : t("otherHostUnnamed")}</Text>
     </View>
   );
 }
@@ -151,6 +153,10 @@ export const Pane = memo(function Pane({
   // Questions, plans and tool permissions are answered right here, above the composer.
   const card = info && !gone && requests.length > 0 ? <PermissionCard agent={agent} requests={requests} p={p} onOpen={() => onOpen(agent)} /> : null;
   const last = link.index === link.size - 1;
+  // Close stays; moving, maximizing and opening in Paseo show on hover or once the pane is
+  // selected (a tap, a click or keyboard focus selects it), so a quiet pane has one button.
+  const [hovered, setHovered] = useState(false);
+  const showControls = hovered || selected || !!maximized;
 
   return (
     <View
@@ -159,6 +165,8 @@ export const Pane = memo(function Pane({
         dataSet: { atriumPaneKey: agent.key },
         onPointerDownCapture: () => onSelect?.(agent),
         onFocusCapture: () => onSelect?.(agent),
+        onPointerEnter: () => setHovered(true),
+        onPointerLeave: () => setHovered(false),
       } as object : {})}
       style={{ width, height: "100%", opacity: dragging ? 0.45 : 1 }}
     >
@@ -195,7 +203,9 @@ export const Pane = memo(function Pane({
           flex: 1,
           minHeight: 0,
           borderWidth: selected ? 2 : 1,
-          borderColor: selected ? p.running : linked ? link.color : p.guide,
+          // The family color is the top bar only; a colored frame would read as a status.
+          borderColor: selected ? p.running : p.guide,
+          borderTopColor: linked ? link.color : selected ? p.running : p.guide,
           borderTopWidth: linked ? 3 : selected ? 2 : 1,
           borderRadius: 10,
           backgroundColor: p.background,
@@ -221,14 +231,14 @@ export const Pane = memo(function Pane({
             {link.parent ? <ParentLine parent={link.parent} p={p} /> : null}
           </Pressable>
           {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
-          {first && onMoveFamily ? (
+          {showControls && first && onMoveFamily ? (
             <>
               <HeaderButton icon="ChevronLeft" label={t("moveLeft")} p={p} disabled={!link.canMoveLeft} onPress={() => onMoveFamily(agent, -1)} />
               <HeaderButton icon="ChevronRight" label={t("moveRight")} p={p} disabled={!link.canMoveRight} onPress={() => onMoveFamily(agent, 1)} />
             </>
           ) : null}
-          {onMaximize ? <HeaderButton icon={maximized ? "Minimize2" : "Maximize2"} label={t(maximized ? "restorePane" : "maximizePane")} p={p} onPress={() => onMaximize(agent)} /> : null}
-          <HeaderButton icon="ExternalLink" label={t("openInPaseo")} p={p} onPress={() => onOpen(agent)} />
+          {showControls && onMaximize ? <HeaderButton icon={maximized ? "Minimize2" : "Maximize2"} label={t(maximized ? "restorePane" : "maximizePane")} p={p} onPress={() => onMaximize(agent)} /> : null}
+          {showControls ? <HeaderButton icon="ExternalLink" label={t("openInPaseo")} p={p} onPress={() => onOpen(agent)} /> : null}
           <HeaderButton icon="X" label={t("close")} p={p} onPress={() => onClose(agent)} />
         </View>
         {showHostRefused(hostRefused, gone) ? <HostRefusedBanner onOpen={() => onOpen(agent)} onDismiss={() => setHostRefused(false)} p={p} /> : null}

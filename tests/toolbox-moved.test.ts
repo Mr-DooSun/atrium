@@ -11,25 +11,23 @@ import { createReact, findAll, loadClient, textOf } from "./helpers/client-sandb
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const p = { foreground: "fg", muted: "muted", guide: "guide", hover: "hover", pressed: "pressed" };
 
-function render(onDismiss: () => void) {
-  const { react, mount } = createReact();
-  const { ToolboxMovedNotice } = loadClient<Any>("client/toolbox-moved.tsx", [], {
-    react,
-    modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) } },
-  });
-  return mount(ToolboxMovedNotice, { p, onDismiss }).tree();
-}
-
 describe("toolbox moved notice", () => {
-  test("shows the title and body, and its one button dismisses it", () => {
+  test("is one line until opened, then shows the body; the close button dismisses it", () => {
     let dismissed = 0;
-    const tree = render(() => dismissed++);
-    assert.match(textOf(tree), /toolboxMovedTitle/);
-    assert.match(textOf(tree), /toolboxMovedBody/);
-    const buttons = findAll(tree, (el) => el.props.accessibilityRole === "button");
-    assert.equal(buttons.length, 1);
-    assert.equal(buttons[0].props.accessibilityLabel, "toolboxMovedDismiss");
-    buttons[0].props.onPress();
+    const { react, mount } = createReact();
+    const { ToolboxMovedNotice } = loadClient<Any>("client/toolbox-moved.tsx", [], {
+      react,
+      modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) } },
+    });
+    const h = mount(ToolboxMovedNotice, { p, onDismiss: () => dismissed++ });
+    assert.match(textOf(h.tree()), /toolboxMovedTitle/);
+    assert.doesNotMatch(textOf(h.tree()), /toolboxMovedBody/);
+    const button = (label: string) => findAll(h.tree(), (el) => el.props.accessibilityRole === "button" && el.props.accessibilityLabel === label)[0];
+    assert.equal(button("toolboxMovedTitle").props.accessibilityState.expanded, false);
+    button("toolboxMovedTitle").props.onPress();
+    assert.match(textOf(h.tree()), /toolboxMovedBody/);
+    assert.equal(button("toolboxMovedTitle").props.accessibilityState.expanded, true);
+    button("toolboxMovedDismiss").props.onPress();
     assert.equal(dismissed, 1);
   });
 

@@ -416,12 +416,14 @@ describe("OtherHostNotice (another host's chat, named as the sidebar names it)",
   test("a known host shows its label", () => {
     assert.equal(notice("srv_a", hosts), 'otherHost:{"host":"Laptop"}');
   });
-  test("an unknown host shows its id", () => {
-    assert.equal(notice("srv_z", hosts), 'otherHost:{"host":"srv_z"}');
-    assert.equal(notice("srv_z", []), 'otherHost:{"host":"srv_z"}');
+  // Never the raw server id (standards §1.4): without a label the notice says "another host".
+  test("an unknown host is just another host, not its id", () => {
+    assert.equal(notice("srv_z", hosts), "otherHostUnnamed:{}");
+    assert.equal(notice("srv_z", []), "otherHostUnnamed:{}");
   });
-  test("a host with an empty label shows its id", () => {
-    assert.equal(notice("srv_b", hosts), 'otherHost:{"host":"srv_b"}');
+  test("a host with an empty or blank label is just another host", () => {
+    assert.equal(notice("srv_b", hosts), "otherHostUnnamed:{}");
+    assert.equal(notice("srv_c", [{ serverId: "srv_c", label: "  " }]), "otherHostUnnamed:{}");
   });
 });
 

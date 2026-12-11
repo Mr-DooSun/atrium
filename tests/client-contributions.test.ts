@@ -142,7 +142,7 @@ test("team menu opens its directory without a selected project or workspace, and
       "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow" },
       "./use-team-records": { useTeamRecords: () => ({ status: "ready", stream: "live", records: [] }) },
       "../theme": { palette: () => ({}) },
-      "./status": { summarizeTeamActivity: () => [] },
+      "./status": { summarizeTeamActivity: () => [], topTeamActivity: () => null },
       "./strings": { teamText: message },
       "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
       "./directory": { TeamDirectoryScreen: () => null },

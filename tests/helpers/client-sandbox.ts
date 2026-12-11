@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { pluginRoot } from "./plugin-root.ts";
+import * as tokens from "../../client/tokens.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -169,6 +170,8 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (id === "react") return options.react ?? createReact().react;
     if (id === "react/jsx-runtime") return jsxRuntime;
     if (id === "react-native") return reactNativeStub;
+    // Plain size constants: stubbing them would turn every TYPE.x into a function.
+    if (/(^|\/)tokens$/.test(id)) return tokens;
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });
