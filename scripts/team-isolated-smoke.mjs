@@ -299,7 +299,10 @@ try {
     .map(provider => [provider, { enabled: false }]));
   for (const profile of ["fixture-a", "fixture-b"]) {
     providers[profile] = { extends: "acp", label: profile, command: [process.execPath, fixture, String(port)],
-      models: [{ id: "echo", label: "Fixture echo", isDefault: true }] };
+      models: [
+        { id: "echo", label: "Fixture echo", isDefault: true, thinkingOptions: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }] },
+        { id: "echo-large", label: "Fixture echo large", thinkingOptions: [{ id: "high", label: "High" }] },
+      ] };
   }
   await writeFile(join(home, "config.json"), JSON.stringify({
     version: 1, daemon: { listen: host, cors: { allowedOrigins: [`http://${host}`] },

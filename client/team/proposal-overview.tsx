@@ -36,7 +36,8 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
   const provider = ai && catalog.providers.find(entry => entry.id === ai.providerId);
   const model = provider && ai && selectedTeamModel(provider, ai.modelId);
   const modelLabel = model?.label ?? ai?.modelId ?? (ai ? t("providerDefault") : t("selectProvider"));
-  const available = catalog.state !== "ready" || isTeamAiSelectionAvailable(catalog.providers, ai);
+  // An unchosen lead is not an unavailable one; the selector below asks for a profile instead.
+  const available = catalog.state !== "ready" || !ai || isTeamAiSelectionAvailable(catalog.providers, ai);
   const reasoning = model?.thinkingOptions.find(entry => entry.id === ai?.thinkingOptionId)?.label ?? ai?.thinkingOptionId;
   const mode = provider?.modes.find(entry => entry.id === ai?.modeId)?.label ?? ai?.modeId;
   const heading = title.trim() || t("roleName");

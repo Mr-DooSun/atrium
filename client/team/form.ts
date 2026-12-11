@@ -1,5 +1,6 @@
-import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, leaderAiSource, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
+import { suggestTeamName } from "./team-name";
 
 export const LIMIT_FIELDS = ["concurrentMembers", "totalMembers", "delegationDepth"] as const;
 export type LimitField = typeof LIMIT_FIELDS[number];
@@ -14,6 +15,8 @@ export interface RoleForm {
 }
 export interface TeamForm {
   name: string;
+  /** "user" once the user types a name; until then the name follows the goal (and the planner). */
+  nameSource?: "auto" | "user";
   goal: string;
   plannerAi: AiSelection | null;
   leaderAi: AiSelection | null;
@@ -38,13 +41,38 @@ export function newTeamId(): string {
  * planner as an apparent choice and pull every proposed role toward that provider family. */
 export function blankTeamForm(defaults: Pick<LastAiSelections, "plannerAi"> | null = null): TeamForm {
   return {
-    name: "", goal: "",
+    name: "", nameSource: "auto", goal: "",
     plannerAi: defaults?.plannerAi ?? null,
     leaderAi: null, leaderAiSource: "inherited",
     leaderInstructions: "",
     limits: { concurrentMembers: String(DEFAULT_TEAM_LIMITS.concurrentMembers), totalMembers: String(DEFAULT_TEAM_LIMITS.totalMembers), delegationDepth: String(DEFAULT_TEAM_LIMITS.delegationDepth) },
     roles: [],
   };
+}
+
+/** False while the lead slot only holds the planner's own settings. */
+export function isLeaderChosen(composition: TeamComposition): boolean {
+  return leaderAiSource(composition) !== "inherited";
+}
+
+/** Editing the name makes it the user's; clearing it hands naming back to the goal/planner. */
+export function teamNamePatch(name: string): Pick<TeamForm, "name" | "nameSource"> {
+  return { name, nameSource: name.trim() ? "user" : "auto" };
+}
+
+/** The name the draft will be saved with when the user leaves the field blank. */
+export function displayedTeamName(form: Pick<TeamForm, "name" | "goal">): string {
+  return form.name.trim() || suggestTeamName(form.goal);
+}
+
+/** A new role starts from a lead the user or planner actually chose, never from the planner's own
+ * placeholder copied into the lead slot. */
+export function newRoleAi(form: Pick<TeamForm, "plannerAi" | "leaderAi" | "leaderAiSource">, remembered: AiSelection | null,
+  withDefaultMode: (ai: AiSelection | null) => AiSelection | null = ai => ai): AiSelection | null {
+  const base = remembered ?? (form.leaderAi && form.leaderAiSource && form.leaderAiSource !== "inherited" ? form.leaderAi : form.plannerAi);
+  // A new role stores the team default mode explicitly (null would launch in an asking mode).
+  // The user can still pick "provider default" on the role afterwards.
+  return withDefaultMode(base);
 }
 
 export function roleForm(defaultAi: AiSelection | null): RoleForm {
@@ -55,6 +83,9 @@ const displayLimit = (limit: number | null): string | null => limit === null ? n
 export function editTeamForm(composition: TeamComposition): TeamForm {
   return {
     ...composition,
+    // A lead nobody chose is only the planner's own settings. Show it as unchosen so the user (or
+    // the planner) picks a lead deliberately; saving still stores the placeholder as "inherited".
+    ...(leaderAiSource(composition) === "inherited" ? { leaderAi: null, leaderAiSource: "inherited" as const } : {}),
     limits: {
       concurrentMembers: displayLimit(composition.limits.concurrentMembers),
       totalMembers: displayLimit(composition.limits.totalMembers),
@@ -77,7 +108,9 @@ export function buildTeamComposition(form: TeamForm): TeamComposition | null {
   if (LIMIT_FIELDS.some((key) => limits[key] === undefined)) return null;
   const parsed = TeamCompositionSchema.safeParse({
     ...form,
-    name: form.name.trim() || Array.from(form.goal.trim().split(/\n/)[0]).slice(0, 80).join(""),
+    name: displayedTeamName(form),
+    // Legacy forms (no source) keep whatever name they had; a blank name is always generated.
+    ...(form.name.trim() ? form.nameSource ? { nameSource: form.nameSource } : {} : { nameSource: "auto" }),
     goal: form.goal.trim(),
     leaderAi: form.leaderAi ?? form.plannerAi,
     ...(form.leaderAi === null ? { leaderAiSource: "inherited" } : form.leaderAiSource ? { leaderAiSource: form.leaderAiSource } : {}),

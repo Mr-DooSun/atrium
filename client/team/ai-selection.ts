@@ -1,5 +1,6 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { AiSelection } from "../../shared/team/model";
+import { adaptAiSelection, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField, type AiProfileChoices } from "../../shared/team/ai-compat";
 
 type Snapshot = Awaited<ReturnType<ReturnType<typeof getPaseoClient>["providers"]["snapshot"]>>;
 type Entry = Snapshot["entries"][number];
@@ -55,10 +56,44 @@ export function providersForScope(catalog: ScopedProviderCatalog | undefined, sc
   return catalog.providers;
 }
 
+/** A first selection: the profile's default model and reasoning. */
 export function selectTeamProvider(providerId: string): AiSelection {
-  // Account/profile changes invalidate every selection from the previous provider.
   return { providerId, modelId: null, thinkingOptionId: null, modeId: null };
 }
+
+function profileChoices(provider: TeamProvider): AiProfileChoices {
+  return {
+    models: selectableTeamModels(provider).map(model => ({ id: model.id, thinkingOptionIds: model.thinkingOptions.map(option => option.id) })),
+    defaultModelId: selectedTeamModel(provider, null)?.id ?? null,
+    modeIds: provider.modes.map(mode => mode.id),
+  };
+}
+
+export interface ProviderSwitch {
+  selection: AiSelection;
+  /** Fields the new profile could not keep and which were moved to the closest supported value. */
+  adjusted: AdjustedAiField[];
+}
+
+/** Choosing another account profile changes only the profile. Model, reasoning and mode carry
+ * over when the new profile supports them; otherwise the closest value is used and reported.
+ * With nothing chosen before, a lead or role starts in the profile's unattended mode. */
+export function switchTeamProvider(previous: AiSelection | null, provider: TeamProvider, options: { defaultMode?: boolean } = {}): ProviderSwitch {
+  if (previous === null) {
+    const first = selectTeamProvider(provider.id);
+    return { selection: options.defaultMode ? withTeamDefaultMode(first, provider.modes.map(mode => mode.id)) : first, adjusted: [] };
+  }
+  return adaptAiSelection(previous, provider.id, profileChoices(provider));
+}
+
+/** A new lead or role leaves the mode at the provider default only if the user chose so. */
+export function withTeamDefaultModeFor(providers: readonly TeamProvider[], selection: AiSelection | null): AiSelection | null {
+  if (selection === null || selection.modeId !== null) return selection;
+  const provider = providers.find(entry => entry.id === selection.providerId);
+  return provider ? withTeamDefaultMode(selection, provider.modes.map(mode => mode.id)) : selection;
+}
+
+export { teamDefaultModeId };
 
 export function selectTeamModel(selection: AiSelection, modelId: string | null): AiSelection {
   return { ...selection, modelId, thinkingOptionId: null };

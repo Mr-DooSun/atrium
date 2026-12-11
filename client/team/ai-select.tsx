@@ -6,11 +6,12 @@ import type { AiSelection } from "../../shared/team/model";
 import {
   providersForScope,
   isTeamAiSelectionAvailable,
-  selectTeamProvider,
+  switchTeamProvider,
   selectTeamModel,
   selectedTeamModel,
   selectableTeamModels,
   teamProviders,
+  type ProviderSwitch,
   type ScopedProviderCatalog,
   type TeamProvider,
 } from "./ai-selection";
@@ -56,15 +57,19 @@ function withRetained(options: SelectOption[], value: string, label: (id: string
 }
 
 export function TeamAiSelect({
-  catalog, value, onChange, disabled = false,
+  catalog, value, onChange, disabled = false, defaultMode = true,
 }: {
   catalog: TeamProviderCatalog;
   value: AiSelection | null;
   onChange: (selection: AiSelection) => void;
   disabled?: boolean;
+  /** Leads and roles start in the profile's unattended mode; the planner keeps the provider default. */
+  defaultMode?: boolean;
 }) {
   const { t } = useTranslation(teamText);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // The notice belongs to the exact selection it describes and disappears after any other edit.
+  const [lastSwitch, setLastSwitch] = useState<ProviderSwitch | null>(null);
   if (catalog.state !== "ready") {
     return catalog.state === "loading"
       ? <SettingsRow label={t("loadingProviders")} />
@@ -98,11 +103,20 @@ export function TeamAiSelect({
       value={providerId}
       options={withRetained(providerOptions, providerId, unavailable)}
       onValueChange={(next) => {
-        if (!disabled && next !== providerId && available.some((entry) => entry.id === next)) onChange(selectTeamProvider(next));
+        const target = available.find((entry) => entry.id === next);
+        if (disabled || next === providerId || !target) return;
+        const switched = switchTeamProvider(value, target, { defaultMode });
+        setLastSwitch(switched.adjusted.length ? switched : null);
+        onChange(switched.selection);
       }}
       disabled={disabled || available.length === 0}
       error={invalid ? t("selectedUnavailable") : undefined}
     />
+    {lastSwitch && value && JSON.stringify(lastSwitch.selection) === JSON.stringify(value) && <SettingsRow
+      testID="team-ai-adjusted"
+      label={t("aiAdjusted")}
+      hint={lastSwitch.adjusted.map((field) => t(field === "model" ? "model" : field === "thinking" ? "reasoning" : "mode")).join(" · ")}
+    />}
     {available.length === 0 && <SettingsAction label={t("noProviders")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
     {provider && value && <>
       <SettingsSelect

@@ -78,6 +78,8 @@ async function prompt(text, servers) {
       group.profiles.some(profile => profile.providerId === "fixture-b") &&
       group.models.some(model => model.id === "echo"))) throw new Error("Fixture provider catalog missing");
     await callMcp(servers, "team_propose", {
+      // The lead must be chosen explicitly while the roster shows it unchosen (leaderAi null).
+      ...(roster?.result?.leaderAi === null ? { leaderAi: { providerId: "fixture-a", modelId: "echo", thinkingOptionId: null, modeId: null } } : {}),
       leaderInstructions: "Coordinate fixture review",
       roles: [{
         id: "reviewer", name: "Reviewer", instructions: isRevision ? "Review fixture work and report test results" : "Review fixture work",
@@ -131,8 +133,13 @@ readline.createInterface({ input: process.stdin }).on("line", async line => {
     } else if (method === "session/new") {
       const sessionId = randomUUID();
       sessions.set(sessionId, params.mcpServers ?? []);
+      // Claude-style session modes so profile switches can be checked for mode retention.
       send({ id, result: { sessionId, models: {
-        currentModelId: "echo", availableModels: [{ modelId: "echo", name: "Fixture echo" }],
+        currentModelId: "echo", availableModels: [{ modelId: "echo", name: "Fixture echo" }, { modelId: "echo-large", name: "Fixture echo large" }],
+      }, modes: {
+        currentModeId: "default", availableModes: [
+          { id: "plan", name: "Plan" }, { id: "default", name: "Always ask" }, { id: "bypassPermissions", name: "Bypass" },
+        ],
       } } });
     } else if (method === "session/load") {
       sessions.set(params.sessionId, params.mcpServers ?? []);

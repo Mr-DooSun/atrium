@@ -5,6 +5,8 @@ const scopedIdSchema = z.string().min(1);
 const hostIdSchema = z.string().min(1).max(256).regex(/^\S+$/);
 const timestampSchema = z.iso.datetime();
 const nameSchema = z.string().trim().min(1).max(200);
+/** Generated and planner-proposed names stay short enough for sidebar rows and confirmations. */
+export const TEAM_NAME_MAX = 40;
 const textSchema = z.string().refine((value) => value.trim().length > 0);
 
 /** A profile is a registered Paseo provider ID, never an account credential. */
@@ -47,6 +49,9 @@ export const DEFAULT_TEAM_LIMITS: Readonly<TeamLimits> = Object.freeze({
 
 export const TeamCompositionSchema = z.strictObject({
   name: nameSchema,
+  /** "auto": generated from the goal (the planner may still rename it). "user": typed by the user.
+   * Absent on drafts saved before this field existed; those names are kept as they are. */
+  nameSource: z.enum(["auto", "user"]).optional(),
   goal: textSchema,
   plannerAi: AiSelectionSchema,
   leaderAi: AiSelectionSchema,
