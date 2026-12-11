@@ -94,7 +94,9 @@ export function createReact({ runEffects = false } = {}) {
     },
     useLayoutEffect() { index++; },
     useSyncExternalStore<T>(_subscribe: unknown, getSnapshot: () => T) { index++; return getSnapshot(); },
-    createContext: () => ({ Provider: "Provider" }),
+    // No provider tree here: a context reads its default, which a test may set on the context object.
+    createContext: <T>(value?: T) => ({ Provider: "Provider", _currentValue: value }),
+    useContext: <T>(context: { _currentValue?: T } | null | undefined) => context?._currentValue as T,
     memo: <T>(component: T) => component,
   };
   function mount<P>(component: (props: P) => Any, props: P): Mounted<P> {

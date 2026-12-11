@@ -7,7 +7,7 @@ import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTea
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
-import { ActionMenu } from "./menu";
+import { ActionMenu, TeamCompactContext } from "./menu";
 import { isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
@@ -57,7 +57,9 @@ export function TeamScreen(props: TeamScreenProps) {
     return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
   }
   const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null, ...(originAgentId ? { originAgentId } : {}) };
-  return <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />;
+  return <TeamCompactContext.Provider value={!!props.layout?.compact}>
+    <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />
+  </TeamCompactContext.Provider>;
 }
 
 function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenProps; p: Palette }) {

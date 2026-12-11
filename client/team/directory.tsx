@@ -7,7 +7,7 @@ import { type TeamRecord } from "../../shared/team/model";
 import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../../shared/team/operations-rpc";
 import { palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
-import { ActionMenu } from "./menu";
+import { ActionMenu, TeamCompactContext } from "./menu";
 import { directoryMeta, directoryStatusNeedsWords, relativeTime } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
@@ -41,7 +41,9 @@ function canClean(team: TeamRecord, row: InspectionRow | undefined): row is Insp
 const inspectionKey = (kind: InspectionRow["kind"], id: string) => JSON.stringify([kind, id]);
 
 export function TeamDirectoryScreen(props: PluginScreenProps) {
-  return <Directory key={props.host.id + ":" + (props.params.projectId ?? "")} {...props} />;
+  return <TeamCompactContext.Provider value={!!props.layout?.compact}>
+    <Directory key={props.host.id + ":" + (props.params.projectId ?? "")} {...props} />
+  </TeamCompactContext.Provider>;
 }
 
 function Directory(props: PluginScreenProps) {

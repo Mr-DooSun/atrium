@@ -6,7 +6,7 @@ import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSess
 import { teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { Action, Field, Note } from "./controls";
-import { ActionMenu } from "./menu";
+import { ActionMenu, TeamCompactContext } from "./menu";
 import { useTeamProviderCatalog } from "./ai-select";
 import type { TeamProvider } from "./ai-selection";
 import { aiSummaryParts } from "./proposal-logic";
@@ -503,7 +503,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
 export function TeamManagementPanel(props: PluginAgentPanelProps) {
   // Re-key the body if host/workspace/agent changes so local message drafts and confirmations
   // cannot cross identities, even if the host keeps the same mounted panel component.
-  return <TeamPanelBody key={JSON.stringify([props.host.id, props.workspaceId, props.params.agentId])} props={props} />;
+  return <TeamCompactContext.Provider value={!!props.layout?.compact}>
+    <TeamPanelBody key={JSON.stringify([props.host.id, props.workspaceId, props.params.agentId])} props={props} />
+  </TeamCompactContext.Provider>;
 }
 
 function TeamPanelBody({ props }: { props: PluginAgentPanelProps }) {

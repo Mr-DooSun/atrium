@@ -1,7 +1,7 @@
 // The one ⋯ menu every team screen uses for its secondary actions (docs/design/ui-ux-standards.md §3):
 // one filled primary button stays on screen, everything else lives here, and dangerous entries sit
 // last, under a divider, in the danger color. The same list serves mouse, keyboard and touch.
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import { Modal as NativeModal, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -9,6 +9,10 @@ import { projectAddPosition, type PopupAnchor } from "../project-add-position";
 import type { Palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { teamText } from "./strings";
+
+/** The host's compact layout, set once at each team screen's root (standards §8.1: host
+ * layout.compact, or a window under 600px). */
+export const TeamCompactContext = createContext(false);
 
 export interface MenuEntry {
   label: string;
@@ -38,8 +42,10 @@ export function ActionMenu({ items, p, label, testID }: {
   const { safe, danger } = orderMenu(items);
   if (!safe.length && !danger.length) return null;
   const name = label ?? t("moreActions");
-  // Touch layouts (native, or a narrow window) get 44pt rows (standards §8.3).
-  const touch = Platform.OS !== "web" || width < 600;
+  // Touch layouts get 44pt rows (standards §8.3): the host's compact layout, a window under
+  // 600px, or a native app; the same compact judgement as the other team controls.
+  const hostCompact = useContext(TeamCompactContext);
+  const touch = hostCompact || Platform.OS !== "web" || width < 600;
   const close = () => { setOpen(false); setAnchor(null); };
   const show = () => {
     const node = button.current;

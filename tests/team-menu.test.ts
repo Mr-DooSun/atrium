@@ -8,12 +8,12 @@ import { createReact, findAll, loadClient } from "./helpers/client-sandbox.ts";
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const p = { foreground: "fg", muted: "muted", danger: "red", guide: "guide", hover: "hover", pressed: "pressed", running: "blue" };
 
-function render(platform: "web" | "ios", width: number) {
+function render(platform: "web" | "ios", width: number, hostCompact = false) {
   const { react, mount } = createReact();
   const reactNative = new Proxy({} as Record<string, unknown>, {
     get: (_t, key) => key === "__esModule" ? true : key === "Platform" ? { OS: platform } : key === "useWindowDimensions" ? () => ({ width, height: 900 }) : String(key),
   });
-  const { ActionMenu } = loadClient<Any>("client/team/menu.tsx", [], {
+  const { ActionMenu, TeamCompactContext } = loadClient<Any>("client/team/menu.tsx", [], {
     react,
     modules: {
       "react-native": reactNative,
@@ -21,6 +21,8 @@ function render(platform: "web" | "ios", width: number) {
       "../project-add-position": { projectAddPosition: () => ({ left: 0, top: 0, width: 232 }) },
     },
   });
+  // What a team screen's root provides from the host's layout.compact.
+  TeamCompactContext._currentValue = hostCompact;
   const calls: string[] = [];
   const items = [
     { label: "Delete record", icon: "Trash2", danger: true, onPress: () => calls.push("delete") },
@@ -56,8 +58,8 @@ test("the button opens the menu; entries are found by name, dangerous last, disa
 });
 
 test("menu rows are 44pt on touch layouts and compact on a wide web window; the trigger is always 44", () => {
-  const height = (platform: "web" | "ios", width: number) => {
-    const h = render(platform, width);
+  const height = (platform: "web" | "ios", width: number, hostCompact = false) => {
+    const h = render(platform, width, hostCompact);
     assert.equal(h.byLabel("More actions · Alpha").props.style({ pressed: false }).height, 44);
     h.byLabel("More actions · Alpha").props.onPress();
     return h.byLabel("Clone team").props.style({ pressed: false }).minHeight;
@@ -65,6 +67,8 @@ test("menu rows are 44pt on touch layouts and compact on a wide web window; the 
   assert.equal(height("web", 1440), 36);
   assert.equal(height("web", 390), 44);
   assert.equal(height("ios", 1024), 44);
+  // A wide web window that the host lays out compact (standards §8.1) is touch too.
+  assert.equal(height("web", 1024, true), 44);
 });
 
 test("a menu with nothing to offer draws no button", () => {
