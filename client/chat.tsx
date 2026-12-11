@@ -105,15 +105,11 @@ export function ChatSection({
   const hostLabel = (hostId: string) =>
     hosts.find((host) => host.serverId === hostId)?.label || hostId;
   const workspaceKeys = useMemo(() => new Set(workspaces.map((w) => w.key)), [workspaces]);
-  // Every agent in the chat folder, sub-agents included, to tell which chats own their workspace.
+  // Every active agent in the chat folder, sub-agents included, for the delete scope.
   const byWorkspace = useAgents({
     where: (a) => workspaceKeys.has(a.workspace.key) && !a.background,
     groupBy: (a) => a.workspace.key,
   });
-  const sharedWorkspaces = useMemo(
-    () => new Set(byWorkspace.filter((g) => g.items.length > 1).map((g) => String(g.key))),
-    [byWorkspace],
-  );
   // What deleting a chat takes with it: its sub-sessions, and its workspace if nothing else is in it.
   const byParent = useAgents({
     where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !!a.parentAgent,
@@ -346,7 +342,6 @@ export function ChatSection({
                     <ChatRow
                       key={ref.key}
                       reference={ref}
-                      sharedWorkspaces={sharedWorkspaces}
                       family={family}
                       subagents={subagents?.(ref) ?? null}
                       folded={collapsed.has(ref.key)}
@@ -424,7 +419,6 @@ interface ChatFamily {
 
 function ChatRow({
   reference,
-  sharedWorkspaces,
   family,
   subagents,
   folded,
@@ -433,7 +427,6 @@ function ChatRow({
   p,
 }: {
   reference: AgentRef;
-  sharedWorkspaces: ReadonlySet<string>;
   family: (root: AgentRef, workspaceKey: string) => ChatFamily;
   subagents: SubagentSummary | null;
   /** The chat's subagent lines are folded away (same folded set as the tree's rows). */
@@ -455,17 +448,12 @@ function ChatRow({
   }));
   const [hovered, setHovered] = useState(false);
   const [menuOpen, setMenuOpen] = useState<PopupAnchor | null>(null);
-  // A chat alone in its workspace takes the workspace with it, so no empty rows pile up; one
-  // that shares a workspace with other agents goes alone.
-  const alone = agent ? !sharedWorkspaces.has(agent.workspace.key) : false;
+  // General renders sessions, not workspaces. Keep the original workspace so recent archive
+  // can restore the same agent ID and workspace ID; Paseo's public SDK cannot recover an
+  // archived workspace by ID. Permanent delete still cleans the workspace when truly empty.
   const target: ArchiveTarget | null = useMemo(
-    () =>
-      agent
-        ? alone && !agent.teamHint
-          ? { kind: "workspace", ref: agent.workspace, rootAgent: reference, worktree: false, hasChanges: false, emptied: NO_EMPTIED }
-          : { kind: "agent", ref: reference, emptied: NO_EMPTIED }
-        : null,
-    [agent?.workspace, agent?.teamHint, reference, alone],
+    () => agent ? { kind: "agent", ref: reference, emptied: NO_EMPTIED } : null,
+    [!!agent, reference],
   );
   const project = useWorkspace(agent?.workspace ?? reference.key, (w) => w.project);
   const archive = useArchive(target, project, view.navigation.openProject);
