@@ -57,3 +57,12 @@
 | 5 | `tests/team-flexible-delegation.test.ts` |
 
 스모크 fixture(`tests/fixtures/team-echo-agent.cjs`)는 이제 팀장이 정해지지 않았으면 `leaderAi`를 줍니다. fixture 프로필은 추론 강도 3개·모델 2개·Claude형 모드를 광고해서 프로필 변경 시 값이 유지되는지 확인할 수 있습니다.
+
+## 브라우저 스모크 (2026-12-11, 격리 데몬)
+
+`node scripts/team-isolated-smoke.mjs atrium-team/team-ai-selection --management --hold-ui`(임시 HOME, loopback, fixture 프로필만)로 띄운 실제 Web UI에서 확인했습니다.
+
+- 목표 "Atrium UX browser fixture"로 제안을 받았습니다. 플래너가 팀장을 골랐고(`leaderAiSource: planner`), 이름은 자동(`nameSource: auto`)으로 저장됐습니다. 팀장과 새 역할 세 개는 모두 `modeId: bypassPermissions` 명시값으로 저장됐습니다.
+- Product designer 역할을 fixture-a / Fixture echo / High / Bypass로 둔 뒤 프로필을 fixture-b로 바꿨습니다. 모델·추론·모드가 그대로 남았고(바뀐 값이 없어 알림 없음), 저장한 기록도 `fixture-b / echo / high / bypassPermissions`였습니다.
+- 스크린샷: `team-experience-evidence/ai-selection-team-name.png`, `ai-selection-profile-before.png`, `ai-selection-profile-after.png`.
+- 참고: 플래그 없는 기본 모드의 "Worktree cleanup result mismatch" 실패는 변경 전 커밋(d1d666c)에서도 똑같이 재현됩니다(기존 문제). `--management` 모드는 모두 통과했습니다.
