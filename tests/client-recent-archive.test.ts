@@ -74,53 +74,54 @@ describe("archivedAge", () => {
   });
 });
 
-test("restore reopens the original missing workspace before reloading and refuses a different identity", async () => {
-  const { restoreArchivedSession } = await import("../client/restore-archive.ts");
+test("repeated restore reloads the same agent and workspace without opening another workspace", async () => {
+  const { restoreArchivedSession, WorkspaceRestoreRequired } = await import("../client/restore-archive.ts");
   const calls: string[] = [];
   let matching = true;
-  let sibling = false;
   let archivedAt: string | null = ago(1000);
   const agent = {
     workspaceId: "workspace", cwd: "/fixture",
     get archivedAt() { return archivedAt; },
     async refresh() { calls.push("agent refresh"); return { agent: { id: "agent", labels: {}, metadata: {} } }; },
-    async reload() { calls.push("agent reload"); archivedAt = null; return {}; },
+    async reload() { calls.push("agent reload"); archivedAt = null; return { agent: { id: "agent" } }; },
   };
   const client = {
-    agents: { ref: () => agent, async list() { return { entries: sibling ? [{ agent: { id: "other", workspaceId: "workspace" } }] : [], pageInfo: { hasMore: false } }; } },
+    agents: { ref: () => agent },
     workspaces: {
-      ref: () => ({ async refresh() { calls.push("workspace refresh"); return null; } }),
-      async open(cwd: string) {
-        calls.push("open " + cwd);
-        return { id: matching ? "workspace" : "different", async refresh() { return {}; } };
-      },
+      ref: () => ({ async refresh() { calls.push("workspace refresh"); return { id: matching ? "workspace" : "different" }; } }),
+      async open() { calls.push("open"); },
+      async create() { calls.push("create"); },
     },
   } as unknown as Parameters<typeof restoreArchivedSession>[0];
-  await restoreArchivedSession(client, "agent");
-  assert.deepEqual(calls, ["agent refresh", "workspace refresh", "open /fixture", "agent reload"]);
-  calls.length = 0;
+  for (let cycle = 0; cycle < 3; cycle++) {
+    archivedAt = ago(1000);
+    await restoreArchivedSession(client, "agent");
+    assert.equal(archivedAt, null);
+    assert.deepEqual(calls, ["agent refresh", "workspace refresh", "agent reload"]);
+    calls.length = 0;
+  }
   matching = false;
   archivedAt = ago(1000);
-  await assert.rejects(restoreArchivedSession(client, "agent"));
-  assert.deepEqual(calls, ["agent refresh", "workspace refresh", "open /fixture"]);
-  assert.ok(archivedAt);
-  calls.length = 0;
-  sibling = true;
-  await assert.rejects(restoreArchivedSession(client, "agent"), { name: "Error" });
+  await assert.rejects(restoreArchivedSession(client, "agent"), WorkspaceRestoreRequired);
   assert.deepEqual(calls, ["agent refresh", "workspace refresh"]);
+  assert.ok(archivedAt);
 });
 
-test("restore refuses raw team agent/workspace metadata and unverifiable remote workspaces without reloading", async () => {
-  const { restoreArchivedSession, TeamRestoreUnavailable } = await import("../client/restore-archive.ts");
+test("restore refuses raw team agent/workspace metadata and unverifiable workspaces without reloading", async () => {
+  const { restoreArchivedSession, TeamRestoreUnavailable, WorkspaceRestoreRequired } = await import("../client/restore-archive.ts");
   let agentMetadata: Record<string, unknown> = {};
   let workspace: Record<string, unknown> | null = { id: "workspace", metadata: {} };
   let mutations = 0;
   const client = {
-    agents: { ref: () => ({
-      workspaceId: "workspace", cwd: "/fixture",
-      async refresh() { return { agent: { id: "agent", metadata: agentMetadata, labels: {} } }; },
-      async reload() { mutations++; },
-    }) },
+    agents: {
+      ref: () => ({
+        workspaceId: "workspace", cwd: "/fixture",
+        async refresh() { return { agent: { id: "agent", metadata: agentMetadata, labels: {} } }; },
+        async reload() { mutations++; },
+      }),
+      // Another session shares the archived workspace, so reopening it by cwd is refused.
+      async list() { return { entries: [{ agent: { id: "other", workspaceId: "workspace" } }], pageInfo: { hasMore: false } }; },
+    },
     workspaces: {
       ref: () => ({ async refresh() { return workspace; } }),
       async open() { mutations++; },
@@ -130,8 +131,28 @@ test("restore refuses raw team agent/workspace metadata and unverifiable remote 
   await assert.rejects(restoreArchivedSession(client, "agent"), TeamRestoreUnavailable);
   agentMetadata = {};
   workspace = { id: "workspace", metadata: { "atrium.team.workspace": {} } };
-  await assert.rejects(restoreArchivedSession(client, "agent", true), TeamRestoreUnavailable);
+  await assert.rejects(restoreArchivedSession(client, "agent"), TeamRestoreUnavailable);
   workspace = null;
-  await assert.rejects(restoreArchivedSession(client, "agent", true));
+  await assert.rejects(restoreArchivedSession(client, "agent"), WorkspaceRestoreRequired);
   assert.equal(mutations, 0);
+});
+
+test("a missing archived workspace requires exact native recovery, never opening another workspace at the same cwd", async () => {
+  const { restoreArchivedSession, WorkspaceRestoreRequired } = await import("../client/restore-archive.ts");
+  const mutations: string[] = [];
+  const client = {
+    agents: {
+      ref: () => ({ workspaceId: "archived-workspace", cwd: "/fixture/.paseo-chat",
+        async refresh() { return { agent: { id: "agent", labels: {}, metadata: {} } }; },
+        async reload() { mutations.push("reload"); } }),
+      async list() { return { entries: [], pageInfo: { hasMore: false } }; },
+    },
+    workspaces: {
+      ref: () => ({ async refresh() { return null; } }),
+      async open() { mutations.push("open"); return { id: "different-workspace" }; },
+      async create() { mutations.push("create"); },
+    },
+  } as unknown as Parameters<typeof restoreArchivedSession>[0];
+  await assert.rejects(restoreArchivedSession(client, "agent"), WorkspaceRestoreRequired);
+  assert.deepEqual(mutations, []);
 });

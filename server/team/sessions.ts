@@ -1,3 +1,4 @@
+import { isModeUnselected } from "../../shared/team/ai-compat";
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
@@ -62,7 +63,7 @@ export interface TeamWorktreeObservation {
 
 export type TeamSdkErrorCode = "other-host" | "invalid-target" | "workspace-unavailable" |
   "agent-unavailable" | "ownership-mismatch" | "provider-unavailable" | "invalid-model" |
-  "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed";
+  "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed" | "mode-required";
 
 export class TeamSdkError extends Error {
   constructor(readonly code: TeamSdkErrorCode) { super(code); }
@@ -89,9 +90,29 @@ export function plannedTeamWorkspaceId(hostId: string, teamId: string): string {
   return "wks_" + hash(hostId, teamId, "workspace", teamId).slice(0, 16);
 }
 
-/** Dedicated team worktree branches/slugs are stable across retries and separate from member worktrees. */
+/** Legacy primary branches are still valid for the original workspace reservation. */
 export function plannedTeamBranch(hostId: string, teamId: string): string {
   return "atrium-team/" + plannedTeamWorkspaceId(hostId, teamId).slice(4);
+}
+
+const branchSuffixLengths = [6, 8, 10, 12, 14, 16];
+function teamBranchSlug(title: string): string {
+  return title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/g, "") || "team";
+}
+
+function namedTeamBranch(hostId: string, teamId: string, title: string, length: number): string {
+  return "atrium-team/" + teamBranchSlug(title) + "-" + plannedTeamWorkspaceId(hostId, teamId).slice(4, 4 + length);
+}
+
+/** Names may change after the planner starts. Validate the reservation suffix, not the current
+ * title, and retain the exact recorded branch when checking its workspace/Git runtime. A name
+ * alone is never proof of ownership. */
+export function matchesPlannedTeamBranch(hostId: string, teamId: string, branch: string): boolean {
+  if (branch === plannedTeamBranch(hostId, teamId)) return true;
+  const match = /^atrium-team\/([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9a-f]+)$/.exec(branch);
+  return !!match && match[1].length <= 24 && branchSuffixLengths.includes(match[2].length) &&
+    plannedTeamWorkspaceId(hostId, teamId).slice(4).startsWith(match[2]);
 }
 
 export function plannedTeamWorktreeSlug(hostId: string, teamId: string): string {
@@ -278,9 +299,9 @@ export function verifyPrimaryWorktree(hostId: string, teamId: string, projectId:
     if (workspace.workspaceKind === "worktree" || workspace.workspaceDirectory !== project.projectRootPath) refuse("ownership-mismatch");
     return { mode: "directory" };
   }
-  const branch = plannedTeamBranch(hostId, teamId);
+  const branch = metadata.data.branch;
   if (project.projectKind !== "git" || workspace.projectKind !== "git" || workspace.workspaceKind !== "worktree" ||
-      metadata.data.branch !== branch || workspace.worktreeSlug !== plannedTeamWorktreeSlug(hostId, teamId) ||
+      !matchesPlannedTeamBranch(hostId, teamId, branch) || workspace.worktreeSlug !== plannedTeamWorktreeSlug(hostId, teamId) ||
       !isVerifiedOwnedWorktree(workspace, branch) || !workspace.workspaceDirectory ||
       workspace.workspaceDirectory === project.projectRootPath) refuse("ownership-mismatch");
   return { mode: "worktree", branch, baseRef: metadata.data.baseRef, path: workspace.workspaceDirectory };
@@ -356,17 +377,35 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return { handle, workspace };
   }
 
-  /** Read the exact committed HEAD, without inheriting a Git hook's repository environment. */
-  async function readCommittedHead(path: string): Promise<string> {
+  /** Read the project's Git data without inheriting a Git hook's repository environment. */
+  async function gitRead(path: string, args: string[]) {
     const env = Object.fromEntries(Object.keys(process.env)
       .filter(key => key.startsWith("GIT_") && !["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"].includes(key))
       .map(key => [key, undefined]));
-    const result = await sdk(() => deps.runCommand("git", ["-C", path, "rev-parse", "--verify", "HEAD^{commit}"], {
+    return sdk(() => deps.runCommand("git", ["-C", path, ...args], {
       timeoutMs: 10_000, env: { ...env, LC_ALL: "C" },
     }));
+  }
+  async function readCommittedHead(path: string): Promise<string> {
+    const result = await gitRead(path, ["rev-parse", "--verify", "HEAD^{commit}"]);
     const commit = commitIdSchema.safeParse(result.stdout.trim());
     if (failure(result) || !commit.success) refuse("workspace-unavailable");
     return commit.data;
+  }
+
+  async function chooseTeamBranch(path: string, teamId: string, title: string): Promise<string> {
+    const refs = await gitRead(path, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
+    if (failure(refs)) refuse("workspace-unavailable");
+    const branches = refs.stdout.split(/\r?\n/).filter(Boolean).map(ref => {
+      if (!ref.startsWith("refs/heads/")) refuse("workspace-unavailable");
+      return ref.slice("refs/heads/".length).toLowerCase();
+    });
+    for (const length of branchSuffixLengths) {
+      const branch = namedTeamBranch(hostId, teamId, title, length);
+      // Do not reuse an occupied ref, including a namespace collision (file vs directory).
+      if (!branches.some(other => other === branch || other.startsWith(branch + "/") || branch.startsWith(other + "/"))) return branch;
+    }
+    refuse("workspace-unavailable");
   }
 
   /** The team ID is a persisted reservation. Reconcile exact ownership before using
@@ -381,7 +420,6 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     if (!project?.projectRootPath) refuse("workspace-unavailable");
     const id = plannedTeamWorkspaceId(hostId, target.teamId);
     if (target.existingWorkspaceId !== undefined && target.existingWorkspaceId !== id) refuse("ownership-mismatch");
-    const branch = plannedTeamBranch(hostId, target.teamId);
     const slug = plannedTeamWorktreeSlug(hostId, target.teamId);
     const identity = { hostId, teamId: target.teamId, projectId: target.projectId };
     type Metadata = z.infer<typeof teamWorkspaceMetadataSchema>;
@@ -396,8 +434,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       if (metadata.data.version === 1) {
         if (workspace.workspaceKind === "worktree" || workspace.workspaceDirectory !== project!.projectRootPath) refuse("ownership-mismatch");
       } else if (project!.projectKind !== "git" || workspace.projectKind !== "git" || workspace.workspaceKind !== "worktree" ||
-          metadata.data.branch !== branch || workspace.worktreeSlug !== slug ||
-          !isVerifiedOwnedWorktree(workspace, branch) ||
+          !matchesPlannedTeamBranch(hostId, target.teamId, metadata.data.branch) || workspace.worktreeSlug !== slug ||
+          !isVerifiedOwnedWorktree(workspace, metadata.data.branch) ||
           !workspace.workspaceDirectory || workspace.workspaceDirectory === project!.projectRootPath) {
         refuse("ownership-mismatch");
       }
@@ -414,9 +452,13 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     }
     if (target.existingWorkspaceId !== undefined) refuse("workspace-unavailable");
     const baseRef = project.projectKind === "git" ? await readCommittedHead(project.projectRootPath) : null;
+    const branch = baseRef ? await chooseTeamBranch(project.projectRootPath, target.teamId, target.title) : "";
     const expected = baseRef
       ? { version: 2 as const, ...identity, mode: "worktree" as const, branch, baseRef }
       : { version: 1 as const, ...identity };
+    // The branch name depends on existing refs, so a retry after an ambiguous create may choose a
+    // longer suffix while the idempotent create returns the first workspace. verify() accepts any
+    // branch carrying this team's reservation suffix and checks it is the worktree's own checkout.
     const created = await sdk(() => paseo.workspaces.create({
       workspaceId: id,
       idempotencyKey: "atrium-team-workspace-" + hash(hostId, target.teamId, "workspace", target.teamId),
@@ -462,6 +504,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
 
   async function selectConfig(ai: AiSelection, cwd: string) {
     if (!AiSelectionSchema.safeParse(ai).success) refuse("invalid-model");
+    // Last line of defense: a mode left for the user to choose is never sent or omitted.
+    if (isModeUnselected(ai)) refuse("mode-required");
     const result = await sdk(() => paseo.providers.listModels(ai.providerId, { cwd }));
     if (result.error || result.provider !== ai.providerId) refuse("provider-unavailable");
     const models = (result.models ?? []).filter((item) =>

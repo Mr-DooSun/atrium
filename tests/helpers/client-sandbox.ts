@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { pluginRoot } from "./plugin-root.ts";
+import * as tokens from "../../client/tokens.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -93,7 +94,9 @@ export function createReact({ runEffects = false } = {}) {
     },
     useLayoutEffect() { index++; },
     useSyncExternalStore<T>(_subscribe: unknown, getSnapshot: () => T) { index++; return getSnapshot(); },
-    createContext: () => ({ Provider: "Provider" }),
+    // No provider tree here: a context reads its default, which a test may set on the context object.
+    createContext: <T>(value?: T) => ({ Provider: "Provider", _currentValue: value }),
+    useContext: <T>(context: { _currentValue?: T } | null | undefined) => context?._currentValue as T,
     memo: <T>(component: T) => component,
   };
   function mount<P>(component: (props: P) => Any, props: P): Mounted<P> {
@@ -169,6 +172,8 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (id === "react") return options.react ?? createReact().react;
     if (id === "react/jsx-runtime") return jsxRuntime;
     if (id === "react-native") return reactNativeStub;
+    // Plain size constants: stubbing them would turn every TYPE.x into a function.
+    if (/(^|\/)tokens$/.test(id)) return tokens;
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });

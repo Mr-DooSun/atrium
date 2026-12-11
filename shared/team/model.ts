@@ -5,6 +5,8 @@ const scopedIdSchema = z.string().min(1);
 const hostIdSchema = z.string().min(1).max(256).regex(/^\S+$/);
 const timestampSchema = z.iso.datetime();
 const nameSchema = z.string().trim().min(1).max(200);
+/** Generated and planner-proposed names stay short enough for sidebar rows and confirmations. */
+export const TEAM_NAME_MAX = 40;
 const textSchema = z.string().refine((value) => value.trim().length > 0);
 
 /** A profile is a registered Paseo provider ID, never an account credential. */
@@ -47,6 +49,9 @@ export const DEFAULT_TEAM_LIMITS: Readonly<TeamLimits> = Object.freeze({
 
 export const TeamCompositionSchema = z.strictObject({
   name: nameSchema,
+  /** "auto": generated from the goal (the planner may still rename it). "user": typed by the user.
+   * Absent on drafts saved before this field existed; those names are kept as they are. */
+  nameSource: z.enum(["auto", "user"]).optional(),
   goal: textSchema,
   plannerAi: AiSelectionSchema,
   leaderAi: AiSelectionSchema,
@@ -55,6 +60,12 @@ export const TeamCompositionSchema = z.strictObject({
   leaderInstructions: z.string(),
   limits: TeamLimitsSchema,
   roles: z.array(TeamRoleSchema),
+  /** Values the server moved to the closest supported one when a proposal switched a profile.
+   * roleId null is the lead. Shown on the review screen; any saved user edit clears it. */
+  aiAdjustments: z.array(z.strictObject({
+    roleId: TeamIdSchema.nullable(),
+    fields: z.array(z.enum(["model", "thinking", "mode"])).min(1),
+  })).optional(),
 }).superRefine((composition, ctx) => {
   const seen = new Set<string>();
   for (const [index, role] of composition.roles.entries()) {
@@ -65,11 +76,17 @@ export const TeamCompositionSchema = z.strictObject({
 export type TeamComposition = z.infer<typeof TeamCompositionSchema>;
 export type LeaderAiSource = NonNullable<TeamComposition["leaderAiSource"]>;
 
-/** A lead AI that nobody chose is only a placeholder copied from the planner. Older drafts have
- * no source; treat a lead identical to the planner as inherited and anything else as chosen. */
+/** Where the lead AI came from. Drafts saved before the source was recorded have none: their lead
+ * was settled before this distinction existed, so it counts as the user's lead everywhere (screen,
+ * approval, planner instructions, roster) and is never replaced as a placeholder. */
 export function leaderAiSource(composition: Pick<TeamComposition, "plannerAi" | "leaderAi" | "leaderAiSource">): LeaderAiSource {
-  if (composition.leaderAiSource) return composition.leaderAiSource;
-  return JSON.stringify(composition.leaderAi) === JSON.stringify(composition.plannerAi) ? "inherited" : "user";
+  return composition.leaderAiSource ?? "user";
+}
+
+/** A lead that must still be chosen before the team can start. Only an explicitly recorded
+ * placeholder counts: drafts saved before the source existed keep their lead as it was. */
+export function isLeaderUnchosen(composition: Pick<TeamComposition, "leaderAiSource">): boolean {
+  return composition.leaderAiSource === "inherited";
 }
 
 /** Team lifecycle is independent of the observed status of its sessions. */

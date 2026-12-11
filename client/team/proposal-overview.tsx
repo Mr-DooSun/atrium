@@ -5,8 +5,11 @@ import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
-import { LIMIT_FIELDS, type TeamForm, type RoleForm } from "./form";
-import { isTeamAiSelectionAvailable, selectedTeamModel } from "./ai-selection";
+import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
+import { isModeUnselected, isTeamAiSelectionAvailable, selectedTeamModel } from "./ai-selection";
+import { modeChip, roleSummaryParts } from "./proposal-logic";
+import { providerMark } from "../provider-icons";
+import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { Action, Field, Note, TeamSection } from "./controls";
 import { teamText } from "./strings";
 
@@ -27,34 +30,48 @@ interface RoleEditor {
 }
 
 /** A roster row, not a separate dashboard card. The entire row expands for model and role edits. */
-function ProposalRole({ title, ai, instructions, permissions, leader = false, catalog, p, edit }: {
+function ProposalRole({ title, ai, instructions, permissions, leader = false, catalog, p, edit, adjusted = [] }: {
   title: string; ai: AiSelection | null; instructions: string; permissions?: TeamRolePermissions;
-  leader?: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor;
+  leader?: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor; adjusted?: readonly ("model" | "thinking" | "mode")[];
 }) {
   const { t } = useTranslation(teamText);
   const [expanded, setExpanded] = useState(!!edit && !title.trim());
   const provider = ai && catalog.providers.find(entry => entry.id === ai.providerId);
   const model = provider && ai && selectedTeamModel(provider, ai.modelId);
   const modelLabel = model?.label ?? ai?.modelId ?? (ai ? t("providerDefault") : t("selectProvider"));
-  const available = catalog.state !== "ready" || isTeamAiSelectionAvailable(catalog.providers, ai);
+  // An unchosen lead is not an unavailable one; the selector below asks for a profile instead.
+  const available = catalog.state !== "ready" || !ai || isTeamAiSelectionAvailable(catalog.providers, ai);
   const reasoning = model?.thinkingOptions.find(entry => entry.id === ai?.thinkingOptionId)?.label ?? ai?.thinkingOptionId;
-  const mode = provider?.modes.find(entry => entry.id === ai?.modeId)?.label ?? ai?.modeId;
+  // Never the stored sentinel (atrium:choose-mode): say what to do instead.
+  const mode = isModeUnselected(ai) ? t("modeChoiceRequired") : provider?.modes.find(entry => entry.id === ai?.modeId)?.label ?? ai?.modeId;
   const heading = title.trim() || t("roleName");
   const expansionLabel = expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
+  const summary = ai ? roleSummaryParts(profileName(catalog, ai.providerId), modelLabel, reasoning ?? null) : [t("selectProvider")];
+  const chip = modeChip(ai, provider ?? undefined);
+  const mark = ai ? providerMark(ai.providerId) : null;
   return <View style={{ minWidth: 0, borderBottomWidth: 1, borderBottomColor: p.guide }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${heading} · ${expansionLabel}`}
       accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
-      style={({ pressed }) => ({ paddingVertical: 12, paddingHorizontal: 14, gap: 6, minHeight: 56, backgroundColor: pressed ? p.pressed : leader ? p.hover : p.background })}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-        <View style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: p.guide,
-          borderRadius: 10, backgroundColor: p.background }}>
-          <Icon name={leader ? "Network" : "Bot"} size={18} color={p.foreground} />
+      style={({ pressed }) => ({ paddingVertical: SPACE.md, paddingHorizontal: SPACE.md, gap: SPACE.xs, minHeight: TOUCH_TARGET + SPACE.md, backgroundColor: pressed ? p.pressed : leader ? p.hover : p.background })}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md }}>
+        <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
+          {leader ? <Icon name="Network" size={16} color={p.foreground} />
+            : mark ? <Icon icon={{ svg: mark.svg }} size={16} color={mark.color ?? p.muted} /> : <Icon name="Bot" size={16} color={p.foreground} />}
         </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text style={{ color: p.foreground, fontSize: 15, lineHeight: 20, fontWeight: "700" }}>{heading}</Text>
-          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{modelLabel} · {ai ? profileName(catalog, ai.providerId) : t("selectProvider")}</Text>
-          {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, lineHeight: 19, marginTop: 2 }}>{instructions}</Text>}
+        <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
+          <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{heading}</Text>
+          {/* One line: profile · model · reasoning; the mode only when it is not the team default. */}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE.sm, rowGap: SPACE.xxs, minWidth: 0 }}>
+            <Text testID="team-role-summary" numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>{summary.join(" · ")}</Text>
+            {chip && <View style={{ paddingHorizontal: SPACE.xs + 2, paddingVertical: 1, borderRadius: RADIUS.sm, borderWidth: 1, borderColor: chip.kind === "choose" ? p.danger : p.guide }}>
+              <Text numberOfLines={1} style={{ color: chip.kind === "choose" ? p.danger : p.muted, ...TYPE.caption }}>
+                {chip.kind === "choose" ? t("chooseMode") : chip.modeId === null ? t("providerDefault") : provider?.modes.find(entry => entry.id === chip.modeId)?.label ?? chip.modeId}
+              </Text>
+            </View>}
+          </View>
+          {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.foreground, ...TYPE.control, fontWeight: "400", marginTop: SPACE.xxs }}>{instructions}</Text>}
           {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
+          {adjusted.length > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>{`${t("aiAdjusted")} ${adjusted.map(field => t(field === "thinking" ? "reasoning" : field)).join(" · ")}`}</Text>}
         </View>
         <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
       </View>
@@ -111,31 +128,26 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
   const labels = { concurrentMembers: t("maxConcurrent"), totalMembers: t("maxTotal"), delegationDepth: t("maxDepth") };
   const limits = LIMIT_FIELDS.map(key => ({ key, label: labels[key], value: shown.limits[key] }));
   return <View testID="team-proposal-overview" style={{ gap: 20, minWidth: 0 }}>
-    {includeGoal && <View style={{ borderRadius: 12, backgroundColor: p.hover, padding: 16, gap: 10 }}>
+    {includeGoal && <View style={{ borderRadius: RADIUS.lg, backgroundColor: p.hover, padding: SPACE.lg, gap: SPACE.sm }}>
       <Pressable accessibilityRole="button" accessibilityLabel={t(goalExpanded ? "directoryHideDetails" : editor ? "manualEdit" : "directoryDetails")}
-        accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: 8, minHeight: 44 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
-            <Note p={p}>{t("goal")}</Note>
-            <Text style={{ color: p.foreground, fontSize: 22, fontWeight: "700", lineHeight: 29, letterSpacing: -0.4 }}>{shown.name || t("teamName")}</Text>
-          </View>
+        accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: SPACE.xs, minHeight: TOUCH_TARGET }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.muted, ...TYPE.meta }}>{t("goal") + " · " + (shown.name || t("teamName"))}</Text>
           <Icon name={goalExpanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </View>
-        {(goalExpanded || shown.goal.trim() !== shown.name.trim()) && <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{shown.goal}</Text>}
+        <Text selectable={goalExpanded} numberOfLines={goalExpanded ? undefined : 2} style={{ color: p.foreground, ...TYPE.body }}>{shown.goal}</Text>
       </Pressable>
-      {goalExpanded && editor && <View style={{ gap: 12 }}>
+      {goalExpanded && editor && <View style={{ gap: SPACE.md }}>
         <Field label={t("teamName")} p={p} value={shown.name} disabled={editor.disabled} onChange={name => editor.onPatch({ name })} />
         <Field label={t("goal")} p={p} value={shown.goal} disabled={editor.disabled} multiline onChange={goal => editor.onPatch({ goal })} />
       </View>}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-        {[...profileCounts].map(([id, count]) => <Text key={id} style={{ color: p.muted, fontSize: 12, lineHeight: 17, maxWidth: "100%" }}>{profileName(catalog, id)} · {count}</Text>)}
-      </View>
     </View>}
-    <TeamSection p={p} title={`${t("roles")} · ${shown.roles.length + 1}`}>
-      <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: 12, overflow: "hidden" }}>
-        <ProposalRole leader title={t("leader")} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
+    {/* The roster heading carries the profile counts that used to sit under the goal. */}
+    <TeamSection p={p} title={[`${t("roles")} ${shown.roles.length + 1}`, ...[...profileCounts].map(([id, count]) => `${profileName(catalog, id)} ${count}`)].join(" · ")}>
+      <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, overflow: "hidden" }}>
+        <ProposalRole leader title={t("leader")} adjusted={aiAdjustmentFields(composition, null)} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
           edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
-        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
+        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} adjusted={aiAdjustmentFields(composition, role.id)} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
           edit={editor && { disabled: editor.disabled, onAiChange: ai => editor.onRolePatch(role.id, { ai }),
             onNameChange: name => editor.onRolePatch(role.id, { name }), onInstructionsChange: instructions => editor.onRolePatch(role.id, { instructions }),
             onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }), onRemove: () => editor.onRemoveRole(role.id),

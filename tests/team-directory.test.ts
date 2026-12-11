@@ -10,6 +10,7 @@ import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as status from "../client/team/status";
 import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
+import * as directoryLogic from "../client/team/directory-logic";
 
 const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
@@ -18,7 +19,7 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
     composition: { name: id, goal: "Build", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } }), status };
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-function setup() {
+function setup(locale?: string) {
   const { react, mount } = createReact();
   let listStatus: "ready" | "loading" | "error" = "ready";
   let stream: "live" | "closed" | "error" = "live";
@@ -30,7 +31,7 @@ function setup() {
   const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
     react, modules: {
       "@getpaseo/plugin/client": {
-        useTranslation: () => ({ t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
+        useTranslation: () => ({ locale, t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
         useProjects: ({ groupBy }: any) => projectSnapshots.map(project => ({ key: groupBy(project), items: [{ id: project.id }] })),
         useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
         useRpc: (contract: { name: string }) => async (input: unknown) => {
@@ -38,9 +39,9 @@ function setup() {
           return contract.name === "team.worktree.inspect" ? { status: "ready", worktrees: inspectionRows } : contract.name === "team.record.delete" ? { status: "deleted" } : { status: "error", code: "invalid-state" };
         },
       },
-      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView", TextInput: "TextInput", Icon: "Icon" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
-      "./form": form, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
+      "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
   });
@@ -48,13 +49,16 @@ function setup() {
   const elements = (name: string) => findAll(screen.tree(), el => typeName(el) === name);
   const action = (label: string) => elements("Action").filter(el => el.props.label === label);
   const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
-  const details = (index = 0) => elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryDetails · "))[index]!.props.onPress();
-  return { screen, calls, action, elements, titles, details, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
+  // Secondary actions live in each row's ⋯ menu (standards §3); entries are plain objects.
+  const menu = (index = 0) => (elements("ActionMenu")[index]!.props.items as any[]).filter(Boolean);
+  const item = (label: string, index = 0) => menu(index).find(entry => entry.label === label)!;
+  const search = (value: string) => elements("TextInput")[0]!.props.onChangeText(value);
+  return { screen, calls, action, elements, titles, menu, item, search, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
 }
 test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
   const h = setup();
   assert.deepEqual(h.titles(), ["alpha", "beta"]);
-  h.elements("Field")[0]!.props.onChange("Two");
+  h.search("Two");
   assert.deepEqual(h.titles(), ["beta"]);
   h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   assert.deepEqual(h.titles(), ["ended"]);
@@ -74,8 +78,8 @@ test("new team starts with selected project and navigation does not launch sessi
 test("ended record deletion requires confirmation with expected revision", async () => {
   const h = setup();
   h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
-  h.details();
-  h.action("directoryDelete")[0]!.props.onPress();
+  assert.equal(h.item("directoryDelete").danger, true);
+  h.item("directoryDelete").onPress();
   assert.equal(h.calls.length, 0);
   h.action("directoryDelete").at(-1)!.props.onPress();
   await flush();
@@ -95,10 +99,11 @@ test("primary and member inspections with colliding IDs do not authorize the wro
     { id: "ended", kind: "primary", state: "safe", branch: "primary", path: "/primary" },
   ]);
   h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
-  h.details();
-  assert.match(JSON.stringify(h.elements("Note").map(note => note.props.children)), /primary.*inspectionUnknown/);
-  h.action("directoryInspect")[0]!.props.onPress();
+  // Nothing about worktrees shows until someone asks for the inspection.
+  assert.doesNotMatch(JSON.stringify(h.elements("Note").map(note => note.props.children)), /primary/);
+  h.item("directoryInspect").onPress();
   await flush();
+  assert.match(JSON.stringify(h.elements("Note").map(note => note.props.children)), /primary.*inspectionUnknown/);
   assert.equal(h.action("directoryClean").length, 1);
   h.action("directoryClean")[0]!.props.onPress();
   assert.equal(h.calls.length, 1);
@@ -119,8 +124,7 @@ test("already absent worktrees allow explicit reconciliation only while the ledg
     { id: "ended", kind: "member", state: "deleted", branch: "member", path: "/member" },
   ]);
   h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
-  h.details();
-  h.action("directoryInspect")[0]!.props.onPress();
+  h.item("directoryInspect").onPress();
   await flush();
   assert.equal(h.action("directoryReconcile").length, 2);
   h.action("directoryReconcile")[0]!.props.onPress();
@@ -130,7 +134,7 @@ test("already absent worktrees allow explicit reconciliation only while the ledg
   assert.deepEqual(h.calls[1], ["team.worktree.clean", { hostId: "host", id: "ended", expectedRevision: 0, kind: "primary", worktreeId: "ended" }]);
 });
 
-test("directory displays actual live member sessions and primary workspace branch/path without raw foreign IDs", () => {
+test("directory rows show the live running count and never foreign branches or raw project IDs", () => {
   const h = setup();
   const session = (id: string, status: "running" | "creation-failed" | "missing") =>
     ({ id, status, ai, agentId: "agent-" + id, workspaceId: "workspace", createdAt: now });
@@ -145,37 +149,25 @@ test("directory displays actual live member sessions and primary workspace branc
     { ref: { id: "workspace", hostId: "other" }, branch: "foreign-branch", directory: "/foreign", projectKind: "git", projectId: "p1" },
     { ref: { id: "workspace", hostId: "host" }, branch: "team-branch", directory: "/team-worktree", projectKind: "git", projectId: "p1" },
   ]);
-  h.elements("Field")[0]!.props.onChange(" ");
-  h.details();
-  const notes = h.elements("Note").map(note => note.props.children).join("\n");
-  assert.match(notes, /directoryCounts:.*"total":"2","running":"2"/);
-  assert.match(notes, /team-branch.*\/team-worktree/);
-  assert.ok(h.elements("Text").some(el => el.props.children === "directoryProjectUnavailable"));
-  assert.doesNotMatch(notes, /foreign-branch|raw-project-id/);
+  h.search(" ");
+  const texts = h.elements("Text").map(el => JSON.stringify(el.props.children)).join("\n");
+  // One meta line: project · time · running (leader + live member); no member totals.
+  assert.match(texts, /runningCount:\{\\"n\\":2\}/);
+  assert.ok(h.elements("Text").some(el => String(el.props.children).includes("directoryProjectUnavailable")));
+  assert.doesNotMatch(texts, /foreign-branch|raw-project-id|directoryCounts/);
 });
 
 
-test("long goals stay out of the list and render as a bounded preview on demand", () => {
+test("goals stay out of the list; clone lives in the row menu", () => {
   const h = setup();
   const team = fixture("long-team", "p1", "active");
   const goal = "# Long team\n\n## 1. Background\n" + "Useful purpose and context. ".repeat(100) + "NEVER IN PREVIEW";
   h.setRecords([{ ...team, composition: { ...team.composition, name: "Long team", goal } }, fixture("second", "p2", "active")]);
-  h.elements("Field")[0]!.props.onChange(" ");
+  h.search(" ");
   assert.ok(!h.elements("Text").some(el => String(el.props.children).includes("Useful purpose")));
   assert.ok(!h.elements("Note").some(el => String(el.props.children).includes("directoryCreated")));
   assert.equal(h.action("cloneTeam").length, 0);
-  h.details();
-  const previews = h.elements("Text").filter(el => el.props.numberOfLines === 2 && typeof el.props.children === "string");
-  const preview = previews.find(el => el.props.children.startsWith("Useful purpose"))!;
-  assert.ok(preview);
-  assert.ok(Array.from(preview.props.children).length <= 180);
-  assert.ok(!preview.props.children.includes("NEVER IN PREVIEW"));
-  assert.equal(h.action("cloneTeam").length, 1);
-  assert.ok(h.elements("Note").some(el => String(el.props.children).includes("directoryCreated")));
-  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryHideDetails · ")).length, 1);
-  h.details();
-  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("directoryHideDetails · ")).length, 1);
-  assert.equal(h.elements("Note").filter(el => String(el.props.children).includes("directoryCreated")).length, 1);
+  assert.equal(h.menu().map(entry => entry.label).join(","), "cloneTeam");
 });
 
 test("team title opens management and disclosure does not navigate", () => {
@@ -183,7 +175,7 @@ test("team title opens management and disclosure does not navigate", () => {
   const opened: any[] = [];
   const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
   try {
-    h.details();
+    assert.equal(h.elements("ActionMenu").length, 2);
     assert.equal(opened.length, 0);
     h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("beta · "))!.props.onPress();
     assert.equal(opened.length, 1);
@@ -197,15 +189,15 @@ test("the directory keeps two scopes and no competing refresh or manage action i
   assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityRole === "tab").length, 2);
   assert.equal(h.action("newTeam").length, 1);
   assert.equal(h.action("refreshTeams").length, 0);
-  h.details();
   assert.equal(h.action("manageTeam").length, 0);
-  assert.equal(h.action("cloneTeam").length, 1);
+  assert.ok(h.menu().some(entry => entry.label === "cloneTeam"));
+  assert.ok(!h.menu().some(entry => entry.label === "manageTeam"));
 });
 
 test("a lost stream retains last known teams and reveals a refresh action", () => {
   const h = setup();
   h.setAvailability("ready", "closed");
-  h.elements("Field")[0]!.props.onChange(" ");
+  h.search(" ");
   assert.deepEqual(h.titles(), ["alpha", "beta"]);
   assert.equal(h.action("refreshTeams").length, 1);
   assert.ok(h.elements("Note").some(el => el.props.children === "updatesUnavailable"));
@@ -216,22 +208,25 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   const draft = fixture("planning", "p1", "draft");
   const planner = { id: "planner", ai, agentId: "planner-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
   h.setRecords([{ ...draft, planner }]);
-  h.elements("Field")[0]!.props.onChange(" ");
+  h.search(" ");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusGenerating")));
   assert.equal(h.elements("TeamGeneratingIndicator").length, 1);
   h.setRecords([{ ...draft, planner: { ...planner, status: "blocked" } }]);
-  h.elements("Field")[0]!.props.onChange("");
+  h.search("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
+  // The row shows the short words; the planner sentence is read out (QA-2-04).
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  assert.ok(!h.elements("Text").some(el => el.props.children === "proposalBlocked"));
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
-  h.elements("Field")[0]!.props.onChange(" ");
+  h.search(" ");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalReady")));
 });
 
 test("duplicate projects are distinguishable and a filtered-away project cannot be submitted", () => {
   const h = setup();
   h.setProjects(Array.from({ length: 7 }, (_, i) => ({ id: "p" + i, displayName: i < 3 ? "Same" : "Project " + i, rootPath: "/repo/" + i })));
-  h.elements("Field")[0]!.props.onChange(" ");
+  h.search(" ");
   h.action("newTeam")[0]!.props.onPress();
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel === "Same · /repo/2" && el.props.accessibilityState.checked));
   h.elements("Field").find(el => el.props.label === "directoryProjectSearch")!.props.onChange("Project 5");
@@ -258,12 +253,14 @@ test("working team rows reuse the chat session running ring and waiting rows do 
   const team = fixture("working", "p1", "active");
   const leader = { id: "leader", ai, agentId: "leader-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
   h.setRecords([{ ...team, leader }]);
-  h.elements("Field")[0]!.props.onChange(" ");
-  assert.ok(h.elements("Text").some(el => el.props.children === "statusWorking"));
+  h.search(" ");
+  // Plain working is the ring alone; the words stay in the row's accessibility label.
+  assert.ok(!h.elements("Text").some(el => el.props.children === "statusWorking"));
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusWorking")));
   assert.equal(h.elements("StatusRing").length, 1);
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...team, leader: { ...leader, status: "blocked" } }]);
-  h.elements("Field")[0]!.props.onChange("");
+  h.search("");
   assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
   assert.equal(h.elements("StatusRing").length, 0);
 });
@@ -274,12 +271,32 @@ test("submitted reports do not display approval while the leader is still runnin
   const record = { ...fixture("reported", "p1", "completion-pending"), completionReport: "Report",
     leader: { id: "leader", ai, agentId: "agent", workspaceId: "workspace", createdAt: now, status: "running" as const } };
   h.setRecords([record]);
-  h.elements("Field")[0]!.props.onChange(" ");
+  h.search(" ");
   assert.equal(h.elements("StatusRing").length, 1);
-  assert.ok(h.elements("Text").some(el => el.props.children === "statusWorking"));
-  assert.match(h.elements("Note").map(el => String(el.props.children)).join(" "), /"running":"1"/);
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusWorking")));
+  assert.ok(h.elements("Text").some(el => String(el.props.children).includes('runningCount:{"n":1}')));
   h.setRecords([{ ...record, leader: { ...record.leader, status: "idle" } }]);
-  h.elements("Field")[0]!.props.onChange("");
+  h.search("");
   assert.equal(h.elements("StatusRing").length, 0);
   assert.ok(h.elements("Text").some(el => el.props.children === "statusCompletionPending"));
+});
+
+test("the list renders on a runtime without Intl.RelativeTimeFormat (React Native Hermes)", () => {
+  const original = Intl.RelativeTimeFormat;
+  delete (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat;
+  try {
+    const h = setup();
+    assert.equal(h.titles().join(","), "alpha,beta");
+    // The meta line still has a time: the short date.
+    assert.ok(h.elements("Text").some(el => /One/.test(JSON.stringify(el.props.children)) && /\d/.test(JSON.stringify(el.props.children))));
+  } finally {
+    (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat = original;
+  }
+});
+
+test("relative time follows the app's language, not the system's (QA-2-03)", () => {
+  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).filter(text => text.includes("Two")).join(" ");
+  // The fixture teams were made on 2026-12-09: Korean says "…전" (ago), English "… ago".
+  assert.match(meta("ko"), /전/);
+  assert.match(meta("en"), /ago/);
 });

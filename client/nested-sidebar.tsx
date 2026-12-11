@@ -1,5 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
+import { PanResponder, Platform, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -22,7 +22,8 @@ import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plu
 import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
-import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, worktreeBadge, worktreeColor, type Palette } from "./look";
+import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
+import { SPACE, TYPE } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir } from "./chat";
@@ -74,7 +75,7 @@ import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
 import { excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode } from "./team/sidebar-logic";
-import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamRowPresentation, TeamProjectHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
+import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import {
   addToGroup,
@@ -1128,6 +1129,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       {!reordering && sidebarPrefs.status === "ready" && !sidebarPrefs.values.toolboxMovedDismissed ? (
         <ToolboxMovedNotice
           p={p}
+          touch={ctx.compact || Platform.OS !== "web"}
           onDismiss={() => {
             if (sidebarPrefs.status === "ready" && !sidebarPrefs.saving) {
               void sidebarPrefs.save({ ...sidebarPrefs.values, toolboxMovedDismissed: true }, sidebarPrefs.revision);
@@ -2284,6 +2286,7 @@ function WorkspaceRow({
   const del = useDelete(deleteTarget, ws?.project ?? null, ctx.view.navigation.openProject);
   const rename = useRename(node.sharedWorkspace ? null : reference ?? null, ws?.title ?? null);
   const payload = useSessionPayload(node.key, rootAgent, membership ? root?.title ?? label : label, ctx);
+  const annotation = useTeamAnnotationParts(membership, label, presentation?.customName, inOwnTeam);
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   const open_ = () =>
     rootAgent
@@ -2327,7 +2330,11 @@ function WorkspaceRow({
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
   // A row joined to the one above by the checkout bar is on the same checkout; the first row of the run names it.
-  const checkout = lane?.joinAbove ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team ?? (!rootAgent ? owned : undefined), reference, badge.folder)} /> : ws.branch ? <BranchLabel branch={ws.branch} p={p} /> : null;
+  const hideFolder = !!badge && hideTeamWorktreeFolder(membership?.team ?? (!rootAgent ? owned : undefined), reference, badge.folder);
+  // A branch line that only repeats the title ("main" under "main") says nothing; the lane bar still marks a linked worktree.
+  const repeatsTitle = badge ? !badge.detached && badge.label === label && (hideFolder || !showsFolderChip(badge)) : ws.branch === label;
+  const checkout = lane?.joinAbove || repeatsTitle ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideFolder} /> : ws.branch ? <BranchLabel branch={ws.branch} p={p} /> : null;
+  const branchesBelow = ctx.branchesBelow(node.key);
   return (
     <>
     {modal}
@@ -2386,12 +2393,7 @@ function WorkspaceRow({
                   {hiddenSessions}
                 </Text>
               ) : null}
-              {ws.additions !== null && ws.deletions !== null ? (
-                <Text style={{ fontSize: 12, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
-                  <Text style={{ color: p.success }}>+{ws.additions}</Text>
-                  <Text style={{ color: p.danger }}> -{ws.deletions}</Text>
-                </Text>
-              ) : null}
+              <DiffNumbers additions={ws.additions} deletions={ws.deletions} p={p} />
               {!archive.confirming && !del.confirming && !rename.editing ? (
                 <View style={{ flexDirection: "row", gap: 2 }}>
                   {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !root?.teamHint && rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
@@ -2403,19 +2405,20 @@ function WorkspaceRow({
               )}
               <CompactToggle node={foldNode} open={open} ctx={ctx} />
             </View>
+            {/* One meta line at most (standards §2.1): later items give way first. */}
             {mergedLeader && membership ? (
-              <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p} />
+              <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
+                extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
             ) : (
-              <>
-                {membership ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : <TeamWorkspaceSummary teams={workspaceTeams} p={p} />}
-                {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
-                {showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null}
-              </>
+              <MetaLine items={[
+                membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null
+                  : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
+                !mergedLeader && running > 0 ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
+                origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
+                showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
+                branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
+              ]} />
             )}
-            <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
-            {!mergedLeader && running > 0 ? (
-              <Text numberOfLines={1} style={{ color: p.running, fontSize: 12 }}>{t("runningBelow", { n: running })}</Text>
-            ) : null}
           </View>
         </>
       )}
@@ -2484,6 +2487,7 @@ function AgentRow({
   const presentation = useTeamRowPresentation(membership, agent?.title, inOwnTeam, mergedLeader);
   const title = presentation?.title ?? agent?.label;
   const payload = useSessionPayload(node.key, reference, agent?.label, ctx);
+  const annotation = useTeamAnnotationParts(membership, title, presentation?.customName, inOwnTeam);
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   if (!agent || !reference) return null;
   const { p } = ctx;
@@ -2502,7 +2506,10 @@ function AgentRow({
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
   // A row joined to the one above by the checkout bar is on the same checkout; the first row of the run names it.
-  const checkout = lane?.joinAbove ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team, agent.workspace, badge.folder)} /> : workspace?.branch ? <BranchLabel branch={workspace.branch} p={p} /> : null;
+  const hideFolder = !!badge && hideTeamWorktreeFolder(membership?.team, agent.workspace, badge.folder);
+  const repeatsTitle = badge ? !badge.detached && badge.label === title && (hideFolder || !showsFolderChip(badge)) : workspace?.branch === title;
+  const checkout = lane?.joinAbove || repeatsTitle ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideFolder} /> : workspace?.branch ? <BranchLabel branch={workspace.branch} p={p} /> : null;
+  const branchesBelow = ctx.branchesBelow(node.key);
   const modal = target ? (
     <ArchiveModal
       state={archive}
@@ -2578,15 +2585,16 @@ function AgentRow({
               <CompactToggle node={foldNode} open={open} ctx={ctx} />
             </View>
             {mergedLeader && membership ? (
-              <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p} />
+              <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
+                extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
             ) : (
-              <>
-                {membership ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null}
-                {origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null}
-                {showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null}
-              </>
+              <MetaLine items={[
+                membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null,
+                origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
+                showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
+                branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
+              ]} />
             )}
-            <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
           </View>
         </>
       )}
@@ -2600,10 +2608,13 @@ function AgentRow({
  * It leads with the count and a "nested" arrow to distinguish it from the row's own branch.
  * Shown when the row is collapsed or its nested sessions span more than one branch.
  */
+function branchesBelowShown(branches: readonly BranchBelow[] | null, open: boolean): branches is readonly BranchBelow[] {
+  return !!branches && branches.length > 0 && !(open && branches.length < 2);
+}
+
 function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow[] | null; open: boolean; ctx: Ctx }) {
   const { t } = useTranslation(sidebarText);
-  if (!branches || branches.length === 0) return null;
-  if (open && branches.length < 2) return null;
+  if (!branchesBelowShown(branches, open)) return null;
   const { p } = ctx;
   const total = branches.reduce((n, b) => n + b.count, 0);
   const single = branches.length === 1;
@@ -2622,7 +2633,7 @@ function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow
         {branches.map((b, i) => (
           <Text key={`${b.worktreePath ?? ""}|${b.label}`}>
             {i > 0 ? " · " : ""}
-            <Text style={{ color: b.worktreePath ? worktreeColor(p, b.worktreePath) : p.muted }}>{b.label}</Text>
+            <Text style={{ color: p.muted }}>{b.label}</Text>
             {single ? null : <Text style={{ fontVariant: ["tabular-nums"] }}> {b.count}</Text>}
           </Text>
         ))}
@@ -2661,12 +2672,32 @@ function DiffStat({ workspaceKey, ctx }: { workspaceKey: string; ctx: Ctx }) {
     additions: w.diffStat?.additions ?? null,
     deletions: w.diffStat?.deletions ?? null,
   }));
-  if (!diff || diff.additions === null || diff.deletions === null) return null;
+  return diff ? <DiffNumbers additions={diff.additions} deletions={diff.deletions} p={ctx.p} /> : null;
+}
+
+/** Changed lines, without the side that is zero; nothing when nothing changed (standards §2.1). */
+function DiffNumbers({ additions, deletions, p }: { additions: number | null; deletions: number | null; p: Palette }) {
+  if (!additions && !deletions) return null;
   return (
-    <Text style={{ fontSize: 12, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
-      <Text style={{ color: ctx.p.success }}>+{diff.additions}</Text>
-      <Text style={{ color: ctx.p.danger }}> -{diff.deletions}</Text>
+    <Text style={{ ...TYPE.meta, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
+      {additions ? <Text style={{ color: p.success }}>+{additions}</Text> : null}
+      {additions && deletions ? " " : null}
+      {deletions ? <Text style={{ color: p.danger }}>-{deletions}</Text> : null}
     </Text>
+  );
+}
+
+/** A row's single meta line under its title. Pass only items that will draw something, in order of
+ * importance: the first keeps its width longest. Nothing to show draws nothing. */
+function MetaLine({ items }: { items: readonly ReactNode[] }) {
+  const shown = items.filter(item => item !== null && item !== undefined && item !== false);
+  if (!shown.length) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, overflow: "hidden" }}>
+      {shown.map((item, i) => (
+        <View key={i} style={{ flexDirection: "row", alignItems: "center", minWidth: 0, flexShrink: i + 1 }}>{item}</View>
+      ))}
+    </View>
   );
 }
 

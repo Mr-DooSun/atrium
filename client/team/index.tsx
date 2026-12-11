@@ -2,7 +2,8 @@ import { useTranslation, type PluginClientContext, type PluginSidebarItemProps }
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { palette } from "../theme";
-import { TEAM_ACTIVITY, summarizeTeamActivity } from "./status";
+import { TEAM_ACTIVITY, summarizeTeamActivity, topTeamActivity } from "./status";
+import { SPACE, TYPE } from "../tokens";
 import { TeamGeneratingIndicator } from "./activity-indicator";
 import { StatusRing } from "../marks";
 import { useTeamRecords } from "./use-team-records";
@@ -26,17 +27,16 @@ export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, them
   const p = palette(theme.colors);
   const disconnected = records.status === "error" || records.stream === "closed" || records.stream === "error";
   const activity = records.status === "ready" && !disconnected ? summarizeTeamActivity(records.records, host.id) : [];
+  const top = topTeamActivity(activity);
+  // One status and its count (standards §2.1); the full breakdown is read out and lives in the directory.
   const trailing = disconnected ? <View accessible accessibilityLabel={t("updatesUnavailable")}>
     <Icon name="CircleAlert" size={13} color={p.warning} />
-  </View> : activity.length ? <View testID="team-sidebar-activity" style={{ maxWidth: 184, flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 5 }}>
-    {activity.map(({ activity: kind, count }) => {
-      const { label, tone } = TEAM_ACTIVITY[kind];
-      const color = p[tone];
-      return <View key={kind} testID={`team-sidebar-${kind}`} accessible accessibilityLabel={`${t(label)} ${count}`} style={{ flexDirection: "row", alignItems: "center", gap: 3, maxWidth: 184 }}>
-        {kind === "generating" ? <TeamGeneratingIndicator color={color} /> : kind === "working" ? <StatusRing color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
-        <Text numberOfLines={1} style={{ color, fontSize: 11, flexShrink: 1 }}>{t(label)} {count}</Text>
-      </View>;
-    })}
+  </View> : top ? <View testID="team-sidebar-activity" accessible accessibilityLabel={activity.map(({ activity: kind, count }) => `${t(TEAM_ACTIVITY[kind].label)} ${count}`).join(", ")}
+    style={{ maxWidth: 160, flexDirection: "row", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
+    {top.activity === "generating" ? <TeamGeneratingIndicator color={p[TEAM_ACTIVITY[top.activity].tone]} /> : top.activity === "working" ? <StatusRing color={p[TEAM_ACTIVITY[top.activity].tone]} />
+      : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p[TEAM_ACTIVITY[top.activity].tone] }} />}
+    <Text testID={`team-sidebar-${top.activity}`} numberOfLines={1} style={{ color: p[TEAM_ACTIVITY[top.activity].tone], ...TYPE.caption, flexShrink: 1 }}>{t(TEAM_ACTIVITY[top.activity].label)}</Text>
+    <Text numberOfLines={1} style={{ color: p[TEAM_ACTIVITY[top.activity].tone], ...TYPE.caption, fontVariant: ["tabular-nums"] }}>{top.count}</Text>
   </View> : undefined;
   return <SidebarRow trailing={trailing} icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN || currentScreen?.screenId === TEAM_SCREEN}
     onPress={() => openScreen({ screenId: TEAM_DIRECTORY_SCREEN })} />;

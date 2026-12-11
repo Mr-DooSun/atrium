@@ -50,7 +50,7 @@ test("selectable profiles retain exact configured IDs and exclude disabled/unava
   assert.equal(selection.isTeamAiSelectionAvailable(providers, null), false);
 });
 
-test("changing the provider resets model, reasoning and mode; changing model resets reasoning only", () => {
+test("a first profile choice starts from provider defaults; changing model resets reasoning only", () => {
   assert.deepEqual(selection.selectTeamProvider("claude-profile-b"),
     { providerId: "claude-profile-b", modelId: null, thinkingOptionId: null, modeId: null });
   assert.deepEqual(selection.selectTeamModel(approved, "haiku"),
@@ -137,7 +137,9 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
   assert.equal(changed.length, 0);
   control("team-model").onValueChange("haiku");
   control("team-provider").onValueChange("claude-profile-b");
-  assert.deepEqual(plain(changed), [selection.selectTeamModel(approved, "haiku"), selection.selectTeamProvider("claude-profile-b")]);
+  // Profile B lacks haiku (closest model) and offers no modes: the plan mode is left for the user to choose.
+  const switched = { providerId: "claude-profile-b", modelId: "other-model", thinkingOptionId: null, modeId: selection.MODE_UNSELECTED };
+  assert.deepEqual(plain(changed), [selection.selectTeamModel(approved, "haiku"), switched]);
 
   // Removing a selected profile is not an implicit change to the default account.
   view.update({ catalog, value: { ...approved, providerId: "removed" }, onChange: (next) => changed.push(next) });

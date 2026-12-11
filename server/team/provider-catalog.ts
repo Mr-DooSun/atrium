@@ -1,5 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { AiSelectionSchema, type AiSelection } from "../../shared/team/model";
+import { adaptAiSelection, isModeUnselected, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField } from "../../shared/team/ai-compat";
 import { TeamSdkError } from "./sessions";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -87,10 +88,35 @@ export function validateCatalogSelection(catalog: readonly CatalogProvider[], se
   if (!provider) throw new TeamSdkError("provider-unavailable");
   const model = selectedCatalogModel(provider, selection);
   if (!model || (selection.thinkingOptionId !== null && !model.thinkingOptionIds.includes(selection.thinkingOptionId)) ||
-      (selection.modeId !== null && !provider.modes.some(mode => mode.id === selection.modeId))) {
+      // A mode left for the user to choose may be saved in a draft; starting it is refused elsewhere.
+      (selection.modeId !== null && !isModeUnselected(selection) && !provider.modes.some(mode => mode.id === selection.modeId))) {
     throw new TeamSdkError("invalid-model");
   }
   return model;
+}
+
+/** Profile switch on the server: keep model, reasoning and mode where the new profile supports
+ * them, otherwise use the closest supported value. Unknown profiles are left for validation. */
+export function adaptCatalogSelection(catalog: readonly CatalogProvider[], previous: AiSelection, next: AiSelection): { selection: AiSelection; adjusted: AdjustedAiField[] } {
+  const provider = catalog.find(entry => entry.id === next.providerId);
+  if (!provider) return { selection: next, adjusted: [] };
+  const defaultOf = (entry: CatalogProvider | undefined) => {
+    const defaults = entry?.models.filter(model => model.isDefault) ?? [];
+    return defaults.length === 1 ? defaults[0]!.id : null;
+  };
+  // A null model ran as the old profile's default; that is the model to keep.
+  const previousDefault = previous.modelId === null ? defaultOf(catalog.find(entry => entry.id === previous.providerId)) : null;
+  return adaptAiSelection(previous, next.providerId, {
+    models: provider.models.map(model => ({ id: model.id, thinkingOptionIds: model.thinkingOptionIds })),
+    defaultModelId: defaultOf(provider),
+    modeIds: provider.modes.map(mode => mode.id),
+  }, previousDefault);
+}
+
+/** New leads and roles run unattended by default (bypassPermissions / full-access when offered). */
+export function withCatalogDefaultMode(catalog: readonly CatalogProvider[], selection: AiSelection): AiSelection {
+  const provider = catalog.find(entry => entry.id === selection.providerId);
+  return provider ? withTeamDefaultMode(selection, provider.modes.map(mode => mode.id)) : selection;
 }
 
 export function hasMixedFamilyChoices(catalog: readonly CatalogProvider[]): boolean {
@@ -111,15 +137,19 @@ export function plannerCatalog(catalog: readonly CatalogProvider[]) {
     models: CatalogModel[];
     modes: CatalogProvider["modes"];
     defaultModeId: string | null;
+    /** The mode new leads and roles should use unless the user asks otherwise. */
+    teamDefaultModeId: string | null;
   }>();
   for (const { id, label, models, modes, defaultModeId, quota } of catalog) {
     const key = JSON.stringify({ models, modes, defaultModeId });
     const group = groups.get(key);
     const profile = { providerId: id, label, ...(quota ? { quota } : {}) };
     if (group) group.profiles.push(profile);
-    else groups.set(key, { profiles: [profile], models, modes, defaultModeId });
+    else groups.set(key, { profiles: [profile], models, modes, defaultModeId, teamDefaultModeId: teamDefaultModeId(modes.map(mode => mode.id)) });
   }
-  return [...groups.values()];
+  // The planner chooses every model on its merits. A "default" marker would anchor it to one
+  // model per profile, so the planner's view omits it (a null modelId stays valid on the server).
+  return [...groups.values()].map(group => ({ ...group, models: group.models.map(({ isDefault: _default, ...model }) => model) }));
 }
 
 /** Provider quota reports expose limit percentages, not an exact number of remaining tokens.

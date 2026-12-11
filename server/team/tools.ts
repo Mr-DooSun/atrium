@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, leaderAiSource, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -43,9 +43,11 @@ function answer(result: TeamOperationResult, project: (team: TeamRecord) => unkn
 
 function roster(team: TeamRecord) {
   return {
-    teamId: team.id, revision: team.revision, goal: team.composition.goal, status: team.status, limits: team.composition.limits,
+    teamId: team.id, revision: team.revision, name: team.composition.name, nameSource: team.composition.nameSource ?? "user",
+    goal: team.composition.goal, status: team.status, limits: team.composition.limits,
     // The planner's own selection is omitted: it is not a team member and only anchors role choices.
-    leaderAi: team.composition.leaderAi, leaderAiSource: leaderAiSource(team.composition),
+    // An unchosen lead is the planner's selection copied into the slot, so it is omitted as well.
+    leaderAi: isLeaderUnchosen(team.composition) ? null : team.composition.leaderAi, leaderAiSource: leaderAiSource(team.composition),
     leaderInstructions: team.composition.leaderInstructions,
     roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions })),
     leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,
@@ -93,9 +95,12 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
       readRoster,
       defineAgentTool({
         name: "team_propose",
-        description: "Save proposed roles and coordinator instructions for review. Optionally suggest a lead AI selection when requested or when the first draft inherited the planner default; preserve other lead settings. Use exact provider/model IDs from team_roster. By default mix Claude and GPT when both are available and roles fit; prefer profiles with the largest usable quota headroom and distribute equivalent healthy profiles rather than copying the planner. Set preserveProfileAssignments only for explicit user-requested account profiles. For a single-family proposal, give singleFamilyReason only when explicitly requested by the user or justified by the actual tasks. If mixed-provider-required is returned, select complementary available models or explain the justified exception. Call this on the first proposal and on user-requested revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
-        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema), leaderAi: AiSelectionSchema.optional(), singleFamilyReason: z.string().trim().min(1).max(1000).optional(), preserveProfileAssignments: z.boolean().optional() }),
-        execute: (input, context) => call(context, (operations, actor) => operations.propose(actor, input), team => ({ revision: team.revision })),
+        description: "Save proposed roles and coordinator instructions for review. leaderAi is required while team_roster shows leaderAi null (lead not chosen yet): choose a lead suited to the goal. Otherwise supply it only when the user requests a lead change. teamName sets a short team name only while nameSource is \"auto\". Size the roles to the work; there is no fixed role template. Use each group's teamDefaultModeId as the mode for the lead and roles unless the user asks otherwise. A profile-only change keeps model, effort and mode. Use exact provider/model IDs from team_roster. By default mix Claude and GPT when both are available and roles fit; prefer profiles with the largest usable quota headroom and distribute equivalent healthy profiles rather than copying the planner. Set preserveProfileAssignments only for explicit user-requested account profiles. For a single-family proposal, give singleFamilyReason only when explicitly requested by the user or justified by the actual tasks. If mixed-provider-required is returned, select complementary available models or explain the justified exception. Call this on the first proposal and on user-requested revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
+        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema), leaderAi: AiSelectionSchema.optional(), teamName: z.string().trim().min(1).max(80).optional(), singleFamilyReason: z.string().trim().min(1).max(1000).optional(), preserveProfileAssignments: z.boolean().optional() }),
+        // Report the server's closest-value corrections so the planner can tell the user about them.
+        execute: (input, context) => call(context, (operations, actor) => operations.propose(actor, input), team => ({
+          revision: team.revision, ...(team.composition.aiAdjustments ? { adjusted: team.composition.aiAdjustments } : {}),
+        })),
       }),
     ];
   }

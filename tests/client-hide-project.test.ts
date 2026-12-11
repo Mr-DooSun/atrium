@@ -196,10 +196,10 @@ describe("useHideProject and the hidden list", () => {
       assert.equal(findAll(closed.tree(), (el) => typeName(el) === "HiddenProjectRow").length, 0);
     });
 
-    test("several hosts: each row carries its host's label; an unknown host shows its id; a blank label shows the id", () => {
+    test("several hosts: each row carries its host's label; an unknown or unnamed host is 'another host', never its id", () => {
       hosts = [{ serverId: "srv_a", label: "Laptop" }, { serverId: "srv_b", label: "Server" }, { serverId: "srv_c", label: "" }];
       assert.deepEqual(open(hiddenOf(["srv_a", "p1"], ["srv_b", "p1"], ["srv_z", "p2"], ["srv_c", "p3"])), [
-        ["p1", "Laptop"], ["p1", "Server"], ["p2", "srv_z"], ["p3", "srv_c"],
+        ["p1", "Laptop"], ["p1", "Server"], ["p2", "unnamedHost"], ["p3", "unnamedHost"],
       ]);
     });
 

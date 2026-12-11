@@ -416,12 +416,14 @@ describe("OtherHostNotice (another host's chat, named as the sidebar names it)",
   test("a known host shows its label", () => {
     assert.equal(notice("srv_a", hosts), 'otherHost:{"host":"Laptop"}');
   });
-  test("an unknown host shows its id", () => {
-    assert.equal(notice("srv_z", hosts), 'otherHost:{"host":"srv_z"}');
-    assert.equal(notice("srv_z", []), 'otherHost:{"host":"srv_z"}');
+  // Never the raw server id (standards §1.4): without a label the notice says "another host".
+  test("an unknown host is just another host, not its id", () => {
+    assert.equal(notice("srv_z", hosts), "otherHostUnnamed:{}");
+    assert.equal(notice("srv_z", []), "otherHostUnnamed:{}");
   });
-  test("a host with an empty label shows its id", () => {
-    assert.equal(notice("srv_b", hosts), 'otherHost:{"host":"srv_b"}');
+  test("a host with an empty or blank label is just another host", () => {
+    assert.equal(notice("srv_b", hosts), "otherHostUnnamed:{}");
+    assert.equal(notice("srv_c", [{ serverId: "srv_c", label: "  " }]), "otherHostUnnamed:{}");
   });
 });
 
@@ -486,4 +488,30 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
   hostOption.props.onPress();
   assert.deepEqual(shown(), [0, 2]);
   assert.ok(button("showMore 2"));
+});
+
+test("General archives just the conversation, even when it is the last session in its workspace", () => {
+  const { react, mount } = createReact();
+  const reference = { id: "agent", hostId: "host", key: "agent-key" };
+  const workspace = { id: "workspace", hostId: "host", key: "workspace-key" };
+  const targets: unknown[] = [];
+  const { ChatRow } = loadClient("client/chat.tsx", ["ChatRow"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgent: (_ref: unknown, select: (a: unknown) => unknown) => select({ title: "chat", provider: "fixture", status: "idle", workspace }),
+        useWorkspace: () => null,
+        useTranslation: () => ({ t: (key: string) => key }),
+      },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "../shared/team/archive-rpc": { hasTeamOwnershipHint: () => false },
+      "./archive": { useArchive: (target: unknown) => { targets.push(plain(target)); return {}; }, NO_EMPTIED: { refs: [], worktrees: 0 } },
+      "./delete": { useDelete: () => ({}) },
+      "./delete-logic": { canDeleteSession: () => true },
+      "./look": { ROW: { minHeight: 28, paddingVertical: 4, gap: 0 }, TITLE_LINE: 20 },
+    },
+  });
+  mount(ChatRow, { reference, family: () => ({ descendants: 0, activeBelow: false, emptiesWorkspace: true }),
+    subagents: null, folded: false, view: { active: {}, layout: {}, navigation: { openProject() {} } }, p: {} });
+  assert.deepEqual(targets, [{ kind: "agent", ref: reference, emptied: { refs: [], worktrees: 0 } }]);
 });

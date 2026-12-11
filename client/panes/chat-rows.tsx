@@ -6,8 +6,10 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import type { ChatItem } from "../../shared/chat/rpc";
+import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import { panesText } from "../chat-strings";
 import type { Palette } from "../look";
+import { TOUCH_TARGET } from "../tokens";
 import { demoteHeadings, groupStatus, groupToolNames, rowWording, toolStatusText, type DisplayEntry, type ToolGroup } from "./timeline";
 
 export const MONO = Platform.select({ web: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", ios: "Menlo", default: "monospace" });
@@ -246,8 +248,28 @@ export const ChatRow = memo(function ChatRow({
   onFocusReady?: FocusReady;
 }) {
   const { t } = useTranslation(panesText);
+  const [expandedPromptId, setExpandedPromptId] = useState<string | null>(null);
   if (entry.kind === "toolGroup") return <ToolGroupRow group={entry} p={p} focus={focus} onFocusReady={onFocusReady} />;
   const item = entry;
+  const prompt = item.kind === "user" ? splitTeamLaunchPrompt(item.text) : null;
+  const expanded = expandedPromptId === item.id;
+  const messageStyle = { color: p.foreground, fontSize: 13, lineHeight: 19 };
+  const messageBody = prompt ? (
+    <View>
+      <Text selectable numberOfLines={expanded ? undefined : 2} style={{ ...messageStyle, color: p.muted }}>
+        {expanded ? prompt.common : prompt.common.split("\n\n")[0]}
+      </Text>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityLabel={t(expanded ? "collapseTeamInstructions" : "expandTeamInstructions")}
+        onPress={() => setExpandedPromptId(expanded ? null : item.id)}
+        style={({ pressed }) => ({ minHeight: TOUCH_TARGET, minWidth: TOUCH_TARGET, alignSelf: "flex-start", flexDirection: "row",
+          alignItems: "center", gap: 4, paddingHorizontal: 4, borderRadius: 6, backgroundColor: pressed ? p.pressed : "transparent" })}>
+        <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={p.muted} />
+        <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t(expanded ? "collapseTeamInstructions" : "expandTeamInstructions")}</Text>
+      </Pressable>
+      <Text selectable style={messageStyle}>{prompt.assignment}</Text>
+    </View>
+  ) : <Text selectable style={messageStyle}>{item.text}</Text>;
   if (item.kind === "user" && item.senderName) {
     // An instruction another agent sent (agent_message): who sent it, over the text, on the left,
     // so a sub-agent's pane shows what it was asked to do and by whom.
@@ -260,7 +282,7 @@ export const ChatRow = memo(function ChatRow({
           </Text>
         </View>
         <View style={{ paddingHorizontal: 11, paddingVertical: 7, borderRadius: 12, borderTopLeftRadius: 4, borderWidth: 1, borderColor: p.guide }}>
-          <Text selectable style={{ color: p.foreground, fontSize: 13, lineHeight: 19 }}>{item.text}</Text>
+          {messageBody}
         </View>
       </View>
     );
@@ -279,7 +301,7 @@ export const ChatRow = memo(function ChatRow({
           backgroundColor: p.selected,
         }}
       >
-        <Text selectable style={{ color: p.foreground, fontSize: 13, lineHeight: 19 }}>{item.text}</Text>
+        {messageBody}
       </View>
     );
   }

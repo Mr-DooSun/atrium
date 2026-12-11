@@ -5,7 +5,8 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { providerMark } from "../provider-icons";
-import { graphLayout, teamGraph, sessionTone, NODE_HEIGHT } from "./dashboard-logic";
+import { graphLayout, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT, NODE_HEIGHT } from "./dashboard-logic";
+import { RADIUS, SPACE, TYPE } from "../tokens";
 import type { TeamSessionEntry } from "./management-logic";
 import { TEAM_SESSION_STATUS } from "./status";
 import { teamText } from "./strings";
@@ -22,8 +23,8 @@ export function SessionStatus({ status, p }: { status: TeamSessionEntry["session
   </View>;
 }
 
-function NodeCard({ entry, team, p, historical, onPress }: {
-  entry: TeamSessionEntry; team: TeamRecord; p: Palette; historical?: boolean; onPress(): void;
+function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
+  entry: TeamSessionEntry; team: TeamRecord; p: Palette; historical?: boolean; compact?: boolean; onPress(): void;
 }) {
   const { t } = useTranslation(teamText);
   const { kind, session } = entry;
@@ -34,28 +35,29 @@ function NodeCard({ entry, team, p, historical, onPress }: {
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const attention = !historical && ["running", "blocked", "failed", "creation-failed", "missing", "creating", "queued"].includes(session.status);
-  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), session.ai.providerId, session.ai.modelId, kind === "member" ? entry.session.task : null].filter(Boolean).join(" · ")}
+  // A member shows its task; the lead shows what the whole team is for, so every card uses its
+  // fixed map height the same way (QA-2-02). Planner and past leads stay title and status.
+  const task = kind === "member" ? entry.session.task : kind === "leader" ? team.composition.goal : null;
+  // The provider logo says which AI runs it; the model name stays in the accessibility label.
+  const logo = kind === "leader" ? <Icon name="Network" color={p.foreground} size={15} />
+    : mark ? <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} /> : <Icon name="Bot" color={p.foreground} size={15} />;
+  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), session.ai.providerId, session.ai.modelId, task].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: 12, borderWidth: focused ? 2 : 1,
-      borderColor: focused || hovered ? p.running : historical ? p.muted : attention ? color : kind === "leader" ? p.muted : p.guide,
+    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: focused ? 2 : 1,
+      borderColor: focused || hovered ? p.running : historical ? p.muted : attention ? color : p.guide,
       borderStyle: historical ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : hovered ? p.selected : p.hover,
-      paddingHorizontal: focused ? 11 : 12, paddingVertical: focused ? 7 : 8, gap: 5, justifyContent: "center",
-      shadowColor: attention ? color : p.background, shadowOpacity: attention ? 0.14 : 0.2, shadowRadius: attention ? 13 : 6, shadowOffset: { width: 0, height: 3 }, overflow: "hidden" })}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-      <View style={{ width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: attention ? color : p.background }}>
-        <Icon name={kind === "leader" ? "Network" : "Bot"} color={attention ? p.background : p.foreground} size={17} />
-      </View>
-      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, fontWeight: "700", fontSize: 15 }}>{title}</Text>
+      paddingHorizontal: focused ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : focused ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
+      justifyContent: "center", overflow: "hidden" })}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+      {compact ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} /> : null}
+      {logo}
+      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{title}</Text>
       <Icon name="ChevronRight" color={hovered ? p.running : p.muted} size={14} />
     </View>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
-      {mark && <Icon icon={{ svg: mark.svg }} size={12} color={mark.color ?? p.muted} />}
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.muted, fontSize: 12, lineHeight: 16, flex: 1, minWidth: 0 }}>{session.ai.modelId ?? session.ai.providerId}</Text>
-    </View>
-    <SessionStatus status={session.status} p={p} />
-    {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 12, bottom: 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
-    {kind === "member" && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, fontSize: 12, lineHeight: 16 }}>{entry.session.task}</Text>}
+    {!compact && <SessionStatus status={session.status} p={p} />}
+    {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: compact ? 8 : 12, bottom: compact ? 8 : 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
+    {!compact && !!task && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{task}</Text>}
   </Pressable>;
 }
 
@@ -82,7 +84,9 @@ export function TeamMap({ team, model, p, onSelect }: {
 }) {
   const { t } = useTranslation(teamText);
   const [width, setWidth] = useState(0);
-  const layout = useMemo(() => graphLayout(model.nodes, Math.max(1, (width || 220) - 24)), [model.nodes, width]);
+  // Narrow maps use one-row cards so the relationships stay visible on a phone (QA-1-02).
+  const compact = width > 0 && width < COMPACT_MAP_WIDTH;
+  const layout = useMemo(() => graphLayout(model.nodes, Math.max(1, (width || 220) - 24), compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT), [model.nodes, width, compact]);
   const onLayout = (event: LayoutChangeEvent) => {
     const next = Math.floor(event.nativeEvent.layout.width);
     if (next > 0 && next !== width) setWidth(next);
@@ -116,35 +120,28 @@ export function TeamMap({ team, model, p, onSelect }: {
     })}
     {layout.placements.map(({ node, x, y, width, height }) => <View key={node.entry.session.id}
       style={{ position: "absolute", left: x, top: y + 18, width, height }}>
-      <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
+      <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
     </View>)}
   </View>;
-  return <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 16, padding: 12, gap: 16 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4 }}>
-      <View style={{ borderRadius: 10, width: 34, height: 34, justifyContent: "center", alignItems: "center", backgroundColor: p.background }}>
-        <Icon name="Network" color={p.foreground} size={18} />
-      </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text style={{ color: p.foreground, fontWeight: "700", fontSize: 16 }}>{t("teamGraph")}</Text>
-        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{t("teamGraphHint")}</Text>
-      </View>
-    </View>
-    {model.nodes.length > 0 && <View onLayout={onLayout} style={{ alignSelf: "stretch", minWidth: 0, minHeight: NODE_HEIGHT + 36, borderRadius: 12, backgroundColor: p.background, overflow: "hidden" }}>
+  // No card around the map (standards §2.2: no card in a card); a heading and the map itself.
+  return <View style={{ gap: SPACE.md }}>
+    <Text accessibilityRole="header" style={{ color: p.foreground, ...TYPE.heading }}>{t("teamGraph")}</Text>
+    {model.nodes.length > 0 && <View onLayout={onLayout} style={{ alignSelf: "stretch", minWidth: 0, minHeight: (compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT) + 36, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background, overflow: "hidden" }}>
       {/* Wait for the actual container measure; the panel can be narrower than the window. */}
       {width > 0 && (layout.width + 24 > width
         ? <ScrollView horizontal showsHorizontalScrollIndicator>{graph}</ScrollView>
         : graph)}
     </View>}
     {model.other.length > 0 && <View style={{ gap: 8 }}>
-      <Text style={{ color: p.muted, fontSize: 12, fontWeight: "600" }}>{t("teamGraphOtherSessions")}</Text>
+      <Text style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("teamGraphOtherSessions")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {model.other.map(entry => <View key={entry.session.id} style={{ flexBasis: 158, flexGrow: 1, minWidth: 0, height: NODE_HEIGHT }}>
-          <NodeCard entry={entry} team={team} p={p} onPress={() => onSelect({ kind: "session", id: entry.session.id })} />
+        {model.other.map(entry => <View key={entry.session.id} style={{ flexBasis: 158, flexGrow: 1, minWidth: 0, height: compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT }}>
+          <NodeCard entry={entry} team={team} p={p} compact={compact} onPress={() => onSelect({ kind: "session", id: entry.session.id })} />
         </View>)}
       </View>
     </View>}
     {model.waiting.length > 0 && <View style={{ gap: 8 }}>
-      <Text style={{ color: p.muted, fontSize: 12, fontWeight: "600" }}>{t("teamGraphUnassigned")}</Text>
+      <Text style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("teamGraphUnassigned")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {model.waiting.map(role => <WaitingRole key={role.id} role={role} p={p} onPress={() => onSelect({ kind: "role", id: role.id })} />)}
       </View>

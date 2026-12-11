@@ -7,8 +7,9 @@ import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTea
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
-import { isTeamAiSelectionAvailable } from "./ai-selection";
-import { blankTeamForm, buildTeamComposition, creationPhase, editTeamForm, newTeamId, proposalState, roleForm, sameComposition, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
+import { ActionMenu, TeamCompactContext } from "./menu";
+import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
+import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
@@ -56,7 +57,9 @@ export function TeamScreen(props: TeamScreenProps) {
     return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
   }
   const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null, ...(originAgentId ? { originAgentId } : {}) };
-  return <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />;
+  return <TeamCompactContext.Provider value={!!props.layout?.compact}>
+    <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />
+  </TeamCompactContext.Provider>;
 }
 
 function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenProps; p: Palette }) {
@@ -172,7 +175,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
           {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
             disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
             style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
-            <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "manageTeam" : "teamConfiguration")}</Text>
+            <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "operateTab" : "configureTab")}</Text>
           </Pressable>)}
         </View>}
       </View>
@@ -283,7 +286,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   }, [record, baseline, changedRemotely, dirty, configurable]);
 
   const composition = buildTeamComposition(form);
-  const plannerAvailable = catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, record?.planner?.ai ?? form.plannerAi);
+  const plannerAi = record?.planner?.ai ?? form.plannerAi;
+  // The planner runs as soon as it starts, so an unselected planner mode blocks it like a missing profile.
+  const plannerAvailable = catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, plannerAi) && !(plannerAi && isModeUnselected(plannerAi));
   const allAvailable = composition !== null && catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, composition.leaderAi) &&
     composition.roles.every((role) => isTeamAiSelectionAvailable(catalog.providers, role.ai));
   const locked = disabled || busy;
@@ -292,8 +297,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const editable = configurable && !locked && !proposalInProgress;
   const shownForm = configurable || !record ? form : editTeamForm(record.composition);
   const usedRolesRetained = record === null || allUsedRolesRetained(record, form.roles);
-  const canUpdate = canEditActive && composition !== null && allAvailable && dirty && !conflict && usedRolesRetained;
-  const patch = (values: Partial<TeamForm>) => setForm((current) => ({ ...current, ...values }));
+  // A mode that must be chosen again (profile switch) can never be approved or launched.
+  const modeChoicePending = composition !== null && needsModeChoice(composition);
+  const canUpdate = canEditActive && composition !== null && allAvailable && dirty && !conflict && usedRolesRetained && !modeChoicePending;
+  // Every name field (here and in the proposal overview) records that the user now owns the name.
+  const patch = (values: Partial<TeamForm>) => setForm((current) => ({ ...current, ...values,
+    ...(values.name !== undefined && values.nameSource === undefined ? teamNamePatch(values.name) : {}) }));
+  const leaderChosen = composition !== null && isLeaderChosen(composition);
   const recordMatches = (team: TeamRecord) => team.hostId === scope.hostId && team.projectId === scope.projectId && team.id === (record?.id ?? draftId) &&
     (record?.workspaceId == null || team.workspaceId === record.workspaceId) &&
     (record ? team.origin?.agentId === record.origin?.agentId && team.origin?.context === record.origin?.context
@@ -367,7 +377,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
   const canSend = !!planner?.agentId && ["idle", "failed"].includes(planner.status) && !planner.pendingMessage;
   const plannerMayStart = !planner || planner.status === "creating" || planner.status === "creation-failed";
-  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && !refinementOpen && allAvailable && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
+  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && !refinementOpen && allAvailable && leaderChosen && !modeChoicePending && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
   // The dialog represents a particular reviewed record. A live proposal or any later revision
   // requires a fresh confirmation rather than silently authorizing the newer composition.
   const confirmationCurrent = confirm !== null && record?.revision === confirm.revision &&
@@ -420,7 +430,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       ...current, roles: current.roles.map(role => role.id === id ? { ...role, ...values } : role),
     })),
     onAddRole: () => setForm(current => ({
-      ...current, roles: [...current.roles, roleForm(defaults?.roleAi ?? current.leaderAi ?? current.plannerAi)],
+      ...current, roles: [...current.roles, roleForm(newRoleAi(current, defaults?.roleAi ?? null, ai => withTeamDefaultModeFor(catalog.providers, ai)))],
     })),
     onRemoveRole: (id: string) => {
       if (record && roleInUse(record, id)) return;
@@ -490,7 +500,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         <Note p={p}>{t("creationPlanIntro")}</Note>
         <TeamCard p={p} compact>
           <TeamAiSelect catalog={catalog} value={planner?.ai ?? shownForm.plannerAi}
-            onChange={(plannerAi) => patch({ plannerAi })} disabled={!editable || !!planner} />
+            onChange={(plannerAi) => patch({ plannerAi })} disabled={!editable || !!planner} defaultMode={false} />
         </TeamCard>
       </TeamSection>
       {originSection}
@@ -503,7 +513,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           <Icon name={advanced ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </Pressable>
         {advanced && <View style={{ gap: 16 }}>
-          <Field label={t("teamName")} placeholder={t("nameRequired")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
+          <Field label={t("teamName")} placeholder={displayedTeamName({ name: "", goal: shownForm.goal }) || t("nameRequired")} p={p}
+            value={shownForm.name} onChange={(name) => patch(teamNamePatch(name))} disabled={!editable} />
           <View style={{ gap: 4 }}>
             <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t(workspaceId === null ? "projectSourcePath" : "executionPath")}</Text>
             {executionPath ? <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{executionPath}</Text> : <Note p={p} error>{t(workspaceId === null ? "scopeUnavailable" : "workspaceUnavailable")}</Note>}
@@ -533,7 +544,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {openPlanner && <Action label={t("openConversation")} p={p} primary={!isRetryable && proposal === "proposalBlocked"} quiet={proposal !== "proposalBlocked"} onPress={openPlanner} />}
         {canEditFallback && <Action label={t(showFallback ? "directoryHideDetails" : "manualEdit")} p={p} quiet
           disabled={locked || refinementOpen || (showFallback && dirty)} onPress={() => setManualFallback(open => !open)} />}
-        {record && showRecovery && <Action label={t("refreshTeam")} p={p} quiet disabled={locked} onPress={() => void perform(() => refresh({ hostId: scope.hostId, id: record.id }))} />}
+        {record && showRecovery && <ActionMenu p={p} items={[
+          { label: t("refreshTeam"), icon: "RefreshCw", disabled: locked, onPress: () => void perform(() => refresh({ hostId: scope.hostId, id: record.id })) },
+        ]} />}
       </View>
     </View>}
     {showFallback && record && <>
@@ -591,6 +604,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {showGoalForm && !!form.goal.trim() && !plannerAvailable && <Note p={p}>{t("plannerRequired")}</Note>}
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
+      {reviewable && !dirty && !proposalInProgress && !leaderChosen && <Note p={p} error>{t("leaderAiRequired")}</Note>}
+      {/* Why Start (or Approve) is off; the role row itself carries a "choose a mode" chip. */}
+      {((reviewable && !dirty && !proposalInProgress) || canEditActive || (!draft && record?.status === "starting")) && modeChoicePending && <Note p={p} error>{t("modeChoiceRequired")}</Note>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {showGoalForm && (record === null || plannerMayStart && !dirty) && <Action label={t("startPlanner")} p={p} primary
           disabled={locked || !canGenerate || (!!record && (dirty || changedRemotely))}
@@ -602,9 +618,15 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {canEditActive && record && <Action label={t("approveChanges")} p={p} primary disabled={locked || !canUpdate}
           onPress={() => { if (composition && canUpdate) setConfirm({ action: "update", revision: record.revision, composition }); }} />}
         {record && dirty && <Action label={t("discardChanges")} p={p} quiet disabled={locked || proposalInProgress} onPress={resetForm} />}
-        {record && draft && !dirty && <Action label={t("cancelDraft")} p={p} quiet danger disabled={locked} onPress={() => setConfirm({ action: "cancel", revision: record.revision })} />}
-        {!draft && record?.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !executionPath} onPress={() => {
-          if (executionPath) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
+        {/* Deleting the draft is never beside the primary action: it waits in ⋯ at the far end (standards §3). */}
+        {record && draft && !dirty && <View style={{ marginLeft: "auto" }}>
+          <ActionMenu p={p} testID="team-draft-menu" items={[
+            { label: t("cancelDraft"), icon: "Trash2", danger: true, disabled: locked, onPress: () => setConfirm({ action: "cancel", revision: record.revision }) },
+          ]} />
+        </View>}
+        {!draft && record?.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !executionPath || modeChoicePending} onPress={() => {
+          // The recovery path takes the same lock as Start: an unchosen mode is never launched.
+          if (executionPath && !modeChoicePending) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
         }} />}
       </View>
     </View>}

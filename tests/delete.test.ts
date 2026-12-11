@@ -23,7 +23,7 @@ type Agent = { id: string; status: string; labels?: Record<string, string>; meta
 type State = {
   agents: Agent[];
   projects: string[];
-  workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string; workspaceKind?: string }[];
+  workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string; workspaceKind?: string; projectRootPath?: string }[];
   archived?: string[];
   failArchive?: string;
   projectPath?: Record<string, string>;
@@ -71,14 +71,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 `;
 
 const page = (entries: unknown[]) => ({ entries, pageInfo: { hasMore: false, nextCursor: null } });
-function ctx(hostId = "host-1") {
+function ctx(hostId = "host-1", hooks: { onAgentList?(): void; onWorkspaceList?(): void } = {}) {
   return {
     paseo: {
       hosts: { list: async () => ({ self: { serverId: hostId } }) },
-      agents: { list: async () => page(state().agents.map((agent) => ({ agent }))) },
+      agents: { list: async () => { hooks.onAgentList?.(); return page(state().agents.map((agent) => ({ agent }))); } },
       workspaces: {
-        list: async (o: { filter: { projectId?: string } }) =>
-          page(state().workspaces.filter((w) => !o.filter.projectId || w.projectId === o.filter.projectId)),
+        list: async (o: { filter: { projectId?: string } }) => {
+          hooks.onWorkspaceList?.();
+          return page(state().workspaces.filter((w) => !o.filter.projectId || w.projectId === o.filter.projectId));
+        },
         archive: async (id: string) => {
           const s = state();
           if (s.failArchive === id) return { error: "nope" };
@@ -269,6 +271,85 @@ describe("agent.delete", () => {
     const r = await handleAgentDelete({ agentId: "root", hostId: "host-1" }, ctx());
     assert.deepEqual(r.ok && { kept: r.keptWorkspaces, archived: state().archived?.sort() }, { kept: 0, archived: ["w-kid", "w-root"] });
     assert.equal(deleteOutputSchema.safeParse(r).success, true);
+  });
+  test("General delete preserves a workspace containing a different archived conversation, then cleans it when that conversation is deleted", async () => {
+    seed([
+      { id: "active", status: "idle", workspaceId: "general" },
+      { id: "archived", status: "closed", workspaceId: "general", archivedAt: "2026-12-11T00:00:00Z" },
+    ], { workspaces: [{ id: "general", projectId: "chats", projectRootPath: "/fixture/.paseo-chat", workspaceKind: "directory" }] });
+    const first = await handleAgentDelete({ agentId: "active", hostId: "host-1" }, ctx());
+    assert.ok(first.ok);
+    assert.equal(state().workspaces.length, 1);
+    const last = await handleAgentDelete({ agentId: "archived", hostId: "host-1" }, ctx());
+    assert.ok(last.ok);
+    assert.deepEqual(state().archived, ["general"]);
+    assert.deepEqual(state().agents, []);
+  });
+  test("General worktree keeps a different archived conversation until its own permanent delete", async () => {
+    const projectRootPath = join(root, ".paseo-chat");
+    const workspaceDirectory = join(root, "general-linked-worktree");
+    mkdirSync(projectRootPath);
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", ["-C", projectRootPath, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "-c", "commit.gpgsign=false", ...args], {
+        encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    git("init", "-q", "-b", "main");
+    git("commit", "--allow-empty", "-qm", "Fixture base");
+    git("worktree", "add", "-qb", "fixture/general", workspaceDirectory);
+    assert.equal(await checkWorktreeDirty(workspaceDirectory), "clean");
+    const archived = { id: "archived", status: "closed", workspaceId: "general", archivedAt: "2026-12-11T00:00:00Z" };
+    seed([{ id: "active", status: "idle", workspaceId: "general" }, archived], {
+      workspaces: [{ id: "general", projectId: "chats", projectRootPath, workspaceDirectory, workspaceKind: "worktree" }],
+    });
+    assert.deepEqual(await handleAgentDelete({ agentId: "active", hostId: "host-1" }, ctx()), { ok: true, deleted: ["active"], keptWorkspaces: 0 });
+    assert.deepEqual(state().agents, [archived]);
+    assert.equal(state().workspaces.length, 1);
+    assert.equal(state().archived, undefined);
+    assert.deepEqual(await handleAgentDelete({ agentId: "archived", hostId: "host-1" }, ctx()), { ok: true, deleted: ["archived"], keptWorkspaces: 0 });
+    assert.deepEqual(state().archived, ["general"]);
+  });
+  for (const archivedAt of [null, "2026-12-11T00:00:00Z"]) {
+    test(`General delete cleans its last ${archivedAt ? "archived" : "active"} conversation and workspace`, async () => {
+      seed([{ id: "chat", status: archivedAt ? "closed" : "idle", workspaceId: "general", archivedAt }], {
+        workspaces: [{ id: "general", projectId: "chats", projectRootPath: "/fixture/.paseo-chat", workspaceKind: "directory" }],
+      });
+      assert.deepEqual(await handleAgentDelete({ agentId: "chat", hostId: "host-1" }, ctx()), { ok: true, deleted: ["chat"], keptWorkspaces: 0 });
+      assert.deepEqual(state().archived, ["general"]);
+      assert.deepEqual(state().agents, []);
+    });
+  }
+  for (const archivedAt of [null, "2026-12-11T00:00:00Z"]) {
+    test(`delete keeps General workspace when a new ${archivedAt ? "archived" : "idle"} conversation appears during workspace lookup`, async () => {
+      seed([{ id: "chat", status: "idle", workspaceId: "general" }], {
+        workspaces: [{ id: "general", projectId: "chats", projectRootPath: "/fixture/.paseo-chat", workspaceKind: "directory" }],
+      });
+      const late: Agent = { id: "new-chat", status: archivedAt ? "closed" : "idle", workspaceId: "general", archivedAt };
+      const context = ctx("host-1", { onWorkspaceList() {
+        const s = state();
+        assert.equal(s.agents.length, 0, "original session must already be permanently deleted");
+        s.agents.push(late);
+        setState(s);
+      } });
+      assert.deepEqual(await handleAgentDelete({ agentId: "chat", hostId: "host-1" }, context), { ok: true, deleted: ["chat"], keptWorkspaces: 1 });
+      assert.deepEqual(state().agents, [late]);
+      assert.equal(state().workspaces.length, 1);
+      assert.equal(state().archived, undefined);
+    });
+  }
+  test("delete keeps the workspace when the final occupancy lookup fails", async () => {
+    seed([{ id: "chat", status: "idle", workspaceId: "general" }], {
+      workspaces: [{ id: "general", projectId: "chats", projectRootPath: "/fixture/.paseo-chat", workspaceKind: "directory" }],
+    });
+    let workspacesListed = false;
+    const context = ctx("host-1", {
+      onWorkspaceList() { workspacesListed = true; },
+      onAgentList() { if (workspacesListed) throw new Error("Synthetic late read failure"); },
+    });
+    assert.deepEqual(await handleAgentDelete({ agentId: "chat", hostId: "host-1" }, context), { ok: true, deleted: ["chat"], keptWorkspaces: 1 });
+    assert.equal(state().workspaces.length, 1);
+    assert.equal(state().archived, undefined);
   });
   test("keeps an emptied worktree with uncommitted changes; archives a clean one", async () => {
     const repo = (name: string, dirty: boolean) => {

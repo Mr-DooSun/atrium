@@ -160,3 +160,33 @@ test("map measures container width, renders live nodes, and opens exact selectio
   nodes = findAll(map.tree(), el => typeName(el) === "NodeCard");
   assert.ok(nodes.some(el => el.props.entry.session.id === "14"));
 });
+
+test("narrow maps use one-row cards so the hierarchy fits a phone (QA-1-02)", async () => {
+  const { COMPACT_NODE_HEIGHT, NODE_HEIGHT, graphLayout: layout, teamGraph: graphOf } = await import("../client/team/dashboard-logic.ts");
+  const nodes = graphOf(record()).nodes;
+  const full = layout(nodes, 360);
+  const compact = layout(nodes, 360, COMPACT_NODE_HEIGHT);
+  assert.ok(compact.placements.every(placement => placement.height === COMPACT_NODE_HEIGHT));
+  assert.ok(full.placements.every(placement => placement.height === NODE_HEIGHT));
+  assert.ok(compact.height < full.height / 2);
+});
+
+test("the lead's map card uses its height like a member's: the team goal under its status (QA-2-02)", () => {
+  const { react, mount } = createReact();
+  const { NodeCard } = loadClient<any>("client/team/dashboard.tsx", ["NodeCard"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
+      "./dashboard-logic": graphLogic, "./status": status,
+      "../provider-icons": { providerMark: () => null }, "./strings": {},
+    },
+  });
+  const team = record();
+  const lead = teamGraph(team).nodes.find(node => node.entry.kind === "leader")!;
+  const texts = (compact: boolean) => findAll(mount(NodeCard, { team, entry: lead.entry, p, compact, onPress() {} }).tree(),
+    el => el.props.numberOfLines === 2).map(el => el.props.children);
+  assert.deepEqual(plain(texts(false)), [team.composition.goal]);
+  // One-row compact cards keep to title and status.
+  assert.deepEqual(plain(texts(true)), []);
+});

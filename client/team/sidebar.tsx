@@ -10,6 +10,7 @@ import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
 import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "./status";
 import { teamSessionPresentation } from "./sidebar-logic";
+import { SPACE, TYPE } from "../tokens";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
   const [attempt, setAttempt] = useState(0);
@@ -86,43 +87,59 @@ export function useTeamRowPresentation(view: TeamAgentView | undefined, title: s
   return view ? teamSessionPresentation(title, view, roleTitle(view, t), inOwnTeam, mergedLeader) : undefined;
 }
 
-export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, p }: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: Palette }) {
+/** The words a team row adds under its title; empty when the title and status mark already say it. */
+export function useTeamAnnotationParts(view: TeamAgentView | undefined, rowTitle?: string, customName?: string, inOwnTeam = false): string[] {
   const { t } = useTranslation(teamText);
+  if (!view) return [];
   const role = roleTitle(view, t);
   const state = view.session.status;
-  const color = ["failed", "creation-failed", "missing"].includes(state) ? p.danger : state === "running" || state === "creating" ? p.running : state === "blocked" ? p.warning : p.muted;
   const parts = (inOwnTeam ? [customName ?? ""] : [view.team.composition.name, role]).filter((part, i, all) => !!part && part !== rowTitle && all.indexOf(part) === i);
   // Idle and running already show in the row's status orb; only states that need attention get words.
   if (!QUIET_SESSION_STATES.has(state)) parts.push(t(TEAM_SESSION_STATUS[state]));
+  return parts;
+}
+
+export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, p }: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: Palette }) {
+  const parts = useTeamAnnotationParts(view, rowTitle, customName, inOwnTeam);
+  const state = view.session.status;
+  const color = ["failed", "creation-failed", "missing"].includes(state) ? p.danger : state === "running" || state === "creating" ? p.running : state === "blocked" ? p.warning : p.muted;
   // The row title already names the team or role when Paseo displays that same name.
   if (!parts.length) return null;
   return (
-    <View style={{ flexDirection: "row", gap: 4, alignItems: "center", minWidth: 0 }}>
-      <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>
+    <View style={{ flexDirection: "row", gap: SPACE.xs, alignItems: "center", minWidth: 0, flexShrink: 1 }}>
+      <Text numberOfLines={1} style={{ ...TYPE.meta, color, flexShrink: 1 }}>
         {parts.join(" · ")}
       </Text>
     </View>
   );
 }
 
-/** A merged leader shows the aggregate team state only when it needs attention, and keeps checkout
- * information on the same line. Member counts are left to the rows below and the fold count. */
-export function TeamLeaderDetails({ team, customName, checkout, p }: {
-  team: TeamRecord; customName?: string; checkout: ReactNode; p: Palette;
+/** Whether a merged leader row names its team's state: only states that need attention do. */
+export function teamLeaderShowsState(team: TeamRecord): boolean {
+  return !QUIET_TEAM_STATES.has(teamDisplayState(team));
+}
+
+/** A merged leader's one meta line: the aggregate team state when it needs attention, then the
+ * checkout, the custom session name and anything the row adds (`extra`). Member counts are left to
+ * the rows below and the fold count. Nothing to say renders nothing, so the row stays one line. */
+export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
+  team: TeamRecord; customName?: string; checkout: ReactNode; extra?: ReactNode; p: Palette;
 }) {
   const { t } = useTranslation(teamText);
   const state = teamDisplayState(team);
   const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
-  const label = QUIET_TEAM_STATES.has(state) ? null : t(TEAM_DISPLAY_STATUS[state]);
+  const label = teamLeaderShowsState(team) ? t(TEAM_DISPLAY_STATUS[state]) : null;
+  if (!label && !checkout && !customName && !extra) return null;
   return (
-    <>
-      {label ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, overflow: "hidden" }}>
+      {label ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
-        <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{label}</Text>
+        <Text numberOfLines={1} style={{ ...TYPE.meta, color, flexShrink: 1 }}>{label}</Text>
       </View> : null}
-      {checkout ? <View style={{ minWidth: 0, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
-      {customName ? <Text numberOfLines={1} style={{ fontSize: 12, color: p.muted }}>{customName}</Text> : null}
-    </>
+      {checkout ? <View style={{ minWidth: 0, flexShrink: 2, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
+      {customName ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.muted, flexShrink: 3 }}>{customName}</Text> : null}
+      {extra ? <View style={{ minWidth: 0, flexShrink: 3, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{extra}</View> : null}
+    </View>
   );
 }
 

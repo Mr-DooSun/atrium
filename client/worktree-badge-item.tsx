@@ -5,16 +5,18 @@
 import { useTranslation, useWorkspaces, type PluginClientContext, type PluginWorkspaceRowBadgeItemProps } from "@getpaseo/plugin/client";
 import { WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { worktreeKey } from "../shared/project-rpc";
-import { worktreeBadge } from "./look";
+import { showsFolderChip, worktreeBadge } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { useWorktrees } from "./worktrees";
 
 function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) {
   const { t } = useTranslation(sidebarText);
-  const directory = useWorkspaces({
+  const key = useWorkspaces({
     where: (w) => w.id === workspaceId && w.hostId === host.id,
-    groupBy: (w) => w.directory,
+    // The row's own title is Paseo's: its custom title, else its name (often the branch).
+    groupBy: (w) => JSON.stringify([w.directory, w.title ?? w.name]),
   })[0]?.key;
+  const [directory, rowTitle] = key ? JSON.parse(key) as [string, string | null] : [undefined, null];
   // Workspace folders only: Paseo's rows are workspaces, never single agents.
   const worktrees = useWorktrees({ agents: false });
   const info = typeof directory === "string" ? worktrees.get(worktreeKey(host.id, directory)) ?? null : null;
@@ -22,11 +24,16 @@ function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProp
   if (!info || !spec) return null;
   const branch = spec.detached ? t("worktreeDetached", { head: spec.label }) : spec.label;
   const label = spec.folder ? t("worktreeLinked", { folder: spec.folder, branch }) : t("worktreeMain", { branch });
+  const chip = showsFolderChip(spec);
+  // A row already titled with its branch gets no badge: the same words twice say nothing, and an
+  // icon alone would still cost the row a second line.
+  if (!chip && !spec.detached && spec.label === rowTitle) return null;
   return (
     <WorkspaceRowBadge
       icon={spec.folder ? "FolderGit2" : "GitBranch"}
-      label={spec.folder ? `${spec.folder} · ${branch}` : branch}
-      tone={spec.tone === "linked" ? "info" : "muted"}
+      // Branch only, in the row's quiet meta color: blue reads as a link or a running state.
+      label={chip ? `${spec.folder} · ${branch}` : branch}
+      tone="muted"
       accessibilityLabel={`${label}. ${t("worktreePath", { path: info.worktreePath })}`}
     />
   );

@@ -164,11 +164,12 @@ test("planner proposes only a draft, approval archives planner and starts only l
   // The prompt describes the lead's provenance but never quotes an AI selection that could anchor role choices.
   assert.ok(!planner.planner!.launchPrompt!.includes(JSON.stringify(composition.leaderAi)));
   assert.ok(!planner.planner!.launchPrompt!.includes(composition.leaderAi.providerId));
-  assert.match(planner.planner!.launchPrompt!, /Lead \(coordinator\) AI: not chosen yet/);
+  // A lead saved before the source was recorded is the user's lead (review decision D).
+  assert.match(planner.planner!.launchPrompt!, /Lead \(coordinator\) AI: chosen by the user/);
   const actor = f.actor(planner, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, workspaceId)?.kind, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, "foreign-workspace"), null);
-  const proposal = saved(await f.operations.propose(actor, { leaderInstructions: "Lead carefully.", roles: [role] }));
+  const proposal = saved(await f.operations.propose(actor, { leaderInstructions: "Lead carefully.", roles: [role], leaderAi: ai }));
   assert.equal(proposal.composition.goal, composition.goal);
   assert.equal(proposal.composition.leaderInstructions, "Lead carefully.");
   assert.deepEqual(await f.operations.approve(teamId, proposal.revision), { status: "error", code: "invalid-state" });
@@ -395,10 +396,13 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   assert.match(JSON.stringify(roster.structuredContent), /providerCatalog.*example-profile.*example-model/);
   const rosterResult = (roster.structuredContent as { result: Record<string, unknown> }).result;
   assert.equal("plannerAi" in rosterResult, false);
-  assert.equal(rosterResult.leaderAiSource, "inherited");
+  assert.equal(rosterResult.leaderAiSource, "user");
+  // A draft saved before the source was recorded keeps its lead as stored; only an explicitly
+  // inherited lead is hidden (see team-leader-ai.test.ts).
+  assert.deepEqual(rosterResult.leaderAi, ai);
   const unauthorized = await propose.execute({ leaderInstructions: "x", roles: [] }, { ...context, agent: { ...context.agent, id: "foreign" } } as never);
   assert.equal(unauthorized.isError, true);
-  const ok = await propose.execute({ leaderInstructions: "Approved draft.", roles: [role] }, context as never);
+  const ok = await propose.execute({ leaderInstructions: "Approved draft.", roles: [role], leaderAi: ai }, context as never);
   assert.equal(ok.isError, undefined);
   const current = await f.read();
   assert.equal(current.composition.leaderInstructions, "Approved draft.");
@@ -719,7 +723,7 @@ test("a revision chat uses the reviewed draft revision; approval waits until the
 
   const revised = saved(await f.operations.propose(actor, {
     leaderInstructions: edited.composition.leaderInstructions,
-    roles: [...edited.composition.roles, { ...role, id: "reviewer", name: "Independent reviewer" }],
+    roles: [...edited.composition.roles, { ...role, id: "reviewer", name: "Independent reviewer" }], leaderAi: ai,
   }));
   assert.equal(revised.composition.roles.length, 2);
   assert.deepEqual(await f.operations.approve(teamId, revised.revision), { status: "error", code: "invalid-state" });
@@ -744,7 +748,7 @@ test("automatic team proposals pick from current mixed-family profiles and rejec
   const actor = f.actor(planner, "planner");
   const build = { ...role, ai: gpt };
   const review = { ...role, id: "reviewer", name: "Independent reviewer", ai: gpt };
-  const proposed = { leaderInstructions: "Coordinate.", roles: [build, review] };
+  const proposed = { leaderInstructions: "Coordinate.", roles: [build, review], leaderAi: gpt };
   assert.deepEqual(await f.operations.propose(actor, proposed), { status: "error", code: "mixed-provider-required" });
   assert.deepEqual(await f.operations.propose(actor, { ...proposed, roles: [build, { ...review, ai: { ...claude, modelId: "fabricated" } }] }),
     { status: "error", code: "invalid-model" });
@@ -777,7 +781,7 @@ test("first proposal respects an explicit single-family user preference", async 
   const planner = saved(await f.operations.startPlanner(teamId, 0));
   const ai = { providerId: "claude-profile-a", modelId: "claude-model", thinkingOptionId: null, modeId: null };
   const roles = [{ ...role, ai }, { ...role, id: "reviewer", ai }];
-  const approved = saved(await f.operations.propose(f.actor(planner, "planner"), { leaderInstructions: "Coordinate.", roles, singleFamilyReason: "The user requested Claude only." }));
+  const approved = saved(await f.operations.propose(f.actor(planner, "planner"), { leaderInstructions: "Coordinate.", roles, leaderAi: ai, singleFamilyReason: "The user requested Claude only." }));
   assert.deepEqual(approved.composition.roles.map(r => r.ai), [ai, ai]);
   assert.equal("singleFamilyReason" in approved.composition, false);
 });
@@ -795,8 +799,8 @@ test("automatic proposal allocates equivalent Claude profiles by quota, preservi
   const f = await fixture(t, { ...composition, plannerAi: gpt, leaderAi: gpt, roles: [] }, undefined, { catalog });
   const planner = saved(await f.operations.startPlanner(teamId, 0));
   const actor = f.actor(planner, "planner");
-  assert.deepEqual(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: gpt }] }), { status: "error", code: "mixed-provider-required" });
-  const first = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: low }] }));
+  assert.deepEqual(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: gpt }], leaderAi: gpt }), { status: "error", code: "mixed-provider-required" });
+  const first = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: low }], leaderAi: gpt }));
   assert.deepEqual(first.composition.roles[0].ai, high);
   const pinned = saved(await f.operations.propose(actor, { leaderInstructions: "Lead.", roles: [{ ...role, ai: low }, { ...role, id: "pinned", ai: low }], preserveProfileAssignments: true }));
   assert.deepEqual(pinned.composition.roles.map(role => role.ai), [low, low]);
@@ -829,8 +833,9 @@ test("lead provenance: a user-chosen lead is described without IDs, a remembered
   assert.equal(relead.composition.leaderAiSource, "planner");
 });
 
-test("legacy drafts without a recorded source treat a lead equal to the planner as inherited", () => {
-  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai }), "inherited");
+test("legacy drafts without a recorded source keep their lead as the user's, even when it equals the planner", () => {
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai }), "user");
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: { ...ai, providerId: "other" } }), "user");
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "planner" }), "planner");
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "inherited" }), "inherited");
 });

@@ -8,7 +8,7 @@ import { ownHostId } from "../core/host-id";
 import type { TeamClosureIssue, TeamWorktreeInspectionSchema } from "../../shared/team/operations-rpc";
 import type { z } from "zod";
 import type { TeamStore } from "./store";
-import { createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, plannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId, verifyPrimaryWorktree, TeamSdkError, type TeamSessionTarget, type TeamWorktreeTarget } from "./sessions";
+import { createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, matchesPlannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId, verifyPrimaryWorktree, TeamSdkError, type TeamSessionTarget, type TeamWorktreeTarget } from "./sessions";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Adapter = ReturnType<typeof createTeamSessionAdapter>;
@@ -531,7 +531,7 @@ async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind
       if (evidence) {
         inspection.branch = evidence.branch;
         inspection.path = evidence.path;
-        if (evidence.workspaceId !== expected || evidence.branch !== plannedTeamBranch(hostId, team.id) ||
+        if (evidence.workspaceId !== expected || !matchesPlannedTeamBranch(hostId, team.id, evidence.branch) ||
             basename(evidence.path) !== plannedTeamWorktreeSlug(hostId, team.id)) return result("unknown");
         if (!primary) return result(await candidateAbsent(options, expected, evidence.path, evidence.branch) ? "deleted" : "unknown");
         if (evidence.status === "deleted") return result("unknown"); // a deleted workspace reappeared
@@ -539,7 +539,7 @@ async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind
       if (team.workspaceOwnership !== "dedicated") {
         // An unbound ambiguous creation may have provisioned the exact reservation.
         // Preserve it rather than dropping the only ownership record.
-        return result(!primary && !(await allWorkspaces(paseo)).some(ws => ws.id === expected) && await registrationAbsent(options, team, plannedTeamWorktreeSlug(hostId, team.id), plannedTeamBranch(hostId, team.id)) ? "not-applicable" : "unknown");
+        return result(!primary && !(await allWorkspaces(paseo)).some(ws => ws.id === expected) && await registrationAbsent(options, team, plannedTeamWorktreeSlug(hostId, team.id), branch => matchesPlannedTeamBranch(hostId, team.id, branch)) ? "not-applicable" : "unknown");
       }
       if (!primary || team.workspaceId !== expected) return result("unknown");
       const { projects } = await paseo.projects.list();
@@ -580,7 +580,7 @@ async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind
 }
 
 /** A missing descriptor/path is insufficient if Git still registers the reservation. */
-async function registrationAbsent(options: TeamClosureOptions, team: TeamRecord, slug: string, branch: string, path?: string): Promise<boolean> {
+async function registrationAbsent(options: TeamClosureOptions, team: TeamRecord, slug: string, branch: string | ((name: string) => boolean), path?: string): Promise<boolean> {
   const dep = { ...dependencies, ...options.overrides };
   const { projects } = await options.paseo.projects.list();
   const matches = projects.filter(project => project.projectId === team.projectId);
@@ -590,7 +590,11 @@ async function registrationAbsent(options: TeamClosureOptions, team: TeamRecord,
   const entries = await listGitWorktrees(dep, project.projectRootPath);
   if (!entries.length) return false;
   for (const entry of entries) {
-    if (basename(entry.path) === slug || entry.fields.includes("branch refs/heads/" + branch) ||
+    // The predicate is used only to refuse claiming an unbound reservation is absent; it never
+    // authorizes a cleanup. Known candidates still require the exact persisted branch name.
+    const prefix = "branch refs/heads/";
+    if (basename(entry.path) === slug || entry.fields.some(field => field.startsWith(prefix) &&
+          (typeof branch === "string" ? field.slice(prefix.length) === branch : branch(field.slice(prefix.length)))) ||
         (path && await canonicalPath(entry.path, dep) === await canonicalPath(path, dep))) return false;
   }
   return true;

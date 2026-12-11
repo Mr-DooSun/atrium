@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as proposalLogic from "../client/team/proposal-logic.ts";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
@@ -161,7 +162,7 @@ function setup(teamData = team()) {
       "../../shared/team/model": { teamMemberCounts },
       "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
-      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" },
+      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" }, "./proposal-logic": proposalLogic,
       "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
     },
   });
@@ -172,15 +173,17 @@ function setup(teamData = team()) {
   const confirm = (label: string) => actions(label).at(-1)!.props;
   const map = () => findAll(view.tree(), (el) => typeName(el) === "TeamMap")[0]!.props;
   const disclosure = (label: string) => findAll(view.tree(), el => typeName(el) === "Disclosure" && el.props.label === label)[0]!.props;
-  return { mod, mount, props, view, actions, action, confirm, calls, saved, opened, map, disclosure, setResponse: (next: unknown) => { response = next; } };
+  // Team actions other than the primary one live in the ⋯ menu (standards §3).
+  const menu = () => (findAll(view.tree(), el => typeName(el) === "ActionMenu" && el.props.label === "teamActions")[0]!.props.items as any[]).filter(Boolean);
+  const menuItem = (label: string) => menu().find(entry => entry.label === label)!;
+  return { mod, mount, props, view, actions, action, confirm, calls, saved, opened, map, disclosure, menu, menuItem, setResponse: (next: unknown) => { response = next; } };
 }
 
 test("team controls use the exact record revision, and completion requires explicit current approval", async () => {
   const active = team();
   const h = setup(active);
   assert.equal(h.actions("pauseTeam").length, 0);
-  h.action("teamActions").onPress();
-  h.action("pauseTeam").onPress();
+  h.menuItem("pauseTeam").onPress();
   await flush();
   assert.deepEqual(h.calls[0], { name: "team.command", input: { hostId: active.hostId, id: active.id, expectedRevision: 0, command: "pause" } });
   h.view.update({ ...h.props, team: { ...active, status: "paused", revision: 1 } });
@@ -213,8 +216,9 @@ test("replacement and abort are separate explicit confirmations; a queued cancel
   const active = { ...team(), members: [queued()] };
   const h = setup(active);
   assert.equal(h.actions("replaceLeader").length, 0);
-  h.action("teamActions").onPress();
-  h.action("replaceLeader").onPress();
+  // Abort is the menu's one dangerous entry.
+  assert.equal(h.menu().filter(entry => entry.danger).map(entry => entry.label).join(), "abortTeam");
+  h.menuItem("replaceLeader").onPress();
   assert.equal(h.calls.length, 0);
   h.confirm("replaceLeader").onPress();
   await flush();
@@ -227,7 +231,7 @@ test("replacement and abort are separate explicit confirmations; a queued cancel
   await flush();
   assert.deepEqual(h.calls[1], { name: "team.session.command", input: { hostId: active.hostId, id: active.id, expectedRevision: active.revision, sessionId: "queued", command: "archive" } });
 
-  h.action("abortTeam").onPress();
+  h.menuItem("abortTeam").onPress();
   assert.equal(h.calls.length, 2);
   h.confirm("abortTeam").onPress();
   await flush();
@@ -376,4 +380,24 @@ test("a single selected session opens its inspector; destructive actions are abs
   const details = findAll(card.tree(), el => typeName(el) === "Disclosure" && el.props.label === "directoryDetails")[0]!;
   details.props.onPress();
   assert.equal(findAll(card.tree(), el => typeName(el) === "Action" && el.props.label === "archiveSession").length, 1);
+});
+
+test("the header is one status line with no number cards, and a wide layout shows the inspector beside the map", () => {
+  const active = team();
+  const h = setup(active);
+  const tree = () => h.view.tree();
+  // No big number cards; the counts are in the status line's accessible text.
+  assert.equal(findAll(tree(), el => el.props.accessibilityLabel === "executionState").length, 0);
+  assert.ok(findAll(tree(), el => String(el.props.accessibilityLabel ?? "").startsWith("executionState · ")).length === 1);
+  h.map().onSelect({ kind: "session", id: active.members[0].id });
+  const modalOpen = () => findAll(tree(), el => el.props.title === "sessions" && "open" in el.props)[0]!.props.open;
+  assert.equal(modalOpen(), true);
+  assert.equal(findAll(tree(), el => el.props.testID === "team-session-inspector").length, 0);
+  // Wide: the same card moves into a side panel and the modal stays closed.
+  tree().props.onLayout({ nativeEvent: { layout: { width: 1200 } } });
+  assert.equal(modalOpen(), false);
+  const panel = findAll(tree(), el => el.props.testID === "team-session-inspector")[0]!;
+  assert.equal(findAll(panel, el => typeName(el) === "SessionCard").length, 1);
+  findAll(panel, el => el.props.accessibilityLabel === "closeDetails")[0]!.props.onPress();
+  assert.equal(findAll(tree(), el => el.props.testID === "team-session-inspector").length, 0);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as proposalLogic from "../client/team/proposal-logic.ts";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, type AiSelection, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
@@ -527,13 +528,13 @@ test("operating teams separate management and configuration while preserving edi
   const screen = mount(mod.TeamProjectScreen, props);
   const tab = (key: string) => findAll(screen.tree(), el => el.props.accessibilityRole === "tab" && findAll(el.props.children, child => child.props.children === key).length > 0)[0]!.props;
   const visible = (childName: string) => findAll(screen.tree(), el => el.props.style?.display !== undefined && findAll(el.props.children, child => typeName(child) === childName).length > 0)[0]!.props.style.display;
-  assert.equal(tab("manageTeam").accessibilityState.selected, true);
+  assert.equal(tab("operateTab").accessibilityState.selected, true);
   assert.equal(visible("TeamManagementView"), "flex");
   assert.equal(visible("TeamEditor"), "none");
-  tab("teamConfiguration").onPress();
+  tab("configureTab").onPress();
   assert.equal(visible("TeamManagementView"), "none");
   assert.equal(visible("TeamEditor"), "flex");
-  tab("manageTeam").onPress();
+  tab("operateTab").onPress();
   assert.equal(visible("TeamEditor"), "none");
   assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 1);
 });
@@ -567,10 +568,15 @@ test("explicit draft detail delegates cancellation and refresh to the editor wit
   assert.equal(action("refreshTeams").length, 0);
   assert.equal(calls.length, 0);
   const h = setup(record);
-  h.action("cancelDraft").onPress();
+  // Delete is not a footer button beside the primary; it is the danger entry of the footer's ⋯ menu.
+  assert.equal(h.action("cancelDraft"), undefined);
+  const menu = h.el("ActionMenu", params => params.testID === "team-draft-menu")!;
+  const entry = (menu.items as any[]).find(item => item?.label === "cancelDraft");
+  assert.equal(entry.danger, true);
+  entry.onPress();
   assert.equal(h.calls.length, 0);
   h.setResult({ status: "saved", team: { ...record, status: "cancelled", revision: 1 } });
-  h.confirm("cancelDraft");
+  h.action("cancelDraft").onPress();
   await flush();
   assert.deepEqual(h.calls, [{ name: "team.command", input: { hostId: scope.hostId, id: record.id, expectedRevision: record.revision, command: "cancel" } }]);
   assert.equal(h.saved.at(-1)?.status, "cancelled");
@@ -734,7 +740,7 @@ test("a missing selected team never renders a new draft and shows explicit loadi
 test("proposal overview makes each model/profile selection and role count visible before manual editing", () => {
   const { react, mount } = createReact();
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette });
   const roles = findAll(overview.tree(), el => typeName(el) === "ProposalRole");
@@ -742,8 +748,10 @@ test("proposal overview makes each model/profile selection and role count visibl
   assert.equal(roles[0].props.leader, true);
   assert.equal(roles[0].props.ai.providerId, codex.providerId);
   assert.equal(roles[1].props.ai.providerId, ai.providerId);
-  assert.ok(textOf(overview.tree()).includes("claude-profile"));
-  assert.ok(textOf(overview.tree()).includes("codex-profile"));
+  // Profile counts sit in the roster heading, not under the goal.
+  const heading = String(findAll(overview.tree(), el => typeName(el) === "TeamSection")[0]!.props.title);
+  assert.ok(heading.includes("claude-profile"));
+  assert.ok(heading.includes("codex-profile"));
   const goal = () => findAll(overview.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
   assert.equal(goal().accessibilityState.expanded, false);
   goal().onPress();
@@ -753,7 +761,7 @@ test("proposal overview makes each model/profile selection and role count visibl
 test("proposal member card truncates instructions until expanded and then discloses permissions", () => {
   const { react, mount } = createReact();
   const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const role = composition.roles[0];
   const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions,
@@ -797,7 +805,7 @@ test("expanded proposal role exposes editable AI, role, instructions and permiss
   const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
-      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const role = composition.roles[0];
   const changes: unknown[] = [];
@@ -868,7 +876,7 @@ test("proposal overview hides limit controls initially and allows disclosing the
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
-      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+      "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const initial = form.editTeamForm(composition);
   const patches: Partial<form.TeamForm>[] = [];
@@ -942,4 +950,21 @@ test("a planner that returns no proposal still offers a manual recovery path wit
     await flush();
     assert.deepEqual(h.calls[1], { name: "team.approve", input: { hostId: saved.hostId, id: saved.id, expectedRevision: 1 } });
   }
+});
+
+test("retrying a start that is already under way takes the same lock while a mode must be chosen again", async () => {
+  const unchosen = { ...ai, modeId: aiSelection.MODE_UNSELECTED };
+  const starting: TeamRecord = { ...planned(), status: "starting",
+    composition: { ...composition, roles: [{ ...composition.roles[0]!, ai: unchosen }] } };
+  const h = setup(starting);
+  const retry = h.action("retry");
+  assert.equal(retry.disabled, true);
+  retry.onPress();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(h.calls.length, 0);
+  assert.ok(h.el("Note", props => props.children === "modeChoiceRequired" && props.error));
+  // With the mode chosen, the same retry is available again.
+  const chosen: TeamRecord = { ...starting, composition };
+  const ready = setup(chosen);
+  assert.equal(ready.action("retry").disabled, false);
 });

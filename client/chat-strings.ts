@@ -207,6 +207,7 @@ const panesEn = {
   send: "Send",
   sendFailed: "Couldn't send the message",
   otherHost: "Chats from another host ({{host}}) can't be shown here yet. Open it in Paseo instead.",
+  otherHostUnnamed: "Chats from another host can't be shown here yet. Open it in Paseo instead.",
   toolRunning: "Running",
   toolCompleted: "Done",
   toolFailed: "Failed",
@@ -225,6 +226,8 @@ const panesEn = {
   emptyCompact: "Long-press a session in the sidebar and choose “Open in panes” to watch several chats side by side.",
   hostRefused: "Not sent: the server couldn't confirm this chat is on its host. Open it in Paseo to continue; your message is still in the box.",
   fromSender: "From {{name}}",
+  expandTeamInstructions: "Show instructions",
+  collapseTeamInstructions: "Hide instructions",
 };
 
 const panesZhCN = {
@@ -307,6 +310,7 @@ const panesZhCN = {
   send: "发送",
   sendFailed: "无法发送消息",
   otherHost: "暂时无法在此显示其他主机（{{host}}）的聊天。请在 Paseo 中打开。",
+  otherHostUnnamed: "暂时无法在此显示其他主机的聊天。请在 Paseo 中打开。",
   toolRunning: "运行中",
   toolCompleted: "已完成",
   toolFailed: "失败",
@@ -325,6 +329,8 @@ const panesZhCN = {
   emptyCompact: "在侧边栏中长按会话并选择“在分屏中打开”，即可并排查看多个聊天。",
   hostRefused: "未发送：服务器无法确认此聊天所在的主机。请在 Paseo 中打开以继续，你的消息仍保留在输入框中。",
   fromSender: "来自 {{name}}",
+  expandTeamInstructions: "展开指示",
+  collapseTeamInstructions: "收起指示",
 };
 
 const panesPtBR = {
@@ -407,6 +413,7 @@ const panesPtBR = {
   send: "Enviar",
   sendFailed: "Não foi possível enviar a mensagem",
   otherHost: "Chats de outro host ({{host}}) ainda não podem ser mostrados aqui. Abra no Paseo.",
+  otherHostUnnamed: "Chats de outro host ainda não podem ser mostrados aqui. Abra no Paseo.",
   toolRunning: "Em execução",
   toolCompleted: "Concluído",
   toolFailed: "Falhou",
@@ -425,6 +432,8 @@ const panesPtBR = {
   emptyCompact: "Mantenha pressionada uma sessão na barra lateral e escolha “Abrir nos painéis” para ver vários chats lado a lado.",
   hostRefused: "Não enviada: o servidor não conseguiu confirmar o host deste chat. Abra no Paseo para continuar; sua mensagem continua na caixa.",
   fromSender: "De {{name}}",
+  expandTeamInstructions: "Mostrar instruções",
+  collapseTeamInstructions: "Ocultar instruções",
 };
 
 export const panesText = defineTranslations({
@@ -510,6 +519,7 @@ export const panesText = defineTranslations({
       send: "보내기",
       sendFailed: "메시지를 보내지 못했습니다",
       otherHost: "다른 호스트({{host}})의 채팅은 아직 여기에 표시할 수 없습니다. Paseo에서 열어 보세요.",
+      otherHostUnnamed: "다른 호스트의 채팅은 아직 여기에 표시할 수 없습니다. Paseo에서 열어 보세요.",
       toolRunning: "실행 중",
       toolCompleted: "완료",
       toolFailed: "실패",
@@ -528,6 +538,8 @@ export const panesText = defineTranslations({
       emptyCompact: "사이드바에서 세션을 길게 누르고 '패널에서 열기'를 고르면 여러 채팅을 나란히 볼 수 있습니다.",
       hostRefused: "보내지 않았습니다. 서버가 이 대화의 호스트를 확인하지 못했습니다. Paseo에서 열어 이어가세요. 메시지는 입력창에 남아 있습니다.",
       fromSender: "{{name}}에게서",
+      expandTeamInstructions: "지시 펼치기",
+      collapseTeamInstructions: "지시 접기",
     },
     ja: {
       title: "ペイン",
@@ -609,6 +621,7 @@ export const panesText = defineTranslations({
       send: "送信",
       sendFailed: "メッセージを送信できませんでした",
       otherHost: "別のホスト（{{host}}）のチャットはまだここに表示できません。Paseo で開いてください。",
+      otherHostUnnamed: "別のホストのチャットはまだここに表示できません。Paseo で開いてください。",
       toolRunning: "実行中",
       toolCompleted: "完了",
       toolFailed: "失敗",
@@ -627,6 +640,8 @@ export const panesText = defineTranslations({
       emptyCompact: "サイドバーでセッションを長押しして「ペインで開く」を選ぶと、複数のチャットを並べて見られます。",
       hostRefused: "送信していません。サーバーがこのチャットのホストを確認できませんでした。Paseo で開いて続けてください。メッセージは入力欄に残っています。",
       fromSender: "{{name}} から",
+      expandTeamInstructions: "指示を展開",
+      collapseTeamInstructions: "指示を折りたたむ",
     },
     "zh-CN": panesZhCN,
     zh: panesZhCN,
@@ -710,6 +725,7 @@ export const panesText = defineTranslations({
       send: "Enviar",
       sendFailed: "No se pudo enviar el mensaje",
       otherHost: "Los chats de otro host ({{host}}) aún no se pueden mostrar aquí. Ábrelo en Paseo.",
+      otherHostUnnamed: "Los chats de otro host aún no se pueden mostrar aquí. Ábrelo en Paseo.",
       toolRunning: "En ejecución",
       toolCompleted: "Listo",
       toolFailed: "Error",
@@ -728,6 +744,8 @@ export const panesText = defineTranslations({
       emptyCompact: "Mantén pulsada una sesión en la barra lateral y elige «Abrir en paneles» para ver varios chats lado a lado.",
       hostRefused: "No enviado: el servidor no pudo confirmar el host de este chat. Ábrelo en Paseo para continuar; tu mensaje sigue en el cuadro.",
       fromSender: "De {{name}}",
+      expandTeamInstructions: "Mostrar instrucciones",
+      collapseTeamInstructions: "Ocultar instrucciones",
     },
     fr: {
       title: "Volets",
@@ -809,6 +827,7 @@ export const panesText = defineTranslations({
       send: "Envoyer",
       sendFailed: "Impossible d’envoyer le message",
       otherHost: "Les discussions d’un autre hôte ({{host}}) ne peuvent pas encore s’afficher ici. Ouvrez la discussion dans Paseo.",
+      otherHostUnnamed: "Les discussions d’un autre hôte ne peuvent pas encore s’afficher ici. Ouvrez la discussion dans Paseo.",
       toolRunning: "En cours",
       toolCompleted: "Terminé",
       toolFailed: "Échec",
@@ -827,6 +846,8 @@ export const panesText = defineTranslations({
       emptyCompact: "Appuyez longuement sur une session dans la barre latérale et choisissez « Ouvrir dans les volets » pour suivre plusieurs discussions côte à côte.",
       hostRefused: "Non envoyé : le serveur n'a pas pu confirmer l'hôte de cette discussion. Ouvrez-la dans Paseo pour continuer ; votre message est toujours dans la zone de saisie.",
       fromSender: "De {{name}}",
+      expandTeamInstructions: "Afficher les consignes",
+      collapseTeamInstructions: "Masquer les consignes",
     },
     "pt-BR": panesPtBR,
     pt: panesPtBR,
@@ -910,6 +931,7 @@ export const panesText = defineTranslations({
       send: "Отправить",
       sendFailed: "Не удалось отправить сообщение",
       otherHost: "Чаты с другого хоста ({{host}}) пока нельзя показать здесь. Откройте чат в Paseo.",
+      otherHostUnnamed: "Чаты с другого хоста пока нельзя показать здесь. Откройте чат в Paseo.",
       toolRunning: "Выполняется",
       toolCompleted: "Готово",
       toolFailed: "Ошибка",
@@ -928,6 +950,8 @@ export const panesText = defineTranslations({
       emptyCompact: "Нажмите и удерживайте сеанс на боковой панели и выберите «Открыть в панелях», чтобы смотреть несколько чатов рядом.",
       hostRefused: "Не отправлено: сервер не смог подтвердить хост этого чата. Откройте его в Paseo, чтобы продолжить; сообщение осталось в поле ввода.",
       fromSender: "От {{name}}",
+      expandTeamInstructions: "Развернуть инструкции",
+      collapseTeamInstructions: "Свернуть инструкции",
     },
     ar: {
       title: "الألواح",
@@ -1009,6 +1033,7 @@ export const panesText = defineTranslations({
       send: "إرسال",
       sendFailed: "تعذّر إرسال الرسالة",
       otherHost: "لا يمكن بعد عرض محادثات من مضيف آخر ({{host}}) هنا. افتحها في Paseo‎.",
+      otherHostUnnamed: "لا يمكن بعد عرض محادثات من مضيف آخر هنا. افتحها في Paseo‎.",
       toolRunning: "قيد التشغيل",
       toolCompleted: "تم",
       toolFailed: "فشل",
@@ -1027,6 +1052,8 @@ export const panesText = defineTranslations({
       emptyCompact: "اضغط مطولًا على جلسة في الشريط الجانبي واختر «فتح في الألواح» لمتابعة عدة محادثات جنبًا إلى جنب.",
       hostRefused: "لم تُرسل: تعذّر على الخادم التأكد من مضيف هذه المحادثة. افتحها في Paseo للمتابعة، ورسالتك ما زالت في المربع.",
       fromSender: "من {{name}}",
+      expandTeamInstructions: "عرض التعليمات",
+      collapseTeamInstructions: "طي التعليمات",
     },
   },
 });

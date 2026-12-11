@@ -4,31 +4,44 @@
 // `toolboxMovedDismissed` setting, when CHANGELOG.md says so.
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
+import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 
-export function ToolboxMovedNotice({ p, onDismiss }: { p: Palette; onDismiss(): void }) {
+/** One line until opened (standards §2.1): the title says what changed, the body how to get it back. */
+export function ToolboxMovedNotice({ p, onDismiss, touch = false }: { p: Palette; onDismiss(): void; /** Compact or native: 44pt targets (standards §8.3). */ touch?: boolean }) {
   const { t } = useTranslation(sidebarText);
+  const [open, setOpen] = useState(false);
   return (
     <View
       accessibilityRole="summary"
-      style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, marginHorizontal: 4, marginBottom: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: p.guide, backgroundColor: p.hover }}
+      style={{ marginHorizontal: SPACE.xs, marginBottom: SPACE.sm, paddingVertical: SPACE.xs, paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, gap: SPACE.xs }}
     >
-      <Icon name="PackageOpen" size={14} color={p.muted} />
-      <View style={{ flex: 1, gap: 4 }}>
-        <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t("toolboxMovedTitle")}</Text>
-        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{t("toolboxMovedBody")}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("toolboxMovedTitle")}
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen(value => !value)}
+          style={({ pressed }) => ({ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE.sm, minHeight: touch ? TOUCH_TARGET : 24, borderRadius: RADIUS.sm, backgroundColor: pressed ? p.pressed : "transparent" })}
+        >
+          <Icon name="PackageOpen" size={14} color={p.muted} />
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.meta, fontWeight: "600" }}>{t("toolboxMovedTitle")}</Text>
+          <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={p.muted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("toolboxMovedDismiss")}
+          hitSlop={touch ? 0 : 6}
+          onPress={onDismiss}
+          style={({ pressed }) => ({ width: touch ? TOUCH_TARGET : 20, height: touch ? TOUCH_TARGET : 20, ...(touch ? { marginVertical: -SPACE.sm, marginRight: -SPACE.sm } : {}), alignItems: "center", justifyContent: "center", borderRadius: RADIUS.sm, backgroundColor: pressed ? p.pressed : "transparent" })}
+        >
+          <Icon name="X" size={13} color={p.muted} />
+        </Pressable>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("toolboxMovedDismiss")}
-        hitSlop={6}
-        onPress={onDismiss}
-        style={({ pressed }) => ({ width: 20, height: 20, alignItems: "center", justifyContent: "center", borderRadius: 4, backgroundColor: pressed ? p.pressed : "transparent" })}
-      >
-        <Icon name="X" size={13} color={p.muted} />
-      </Pressable>
+      {open ? <Text style={{ color: p.muted, ...TYPE.meta, paddingLeft: 22, paddingBottom: SPACE.xs }}>{t("toolboxMovedBody")}</Text> : null}
     </View>
   );
 }
