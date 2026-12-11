@@ -160,3 +160,13 @@ test("map measures container width, renders live nodes, and opens exact selectio
   nodes = findAll(map.tree(), el => typeName(el) === "NodeCard");
   assert.ok(nodes.some(el => el.props.entry.session.id === "14"));
 });
+
+test("narrow maps use one-row cards so the hierarchy fits a phone (QA-1-02)", async () => {
+  const { COMPACT_NODE_HEIGHT, NODE_HEIGHT, graphLayout: layout, teamGraph: graphOf } = await import("../client/team/dashboard-logic.ts");
+  const nodes = graphOf(record()).nodes;
+  const full = layout(nodes, 360);
+  const compact = layout(nodes, 360, COMPACT_NODE_HEIGHT);
+  assert.ok(compact.placements.every(placement => placement.height === COMPACT_NODE_HEIGHT));
+  assert.ok(full.placements.every(placement => placement.height === NODE_HEIGHT));
+  assert.ok(compact.height < full.height / 2);
+});

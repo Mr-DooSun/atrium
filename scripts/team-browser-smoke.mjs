@@ -65,11 +65,14 @@ const openTeam = async name => {
   await row(name).getByRole("button", { name: new RegExp(name) }).first().click();
   await graph.waitFor({ timeout: 20_000 });
 };
+// Session details are a modal at narrow widths and a side panel beside the map on wide screens.
 const closeModal = async () => {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(250);
   const close = page.locator("#overlay-root").getByRole("button", { name: "닫기", exact: true });
   if (await close.count()) await close.click();
+  const panel = btn("상세 닫기");
+  if (await panel.count()) await panel.first().click();
 };
 const send = async (role, message) => {
   await graph.getByRole("button", { name: role }).first().click();
@@ -86,22 +89,24 @@ try {
   const name = await row("Atrium UX browser fixture").count() ? "Atrium UX browser fixture " + Date.now().toString(36) : "Atrium UX browser fixture";
   await shot("01-directory");
   await page.getByRole("tab", { name: /종료됨/ }).click();
-  await row("fixture-unmerged").getByRole("button", { name: /상세 보기/ }).click();
-  await btn("워크트리 확인").click();
+  // Secondary actions are in each row's ⋯ menu.
+  await row("fixture-unmerged").getByRole("button", { name: /더 보기/ }).click();
+  await page.getByRole("menuitem", { name: "워크트리 확인", exact: true }).click();
   await page.waitForTimeout(750);
   await shot("02-history-inspection");
   await page.getByRole("tab", { name: /현재 팀/ }).click();
   await openTeam("fixture-ui-active");
   await graph.getByRole("button", { name: /Reviewer/ }).click();
-  await page.locator("#overlay-root").getByText("Review sample source", { exact: true }).waitFor();
+  await exactText("Review sample source").first().waitFor();
   await shot("03-session-inspector");
   await closeModal();
+  // Team actions other than the primary one are in the ⋯ menu named "팀 작업".
   await btn("팀 작업").click();
-  await btn("팀 일시 중단").click();
+  await page.getByRole("menuitem", { name: "팀 일시 중단", exact: true }).click();
   await btn("팀 재개").waitFor({ timeout: 20_000 });
   await shot("04-paused");
   await btn("팀 재개").click();
-  await btn("팀 일시 중단").waitFor({ timeout: 20_000 });
+  await btn("대화 열기").waitFor({ timeout: 20_000 });
   await directory();
   await openTeam("fixture-ui-completion");
   await btn("완료 승인 및 종료").click();
@@ -158,7 +163,7 @@ try {
   await send(/Frontend engineer/, "fixture ui running");
   await graph.getByRole("button", { name: /Frontend engineer · 실행 중/ }).waitFor({ timeout: 15_000 });
   await shot("15-live-map");
-  await graph.getByRole("button", { name: /Frontend engineer · 대기 상태/ }).waitFor({ timeout: 20_000 });
+  await graph.getByRole("button", { name: /Frontend engineer · 대기/ }).waitFor({ timeout: 20_000 });
   await shot("16-idle-map");
   await page.setViewportSize({ width: 420, height: 900 });
   await graph.scrollIntoViewIfNeeded();

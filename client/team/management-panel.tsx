@@ -6,6 +6,8 @@ import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSess
 import { teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { Action, Field, Note } from "./controls";
+import { ActionMenu } from "./menu";
+import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { newTeamId } from "./form";
 import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, type TeamSessionEntry } from "./management-logic";
 import { openTeamScreen } from "./open-bus";
@@ -266,7 +268,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const [configurationExpanded, setConfigurationExpanded] = useState(false);
   const [limitsExpanded, setLimitsExpanded] = useState(false);
   const [goalExpanded, setGoalExpanded] = useState(false);
-  const [actionsExpanded, setActionsExpanded] = useState(false);
+  const [width, setWidth] = useState(0);
   const [selection, setSelection] = useState<MapSelection | null>(null);
   const [worktreesExpanded, setWorktreesExpanded] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -283,7 +285,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const summary = (["running", "blocked", "queued", "creating", "failed", "creation-failed", "missing", "idle"] as const).map(status => ({
     status, count: map.statusEntries.filter(({ session }) => session.status === status).length,
   }));
-  const stateSummary = summary.filter(({ status, count }) => count > 0 || status === "running");
+  // One status line instead of number cards (standards §11.6): only the states that have sessions.
+  const stateSummary = summary.filter(({ count }) => count > 0);
+  const wide = width >= 960;
   useEffect(() => { onBusy?.(busy); return () => { onBusy?.(false); }; }, [busy, onBusy]);
 
   const run: RunAction = async (action, onSaved) => {
@@ -342,53 +346,73 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
   const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" ? p.success :
     completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
-  return <View style={{ gap: 20 }}>
-    <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        {finishing === "running" ? <StatusRing color={p.running} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: titleColor }} />}
-        <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t(teamStatusLabel(team))}</Text>
+  const inspecting = confirm === null && (selectedSession !== undefined || selectedRole !== undefined);
+  const inspectorTitle = selectedSession ? t("sessions") : selectedRole ? selectedRole.name : t("directoryDetails");
+  const inspector = <>
+    {error && <Note p={p} error>{t(error)}</Note>}
+    {busy && <Note p={p}>{t("operationPending")}</Note>}
+    {selectedSession && <SessionCard key={selectedSession.session.id} team={team} entry={selectedSession} p={p} navigation={navigation}
+      disabled={locked} run={run} onOpenConversation={() => setSelection(null)} onArchive={(entry) => {
+        if (!locked && sessionControlAvailability(team, entry).archive) {
+          setSelection(null);
+          setConfirm({ command: "archive", revision: team.revision, sessionId: entry.session.id,
+            agentId: entry.session.agentId, queued: entry.session.status === "queued" });
+        }
+      }} />}
+    {selectedRole && <>
+      <Note p={p}>{t("waitingRole")}</Note>
+      <AiSummary ai={selectedRole.ai} p={p} />
+      <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
+      <Detail label={t("canDelegate")} value={t(selectedRole.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
+      <Detail label={t("canCreateWorktree")} value={t(selectedRole.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
+    </>}
+  </>;
+  return <View onLayout={event => { const next = Math.floor(event.nativeEvent.layout.width); if (next > 0 && next !== width) setWidth(next); }} style={{ gap: SPACE.xl }}>
+    <View style={{ gap: SPACE.sm }}>
+      <Text selectable accessibilityRole="header" style={{ color: p.foreground, ...(wide ? TYPE.display : TYPE.title) }}>{team.composition.name}</Text>
+      {/* One line: the team's state, then how many sessions are in each state (no zero counts). */}
+      <View accessible accessibilityLabel={[t("executionState"), t(teamStatusLabel(team)), ...stateSummary.map(({ status, count }) => t(TEAM_SESSION_STATUS[status]) + " " + count)].join(" · ")}
+        style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE.sm, rowGap: SPACE.xxs }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {finishing === "running" ? <StatusRing color={p.running} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: titleColor }} />}
+          <Text style={{ color: p.foreground, ...TYPE.meta, fontWeight: "600" }}>{t(teamStatusLabel(team))}</Text>
+        </View>
+        {stateSummary.map(({ status, count }) => <Text key={status} style={{ color: status === "running" ? p.running : count && sessionTone(status, p) !== p.muted ? sessionTone(status, p) : p.muted, ...TYPE.meta }}>
+          {"· " + t(TEAM_SESSION_STATUS[status]) + " " + count}
+        </Text>)}
       </View>
-      <Text selectable accessibilityRole="header" style={{ color: p.foreground, fontSize: 27, fontWeight: "700", lineHeight: 34 }}>{team.composition.name}</Text>
-      <Text selectable numberOfLines={longGoal && !goalExpanded ? 3 : undefined} style={{ color: p.muted, fontSize: 14, lineHeight: 21 }}>{team.composition.goal}</Text>
-      {longGoal && <Action label={t(goalExpanded ? "directoryHideDetails" : "teamGoalDetails")} p={p} compact onPress={() => setGoalExpanded(value => !value)} />}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+      <Text selectable numberOfLines={longGoal && !goalExpanded ? 2 : undefined} style={{ color: p.muted, ...TYPE.body }}>{team.composition.goal}</Text>
+      {longGoal && <View style={{ alignSelf: "flex-start" }}><Action label={t(goalExpanded ? "directoryHideDetails" : "teamGoalDetails")} p={p} compact quiet onPress={() => setGoalExpanded(value => !value)} /></View>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm, marginTop: SPACE.xs }}>
         {controls.close && completion ? <Action label={t("confirmCompletion")} p={p} primary disabled={locked} onPress={close} />
           : controls.close && team.status === "closing" ? <Action label={t("retryClosing")} p={p} primary disabled={locked} onPress={close} />
           : controls.resume ? <Action label={t("resumeTeam")} p={p} primary disabled={locked} onPress={() => execute("resume")} />
           : openLeader ? <Action label={t("openConversation")} p={p} primary onPress={() => {
             if (team.leader?.agentId) navigation.openAgent({ agentId: team.leader.agentId, serverId: team.hostId });
           }} /> : null}
-        <Action label={t("teamActions")} p={p} compact onPress={() => setActionsExpanded(value => !value)} />
+        {/* Every other team action, the dangerous one last (standards §3). */}
+        <ActionMenu p={p} label={t("teamActions")} testID="team-actions-menu" items={[
+          { label: t("refreshTeam"), icon: "RefreshCw", disabled: locked, onPress: () => void run(() => refresh({ hostId: team.hostId, id: team.id })) },
+          showConfiguration && controls.edit && onEdit && { label: t("editConfiguration"), icon: "Settings2", disabled: locked, onPress: onEdit },
+          controls.pause && { label: t(team.status === "paused" ? "retryPause" : "pauseTeam"), icon: "Pause", disabled: locked, onPress: () => execute("pause") },
+          controls.resume && completion && { label: t("resumeTeam"), icon: "Play", disabled: locked, onPress: () => execute("resume") },
+          controls.replace && { label: t("replaceLeader"), icon: "UserRoundCog", disabled: locked, onPress: () => setConfirm({ command: "replace-leader", revision: team.revision, completion: false }) },
+          controls.close && !completion && team.status !== "closing" && { label: t("abortTeam"), icon: "OctagonX", danger: true, disabled: locked, onPress: close },
+        ]} />
       </View>
-      {actionsExpanded && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12, borderRadius: 12, backgroundColor: p.hover }}>
-        <Action label={t("refreshTeam")} p={p} compact disabled={locked} onPress={() => void run(() => refresh({ hostId: team.hostId, id: team.id }))} />
-        {showConfiguration && controls.edit && onEdit && <Action label={t("editConfiguration")} p={p} compact disabled={locked} onPress={onEdit} />}
-        {controls.pause && <Action label={t(team.status === "paused" ? "retryPause" : "pauseTeam")} p={p} compact disabled={locked} onPress={() => execute("pause")} />}
-        {controls.resume && completion && <Action label={t("resumeTeam")} p={p} compact disabled={locked} onPress={() => execute("resume")} />}
-        {controls.replace && <Action label={t("replaceLeader")} p={p} compact disabled={locked} onPress={() => setConfirm({ command: "replace-leader", revision: team.revision, completion: false })} />}
-        {controls.close && !completion && team.status !== "closing" && <Action label={t("abortTeam")} p={p} compact disabled={locked} danger onPress={close} />}
-      </View>}
-      {error && <Note p={p} error>{t(error)}</Note>}
-      {busy && <Note p={p}>{t("operationPending")}</Note>}
+      {error && !inspecting && <Note p={p} error>{t(error)}</Note>}
+      {busy && !inspecting && <Note p={p}>{t("operationPending")}</Note>}
       {team.status === "paused" && <Note p={p}>{t("pausedHint")}</Note>}
-      {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 }}>
+      {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, padding: SPACE.md, gap: 6 }}>
         <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />
       </View>}
       {finishing && <Note p={p}>{t("completionStillWorking")}</Note>}
-      {team.completionReport !== null && <View style={{ borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: 12, padding: 14 }}>
+      {team.completionReport !== null && <View style={{ borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: RADIUS.lg, padding: SPACE.md }}>
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}
     </View>
-    <View accessibilityLabel={t("executionState")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {stateSummary.map(({ status, count }) => <View key={status} style={{ flexGrow: 1, flexBasis: 110, minWidth: 0, borderWidth: 1, borderColor: p.guide,
-        borderRadius: 12, padding: 12, gap: 5 }}>
-        <Text style={{ color: p.foreground, fontWeight: "700", fontSize: 23 }}>{count}</Text>
-        <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: count ? sessionTone(status, p) : p.guide }} />
-          <Text style={{ color: p.muted, fontSize: 12, flexShrink: 1 }}>{t(TEAM_SESSION_STATUS[status])}</Text>
-        </View>
-      </View>)}
-    </View>
+    <View style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: SPACE.xl }}>
+    <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0, gap: SPACE.xl }}>
     <TeamBackgroundWork team={team} p={p} disabled={locked} />
     <TeamMap team={team} model={map} p={p} onSelect={select} />
     <View>
@@ -408,7 +432,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
           <Icon name="ChevronRight" color={p.muted} size={16} />
         </Pressable>)}
       </Disclosure>}
-      <Disclosure label={t("worktrees") + " (" + team.worktrees.length + ")"} icon="GitBranch" p={p}
+      {team.worktrees.length > 0 && <Disclosure label={t("worktrees") + " (" + team.worktrees.length + ")"} icon="GitBranch" p={p}
         expanded={worktreesExpanded} onPress={() => setWorktreesExpanded(value => !value)}>
         {worktreesExpanded && (team.worktrees.length === 0 ? <Note p={p}>{t("noWorktrees")}</Note>
           : team.worktrees.map(tree => <View key={tree.id} style={{ gap: 4, borderRadius: 12, backgroundColor: p.hover, padding: 12 }}>
@@ -417,7 +441,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
             <Detail label={t("baseRef")} value={tree.baseRef} p={p} />
             {tree.path !== null && <Detail label={t("workspace")} value={tree.path} p={p} />}
           </View>))}
-      </Disclosure>
+      </Disclosure>}
       <Disclosure label={t("limits")} icon="Gauge" p={p} expanded={limitsExpanded} onPress={() => setLimitsExpanded(value => !value)}>
         {limitsExpanded && <>
           <Detail label={t("maxConcurrent")} value={quota(counts.concurrent, team.composition.limits.concurrentMembers)} p={p} />
@@ -430,27 +454,22 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         {configurationExpanded && <TeamConfigurationSummary team={team} p={p} />}
       </Disclosure>}
     </View>
-    <Modal title={selectedSession ? t("sessions") : selectedRole ? selectedRole.name : t("directoryDetails")}
-      open={confirm === null && (selectedSession !== undefined || selectedRole !== undefined)}
-      onOpenChange={open => { if (!open) setSelection(null); }}>
+    </View>
+    {/* Wide screens keep the map in view and show the selected session beside it. */}
+    {wide && inspecting && <View testID="team-session-inspector" style={{ width: 360, flexShrink: 0, gap: SPACE.md, padding: SPACE.lg, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{inspectorTitle}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("closeDetails")} onPress={() => setSelection(null)}
+          style={({ pressed }) => ({ width: TOUCH_TARGET, height: TOUCH_TARGET, margin: -SPACE.md, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
+          <Icon name="X" size={16} color={p.muted} />
+        </Pressable>
+      </View>
+      {inspector}
+    </View>}
+    </View>
+    <Modal title={inspectorTitle} open={!wide && inspecting} onOpenChange={open => { if (!open) setSelection(null); }}>
       <Modal.Content>
-        {error && <Note p={p} error>{t(error)}</Note>}
-        {busy && <Note p={p}>{t("operationPending")}</Note>}
-        {selectedSession && <SessionCard key={selectedSession.session.id} team={team} entry={selectedSession} p={p} navigation={navigation}
-          disabled={locked} run={run} onOpenConversation={() => setSelection(null)} onArchive={(entry) => {
-            if (!locked && sessionControlAvailability(team, entry).archive) {
-              setSelection(null);
-              setConfirm({ command: "archive", revision: team.revision, sessionId: entry.session.id,
-                agentId: entry.session.agentId, queued: entry.session.status === "queued" });
-            }
-          }} />}
-        {selectedRole && <>
-          <Note p={p}>{t("waitingRole")}</Note>
-          <AiSummary ai={selectedRole.ai} p={p} />
-          <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
-          <Detail label={t("canDelegate")} value={t(selectedRole.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
-          <Detail label={t("canCreateWorktree")} value={t(selectedRole.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
-        </>}
+        {inspector}
       </Modal.Content>
     </Modal>
     <Modal title={confirmationLabel} open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>

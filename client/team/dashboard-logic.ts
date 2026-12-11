@@ -52,7 +52,12 @@ export type GraphPlacement = { node: GraphNode; x: number; y: number; width: num
 export type GraphStroke = { x: number; y: number; width: number; height: number; parentId: string; childId: string };
 export type GraphLayout = { width: number; height: number; mode: "flow" | "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
 
-export const NODE_HEIGHT = 148;
+/** A full map card: title, status and two lines of task. */
+export const NODE_HEIGHT = 112;
+/** A compact map card at narrow widths: one row, title and status mark (QA-1-02). */
+export const COMPACT_NODE_HEIGHT = 44;
+/** Below this measured map width the cards turn compact. */
+export const COMPACT_MAP_WIDTH = 520;
 const WIDE_GAP = 24;
 const RANK_GAP = 44;
 const RAIL_INDENT = 24;
@@ -66,7 +71,8 @@ export const sessionTone = (status: string, p: Palette) =>
 
 /** Branch diagram when the whole tree fits; an indented rail diagram otherwise. No card collisions,
  * artificial edges or truncated descendants. Extremely deep trees may scroll horizontally. */
-export function graphLayout(nodes: readonly GraphNode[], availableWidth: number): GraphLayout {
+export function graphLayout(nodes: readonly GraphNode[], availableWidth: number, nodeHeight: number = NODE_HEIGHT): GraphLayout {
+  const NODE_H = nodeHeight;
   const width = Math.max(1, Math.floor(availableWidth));
   const byId = new Map(nodes.map(node => [node.entry.session.id, node]));
   const children = new Map<string, GraphNode[]>();
@@ -110,7 +116,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number)
   if (width >= 620 && leaves <= 2 && ranks >= 2 && ranks * 220 + (ranks - 1) * 64 + 32 <= width) {
     const cardWidth = Math.min(300, Math.floor((width - (ranks - 1) * 64 - 32) / ranks));
     const rankGap = Math.min(132, Math.floor((width - ranks * cardWidth - 32) / (ranks - 1)));
-    const pitch = NODE_HEIGHT + WIDE_GAP;
+    const pitch = NODE_H + WIDE_GAP;
     const start = Math.round((width - (ranks * cardWidth + (ranks - 1) * rankGap)) / 2);
     function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
       const id = node.entry.session.id;
@@ -119,13 +125,13 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number)
       const n = leafCounts.get(id) ?? 1;
       const x = start + depth * (cardWidth + rankGap);
       const y = Math.round(leaf * pitch + (n - 1) * pitch / 2);
-      const p = { node, x, y, width: cardWidth, height: NODE_HEIGHT };
+      const p = { node, x, y, width: cardWidth, height: NODE_H };
       placements.push(p);
       if (parentPlacement) {
         const parentId = parentPlacement.node.entry.session.id;
         const px = parentPlacement.x + cardWidth;
-        const py = Math.round(parentPlacement.y + NODE_HEIGHT / 2);
-        const cy = Math.round(y + NODE_HEIGHT / 2);
+        const py = Math.round(parentPlacement.y + NODE_H / 2);
+        const cy = Math.round(y + NODE_H / 2);
         const mid = Math.round(px + rankGap / 2);
         segment(px, py, mid, py, parentId, id);
         segment(mid, py, mid, cy, parentId, id);
@@ -156,13 +162,13 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number)
       placed.add(id);
       const n = leafCounts.get(id) ?? 1;
       const x = Math.round(start + leaf * slot + (n - 1) * slot / 2);
-      const p = { node, x, y: depth * (NODE_HEIGHT + RANK_GAP), width: cardWidth, height: NODE_HEIGHT };
+      const p = { node, x, y: depth * (NODE_H + RANK_GAP), width: cardWidth, height: NODE_H };
       placements.push(p);
       if (parentPlacement) {
         const parentId = parentPlacement.node.entry.session.id;
         const px = Math.round(parentPlacement.x + cardWidth / 2);
         const cx = Math.round(x + cardWidth / 2);
-        const py = parentPlacement.y + NODE_HEIGHT;
+        const py = parentPlacement.y + NODE_H;
         const mid = py + RANK_GAP / 2;
         segment(px, py, px, mid, parentId, id);
         segment(px, mid, cx, mid, parentId, id);
@@ -197,17 +203,17 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number)
   const contentWidth = Math.max(width, ...ordered.map(({ depth }) => depth * RAIL_INDENT + MIN_CARD));
   ordered.forEach(({ node, depth, parentIndex }, index) => {
     const x = depth * RAIL_INDENT;
-    const p = { node, x, y: index * (NODE_HEIGHT + RAIL_GAP), width: contentWidth - x, height: NODE_HEIGHT };
+    const p = { node, x, y: index * (NODE_H + RAIL_GAP), width: contentWidth - x, height: NODE_H };
     placements.push(p);
     if (parentIndex !== undefined) {
       const parentPlacement = placements[parentIndex]!;
       const parentId = parentPlacement.node.entry.session.id;
       const id = node.entry.session.id;
       const rail = parentPlacement.x + 10;
-      const y = p.y + NODE_HEIGHT / 2;
-      segment(rail, parentPlacement.y + NODE_HEIGHT, rail, y, parentId, id);
+      const y = p.y + NODE_H / 2;
+      segment(rail, parentPlacement.y + NODE_H, rail, y, parentId, id);
       segment(rail, y, p.x, y, parentId, id);
     }
   });
-  return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_HEIGHT : 0, placements, strokes };
+  return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_H : 0, placements, strokes };
 }

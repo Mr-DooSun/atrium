@@ -5,6 +5,7 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 const en = {
   createChildAgent: "Create child agent",
   rowOptions: "Row options",
+  unnamedHost: "Another host",
   projectRenameFailed: "Could not rename the project",
   projectGroupOptions: "Project group",
   projectGroupBack: "Back",
@@ -147,6 +148,7 @@ const en = {
 const zhCN = {
   createChildAgent: "创建子智能体",
   rowOptions: "行操作",
+  unnamedHost: "其他主机",
   projectRenameFailed: "无法重命名项目",
   projectGroupOptions: "项目分组",
   projectGroupBack: "返回",
@@ -289,6 +291,7 @@ const zhCN = {
 const ptBR = {
   createChildAgent: "Criar agente filho",
   rowOptions: "Opções da linha",
+  unnamedHost: "Outro host",
   projectRenameFailed: "Não foi possível renomear o projeto",
   projectGroupOptions: "Grupo de projetos",
   projectGroupBack: "Voltar",
@@ -434,6 +437,7 @@ export const sidebarText = defineTranslations({
     ko: {
       createChildAgent: "하위 에이전트 만들기",
       rowOptions: "행 옵션",
+      unnamedHost: "다른 호스트",
       projectRenameFailed: "프로젝트 이름을 바꾸지 못했습니다",
       projectGroupOptions: "프로젝트 그룹",
       projectGroupBack: "뒤로 가기",
@@ -575,6 +579,7 @@ export const sidebarText = defineTranslations({
     ja: {
       createChildAgent: "子エージェントを作成",
       rowOptions: "行のオプション",
+      unnamedHost: "別のホスト",
       projectRenameFailed: "プロジェクト名を変更できませんでした",
       projectGroupOptions: "プロジェクトグループ",
       projectGroupBack: "戻る",
@@ -718,6 +723,7 @@ export const sidebarText = defineTranslations({
     es: {
       createChildAgent: "Crear agente hijo",
       rowOptions: "Opciones de fila",
+      unnamedHost: "Otro host",
       projectRenameFailed: "No se pudo cambiar el nombre del proyecto",
       projectGroupOptions: "Grupo de proyectos",
       projectGroupBack: "Volver",
@@ -859,6 +865,7 @@ export const sidebarText = defineTranslations({
     fr: {
       createChildAgent: "Créer un agent enfant",
       rowOptions: "Options de la ligne",
+      unnamedHost: "Autre hôte",
       projectRenameFailed: "Impossible de renommer le projet",
       projectGroupOptions: "Groupe de projets",
       projectGroupBack: "Retour",
@@ -1002,6 +1009,7 @@ export const sidebarText = defineTranslations({
     ru: {
       createChildAgent: "Создать дочернего агента",
       rowOptions: "Действия строки",
+      unnamedHost: "Другой хост",
       projectRenameFailed: "Не удалось переименовать проект",
       projectGroupOptions: "Группа проектов",
       projectGroupBack: "Назад",
@@ -1143,6 +1151,7 @@ export const sidebarText = defineTranslations({
     ar: {
       createChildAgent: "إنشاء وكيل فرعي",
       rowOptions: "خيارات الصف",
+      unnamedHost: "مضيف آخر",
       projectRenameFailed: "تعذّرت إعادة تسمية المشروع",
       projectGroupOptions: "مجموعة المشاريع",
       projectGroupBack: "رجوع",

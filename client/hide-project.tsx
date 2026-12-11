@@ -142,7 +142,8 @@ export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]
             <HiddenProjectRow
               key={`${entry.hostId}\u0000${entry.projectId}`}
               entry={entry}
-              host={hosts.length > 1 ? hosts.find((h) => h.serverId === entry.hostId)?.label || entry.hostId : null}
+              // Never the raw server id (standards §1.4).
+              host={hosts.length > 1 ? hosts.find((h) => h.serverId === entry.hostId)?.label?.trim() || t("unnamedHost") : null}
               p={p}
             />
           ))
