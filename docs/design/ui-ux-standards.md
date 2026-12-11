@@ -390,3 +390,6 @@
 - 팀 목록 상대 시간: `Intl.RelativeTimeFormat`이 없는 런타임(React Native Hermes)에서는 짧은 날짜, 앱 locale을 따른다.
 - ⋯ 메뉴 항목: 터치(네이티브·600px 미만)에서 44pt.
 - 시작 중 재시도: 모드 미선택이면 팀 시작과 같은 잠금과 이유 한 줄.
+- QA-2-02: 넓은 맵의 팀장 노드는 팀 목표를 두 줄 보인다(맵 배치 계산은 그대로). `ko-dark-1440-team-live.png`
+- QA-2-04: 팀 목록 상태는 짧은 말(설계자 문장은 접근성 레이블로), 'Needs sign-off' 등 6개 언어 문구 단축, 상태가 제목보다 먼저 잘리지 않음. 목록에 보일 수 있는 상태는 모든 언어에서 25자 이하(테스트). `en-light-768-team-directory.png`
+- ⋯ 메뉴: 호스트 layout.compact도 터치로 본다(TeamCompactContext). 모델 미선택 + 추론 지정이면 기본 모델의 추론 표시 이름.
