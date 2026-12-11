@@ -1555,7 +1555,7 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
         </DragTargetContext.Provider>
       </TrailContext.Provider>
       {!open && urgent !== "done" ? <View pointerEvents="none" style={{ position: "absolute", right: 12, top: 8 }}><StatusMark bucket={urgent} p={ctx.p} /></View> : null}
-      {open && waiting ? <TeamWaitingRows team={team} indent={slotX(1)} p={ctx.p} /> : null}
+      {open && waiting ? <TeamWaitingRows team={team} indent={slotX(1)} guides={subagentGuideColumns([!last], roots.length > 0).map(connectorX)} p={ctx.p} /> : null}
       <TeamTreeContext.Provider value={key}>
       {open ? roots.map((node, i) => (
         <Node key={node.key} node={node} group={key} depth={1} place={null}
@@ -1807,7 +1807,9 @@ function Node({
         </DragTargetContext.Provider>
       </TrailContext.Provider>
       {open && teamMembership?.kind === "leader" ? (
-        <TeamWaitingRows team={teamMembership.team} indent={slotX(depth + 1)} compact={mergedLeader} p={ctx.p} />
+        <TeamWaitingRows team={teamMembership.team} indent={slotX(depth + 1)} compact={mergedLeader}
+          guides={subagentGuideColumns(childContinues, visibleChildren.length > 0 || hasSubagentRows(subagents)).map(connectorX)}
+          laneColor={laneThrough(node.key, lane, ctx)} p={ctx.p} />
       ) : null}
       {/* The agent's own subagents first, then its Paseo child sessions. Not tree nodes: no drag,
           menu or fold of their own, and nothing counts them as sessions. */}
@@ -2324,7 +2326,8 @@ function WorkspaceRow({
   const renameModal = <RenameModal state={rename} fallback={renameFallback(ws.branch, ws.directory)} p={p} />;
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
-  const checkout = worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team ?? (!rootAgent ? owned : undefined), reference, badge.folder)} /> : ws.branch ? <BranchLabel branch={ws.branch} p={p} /> : null;
+  // A row joined to the one above by the checkout bar is on the same checkout; the first row of the run names it.
+  const checkout = lane?.joinAbove ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team ?? (!rootAgent ? owned : undefined), reference, badge.folder)} /> : ws.branch ? <BranchLabel branch={ws.branch} p={p} /> : null;
   return (
     <>
     {modal}
@@ -2498,7 +2501,8 @@ function AgentRow({
   });
   const worktree = ctx.rowCheckout(node.key);
   const badge = worktreeBadge(worktree, { includeDefault: true });
-  const checkout = worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team, agent.workspace, badge.folder)} /> : workspace?.branch ? <BranchLabel branch={workspace.branch} p={p} /> : null;
+  // A row joined to the one above by the checkout bar is on the same checkout; the first row of the run names it.
+  const checkout = lane?.joinAbove ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideTeamWorktreeFolder(membership?.team, agent.workspace, badge.folder)} /> : workspace?.branch ? <BranchLabel branch={workspace.branch} p={p} /> : null;
   const modal = target ? (
     <ArchiveModal
       state={archive}

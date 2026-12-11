@@ -23,6 +23,8 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - Reopen terminal team snapshot subscriptions and retain the last known roster during reconnect. Distinguish planning and proposal-ready drafts, identify duplicate project names by their paths, and prevent selection of a filtered-out project.
+- Keep the tree guides and the worktree color bar continuous through planned team roles in the sidebar.
+- Quiet team rows in the sidebar: idle and running are left to the status orb, member counts to the rows below, and a worktree chip is shown once per run of rows on the same checkout.
 - Prevent approval of a stale team proposal while the planner is processing a revision. Keep existing running sessions unchanged by draft edits.
 - Stop team proposals from drifting to a single provider family. A new team no longer pre-fills the lead AI remembered from an earlier team. The planner prompt and roster record whether the lead was inherited, chosen by the user or proposed, without quoting the lead's or the planner's model IDs. A first proposal with two or more roles must spread the roles themselves across Claude and GPT/Codex unless a single-family reason is given.
 
