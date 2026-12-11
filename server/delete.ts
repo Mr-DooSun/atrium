@@ -13,6 +13,7 @@ import { resolvePaseoCommand, paseoHomeArgs } from "./core/paseo-bin.ts";
 import { run, failure } from "./core/exec.ts";
 import { checkWorktreeDirty } from "./core/worktree.ts";
 import { pruneDeletedProject } from "./project-order";
+import { isChatFolder } from "../shared/chat/folder";
 
 export type DeleteAgentRecord = {
   id: string;
@@ -248,7 +249,8 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
 /**
  * Paseo's agent delete leaves the workspace the session ran in, which then stays in Paseo's own
  * sidebar as an empty row. Archive each workspace the deleted sessions leave with no active
- * session, as Atrium's archive does. A worktree's folder goes with its archive, so one with
+ * session, except General workspaces still containing an archived (recoverable) conversation.
+ * A worktree's folder goes with its archive, so one with
  * uncommitted changes (or that can't be checked) is kept. Returns how many emptied workspaces
  * stay, whether kept or failing to archive.
  */
@@ -267,6 +269,11 @@ export async function archiveEmptiedWorkspaces(
     const workspaces = (await listWorkspaces(paseo)).filter((workspace) => candidates.has(workspace.id));
     let kept = 0;
     for (const workspace of workspaces) {
+      // General archive retains its workspace so a different archived chat can be restored.
+      // Only the last permanent delete may remove that workspace; do not change project/team
+      // workspace cleanup semantics.
+      if (isChatFolder(workspace.projectRootPath, null) && workspace.workspaceKind !== "worktree" &&
+          remaining.some(agent => agent.workspaceId === workspace.id)) continue;
       if (hasTeamOwnershipHint(workspace) || (await recordedTeams(paseo)).some(team => teamWorkspaceProtected(team, workspace.id))) {
         kept += 1;
         continue;

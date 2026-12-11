@@ -251,7 +251,7 @@ function ArchivedRow({
     } catch (error) {
       toast.error(error instanceof TeamRestoreUnavailable ? tt("restoreTeamUnavailable") : t("restoreFailed")); setPending(false); return;
     }
-    restoreArchivedSession(getPaseoClient(item.hostId), item.id, ownHost !== item.hostId)
+    restoreArchivedSession(getPaseoClient(item.hostId), item.id)
       .then(() => {
         toast.show(t("restoreDone", { name: title }));
         onRestored();
