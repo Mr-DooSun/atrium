@@ -45,7 +45,7 @@ export function TeamDirectoryScreen(props: PluginScreenProps) {
 }
 
 function Directory(props: PluginScreenProps) {
-  const { t } = useTranslation(teamText);
+  const { t, locale } = useTranslation(teamText);
   const p = palette(props.theme.colors);
   const hostId = props.host.id;
   const records = useTeamRecords(hostId);
@@ -164,10 +164,10 @@ function Directory(props: PluginScreenProps) {
       const words = directoryStatusNeedsWords(activity, ended, team.status === "cancelled");
       const running = members.running + (team.leader?.status === "running" ? 1 : 0);
       const at = closedAt ?? team.updatedAt ?? team.createdAt;
-      const meta = directoryMeta(projectName(team.projectId), relativeTime(at, now), ended ? 0 : running, t("runningCount", { n: running }));
+      const meta = directoryMeta(projectName(team.projectId), relativeTime(at, now, locale), ended ? 0 : running, t("runningCount", { n: running }));
       return <View key={team.id} testID="team-directory-row" accessibilityRole="none" style={{ borderBottomWidth: 1, borderBottomColor: p.guide }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, new Date(at).toLocaleString()].join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
+          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, new Date(at).toLocaleString(locale)].join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
             onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>

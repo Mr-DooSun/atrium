@@ -277,3 +277,16 @@ test("submitted reports do not display approval while the leader is still runnin
   assert.equal(h.elements("StatusRing").length, 0);
   assert.ok(h.elements("Text").some(el => el.props.children === "statusCompletionPending"));
 });
+
+test("the list renders on a runtime without Intl.RelativeTimeFormat (React Native Hermes)", () => {
+  const original = Intl.RelativeTimeFormat;
+  delete (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat;
+  try {
+    const h = setup();
+    assert.equal(h.titles().join(","), "alpha,beta");
+    // The meta line still has a time: the short date.
+    assert.ok(h.elements("Text").some(el => /One/.test(JSON.stringify(el.props.children)) && /\d/.test(JSON.stringify(el.props.children))));
+  } finally {
+    (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat = original;
+  }
+});

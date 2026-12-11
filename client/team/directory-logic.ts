@@ -2,19 +2,29 @@
 // and one meta line of at most three items, the zero counts left out.
 import type { TeamActivity } from "./status";
 
-/** "3 minutes ago" in the reader's language; the exact time stays in the accessibility label. */
-export function relativeTime(iso: string, now: number, locale?: string): string {
+type IntlLike = Partial<Pick<typeof Intl, "RelativeTimeFormat" | "DateTimeFormat">>;
+
+/** "3 minutes ago" in the app's language; the exact time stays in the accessibility label.
+ * Hermes (React Native) can ship Intl without RelativeTimeFormat, so it is feature-checked: without
+ * it the row shows the short absolute date instead, and without any Intl the ISO date. Never throws. */
+export function relativeTime(iso: string, now: number, locale?: string, intl: IntlLike | undefined = globalThis.Intl): string {
   const then = Date.parse(iso);
   if (!Number.isFinite(then)) return "";
-  const seconds = Math.round((then - now) / 1000);
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
-  const steps: [Intl.RelativeTimeFormatUnit, number][] = [["second", 60], ["minute", 60], ["hour", 24], ["day", 7], ["week", 4.35], ["month", 12], ["year", Infinity]];
-  let value = seconds;
-  for (const [unit, size] of steps) {
-    if (Math.abs(value) < size || unit === "year") return format.format(Math.round(value), unit);
-    value /= size;
-  }
-  return "";
+  try {
+    if (typeof intl?.RelativeTimeFormat === "function") {
+      const format = new intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+      const steps: [Intl.RelativeTimeFormatUnit, number][] = [["second", 60], ["minute", 60], ["hour", 24], ["day", 7], ["week", 4.35], ["month", 12], ["year", Infinity]];
+      let value = (then - now) / 1000;
+      for (const [unit, size] of steps) {
+        if (Math.abs(value) < size || unit === "year") return format.format(Math.round(value), unit);
+        value /= size;
+      }
+    }
+    if (typeof intl?.DateTimeFormat === "function") {
+      return new intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(then));
+    }
+  } catch { /* An unsupported locale or option: fall through to the plain date. */ }
+  return new Date(then).toISOString().slice(0, 10);
 }
 
 /** Quiet states (idle, plain working) show only their mark; anything that needs a look gets words. */

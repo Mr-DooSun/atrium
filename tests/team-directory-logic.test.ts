@@ -28,3 +28,19 @@ test("relative time picks the largest sensible unit in the reader's language", (
   assert.equal(relativeTime("2026-12-11T11:57:00.000Z", now, "ko"), "3분 전");
   assert.equal(relativeTime("not a date", now, "en"), "");
 });
+
+test("without Intl.RelativeTimeFormat (Hermes) the row shows a short date instead of throwing", () => {
+  const now = Date.parse("2026-12-11T12:00:00.000Z");
+  const at = "2026-12-11T11:57:00.000Z";
+  // Hermes -Xintl: DateTimeFormat exists, RelativeTimeFormat does not.
+  const hermes = { DateTimeFormat: Intl.DateTimeFormat };
+  assert.equal(relativeTime(at, now, "en", hermes), new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(at)));
+  assert.equal(relativeTime(at, now, "ko", hermes), "12월 11일");
+  // No Intl at all: the ISO date, still no throw.
+  assert.equal(relativeTime(at, now, "en", {}), "2026-12-11");
+  // undefined means "use the global Intl", which has the API under Node.
+  assert.equal(relativeTime(at, now, "en", undefined), "3 min. ago");
+  // A broken implementation falls back too.
+  const broken = { RelativeTimeFormat: function () { throw new RangeError("bad locale"); } as unknown as typeof Intl.RelativeTimeFormat };
+  assert.equal(relativeTime(at, now, "xx", broken), "2026-12-11");
+});
