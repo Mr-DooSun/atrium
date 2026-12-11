@@ -37,3 +37,16 @@ export function directoryStatusNeedsWords(activity: TeamActivity | null, ended: 
 export function directoryMeta(project: string, time: string, running: number, runningLabel: string): string[] {
   return [project, time, running > 0 ? runningLabel : ""].filter(Boolean);
 }
+
+/** List rows say a planner's state in the short status words (standards §9: 2-4 words); the full
+ * proposal sentence stays in the row's accessibility label and on the team's own screen. */
+export function directoryStatusWord(proposal: string | null | undefined): string | null {
+  switch (proposal) {
+    case "proposalStarting":
+    case "proposalAnalyzing": return "statusGenerating";
+    case "proposalBlocked": return "statusAwaitingReply";
+    case "proposalReady": return "statusAwaitingApproval";
+    case "proposalFailed": return "sessionFailed";
+    default: return null;
+  }
+}

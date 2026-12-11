@@ -19,7 +19,7 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
     composition: { name: id, goal: "Build", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } }), status };
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-function setup() {
+function setup(locale?: string) {
   const { react, mount } = createReact();
   let listStatus: "ready" | "loading" | "error" = "ready";
   let stream: "live" | "closed" | "error" = "live";
@@ -31,7 +31,7 @@ function setup() {
   const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
     react, modules: {
       "@getpaseo/plugin/client": {
-        useTranslation: () => ({ t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
+        useTranslation: () => ({ locale, t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
         useProjects: ({ groupBy }: any) => projectSnapshots.map(project => ({ key: groupBy(project), items: [{ id: project.id }] })),
         useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
         useRpc: (contract: { name: string }) => async (input: unknown) => {
@@ -214,6 +214,9 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   h.setRecords([{ ...draft, planner: { ...planner, status: "blocked" } }]);
   h.search("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
+  // The row shows the short words; the planner sentence is read out (QA-2-04).
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  assert.ok(!h.elements("Text").some(el => el.props.children === "proposalBlocked"));
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
   h.search(" ");
@@ -289,4 +292,11 @@ test("the list renders on a runtime without Intl.RelativeTimeFormat (React Nativ
   } finally {
     (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat = original;
   }
+});
+
+test("relative time follows the app's language, not the system's (QA-2-03)", () => {
+  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).filter(text => text.includes("Two")).join(" ");
+  // The fixture teams were made on 2026-12-09: Korean says "…전" (ago), English "… ago".
+  assert.match(meta("ko"), /전/);
+  assert.match(meta("en"), /ago/);
 });

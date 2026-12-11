@@ -8,7 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
-import { directoryMeta, directoryStatusNeedsWords, relativeTime } from "./directory-logic";
+import { directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
@@ -163,6 +163,9 @@ function Directory(props: PluginScreenProps) {
       const activity = teamActivity(team);
       const statusLabel = t(activity === "generating" ? "statusGenerating" : proposal ?? (activity === "working" || activity === "reply" ? TEAM_ACTIVITY[activity].label : TEAM_DISPLAY_STATUS[state]));
       const tone = activity ? p[TEAM_ACTIVITY[activity].tone] : state === "closed" ? p.success : p.muted;
+      // What the row shows: short words; the full sentence above is read out (QA-2-04).
+      const shortWord = activity === "generating" ? null : directoryStatusWord(proposal);
+      const shortStatus = shortWord ? t(shortWord as Parameters<typeof t>[0]) : statusLabel;
       const words = directoryStatusNeedsWords(activity, ended, team.status === "cancelled");
       const running = members.running + (team.leader?.status === "running" ? 1 : 0);
       const at = closedAt ?? team.updatedAt ?? team.createdAt;
@@ -179,12 +182,13 @@ function Directory(props: PluginScreenProps) {
             <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600", flexShrink: 1 }}>{team.composition.name}</Text>
-                {words && !compact && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "50%", marginLeft: "auto" }}>{statusLabel}</Text>}
+                {/* The status keeps its words; the title gives way first. */}
+                {words && !compact && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "60%", marginLeft: "auto" }}>{shortStatus}</Text>}
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 {/* Narrow: the title keeps the whole first line and the status leads the meta line. */}
                 <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>
-                  {words && compact ? <Text style={{ color: tone }}>{statusLabel + " · "}</Text> : null}{meta.join(" · ")}
+                  {words && compact ? <Text style={{ color: tone }}>{shortStatus + " · "}</Text> : null}{meta.join(" · ")}
                 </Text>
                 {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
               </View>

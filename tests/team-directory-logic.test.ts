@@ -2,7 +2,8 @@
 // (docs/design/ui-ux-standards.md §2.2, §5.1).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { directoryMeta, directoryStatusNeedsWords, relativeTime } from "../client/team/directory-logic.ts";
+import { directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime } from "../client/team/directory-logic.ts";
+import { teamText } from "../client/team/strings.ts";
 
 test("quiet states keep to their mark; attention states and cancelled teams get words", () => {
   assert.equal(directoryStatusNeedsWords("idle", false, false), false);
@@ -43,4 +44,24 @@ test("without Intl.RelativeTimeFormat (Hermes) the row shows a short date instea
   // A broken implementation falls back too.
   const broken = { RelativeTimeFormat: function () { throw new RangeError("bad locale"); } as unknown as typeof Intl.RelativeTimeFormat };
   assert.equal(relativeTime(at, now, "xx", broken), "2026-12-11");
+});
+
+test("list rows use short status words for planner states; the sentence stays for the team screen", () => {
+  assert.equal(directoryStatusWord("proposalAnalyzing"), "statusGenerating");
+  assert.equal(directoryStatusWord("proposalStarting"), "statusGenerating");
+  assert.equal(directoryStatusWord("proposalBlocked"), "statusAwaitingReply");
+  assert.equal(directoryStatusWord("proposalReady"), "statusAwaitingApproval");
+  assert.equal(directoryStatusWord("proposalFailed"), "sessionFailed");
+  assert.equal(directoryStatusWord("proposalMissing"), null);
+  assert.equal(directoryStatusWord(null), null);
+});
+
+test("every status a list row can show is short in every language (QA-2-04, standards §9)", () => {
+  const shown = ["statusGenerating", "statusAwaitingReply", "statusAwaitingApproval", "sessionFailed", "proposalMissing", "statusDraft",
+    "sessionRunning", "waitingRole", "sessionIdle", "sessionBlocked", "statusPaused", "statusCompletionPending", "statusClosing", "statusClosed", "statusCancelled"];
+  const long: string[] = [];
+  for (const [lang, table] of Object.entries(teamText.resources as Record<string, Record<string, string>>)) {
+    for (const key of shown) if (Array.from(table[key] ?? "").length > 25) long.push(`${lang}.${key} = ${table[key]}`);
+  }
+  assert.deepEqual(long, []);
 });
