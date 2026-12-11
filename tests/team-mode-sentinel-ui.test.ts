@@ -84,3 +84,14 @@ test("a mode chip appears only when the mode differs from the team default", () 
   assert.deepEqual(proposalLogic.roleSummaryParts("Claude profile B (claude-profile-b)", "Sonnet", "High"), ["Claude profile B (claude-profile-b)", "Sonnet", "High"]);
   assert.deepEqual(proposalLogic.roleSummaryParts("profile", "model", null), ["profile", "model"]);
 });
+
+test("session details name the AI by the catalog's labels, never by stored IDs or the sentinel", () => {
+  const words = { providerDefault: "providerDefault", modeChoiceRequired: "modeChoiceRequired" };
+  const set: AiSelection = { providerId: "claude-profile-b", modelId: "sonnet", thinkingOptionId: "high", modeId: "bypassPermissions" };
+  assert.deepEqual(proposalLogic.aiSummaryParts(set, providers, words), ["Claude profile B (claude-profile-b)", "Sonnet", "High", "Bypass"]);
+  assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, providers, words), ["Claude profile B (claude-profile-b)", "Sonnet", "High", "modeChoiceRequired"]);
+  assert.deepEqual(proposalLogic.aiSummaryParts({ ...set, modelId: null, thinkingOptionId: null, modeId: null }, providers, words), ["Claude profile B (claude-profile-b)", "providerDefault"]);
+  // Before the catalog loads (or for a profile that is gone) the IDs are the only names there are,
+  // but the sentinel still reads as what to do.
+  assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, null, words), ["claude-profile-b", "sonnet", "high", "modeChoiceRequired"]);
+});
