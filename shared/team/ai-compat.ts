@@ -27,19 +27,17 @@ export function withTeamDefaultMode(selection: AiSelection, modeIds: readonly st
   return modeId === null ? selection : { ...selection, modeId };
 }
 
-// Relative permission level: how much runs without the user's approval. Unknown IDs have no rank.
-// dontAsk denies everything that is not pre-approved, so it sits below the asking modes.
-// Claude's "auto" lets a classifier approve prompts, which is wider than asking every time.
-const MODE_RANK: Readonly<Record<string, number>> = {
-  plan: 0, "read-only": 0,
-  dontAsk: 0.5,
-  default: 1,
-  auto: 1.5, "auto-review": 1.5,
-  acceptEdits: 2,
-  bypassPermissions: 3, "full-access": 3,
-};
-/** Asking modes never run anything unapproved; they are a safe fallback from any mode. */
-const ASKING_LEVEL = 1;
+/** A lead or role whose execution mode must be chosen again. Mode IDs mean different things per
+ * provider (Claude acceptEdits is not Claude auto; Codex auto is workspace-write), so a profile
+ * switch never guesses one. This value is stored and shown, but never launched: approve, start,
+ * configuration updates and session creation all refuse it. Unlike null ("provider default"),
+ * it can never fall back to whatever the new provider's default happens to be. */
+export const MODE_UNSELECTED = "atrium:choose-mode";
+
+export function isModeUnselected(selection: Pick<AiSelection, "modeId"> | null | undefined): boolean {
+  return selection?.modeId === MODE_UNSELECTED;
+}
+
 const THINKING_RANK = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 function nearestThinking(previous: string, candidates: readonly string[]): string | null {
@@ -55,17 +53,6 @@ function nearestThinking(previous: string, candidates: readonly string[]): strin
     if (!best || distance < best.distance || (distance === best.distance && level < best.level)) best = { id, distance, level };
   }
   return best?.id ?? null;
-}
-
-/** The closest mode that does not widen permissions: the widest one at or below the old level,
- * else the narrowest asking mode, else the provider default (null). Never a wider mode. */
-function nearestMode(previous: string, candidates: readonly string[]): string | null {
-  const wanted = MODE_RANK[previous];
-  if (wanted === undefined) return null;
-  const ranked = candidates.flatMap(id => MODE_RANK[id] === undefined ? [] : [{ id, level: MODE_RANK[id]! }]);
-  const notWider = ranked.filter(mode => mode.level <= wanted).sort((a, b) => b.level - a.level)[0];
-  if (notWider) return notWider.id;
-  return ranked.filter(mode => mode.level <= ASKING_LEVEL).sort((a, b) => a.level - b.level)[0]?.id ?? null;
 }
 
 const tokens = (id: string) => new Set(id.toLowerCase().split(/[-_./:\s]+/).filter(Boolean));
@@ -85,7 +72,8 @@ function nearestModel(previous: string, choices: AiProfileChoices): string | nul
 
 /** Switching account profile changes only the profile. Model, reasoning and mode are kept when
  * the new profile supports them; otherwise each is moved to the closest supported value and
- * reported so the screen (or the planner) can say what changed.
+ * reported so the screen (or the planner) can say what changed. Model and effort move to the
+ * closest supported value; the execution mode follows the stricter rule above.
  * `previousDefaultModelId` is the model a null modelId ran as on the old profile. */
 export function adaptAiSelection(previous: AiSelection, providerId: string, choices: AiProfileChoices,
   previousDefaultModelId: string | null = null): { selection: AiSelection; adjusted: AdjustedAiField[] } {
@@ -114,9 +102,12 @@ export function adaptAiSelection(previous: AiSelection, providerId: string, choi
     adjusted.push("thinking");
   }
 
+  // Modes are kept, or mapped from one unattended team default to the other ("keep running
+  // unattended"); anything else is left for the user to choose. Never ranked, never null.
   let modeId = previous.modeId;
   if (modeId !== null && !choices.modeIds.includes(modeId)) {
-    modeId = nearestMode(modeId, choices.modeIds);
+    const teamDefault = teamDefaultModeId(choices.modeIds);
+    modeId = TEAM_DEFAULT_MODE_IDS.some(id => id === previous.modeId) && teamDefault !== null ? teamDefault : MODE_UNSELECTED;
     adjusted.push("mode");
   }
   return { selection: { providerId, modelId, thinkingOptionId, modeId }, adjusted };

@@ -58,7 +58,7 @@ export function saved(result: TeamOperationResult): TeamRecord {
 }
 
 export async function plannerFixture(t: TestContext, config: TeamComposition, entries: Entry[] = [claudeProfile("claude-pb1"), claudeProfile("claude-pb4"), codexProfile()],
-  mapCatalog: (catalog: CatalogProvider[]) => CatalogProvider[] = catalog => catalog) {
+  mapCatalog: (catalog: CatalogProvider[]) => CatalogProvider[] = catalog => catalog, options: { startPlanner?: boolean } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-planner-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const store = createTeamStore(join(folder, "teams.json"), hostId);
@@ -83,6 +83,11 @@ export async function plannerFixture(t: TestContext, config: TeamComposition, en
     async validateScope() {},
     newId: () => "reservation-" + ++ids,
   });
+  if (options.startPlanner === false) {
+    // A draft whose planner never ran: no workspace and no planner session yet.
+    const draft = (await store.get(teamId))!;
+    return { store, operations, actor: null as unknown as TeamActor, planner: draft, launched, read: async () => (await store.get(teamId))! };
+  }
   const planner = saved(await operations.startPlanner(teamId, 0));
   const actor: TeamActor = { teamId, sessionId: planner.planner!.id, kind: "planner", agentId: plannedAgentId(hostId, teamId, planner.planner!.id) };
   return { store, operations, actor, planner, launched, read: async () => (await store.get(teamId))! };

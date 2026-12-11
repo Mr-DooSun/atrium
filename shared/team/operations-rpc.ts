@@ -11,7 +11,7 @@ const withRevision = { ...scope, expectedRevision: revision };
 export const TeamOperationErrorCodeSchema = z.enum([
   ...TeamRpcErrorCodeSchema.options,
   "other-host", "invalid-target", "workspace-unavailable", "agent-unavailable", "ownership-mismatch",
-  "provider-unavailable", "invalid-model", "mixed-provider-required", "leader-ai-required", "invalid-parent", "has-descendants", "cli-failed", "sdk-failed",
+  "provider-unavailable", "invalid-model", "mixed-provider-required", "leader-ai-required", "mode-required", "invalid-parent", "has-descendants", "cli-failed", "sdk-failed",
   "invalid-state", "session-unavailable", "team-not-active", "unknown-role", "parent-unavailable",
   "delegation-denied", "worktree-denied", "invalid-hierarchy", "depth-limit", "concurrent-limit",
   "total-limit", "member-unavailable", "request-conflict", "not-current-leader", "role-in-use",

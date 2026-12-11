@@ -137,8 +137,8 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
   assert.equal(changed.length, 0);
   control("team-model").onValueChange("haiku");
   control("team-provider").onValueChange("claude-profile-b");
-  // Profile B lacks haiku and the plan mode: each moves to the closest supported value and is reported.
-  const switched = { providerId: "claude-profile-b", modelId: "other-model", thinkingOptionId: null, modeId: null };
+  // Profile B lacks haiku (closest model) and offers no modes: the plan mode is left for the user to choose.
+  const switched = { providerId: "claude-profile-b", modelId: "other-model", thinkingOptionId: null, modeId: selection.MODE_UNSELECTED };
   assert.deepEqual(plain(changed), [selection.selectTeamModel(approved, "haiku"), switched]);
 
   // Removing a selected profile is not an implicit change to the default account.

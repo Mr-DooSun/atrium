@@ -76,11 +76,11 @@ export const TeamCompositionSchema = z.strictObject({
 export type TeamComposition = z.infer<typeof TeamCompositionSchema>;
 export type LeaderAiSource = NonNullable<TeamComposition["leaderAiSource"]>;
 
-/** A lead AI that nobody chose is only a placeholder copied from the planner. Older drafts have
- * no source; treat a lead identical to the planner as inherited and anything else as chosen. */
+/** Where the lead AI came from. Drafts saved before the source was recorded have none: their lead
+ * was settled before this distinction existed, so it counts as the user's lead everywhere (screen,
+ * approval, planner instructions, roster) and is never replaced as a placeholder. */
 export function leaderAiSource(composition: Pick<TeamComposition, "plannerAi" | "leaderAi" | "leaderAiSource">): LeaderAiSource {
-  if (composition.leaderAiSource) return composition.leaderAiSource;
-  return JSON.stringify(composition.leaderAi) === JSON.stringify(composition.plannerAi) ? "inherited" : "user";
+  return composition.leaderAiSource ?? "user";
 }
 
 /** A lead that must still be chosen before the team can start. Only an explicitly recorded
