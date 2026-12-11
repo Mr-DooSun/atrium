@@ -1,0 +1,28 @@
+// Requirement 5: no fixed reviewer/backend/frontend/QA/verification template in the planner or
+// lead instructions; the team and any sub-delegation are sized to the work.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { loadClient } from "./helpers/client-sandbox.ts";
+import { composition, gpt, pb1, plannerFixture, role, saved } from "./helpers/team-planner.ts";
+
+const { buildProposalRetryPrompt, buildRefinementPrompt } = loadClient<typeof import("../client/team/refinement.tsx")>("client/team/refinement.tsx");
+
+test("planner and lead instructions size the team to the work instead of a fixed template", async t => {
+  const f = await plannerFixture(t, composition());
+  const planner = f.planner.planner!.launchPrompt!;
+  assert.doesNotMatch(planner, /identify implementation ownership and independent verification/);
+  assert.match(planner, /There is no fixed template/);
+  assert.match(planner, /a small, focused change may need a single role/);
+  assert.match(planner, /Grant canDelegate to a role whose share may be large enough to split further/);
+  assert.match(buildProposalRetryPrompt(), /one is fine for a small change/);
+  assert.match(buildRefinementPrompt("Add a role"), /there is no fixed role template/);
+
+  // A single-role team is a valid proposal (with a lead from the other family).
+  const proposed = saved(await f.operations.propose(f.actor, { leaderInstructions: "Do it.", leaderAi: gpt, roles: [role("fix", pb1)] }));
+  assert.equal(proposed.composition.roles.length, 1);
+  const started = saved(await f.operations.approve("team", proposed.revision));
+  const lead = f.launched.find(request => request.kind === "leader")!;
+  assert.equal(started.status, "active");
+  assert.match(lead.prompt!, /Delegate in proportion to the work/);
+  assert.match(lead.prompt!, /no required sequence of reviewer, backend, frontend, QA or verification steps/);
+});

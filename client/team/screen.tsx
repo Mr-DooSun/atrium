@@ -7,8 +7,8 @@ import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTea
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
-import { isTeamAiSelectionAvailable } from "./ai-selection";
-import { blankTeamForm, buildTeamComposition, creationPhase, editTeamForm, newTeamId, proposalState, roleForm, sameComposition, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
+import { isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
+import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
@@ -293,7 +293,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const shownForm = configurable || !record ? form : editTeamForm(record.composition);
   const usedRolesRetained = record === null || allUsedRolesRetained(record, form.roles);
   const canUpdate = canEditActive && composition !== null && allAvailable && dirty && !conflict && usedRolesRetained;
-  const patch = (values: Partial<TeamForm>) => setForm((current) => ({ ...current, ...values }));
+  // Every name field (here and in the proposal overview) records that the user now owns the name.
+  const patch = (values: Partial<TeamForm>) => setForm((current) => ({ ...current, ...values,
+    ...(values.name !== undefined && values.nameSource === undefined ? teamNamePatch(values.name) : {}) }));
+  const leaderChosen = composition !== null && isLeaderChosen(composition);
   const recordMatches = (team: TeamRecord) => team.hostId === scope.hostId && team.projectId === scope.projectId && team.id === (record?.id ?? draftId) &&
     (record?.workspaceId == null || team.workspaceId === record.workspaceId) &&
     (record ? team.origin?.agentId === record.origin?.agentId && team.origin?.context === record.origin?.context
@@ -367,7 +370,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
   const canSend = !!planner?.agentId && ["idle", "failed"].includes(planner.status) && !planner.pendingMessage;
   const plannerMayStart = !planner || planner.status === "creating" || planner.status === "creation-failed";
-  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && !refinementOpen && allAvailable && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
+  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && !refinementOpen && allAvailable && leaderChosen && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
   // The dialog represents a particular reviewed record. A live proposal or any later revision
   // requires a fresh confirmation rather than silently authorizing the newer composition.
   const confirmationCurrent = confirm !== null && record?.revision === confirm.revision &&
@@ -420,7 +423,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       ...current, roles: current.roles.map(role => role.id === id ? { ...role, ...values } : role),
     })),
     onAddRole: () => setForm(current => ({
-      ...current, roles: [...current.roles, roleForm(defaults?.roleAi ?? current.leaderAi ?? current.plannerAi)],
+      ...current, roles: [...current.roles, roleForm(newRoleAi(current, defaults?.roleAi ?? null, ai => withTeamDefaultModeFor(catalog.providers, ai)))],
     })),
     onRemoveRole: (id: string) => {
       if (record && roleInUse(record, id)) return;
@@ -490,7 +493,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         <Note p={p}>{t("creationPlanIntro")}</Note>
         <TeamCard p={p} compact>
           <TeamAiSelect catalog={catalog} value={planner?.ai ?? shownForm.plannerAi}
-            onChange={(plannerAi) => patch({ plannerAi })} disabled={!editable || !!planner} />
+            onChange={(plannerAi) => patch({ plannerAi })} disabled={!editable || !!planner} defaultMode={false} />
         </TeamCard>
       </TeamSection>
       {originSection}
@@ -503,7 +506,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           <Icon name={advanced ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </Pressable>
         {advanced && <View style={{ gap: 16 }}>
-          <Field label={t("teamName")} placeholder={t("nameRequired")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
+          <Field label={t("teamName")} placeholder={displayedTeamName({ name: "", goal: shownForm.goal }) || t("nameRequired")} p={p}
+            value={shownForm.name} onChange={(name) => patch(teamNamePatch(name))} disabled={!editable} />
           <View style={{ gap: 4 }}>
             <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{t(workspaceId === null ? "projectSourcePath" : "executionPath")}</Text>
             {executionPath ? <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{executionPath}</Text> : <Note p={p} error>{t(workspaceId === null ? "scopeUnavailable" : "workspaceUnavailable")}</Note>}
@@ -591,6 +595,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {showGoalForm && !!form.goal.trim() && !plannerAvailable && <Note p={p}>{t("plannerRequired")}</Note>}
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
+      {reviewable && !dirty && !proposalInProgress && !leaderChosen && <Note p={p} error>{t("leaderAiRequired")}</Note>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {showGoalForm && (record === null || plannerMayStart && !dirty) && <Action label={t("startPlanner")} p={p} primary
           disabled={locked || !canGenerate || (!!record && (dirty || changedRemotely))}

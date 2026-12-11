@@ -10,7 +10,8 @@ export function buildRefinementPrompt(message: string): string {
   return [
     "The user requests changes to the team draft for review (not execution).",
     "Read the latest saved draft with team_roster. Apply only the requested changes, preserving other role IDs, AI settings and instructions unless the user requests otherwise. Respect the configured limits.",
-    "For requested AI changes, use the current providerCatalog returned by team_roster. Select exact available provider/profile, model, effort and mode IDs appropriate to each role. For Claude choose the profiles with the highest usable quota headroom; set preserveProfileAssignments only if the user explicitly requests exact account profiles. Do not copy the planner or leader AI automatically. If the user explicitly requests a different lead model/profile, supply the optional leaderAi field to team_propose. Use both Claude and GPT/Codex when requested or when useful, and respect explicit user preferences. If the catalog is unavailable, retry team_roster instead of guessing.",
+    "For requested AI changes, use the current providerCatalog returned by team_roster. Select exact available provider/profile, model, effort and mode IDs appropriate to each role. When only the account profile changes, keep that role's model, effort and mode; the server keeps them or picks the closest supported value. For Claude choose the profiles with the highest usable quota headroom; set preserveProfileAssignments only if the user explicitly requests exact account profiles. Do not copy the planner or leader AI automatically. If the user explicitly requests a different lead model/profile, or team_roster shows leaderAi null (lead not chosen yet), supply leaderAi to team_propose. Use each group's teamDefaultModeId as the mode for new roles and a new lead unless the user asks otherwise. Use both Claude and GPT/Codex when requested or when useful, and respect explicit user preferences. If the catalog is unavailable, retry team_roster instead of guessing.",
+    "Add, merge or remove roles only as the request requires; there is no fixed role template.",
     "Save the revised composition with team_propose, then summarize what changed in the user's language. Do not start agents or implement the project. Ask for clarification if the request cannot be applied, rather than claim an unsaved change.",
     "User request:",
     message.trim(),
@@ -20,7 +21,7 @@ export function buildRefinementPrompt(message: string): string {
 /** Retry an empty/failed proposal even if the planner was created by an older plugin version. */
 export function buildProposalRetryPrompt(): string {
   return buildRefinementPrompt(
-    "Generate a concrete team proposal for the saved feature goal. Use the current provider catalog and complementary roles appropriate to the work. When both Claude and GPT/Codex are available, prefer a role-suitable mix unless there is a specific reason not to. Inspect any additional project context only if necessary. Submit the proposal now.",
+    "Generate a concrete team proposal for the saved feature goal. Use the current provider catalog and as many roles as the work actually needs (one is fine for a small change); there is no fixed role template. Choose a lead AI suited to the goal with leaderAi, and if nameSource is \"auto\" give a short teamName. When both Claude and GPT/Codex are available, prefer a role-suitable mix unless there is a specific reason not to. Inspect any additional project context only if necessary. Submit the proposal now.",
   );
 }
 

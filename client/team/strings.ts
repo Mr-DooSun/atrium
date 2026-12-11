@@ -68,6 +68,8 @@ const en = {
   selectProvider: "Choose a profile",
   unavailableChoice: "{{name}} (unavailable)",
   selectedUnavailable: "The saved AI selection is unavailable. Choose a supported profile and settings.",
+  aiAdjusted: "The new profile does not support every previous setting. Changed to the closest available:",
+  leaderAiRequired: "Choose the lead AI before starting. The planner did not suggest one.",
   noProviders: "No AI profiles are currently available.",
   loadingProviders: "Loading AI profiles…",
   providersFailed: "Couldn't load AI profiles",
@@ -333,6 +335,8 @@ const ko: typeof en = {
   selectProvider: "프로필 선택",
   unavailableChoice: "{{name}} (사용할 수 없음)",
   selectedUnavailable: "저장한 AI 설정을 사용할 수 없습니다. 지원되는 프로필과 설정을 선택하세요.",
+  aiAdjusted: "새 프로필이 이전 설정을 모두 지원하지 않아 가장 가까운 값으로 바꿨습니다:",
+  leaderAiRequired: "시작하기 전에 팀장 AI를 골라 주세요. 구성 도우미가 팀장 AI를 제안하지 않았습니다.",
   noProviders: "현재 사용할 수 있는 AI 프로필이 없습니다.",
   loadingProviders: "AI 프로필 불러오는 중…",
   providersFailed: "AI 프로필을 불러오지 못했습니다",
@@ -598,6 +602,8 @@ const ja: typeof en = {
   selectProvider: "プロファイルを選択",
   unavailableChoice: "{{name}}（利用不可）",
   selectedUnavailable: "保存された AI 設定は利用できません。対応するプロファイルと設定を選択してください。",
+  aiAdjusted: "新しいプロファイルは以前の設定の一部に対応していないため、最も近い値に変更しました:",
+  leaderAiRequired: "開始する前にリーダーの AI を選択してください。構成アシスタントはリーダーの AI を提案していません。",
   noProviders: "現在利用できる AI プロファイルはありません。",
   loadingProviders: "AI プロファイルを読み込み中…",
   providersFailed: "AI プロファイルを読み込めませんでした",
@@ -863,6 +869,8 @@ const zhCN: typeof en = {
   selectProvider: "选择配置文件",
   unavailableChoice: "{{name}}（不可用）",
   selectedUnavailable: "已保存的 AI 设置不可用。请选择受支持的配置文件和设置。",
+  aiAdjusted: "新的配置文件不支持之前的全部设置，已改为最接近的可用值：",
+  leaderAiRequired: "开始前请选择负责人的 AI。规划助手没有建议负责人的 AI。",
   noProviders: "当前没有可用的 AI 配置文件。",
   loadingProviders: "正在加载 AI 配置文件…",
   providersFailed: "无法加载 AI 配置文件",
@@ -1128,6 +1136,8 @@ const es: typeof en = {
   selectProvider: "Elegir un perfil",
   unavailableChoice: "{{name}} (no disponible)",
   selectedUnavailable: "La configuración de IA guardada no está disponible. Elige un perfil y unos ajustes compatibles.",
+  aiAdjusted: "El nuevo perfil no admite todos los ajustes anteriores. Se cambiaron al valor disponible más cercano:",
+  leaderAiRequired: "Elige la IA del líder antes de empezar. El planificador no sugirió ninguna.",
   noProviders: "Actualmente no hay perfiles de IA disponibles.",
   loadingProviders: "Cargando perfiles de IA…",
   providersFailed: "No se pudieron cargar los perfiles de IA",
@@ -1393,6 +1403,8 @@ const fr: typeof en = {
   selectProvider: "Choisir un profil",
   unavailableChoice: "{{name}} (indisponible)",
   selectedUnavailable: "Les réglages d’IA enregistrés sont indisponibles. Choisissez un profil et des paramètres compatibles.",
+  aiAdjusted: "Le nouveau profil ne prend pas en charge tous les réglages précédents. Remplacés par la valeur disponible la plus proche :",
+  leaderAiRequired: "Choisissez l’IA du responsable avant de démarrer. Le planificateur n’en a pas proposé.",
   noProviders: "Aucun profil d’IA n’est actuellement disponible.",
   loadingProviders: "Chargement des profils d’IA…",
   providersFailed: "Impossible de charger les profils d’IA",
@@ -1658,6 +1670,8 @@ const ptBR: typeof en = {
   selectProvider: "Escolher um perfil",
   unavailableChoice: "{{name}} (indisponível)",
   selectedUnavailable: "As configurações de IA salvas estão indisponíveis. Escolha um perfil e configurações compatíveis.",
+  aiAdjusted: "O novo perfil não oferece todas as configurações anteriores. Alteradas para o valor disponível mais próximo:",
+  leaderAiRequired: "Escolha a IA do líder antes de iniciar. O planejador não sugeriu uma.",
   noProviders: "Nenhum perfil de IA está disponível no momento.",
   loadingProviders: "Carregando perfis de IA…",
   providersFailed: "Não foi possível carregar os perfis de IA",
@@ -1923,6 +1937,8 @@ const ru: typeof en = {
   selectProvider: "Выберите профиль",
   unavailableChoice: "{{name}} (недоступно)",
   selectedUnavailable: "Сохранённые параметры ИИ недоступны. Выберите поддерживаемый профиль и параметры.",
+  aiAdjusted: "Новый профиль поддерживает не все прежние настройки. Заменено ближайшим доступным значением:",
+  leaderAiRequired: "Перед запуском выберите ИИ руководителя. Планировщик его не предложил.",
   noProviders: "Сейчас нет доступных профилей ИИ.",
   loadingProviders: "Загрузка профилей ИИ…",
   providersFailed: "Не удалось загрузить профили ИИ",
@@ -2188,6 +2204,8 @@ const ar: typeof en = {
   selectProvider: "اختيار ملف شخصي",
   unavailableChoice: "{{name}} (غير متاح)",
   selectedUnavailable: "إعدادات الذكاء الاصطناعي المحفوظة غير متاحة. اختر ملفًا شخصيًا وإعدادات مدعومة.",
+  aiAdjusted: "لا يدعم الملف الشخصي الجديد كل الإعدادات السابقة. تم التغيير إلى أقرب قيمة متاحة:",
+  leaderAiRequired: "اختر ذكاء القائد الاصطناعي قبل البدء. لم يقترح المخطِّط واحدًا.",
   noProviders: "لا توجد ملفات تعريف متاحة للذكاء الاصطناعي حاليًا.",
   loadingProviders: "جارٍ تحميل ملفات تعريف الذكاء الاصطناعي…",
   providersFailed: "تعذّر تحميل ملفات تعريف الذكاء الاصطناعي",
@@ -2384,6 +2402,22 @@ const ar: typeof en = {
   finishConfigurationEditing: "اعتمد تعديلات التكوين المحلية أو تجاهلها قبل إصدار أوامر للفريق.",
   unsavedChangesHeld: "لم تُعتمد التعديلات المحلية. التكوين المعروض هو الإصدار المحفوظ.",
   executionState: "حالة التنفيذ",
+};
+
+/** Request phrasing stripped from a goal before it becomes a suggested team name. Matching data,
+ * not display text: every language is applied to every goal because a goal may mix languages. */
+export const teamNameFillers = {
+  leading: ["please", "pls", "can you", "could you", "i want to", "i would like to", "i need to", "let's", "lets", "we need to", "help me"],
+  trailing: [
+    "please", "for me", "thanks", "thank you", "the", "a", "an", "to", "of", "and", "or", "for", "with", "in", "on", "then",
+    "해 주세요", "해주세요", "해 줘", "해줘", "해줘요", "해 주실래요", "주세요", "주십시오", "줘요", "줘", "주실래요",
+    "하고 싶어요", "하고 싶어", "하고싶어요", "하고싶어", "하고 싶다", "하고싶고", "하고 싶고", "싶어요", "싶어", "싶습니다",
+    "부탁해요", "부탁합니다", "부탁드립니다", "부탁", "합시다", "하자", "할래요", "할래", "해요", "합니다", "하기",
+  ],
+  /** Words after which a new clause starts ("…점검하고싶어 직접 보고…"). */
+  clauseEnds: ["싶어", "싶고", "해보고", "하고", "하며", "해서"],
+  /** Words that join two clauses ("A and then B"). */
+  clauseJoins: ["and then", "그리고", "그 다음"],
 };
 
 export const teamText = defineTranslations({
