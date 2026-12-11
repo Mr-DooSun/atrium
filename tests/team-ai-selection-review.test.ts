@@ -155,3 +155,14 @@ test("review 2-D: a lead with no recorded source is the user's lead in every vie
   assert.deepEqual(proposed.composition.leaderAi, gpt);
   assert.equal(saved(await f.operations.approve("team", proposed.revision)).status, "active");
 });
+
+// Review 3. Starting the planner with an unselected mode changes nothing either: no workspace,
+// no failed reservation that would lock the planner selector, no revision.
+test("review 3: startPlanner refuses an unselected planner mode before allocating a workspace or reserving", async t => {
+  const f = await plannerFixture(t, composition({ plannerAi: { ...pb1, modeId: UNSELECTED } }), undefined, undefined, { startPlanner: false });
+  const before = await f.read();
+  assert.deepEqual(await f.operations.startPlanner("team", before.revision), { status: "error", code: "mode-required" });
+  const after = await f.read();
+  assert.deepEqual([after.revision, after.workspaceId, after.planner], [before.revision, null, null]);
+  assert.equal(f.launched.length, 0);
+});

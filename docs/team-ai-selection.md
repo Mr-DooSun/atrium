@@ -76,3 +76,8 @@
 - **서버 보정 안내**: `team_propose`가 프로필 변경 때문에 값을 보정하면 `composition.aiAdjustments`(`roleId`, 팀장은 null)에 기록합니다. 도구 결과에는 `adjusted`로 돌려주고, 제안 검토 화면은 해당 역할 줄에 `aiAdjusted` 알림을 한 줄 보여 줍니다. 다음 제안이나 사용자의 저장으로 사라집니다.
 - **보류: 기록 단위 격리**: 정리(cleanup) 소유권 검사와 함께 설계해야 해서 이번 범위에서 뺐습니다. 1차의 격리 구현은 되돌렸습니다. 읽을 수 없는 기록이 있으면 예전처럼 저장소 전체가 `storage-corrupt`입니다. `leaderAi` 키가 없는 예전 형식 기록은 깨진 기록이 아니므로, 읽을 때 플래너 값을 팀장으로 채우고 `inherited`로 표시하는 마이그레이션은 유지합니다.
 - 회귀 테스트: `tests/team-ai-selection-review.test.ts`(1차 2~5번, 2차 A~D)와 `tests/team-sessions.test.ts`의 미선택 모드 실행 거부. 각각 그때의 integration에서 실패를 확인한 뒤 고쳤습니다.
+
+## 리뷰 3차 후속 (team-ai-selection-r4)
+
+- `startPlanner`도 플래너 모드가 미선택이면 워크스페이스 할당·예약·저장보다 먼저 `mode-required`로 거절합니다. 거절되면 revision·workspaceId·플래너 예약이 그대로라 플래너 선택기가 잠기지 않습니다(`tests/team-ai-selection-review.test.ts` review 3).
+- 보류: `team_roster`의 팀장·역할 AI에는 미선택 sentinel(`atrium:choose-mode`) 원문이 그대로 보입니다. 플래너가 '다시 골라야 하는 모드'임을 알아야 하므로 의도한 동작입니다. 지시문이 그 뜻을 설명하고, 사용자에게는 내부 값 대신 '실행 모드를 다시 골라야 한다'고 말하도록 했습니다.
