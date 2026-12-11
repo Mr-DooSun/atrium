@@ -285,6 +285,31 @@ describe("agent.delete", () => {
     assert.deepEqual(state().archived, ["general"]);
     assert.deepEqual(state().agents, []);
   });
+  test("General worktree keeps a different archived conversation until its own permanent delete", async () => {
+    const projectRootPath = join(root, ".paseo-chat");
+    const workspaceDirectory = join(root, "general-linked-worktree");
+    mkdirSync(projectRootPath);
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", ["-C", projectRootPath, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "-c", "commit.gpgsign=false", ...args], {
+        encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    git("init", "-q", "-b", "main");
+    git("commit", "--allow-empty", "-qm", "Fixture base");
+    git("worktree", "add", "-qb", "fixture/general", workspaceDirectory);
+    assert.equal(await checkWorktreeDirty(workspaceDirectory), "clean");
+    const archived = { id: "archived", status: "closed", workspaceId: "general", archivedAt: "2026-12-11T00:00:00Z" };
+    seed([{ id: "active", status: "idle", workspaceId: "general" }, archived], {
+      workspaces: [{ id: "general", projectId: "chats", projectRootPath, workspaceDirectory, workspaceKind: "worktree" }],
+    });
+    assert.deepEqual(await handleAgentDelete({ agentId: "active", hostId: "host-1" }, ctx()), { ok: true, deleted: ["active"], keptWorkspaces: 0 });
+    assert.deepEqual(state().agents, [archived]);
+    assert.equal(state().workspaces.length, 1);
+    assert.equal(state().archived, undefined);
+    assert.deepEqual(await handleAgentDelete({ agentId: "archived", hostId: "host-1" }, ctx()), { ok: true, deleted: ["archived"], keptWorkspaces: 0 });
+    assert.deepEqual(state().archived, ["general"]);
+  });
   for (const archivedAt of [null, "2026-12-11T00:00:00Z"]) {
     test(`General delete cleans its last ${archivedAt ? "archived" : "active"} conversation and workspace`, async () => {
       seed([{ id: "chat", status: archivedAt ? "closed" : "idle", workspaceId: "general", archivedAt }], {

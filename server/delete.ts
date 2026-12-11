@@ -273,7 +273,8 @@ export async function archiveEmptiedWorkspaces(
       // General archive retains its workspace so a different archived chat can be restored.
       // Only the last permanent delete may remove that workspace; do not change project/team
       // workspace cleanup semantics.
-      const general = isChatFolder(workspace.projectRootPath, null) && workspace.workspaceKind !== "worktree";
+      // General selects by project root, including linked Git worktrees in that project.
+      const general = isChatFolder(workspace.projectRootPath, null);
       if (general && remaining.some(agent => agent.workspaceId === workspace.id)) continue;
       if (hasTeamOwnershipHint(workspace) || (await recordedTeams(paseo)).some(team => teamWorkspaceProtected(team, workspace.id))) {
         kept += 1;
