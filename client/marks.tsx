@@ -5,6 +5,7 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../shared/project-rpc";
+import { SPACE, RADIUS, TYPE } from "./tokens";
 import { ROW, TITLE_LINE, showsFolderChip, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
 import { providerMark } from "./provider-icons";
 import { sidebarText } from "./sidebar-strings";
@@ -132,7 +133,9 @@ type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;
 export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: GitWorktree; spec: WorktreeBadgeSpec; p: Palette; hideFolder?: boolean }) {
   const { t } = useTranslation(sidebarText);
   const linked = spec.tone === "linked";
+  // The worktree color marks the icon (and the lane bar); words stay muted so they never read as a status.
   const color = linked ? worktreeColor(p, info.worktreePath) : p.muted;
+  const text = p.muted;
   const branch = spec.detached ? t("worktreeDetached", { head: spec.label }) : spec.label;
   const label = spec.folder ? t("worktreeLinked", { folder: spec.folder, branch }) : t("worktreeMain", { branch });
   // react-native-web drops `title` and the plugin SDK has no tooltip, so the full path is only
@@ -151,15 +154,15 @@ export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: Git
       {spec.detached ? (
         // The hash tells detached rows apart, so it never shrinks; the word before it may be cut.
         <>
-          <Text numberOfLines={1} style={{ flexShrink: 0, color, fontSize: 12, opacity: linked ? 1 : 0.8 }}>
+          <Text numberOfLines={1} style={{ flexShrink: 0, color: text, ...TYPE.meta }}>
             {spec.label}
           </Text>
-          <Text numberOfLines={1} style={{ flexShrink: 4, minWidth: 0, color, fontSize: 12, opacity: 0.7 }}>
+          <Text numberOfLines={1} style={{ flexShrink: 4, minWidth: 0, color: text, ...TYPE.meta, opacity: 0.8 }}>
             {t("worktreeDetached", { head: "" }).trim()}
           </Text>
         </>
       ) : (
-        <Text numberOfLines={1} style={{ flexShrink: 4, minWidth: 0, color, fontSize: 12, opacity: linked ? 1 : 0.8 }}>
+        <Text numberOfLines={1} style={{ flexShrink: 4, minWidth: 0, color: text, ...TYPE.meta }}>
           {spec.label}
         </Text>
       )}
@@ -170,13 +173,12 @@ export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: Git
             flexShrink: 1,
             minWidth: 24,
             maxWidth: 112,
-            color,
-            fontSize: 11,
-            paddingHorizontal: 5,
-            borderRadius: 4,
+            color: text,
+            ...TYPE.caption,
+            paddingHorizontal: SPACE.xs,
+            borderRadius: RADIUS.sm,
             borderWidth: 1,
-            borderColor: color,
-            opacity: 0.85,
+            borderColor: p.guide,
           }}
         >
           {spec.folder}
