@@ -148,7 +148,7 @@ test("directory displays actual live member sessions and primary workspace branc
   h.elements("Field")[0]!.props.onChange(" ");
   h.details();
   const notes = h.elements("Note").map(note => note.props.children).join("\n");
-  assert.match(notes, /directoryCounts:.*"total":"2","running":"1"/);
+  assert.match(notes, /directoryCounts:.*"total":"2","running":"2"/);
   assert.match(notes, /team-branch.*\/team-worktree/);
   assert.ok(h.elements("Text").some(el => el.props.children === "directoryProjectUnavailable"));
   assert.doesNotMatch(notes, /foreign-branch|raw-project-id/);
@@ -218,9 +218,11 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   h.setRecords([{ ...draft, planner }]);
   h.elements("Field")[0]!.props.onChange(" ");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusGenerating")));
+  assert.equal(h.elements("TeamGeneratingIndicator").length, 1);
   h.setRecords([{ ...draft, planner: { ...planner, status: "blocked" } }]);
   h.elements("Field")[0]!.props.onChange("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
+  assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
   h.elements("Field")[0]!.props.onChange(" ");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalReady")));
@@ -248,4 +250,36 @@ test("a draft whose planner is still starting or designing shows as generating",
   assert.equal(status.teamStatusLabel(planner("idle")), "statusDraft");
   assert.equal(status.teamStatusLabel(planner("blocked")), "statusDraft");
   assert.equal(status.teamStatusLabel(fixture("act", "p1", "active")), "statusActive");
+});
+
+
+test("working team rows reuse the chat session running ring and waiting rows do not animate", () => {
+  const h = setup();
+  const team = fixture("working", "p1", "active");
+  const leader = { id: "leader", ai, agentId: "leader-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
+  h.setRecords([{ ...team, leader }]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusWorking"));
+  assert.equal(h.elements("StatusRing").length, 1);
+  assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
+  h.setRecords([{ ...team, leader: { ...leader, status: "blocked" } }]);
+  h.elements("Field")[0]!.props.onChange("");
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  assert.equal(h.elements("StatusRing").length, 0);
+});
+
+
+test("submitted reports do not display approval while the leader is still running", () => {
+  const h = setup();
+  const record = { ...fixture("reported", "p1", "completion-pending"), completionReport: "Report",
+    leader: { id: "leader", ai, agentId: "agent", workspaceId: "workspace", createdAt: now, status: "running" as const } };
+  h.setRecords([record]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.equal(h.elements("StatusRing").length, 1);
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusWorking"));
+  assert.match(h.elements("Note").map(el => String(el.props.children)).join(" "), /"running":"1"/);
+  h.setRecords([{ ...record, leader: { ...record.leader, status: "idle" } }]);
+  h.elements("Field")[0]!.props.onChange("");
+  assert.equal(h.elements("StatusRing").length, 0);
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusCompletionPending"));
 });

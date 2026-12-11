@@ -1,3 +1,4 @@
+import { completionActivity } from "../../shared/team/view";
 import type { TeamMember, TeamRecord, TeamSession, TeamStatus } from "../../shared/team/model";
 
 export type TeamSessionEntry =
@@ -45,7 +46,7 @@ export function teamControlAvailability(team: TeamRecord) {
     resume: ((status === "paused" || status === "completion-pending") || (status === "active" && leader?.deferLaunchPrompt === true))
       && !!leader?.agentId && ["idle", "running", "blocked", "failed"].includes(leader.status),
     replace: ["active", "paused", "completion-pending"].includes(status) && !!leader,
-    close: ["starting", "active", "paused", "completion-pending", "closing"].includes(status),
+    close: ["starting", "active", "paused", "completion-pending", "closing"].includes(status) && !completionActivity(team),
     edit: canEditTeamConfiguration(status),
   };
 }

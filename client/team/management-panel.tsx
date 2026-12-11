@@ -11,6 +11,9 @@ import { findManagementTeam, sessionControlAvailability, teamControlAvailability
 import { openTeamScreen } from "./open-bus";
 import { TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, teamStatusLabel, isTeamGenerating } from "./status";
 import { teamText } from "./strings";
+import { completionActivity } from "../../shared/team/view";
+import { StatusRing } from "../marks";
+import { TeamBackgroundWork } from "./background-work";
 import { useTeamRecords } from "./use-team-records";
 import { sessionTone, teamGraph } from "./dashboard-logic";
 import { SessionStatus, TeamMap, type MapSelection } from "./dashboard";
@@ -276,6 +279,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const selectedRole = selection?.kind === "role" ? map.waiting.find(role => role.id === selection.id) : undefined;
   useEffect(() => { if (selection && !selectedSession && !selectedRole) setSelection(null); }, [selection, selectedSession, selectedRole]);
   const completion = team.status === "completion-pending";
+  const finishing = completionActivity(team);
   const summary = (["running", "blocked", "queued", "creating", "failed", "creation-failed", "missing", "idle"] as const).map(status => ({
     status, count: map.statusEntries.filter(({ session }) => session.status === status).length,
   }));
@@ -336,12 +340,12 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const select = (next: MapSelection) => setSelection(next);
   const openLeader = team.leader && sessionControlAvailability(team, { kind: "leader", session: team.leader }).open && navigation;
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
-  const titleColor = team.status === "active" ? p.success :
+  const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" ? p.success :
     completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   return <View style={{ gap: 20 }}>
     <View style={{ gap: 12 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: titleColor }} />
+        {finishing === "running" ? <StatusRing color={p.running} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: titleColor }} />}
         <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t(teamStatusLabel(team))}</Text>
       </View>
       <Text selectable accessibilityRole="header" style={{ color: p.foreground, fontSize: 27, fontWeight: "700", lineHeight: 34 }}>{team.composition.name}</Text>
@@ -370,6 +374,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 }}>
         <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />
       </View>}
+      {finishing && <Note p={p}>{t("completionStillWorking")}</Note>}
       {team.completionReport !== null && <View style={{ borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: 12, padding: 14 }}>
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}
@@ -384,6 +389,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         </View>
       </View>)}
     </View>
+    <TeamBackgroundWork team={team} p={p} disabled={locked} />
     <TeamMap team={team} model={map} p={p} onSelect={select} />
     <View>
       {map.history.length > 0 && <Disclosure label={t("sessionHistory") + " (" + map.history.length + ")"} icon="History" p={p}

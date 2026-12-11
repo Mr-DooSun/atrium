@@ -125,7 +125,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
   if (expected.kind === "leader") {
     tools.push(defineAgentTool({
       name: "team_report_completion",
-      description: "Report the result to the user for completion confirmation. This does not close sessions or delete files.",
+      description: "Report the final result to the user for completion confirmation. Submit after verification and temporary-work cleanup, then finish your turn. This does not close sessions or delete files.",
       input: z.strictObject({ report: message }),
       execute: (input, context) => call(context, (operations, actor) => operations.completion(actor, input.report)),
     }));

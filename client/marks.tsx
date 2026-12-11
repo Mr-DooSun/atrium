@@ -12,7 +12,7 @@ import { sidebarText } from "./sidebar-strings";
 // ── Status mark: same geometry as Paseo's own sidebar ──────────────────
 
 /** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. */
-function StatusRing({ color }: { color: string }) {
+export function StatusRing({ color }: { color: string }) {
   const spin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(

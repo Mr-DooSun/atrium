@@ -141,3 +141,16 @@ test("directory categories retain legacy records while project navigation exclud
   assert.equal(sidebar.byAgent("host", "remote-lead-agent"), undefined);
   assert.equal(sidebar.byAgent("other", "remote-lead-agent")?.team.id, "remote");
 });
+
+
+test("completion report keeps its record but remains operating while sessions are active", () => {
+  const pending: TeamRecord = { ...team("reported"), status: "completion-pending", completionReport: "Complete" };
+  assert.equal(teamDisplayState(pending), "completion-pending");
+  const running = { ...pending, leader: session("lead", "workspace", "running") };
+  assert.equal(teamDisplayState(running), "running");
+  assert.equal(teamListCategory(running), "operating");
+  const blocked = { ...running, members: [member("one", "blocked")] };
+  assert.equal(teamDisplayState(blocked), "blocked");
+  assert.equal(teamListCategory(blocked), "operating");
+  assert.equal(teamDisplayState({ ...pending, members: [member("one", "idle")] }), "completion-pending");
+});
