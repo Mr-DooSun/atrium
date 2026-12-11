@@ -114,7 +114,8 @@ function Directory(props: PluginScreenProps) {
     </Pressable>)}
   </View>;
   // A search box without a separate label line: the placeholder shows, the label is read out.
-  const search = <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, flexGrow: compact ? 1 : 0, flexBasis: compact ? "100%" : 280,
+  // Compact: a full-width row of its own (no flex-basis: in a column it would set the height).
+  const search = <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, ...(compact ? {} : { flexBasis: 280 }),
     paddingHorizontal: SPACE.md, minHeight: 36, borderRadius: RADIUS.md, borderWidth: 1, borderColor: searchFocused ? p.running : p.guide, backgroundColor: p.hover }}>
     <Icon name="Search" size={14} color={p.muted} />
     <TextInput accessibilityLabel={t("directorySearch")} placeholder={t("directorySearch")} placeholderTextColor={p.muted} value={query} onChangeText={setQuery}
@@ -176,10 +177,13 @@ function Directory(props: PluginScreenProps) {
             <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600", flexShrink: 1 }}>{team.composition.name}</Text>
-                {words && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "50%", marginLeft: "auto" }}>{statusLabel}</Text>}
+                {words && !compact && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "50%", marginLeft: "auto" }}>{statusLabel}</Text>}
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>{meta.join(" · ")}</Text>
+                {/* Narrow: the title keeps the whole first line and the status leads the meta line. */}
+                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>
+                  {words && compact ? <Text style={{ color: tone }}>{statusLabel + " · "}</Text> : null}{meta.join(" · ")}
+                </Text>
                 {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
               </View>
             </View>

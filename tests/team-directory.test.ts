@@ -153,7 +153,7 @@ test("directory rows show the live running count and never foreign branches or r
   const texts = h.elements("Text").map(el => JSON.stringify(el.props.children)).join("\n");
   // One meta line: project · time · running (leader + live member); no member totals.
   assert.match(texts, /runningCount:\{\\"n\\":2\}/);
-  assert.ok(h.elements("Text").some(el => String(el.props.children).startsWith("directoryProjectUnavailable")));
+  assert.ok(h.elements("Text").some(el => String(el.props.children).includes("directoryProjectUnavailable")));
   assert.doesNotMatch(texts, /foreign-branch|raw-project-id|directoryCounts/);
 });
 

@@ -65,11 +65,14 @@ const openTeam = async name => {
   await row(name).getByRole("button", { name: new RegExp(name) }).first().click();
   await graph.waitFor({ timeout: 20_000 });
 };
+// Session details are a modal at narrow widths and a side panel beside the map on wide screens.
 const closeModal = async () => {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(250);
   const close = page.locator("#overlay-root").getByRole("button", { name: "닫기", exact: true });
   if (await close.count()) await close.click();
+  const panel = btn("상세 닫기");
+  if (await panel.count()) await panel.first().click();
 };
 const send = async (role, message) => {
   await graph.getByRole("button", { name: role }).first().click();
@@ -94,7 +97,7 @@ try {
   await page.getByRole("tab", { name: /현재 팀/ }).click();
   await openTeam("fixture-ui-active");
   await graph.getByRole("button", { name: /Reviewer/ }).click();
-  await page.locator("#overlay-root").getByText("Review sample source", { exact: true }).waitFor();
+  await exactText("Review sample source").first().waitFor();
   await shot("03-session-inspector");
   await closeModal();
   // Team actions other than the primary one are in the ⋯ menu named "팀 작업".
