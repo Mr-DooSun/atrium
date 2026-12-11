@@ -545,6 +545,8 @@ try {
     let activeUi = await makeTeam(ids[4], archiveRpc ? workspace : plainWorkspace);
     if (archiveRpc) {
       activeUi = await requestMember(activeUi, "fixture request member ui");
+      requireFact(activeUi.members[0]?.roleId === "reviewer" && activeUi.members[0].task === "Review sample source",
+        "UI fixture Reviewer assignment mismatch");
       await writeFile(join(await containedExistingPath(activeUi.worktrees[0].path), "ui-dirty.txt"), "Preserve UI test changes\n");
       console.log("PASS: disposable UI team includes an active member and dirty worktree for archive interaction");
     }
@@ -563,10 +565,14 @@ try {
     const web = await fetch(`http://${host}/`, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
     requireFact(web.ok || (web.status >= 300 && web.status < 400), "Isolated web UI unavailable");
     await web.body?.cancel();
+    // The browser runner needs an actual Reviewer session, not just a proposed
+    // role. Plain --hold-ui remains useful for manual unassigned-role checks.
+    await writeFile(join(home, "ui-fixture.json"), JSON.stringify({ archiveRpc }));
     step = "bounded isolated web UI hold";
     console.log(`UI READY: http://${host}/`);
     console.log(`UI HOME: ${home}`);
     console.log(`UI FIXTURES: ${ids[4]}, ${ids[5]}, # Fixture UI user title, and retained ended fixtures`);
+    console.log(archiveRpc ? "UI BROWSER SMOKE: ready" : "UI BROWSER SMOKE: requires --archive-rpc --hold-ui (restart for an assigned Reviewer session)");
     console.log(`UI HOLD: only synthetic data; PID ${process.pid}; stop with Ctrl-C or SIGTERM; automatic cleanup after 20 minutes`);
     await delay(20 * 60 * 1000, undefined, { signal: holdAbort.signal }).catch(error => {
       if (error.name !== "AbortError") throw error;
