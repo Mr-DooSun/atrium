@@ -28,13 +28,21 @@ function serialize<T>(file: string, fn: () => Promise<T>): Promise<T> {
 
 /** Records saved before the lead had its own selection only had a planner. That planner's settings
  * were the lead, so read them as an unchosen (inherited) lead. This is an old format, not
- * corruption; every other invalid record still fails the whole store closed. */
+ * corruption; every other invalid record still fails the whole store closed.
+ * Once a team has left draft its lead already runs with those settings, so an "inherited" lead
+ * there is the chosen lead; otherwise a started team could never approve configuration changes. */
 function migrateRecord(entry: unknown): unknown {
   if (!entry || typeof entry !== "object") return entry;
-  const record = entry as { composition?: Record<string, unknown> };
+  const record = entry as { status?: unknown; composition?: Record<string, unknown> };
   const composition = record.composition;
-  if (!composition || typeof composition !== "object" || "leaderAi" in composition || !("plannerAi" in composition)) return entry;
-  return { ...record, composition: { ...composition, leaderAi: composition.plannerAi, leaderAiSource: "inherited" } };
+  if (!composition || typeof composition !== "object") return entry;
+  const started = record.status !== undefined && record.status !== "draft";
+  if (!("leaderAi" in composition)) {
+    if (!("plannerAi" in composition)) return entry;
+    return { ...record, composition: { ...composition, leaderAi: composition.plannerAi, leaderAiSource: started ? "user" : "inherited" } };
+  }
+  if (started && composition.leaderAiSource === "inherited") return { ...record, composition: { ...composition, leaderAiSource: "user" } };
+  return entry;
 }
 
 function migrateCollection(data: unknown): unknown {

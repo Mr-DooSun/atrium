@@ -456,6 +456,9 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     const expected = baseRef
       ? { version: 2 as const, ...identity, mode: "worktree" as const, branch, baseRef }
       : { version: 1 as const, ...identity };
+    // The branch name depends on existing refs, so a retry after an ambiguous create may choose a
+    // longer suffix while the idempotent create returns the first workspace. verify() accepts any
+    // branch carrying this team's reservation suffix and checks it is the worktree's own checkout.
     const created = await sdk(() => paseo.workspaces.create({
       workspaceId: id,
       idempotencyKey: "atrium-team-workspace-" + hash(hostId, target.teamId, "workspace", target.teamId),
@@ -471,7 +474,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     if (!snapshot) refuse("sdk-failed");
     const actual = verify(snapshot);
     if (actual.version !== expected.version ||
-        (actual.version === 2 && (expected.version !== 2 || actual.branch !== expected.branch || actual.baseRef !== expected.baseRef ||
+        (actual.version === 2 && (expected.version !== 2 || actual.baseRef !== expected.baseRef ||
           await readCommittedHead(snapshot.workspaceDirectory!) !== actual.baseRef))) refuse("ownership-mismatch");
     return id;
   }

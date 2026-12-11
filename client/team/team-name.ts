@@ -31,8 +31,10 @@ function strip(text: string): string {
 /** A short local name derived from the goal. The user can always edit it, and while it stays
  * automatic the planner may replace it with a better one. Returns "" only for an empty goal. */
 export function suggestTeamName(goal: string): string {
-  const line = goal.split(/\r?\n/).map(value => value.trim()).find(Boolean) ?? "";
-  const unmarked = line.replace(/^(?:[#>*\-\u2022]+|\d+[.)])\s*/u, "").replace(/[`*_]+/g, "").trim();
+  // Skip lines that are only markup (a code fence, "---", "##", "1."); use the first line with words.
+  const unmark = (line: string) => line.replace(/^(?:[#>*\-\u2022]+|\d+[.)])\s*/u, "").replace(/[`*_]+/g, "").trim();
+  const lines = goal.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+  const unmarked = lines.map(unmark).find(Boolean) ?? "";
   // The first sentence or clause usually names the work; later clauses describe how.
   const clause = unmarked.split(CLAUSE)[0] ?? unmarked;
   const cleaned = strip(clause.replace(/\s+/g, " ").trim()) || strip(unmarked) || unmarked;

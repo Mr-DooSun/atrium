@@ -8,7 +8,7 @@ import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamR
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
 import { ActionMenu, TeamCompactContext } from "./menu";
-import { isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
+import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
 import { teamText } from "./strings";
@@ -286,7 +286,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   }, [record, baseline, changedRemotely, dirty, configurable]);
 
   const composition = buildTeamComposition(form);
-  const plannerAvailable = catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, record?.planner?.ai ?? form.plannerAi);
+  const plannerAi = record?.planner?.ai ?? form.plannerAi;
+  // The planner runs as soon as it starts, so an unselected planner mode blocks it like a missing profile.
+  const plannerAvailable = catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, plannerAi) && !(plannerAi && isModeUnselected(plannerAi));
   const allAvailable = composition !== null && catalog.state === "ready" && isTeamAiSelectionAvailable(catalog.providers, composition.leaderAi) &&
     composition.roles.every((role) => isTeamAiSelectionAvailable(catalog.providers, role.ai));
   const locked = disabled || busy;

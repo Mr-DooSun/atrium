@@ -1,6 +1,6 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { AiSelection } from "../../shared/team/model";
-import { adaptAiSelection, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField, type AiProfileChoices } from "../../shared/team/ai-compat";
+import { adaptAiSelection, isModeUnselected, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField, type AiProfileChoices } from "../../shared/team/ai-compat";
 
 type Snapshot = Awaited<ReturnType<ReturnType<typeof getPaseoClient>["providers"]["snapshot"]>>;
 type Entry = Snapshot["entries"][number];
@@ -129,6 +129,7 @@ export function isTeamAiSelectionAvailable(providers: readonly TeamProvider[], s
   const model = selectedTeamModel(provider, selection.modelId);
   if (!model) return false;
   if (selection.thinkingOptionId !== null && !model?.thinkingOptions.some((option) => option.id === selection.thinkingOptionId)) return false;
-  if (selection.modeId !== null && !provider.modes.some((mode) => mode.id === selection.modeId)) return false;
+  // An unselected mode is not an unavailable profile; needsModeChoice gates starting instead.
+  if (selection.modeId !== null && !isModeUnselected(selection) && !provider.modes.some((mode) => mode.id === selection.modeId)) return false;
   return true;
 }

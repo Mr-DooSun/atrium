@@ -113,11 +113,15 @@ test("restore refuses raw team agent/workspace metadata and unverifiable workspa
   let workspace: Record<string, unknown> | null = { id: "workspace", metadata: {} };
   let mutations = 0;
   const client = {
-    agents: { ref: () => ({
-      workspaceId: "workspace", cwd: "/fixture",
-      async refresh() { return { agent: { id: "agent", metadata: agentMetadata, labels: {} } }; },
-      async reload() { mutations++; },
-    }) },
+    agents: {
+      ref: () => ({
+        workspaceId: "workspace", cwd: "/fixture",
+        async refresh() { return { agent: { id: "agent", metadata: agentMetadata, labels: {} } }; },
+        async reload() { mutations++; },
+      }),
+      // Another session shares the archived workspace, so reopening it by cwd is refused.
+      async list() { return { entries: [{ agent: { id: "other", workspaceId: "workspace" } }], pageInfo: { hasMore: false } }; },
+    },
     workspaces: {
       ref: () => ({ async refresh() { return workspace; } }),
       async open() { mutations++; },

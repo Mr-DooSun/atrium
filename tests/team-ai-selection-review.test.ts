@@ -28,9 +28,9 @@ test("review 2-A: a mode is kept, mapped between unattended team defaults, or le
   }
   // An explicit "provider default" stays the user's choice.
   assert.deepEqual(to(["auto"], null).selection.modeId, null);
-  // An unselected mode is never an available, launchable selection.
   const providers = selection.teamProviders([claudeProfile("claude-pb1")]);
-  assert.equal(selection.isTeamAiSelectionAvailable(providers, { ...pb1, modeId: UNSELECTED }), false);
+  // The profile is still available; needsModeChoice (client) and mode-required (server) gate starting.
+  assert.equal(selection.isTeamAiSelectionAvailable(providers, { ...pb1, modeId: UNSELECTED }), true);
 });
 
 test("review 2-A: the server saves an unselected mode from a profile switch but refuses to start or update with it", async t => {

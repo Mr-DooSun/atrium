@@ -39,12 +39,13 @@ export function ActionMenu({ items, p, label, testID }: {
   const [focused, setFocused] = useState(false);
   const { width, height } = useWindowDimensions();
   const [measured, setMeasured] = useState(200);
+  // Hooks run before the early return so a menu that gains its first item keeps the hook order.
+  const hostCompact = useContext(TeamCompactContext);
   const { safe, danger } = orderMenu(items);
   if (!safe.length && !danger.length) return null;
   const name = label ?? t("moreActions");
   // Touch layouts get 44pt rows (standards §8.3): the host's compact layout, a window under
   // 600px, or a native app; the same compact judgement as the other team controls.
-  const hostCompact = useContext(TeamCompactContext);
   const touch = hostCompact || Platform.OS !== "web" || width < 600;
   const close = () => { setOpen(false); setAnchor(null); };
   const show = () => {

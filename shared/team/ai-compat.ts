@@ -63,7 +63,8 @@ function nearestModel(previous: string, choices: AiProfileChoices): string | nul
   let best: { id: string; score: number } | null = null;
   for (const model of choices.models) {
     const score = [...tokens(model.id)].filter(token => wanted.has(token)).reduce((sum, token) => sum + tokenWeight(token), 0);
-    if (score > (best?.score ?? 0)) best = { id: model.id, score };
+    // A shared version digit alone ("5" in gpt-5.4 and claude-haiku-4-5) is not a match.
+    if (score >= 10 && score > (best?.score ?? 0)) best = { id: model.id, score };
   }
   if (best) return best.id;
   // Nothing in common (e.g. another provider family): the new profile's default is the closest.
