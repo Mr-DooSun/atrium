@@ -41,7 +41,7 @@ function session(id: string, workspace: string, status: TeamSession["status"] = 
   return { id, agentId: agentId(id), workspaceId: workspace, status, createdAt: now, ai };
 }
 
-function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: boolean } = {}) {
+function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: boolean; primaryBranch?: string } = {}) {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), "atrium-team-cleanup-")));
   const source = join(temp, "source");
   git(temp, "init", "-b", "main", source);
@@ -53,7 +53,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: 
   git(source, "add", "base.txt");
   git(source, "commit", "-m", "base");
   const candidateId = options.primary ? plannedTeamWorkspaceId(hostId, teamId) : ownedWorkspaceId;
-  const branch = options.primary ? plannedTeamBranch(hostId, teamId) : "task";
+  const branch = options.primary ? options.primaryBranch ?? plannedTeamBranch(hostId, teamId) : "task";
   const worktree = join(temp, options.primary ? plannedTeamWorktreeSlug(hostId, teamId) : plannedWorktreeSlug(hostId, teamId, worktreeId));
   git(source, "worktree", "add", "-b", branch, worktree);
   const owned: TeamWorktree = { id: worktreeId, workspaceId: ownedWorkspaceId, path: worktree, branch: "task", baseRef: "main", status: "created" };
@@ -562,6 +562,46 @@ test("primary cleanup durable pending evidence preserves retry after lost transa
   f.workspaces.delete(f.candidateId);
   const cleaned = await f.clean();
   assert.equal(cleaned.primaryWorktreeCleanup?.status, "deleted");
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("new readable primary branch uses the same exact workspace cleanup identity as the legacy branch", async t => {
+  const branch = "atrium-team/demo-" + plannedTeamWorkspaceId(hostId, teamId).slice(4, 10);
+  const f = fixture({ primary: true, primaryBranch: branch });
+  t.after(f.dispose);
+  await f.close();
+  assert.equal((await f.inspect()).state, "safe");
+  const cleaned = await f.clean();
+  assert.equal(cleaned.primaryWorktreeCleanup?.branch, branch);
+  assert.equal((await f.inspect()).state, "deleted");
+  assert.deepEqual(f.workspaceArchives, [f.candidateId]);
+});
+
+test("a user branch or matching name without ownership metadata is never a primary cleanup target", async t => {
+  const ownSuffix = plannedTeamWorkspaceId(hostId, teamId).slice(4, 10);
+  const foreignSuffix = (ownSuffix[0] === "a" ? "b" : "a") + ownSuffix.slice(1);
+  for (const branch of ["feature/user-work", "atrium-team/demo-" + foreignSuffix, "atrium-team/demo-" + ownSuffix]) {
+    const f = fixture({ primary: true, primaryBranch: branch });
+    t.after(f.dispose);
+    if (branch.endsWith(ownSuffix)) delete f.workspaces.get(f.candidateId)!.metadata;
+    await f.close();
+    assert.equal((await f.inspect()).state, "unknown");
+    await assert.rejects(f.clean(), /invalid-state/);
+    assert.deepEqual(f.workspaceArchives, []);
+    assert.equal(git(f.worktree, "branch", "--show-current").trim(), branch);
+  }
+});
+
+test("a readable primary name still requires the exact recorded branch, not just the reservation suffix", async t => {
+  const suffix = plannedTeamWorkspaceId(hostId, teamId).slice(4, 10);
+  const branch = "atrium-team/demo-" + suffix;
+  const f = fixture({ primary: true, primaryBranch: branch });
+  t.after(f.dispose);
+  await f.close();
+  const ws = f.workspaces.get(f.candidateId)!;
+  ws.gitRuntime!.currentBranch = "atrium-team/other-" + suffix;
+  assert.equal((await f.inspect()).state, "unknown");
+  await assert.rejects(f.clean(), /invalid-state/);
   assert.deepEqual(f.workspaceArchives, []);
 });
 
