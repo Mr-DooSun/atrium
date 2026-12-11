@@ -439,11 +439,28 @@ export function evaluateMemberCreation(
  * or ended member frees the role so a replacement can be requested. */
 const ROLE_HOLDING_STATUSES: ReadonlySet<TeamMember["status"]> = new Set(["queued", "creating", "creation-failed", "running", "blocked", "idle"]);
 
-/** The live member of a single-staffed role, if any. Pool roles never have one. */
-export function liveSingleRoleMember(team: Pick<TeamRecord, "composition" | "members">, roleId: string): TeamMember | undefined {
+type RoleHoldingTeam = Pick<TeamRecord, "members"> & { leader: Pick<TeamSession, "agentId"> | null };
+
+/** A queued request whose requesting session was replaced or ended can never start: queued work
+ * never silently takes a new parent (operations.spawnMember). It must not keep a role occupied. */
+function orphanedReservation(team: RoleHoldingTeam, member: TeamMember): boolean {
+  if (member.status !== "queued" || !member.parentAgentId) return false;
+  const parent = member.parentMemberId === null ? team.leader : team.members.find(candidate => candidate.id === member.parentMemberId);
+  if (!parent || ("status" in parent && ["archived", "removed", "cancelled"].includes(parent.status as string))) return true;
+  return parent.agentId !== member.parentAgentId;
+}
+
+/** Members of a role that still hold it, oldest first. */
+export function roleHolders(team: RoleHoldingTeam, roleId: string): TeamMember[] {
+  return team.members.filter(member => member.roleId === roleId && ROLE_HOLDING_STATUSES.has(member.status) && !orphanedReservation(team, member));
+}
+
+/** The live member of a single-staffed role, if any. Pool roles never have one. If an earlier member
+ * came back after a replacement was requested (missing, then observed again), the newest one is it. */
+export function liveSingleRoleMember(team: RoleHoldingTeam & Pick<TeamRecord, "composition">, roleId: string): TeamMember | undefined {
   const role = team.composition.roles.find(candidate => candidate.id === roleId);
   if (!role || roleStaffing(role) !== "single") return undefined;
-  return team.members.find(member => member.roleId === roleId && ROLE_HOLDING_STATUSES.has(member.status));
+  return roleHolders(team, roleId).at(-1);
 }
 
 /** Resuming an existing idle/failed agent consumes concurrency but never increases lifetime creations. */

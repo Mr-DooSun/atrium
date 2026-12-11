@@ -46,6 +46,24 @@
 - `client/team/form.ts:17` `RoleForm.staffing`(새 역할은 없음 = `pool`)
 - `client/team/strings.ts` 9개 언어: `staffing`, `staffingPool`, `staffingSingle`, `roleGroupRunning`, `roleGroupDone`
 
+## 독립 검증 1차 지적 반영 (2번째 커밋)
+
+검증관 판정(불통과) 4건을 고쳤다. 정책은 설계 문서 9.5 끝 "구현하며 정한 정책"에 적었다.
+
+- **높음 1: failed가 된 single 팀원을 메시지로 되살려 두 명이 실행됨.** 점유자는 역할을 잡은 팀원 중 가장 최근 것이다
+  (`shared/team/model.ts:460`). 점유자가 아닌 같은 역할 팀원에게 메시지를 보내면 `role-has-member`로 거절하고 점유자를 안내한다
+  (`server/team/operations.ts:652`, `server/team/tools.ts:156-160`). missing에서 돌아온 팀원도 같다. pool 역할은 지금처럼 failed 팀원을 깨운다.
+- **높음 2: 리드 교체 뒤 queued single 예약이 막다른 길.** 부모가 바뀌어 다시는 시작할 수 없는 queued 예약은 역할을 잡지 않는다
+  (`shared/team/model.ts:446-457`). 새 리드는 새 요청 ID로 다시 맡길 수 있다. 옛 요청 ID 재시도는 기존 규칙대로 `request-conflict`로 둔다
+  ("queued 일은 새 부모를 몰래 이어받지 않는다", `tests/team-operations.test.ts`). 이 규칙을 지키면서 막다른 길만 없앴다. 같은 리드일 때는 자리가 나면 큐가 빠지는 것을 테스트로 확인했다.
+- **중간 3: 살아 있는 팀원이 2명 이상인 pool 역할을 single로 바꿀 수 있음.** 바꾸는 역할에 점유 팀원이 2명 이상이면 `role-has-member`로 거절한다
+  (`server/team/operations.ts:380-382`). 이미 single인 역할은 검사하지 않아, 다른 구성 변경이 막히지 않는다.
+- **중간 4: 아직 세션이 없는 점유자에게도 "바로 team_message하라"고 안내함.** 점유자 상태에 따라 안내를 나눈다(`server/team/tools.ts:51-57`).
+  running·blocked·idle이면 `sessionId`를 준다. 세션이 없으면 `pendingRequestId`를 주고, queued면 "자리가 나면 스스로 시작", creating·creation-failed면
+  "같은 requestId와 과제로 재시도"라고 안내한다. 세션 없는 팀원에게 보낸 `team_message`의 `session-unavailable`에도 같은 안내를 붙인다(`:162-164`).
+  도구 설명(`:128`)과 리드 프롬프트(`server/team/operations.ts:145`)에도 `pendingRequestId`를 적었다.
+- 테스트: `tests/team-role-structure.test.ts:281, 320, 343, 367, 382`(검증관 `review:` 시나리오를 결함이 없어야 하는 기대값으로 옮김) + 점유 규칙 단위 테스트.
+
 ## 테스트
 
 먼저 실패하게 쓴 테스트(구현 전 `liveSingleRoleMember` export 없음으로 실패 확인):
@@ -59,7 +77,7 @@ exit 0
 $ npm run typecheck:tests  # atrium + toolbox tests
 exit 0
 $ npm test
-test:atrium   ℹ tests 1079  ℹ pass 1079  ℹ fail 0
+test:atrium   ℹ tests 1084  ℹ pass 1084  ℹ fail 0
 test:toolbox  ℹ tests 307   ℹ pass 307   ℹ fail 0
 ```
 
@@ -86,6 +104,7 @@ test:toolbox  ℹ tests 307   ℹ pass 307   ℹ fail 0
 - `creation-failed`는 9.5 표에 없어서 "역할을 잡고 있음"으로 정했다. 같은 요청 ID로 재시도되는 예약이라 새로 띄우면 중복이 될 수 있기 때문이다.
 - 묶음 키는 "모두 접기/펼치기" 대상(부모 줄 목록)에 들어가지 않는다. 묶음 안 팀원 줄의 끌기 순서 바꾸기는 시험하지 않았다.
 - 9.6의 동시 한도 1 재현, 반장 실패, 리드 교체 뒤 `single` 거절 시험은 이번 범위 밖(문서 9.6에 남김).
-- `single`을 쓴 팀 파일은 옛 판 플러그인이 읽지 못한다(strict 스키마). `pool`만 쓴 팀은 영향 없음. 릴리스 노트에 적어야 한다.
+- 릴리스 노트에 적을 것: **역할 하나라도 `single`을 쓰면, 옛 판 플러그인으로 되돌렸을 때 그 팀만이 아니라 팀 파일 전체(같은 호스트의 모든 팀)를 읽지 못한다**(strict 스키마라 저장소 전체가 `storage-corrupt`). `pool`만 쓰면 파일에 칸을 쓰지 않아 영향 없음.
+- 부모가 바뀌어 시작할 수 없게 된 queued 예약은 사용자가 취소할 때까지 queued로 남는다(실행되지는 않음).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, roleStaffing, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, roleStaffing, type TeamMember, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -35,7 +35,7 @@ function scopedActor(teams: readonly TeamRecord[], agentId: string, workspaceId:
 }
 
 /** Extra fields on an error tell the agent what to do next (for example which session to message). */
-type ErrorDetails = { sessionId?: string; guidance?: string };
+type ErrorDetails = { sessionId?: string; pendingRequestId?: string; guidance?: string };
 
 function answer(result: TeamOperationResult, project: (team: TeamRecord) => unknown = team => ({ teamId: team.id }), details: ErrorDetails = {}): AgentToolResult {
   if (result.status === "saved") {
@@ -45,6 +45,15 @@ function answer(result: TeamOperationResult, project: (team: TeamRecord) => unkn
 }
 
 const ROLE_HAS_MEMBER_GUIDANCE = "This role keeps one member. Send the work to sessionId with team_message instead of requesting a new member.";
+
+/** What an agent can actually do about a member: message it once it has a session, otherwise
+ * wait for the queue or retry its own request. A pending member is never offered as a sessionId. */
+function memberGuidance(member: TeamMember, single: boolean): ErrorDetails {
+  const prefix = single ? "This role keeps one member. " : "";
+  if (member.agentId && ["running", "blocked", "idle"].includes(member.status)) return { sessionId: member.id, guidance: ROLE_HAS_MEMBER_GUIDANCE };
+  if (member.status === "queued") return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: it is queued until a concurrency slot frees and then starts on its own. After it starts, send work to session ${member.id} with team_message. Retrying team_request_member with the same requestId and task only re-checks the queue.` };
+  return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: its creation failed or is still in progress. Retry team_request_member with the same requestId and task to start it, then send work to session ${member.id} with team_message.` };
+}
 const CONCURRENT_LIMIT_GUIDANCE = "The approved concurrency limit is reached. Retry with the same messageId after a running member finishes.";
 
 function roster(team: TeamRecord) {
@@ -116,7 +125,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
     readRoster,
     defineAgentTool({
       name: "team_request_member",
-      description: "Request a new member of an approved role for a task within the authorized software project. Each request starts a new agent with fresh context; use it for work that must be judged independently or run in parallel. For follow-up work on something a member already did, send team_message to that member's session ID (members[].id in team_roster) instead. Reuse a request ID only to retry the same request, never for new work. A role whose staffing is \"single\" keeps one live member; a request for it returns role-has-member with that member's session ID. A request may be queued while the approved concurrency limit is reached.",
+      description: "Request a new member of an approved role for a task within the authorized software project. Each request starts a new agent with fresh context; use it for work that must be judged independently or run in parallel. For follow-up work on something a member already did, send team_message to that member's session ID (members[].id in team_roster) instead. Reuse a request ID only to retry the same request, never for new work. A role whose staffing is \"single\" keeps one live member; a request for it returns role-has-member with that member's session ID, or with pendingRequestId and guidance while that member has not started. A request may be queued while the approved concurrency limit is reached.",
       input: z.strictObject({
         requestId: TeamIdSchema, roleId: TeamIdSchema, task: message,
         placement: placement.default({ kind: "inherit" }),
@@ -131,7 +140,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
           if (code !== "role-has-member") return {};
           const team = await store.get(actor.teamId);
           const holder = team && liveSingleRoleMember(team, input.roleId);
-          return { ...(holder ? { sessionId: holder.id } : {}), guidance: ROLE_HAS_MEMBER_GUIDANCE };
+          return holder ? memberGuidance(holder, true) : { guidance: ROLE_HAS_MEMBER_GUIDANCE };
         }),
     }),
     defineAgentTool({
@@ -139,7 +148,21 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
       description: "Send a collaboration message to a session in this same team. sessionId is the team session ID from team_roster (leader.id or members[].id). An agent ID of a session in this team is also accepted. Use a unique message ID for each message and the same ID for its retry.",
       input: z.strictObject({ sessionId: TeamIdSchema, message, messageId: TeamIdSchema }),
       execute: (input, context) => call(context, (operations, actor) => operations.communicate(actor, input.sessionId, input.message, input.messageId),
-        undefined, async code => code === "concurrent-limit" ? { guidance: CONCURRENT_LIMIT_GUIDANCE } : {}),
+        undefined, async (code, store, actor) => {
+          if (code === "concurrent-limit") return { guidance: CONCURRENT_LIMIT_GUIDANCE };
+          if (code !== "role-has-member" && code !== "session-unavailable") return {};
+          const team = await store.get(actor.teamId);
+          const recipient = team?.members.find(member => member.id === input.sessionId || (member.agentId !== null && member.agentId === input.sessionId));
+          if (!team || !recipient) return {};
+          // A replaced or returned member of a one-member role: point at the member that holds it now.
+          if (code === "role-has-member") {
+            const holder = liveSingleRoleMember(team, recipient.roleId);
+            return holder ? memberGuidance(holder, true) : {};
+          }
+          // A member without a session yet cannot receive messages; say what will make it reachable.
+          return !recipient.agentId && ["queued", "creating", "creation-failed"].includes(recipient.status)
+            ? memberGuidance(recipient, !!liveSingleRoleMember(team, recipient.roleId)) : {};
+        }),
     }),
   ];
   if (expected.kind === "leader") {

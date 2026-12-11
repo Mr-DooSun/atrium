@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { completionActivity } from "../../shared/team/view";
 import { formatTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import {
-  evaluateMemberCreation, evaluateMemberRun, liveSingleRoleMember, roleStaffing, teamMemberCounts,
+  evaluateMemberCreation, evaluateMemberRun, liveSingleRoleMember, roleHolders, roleStaffing, teamMemberCounts,
   type TeamComposition, type TeamMember, type TeamRecord, type TeamRole, type TeamSession, type TeamWorktree,
   leaderAiSource, isLeaderUnchosen, TEAM_NAME_MAX,
 } from "../../shared/team/model";
@@ -142,7 +142,7 @@ const plannerPrompt = (composition: TeamComposition) => [
 const leaderPrompt = (composition: TeamComposition) => formatTeamLaunchPrompt([
   "You are the coordinator of an approved software project team. Use the team roster and messaging tools to collaborate with approved roles. Respect the user's scope, repository rules, and execution limits. Request user approval for changes in scope. Report completion to the user for confirmation.",
   "Delegate in proportion to the work. Approved roles are available, not mandatory: handle a small task with one member (or none if no role is needed), and split work across several members only where the pieces are independent and large enough to benefit. There is no required sequence of reviewer, backend, frontend, QA or verification steps; check the result in whatever way fits the change. A member allowed to delegate may split its own task further when it turns out to be large.",
-  "Send follow-up work on something a member already did to that same member with team_message; its session ID is members[].id in team_roster. Request a new member only when the work must be judged independently or run in parallel. A role whose staffing is \"single\" keeps one member: if team_request_member returns role-has-member, send the work with team_message to the sessionId in that response.",
+  "Send follow-up work on something a member already did to that same member with team_message; its session ID is members[].id in team_roster. Request a new member only when the work must be judged independently or run in parallel. A role whose staffing is \"single\" keeps one member: if team_request_member returns role-has-member, send the work with team_message to the sessionId in that response (if it gives pendingRequestId instead, that member has not started yet: follow its guidance).",
   "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report.",
 ], ["Goal: " + composition.goal, "Leader instructions: " + composition.leaderInstructions]);
 /** Who a member reports to. The lead is named by role, not session ID: a lead replacement would
@@ -375,6 +375,11 @@ export function createTeamOperations(deps: {
       if (!["draft", "active", "paused"].includes(team.status)) return refuse("invalid-state");
       const roles = new Set(composition.roles.map(role => role.id));
       if (team.members.some(member => !roles.has(member.roleId))) return refuse("role-in-use");
+      // A role becomes single only while at most one member holds it; two live members cannot be
+      // folded into one, and stopping either is the user's choice, not a side effect of saving.
+      const wasSingle = new Set(team.composition.roles.filter(role => roleStaffing(role) === "single").map(role => role.id));
+      if (composition.roles.some(role => roleStaffing(role) === "single" && !wasSingle.has(role.id) && roleHolders(team, role.id).length > 1))
+        return refuse("role-has-member");
       // Approving changes to a running team starts using them; a draft may still be saved incomplete.
       if (team.status !== "draft") requireLaunchable(composition);
       return save(team, current => ({ ...current, composition }));
@@ -643,6 +648,12 @@ export function createTeamOperations(deps: {
     if (entry.kind === "planner" ? team.status !== "draft" : team.status !== "active") return refuse("invalid-state");
     team = await refresh(team, false);
     const session = sessionEntries(team).find(candidate => candidate.session.id === sessionId)!.session;
+    if (entry.kind === "member" && "roleId" in session) {
+      // Only the member that holds a single role may be resumed by a message; reviving an earlier
+      // failed or returned member would leave two members of a one-member role running.
+      const holder = liveSingleRoleMember(team, session.roleId);
+      if (holder && holder.id !== session.id) return refuse("role-has-member");
+    }
     if (entry.kind === "member") {
       const decision = evaluateMemberRun(team, session.id);
       if (!decision.allowed) return refuse(decision.reason);
