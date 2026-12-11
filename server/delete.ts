@@ -267,13 +267,15 @@ export async function archiveEmptiedWorkspaces(
     }
     if (!candidates.size) return 0;
     const workspaces = (await listWorkspaces(paseo)).filter((workspace) => candidates.has(workspace.id));
+    const previouslyArchived = new Map(remaining.filter(agent => agent.archivedAt).map(agent => [agent.id, agent.workspaceId]));
     let kept = 0;
     for (const workspace of workspaces) {
       // General archive retains its workspace so a different archived chat can be restored.
       // Only the last permanent delete may remove that workspace; do not change project/team
       // workspace cleanup semantics.
-      if (isChatFolder(workspace.projectRootPath, null) && workspace.workspaceKind !== "worktree" &&
-          remaining.some(agent => agent.workspaceId === workspace.id)) continue;
+      // General selects by project root, including linked Git worktrees in that project.
+      const general = isChatFolder(workspace.projectRootPath, null);
+      if (general && remaining.some(agent => agent.workspaceId === workspace.id)) continue;
       if (hasTeamOwnershipHint(workspace) || (await recordedTeams(paseo)).some(team => teamWorkspaceProtected(team, workspace.id))) {
         kept += 1;
         continue;
@@ -288,6 +290,21 @@ export async function archiveEmptiedWorkspaces(
           kept += 1;
           continue;
         }
+      }
+      // Workspace lookup, ownership and Git checks are asynchronous. Re-read all agent pages
+      // immediately before archiving so a newly occupied checkout is not treated as empty.
+      // Keep existing non-General historical-session policy, but never archive a new occupant
+      // (even if it was archived in the meantime). The SDK offers no atomic check-and-archive.
+      try {
+        const current = await listAgents(paseo);
+        if (current.some(agent => agent.workspaceId === workspace.id &&
+            (general || !agent.archivedAt || previouslyArchived.get(agent.id) !== workspace.id))) {
+          kept += 1;
+          continue;
+        }
+      } catch {
+        kept += 1;
+        continue;
       }
       const result = await paseo.workspaces.archive(workspace.id).catch(() => ({ error: "failed" }));
       if (result.error) kept += 1;
