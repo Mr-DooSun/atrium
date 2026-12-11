@@ -12,6 +12,8 @@ import {
   selectableTeamModels,
   teamProviders,
   type ProviderSwitch,
+  isModeUnselected,
+  MODE_UNSELECTED,
   type ScopedProviderCatalog,
   type TeamProvider,
 } from "./ai-selection";
@@ -67,7 +69,10 @@ export function TeamAiSelect({
   defaultMode?: boolean;
 }) {
   const { t } = useTranslation(teamText);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // A mode that must be chosen again keeps the mode selector in view until it is.
+  const [advancedShown, setAdvancedOpen] = useState(() => isModeUnselected(value));
+  const modeUnselected = isModeUnselected(value);
+  const advancedOpen = advancedShown || modeUnselected;
   // The notice belongs to the exact selection it describes and disappears after any other edit.
   const [lastSwitch, setLastSwitch] = useState<ProviderSwitch | null>(null);
   if (catalog.state !== "ready") {
@@ -140,7 +145,8 @@ export function TeamAiSelect({
         ].filter(Boolean).join(" · ")}
         hint={[
           thinkingOptions.find(option => option.id === value.thinkingOptionId)?.label ?? value.thinkingOptionId,
-          modes.find(option => option.id === value.modeId)?.label ?? value.modeId,
+          // Never the stored sentinel: say what to do instead.
+          modeUnselected ? t("modeChoiceRequired") : modes.find(option => option.id === value.modeId)?.label ?? value.modeId,
         ].filter(Boolean).join(" · ") || t("providerDefault")}
         actionLabel={t(advancedOpen ? "directoryHideDetails" : "directoryDetails")}
         onPress={() => setAdvancedOpen(open => !open)}
@@ -159,10 +165,12 @@ export function TeamAiSelect({
         testID="team-mode"
         label={t("mode")}
         value={value.modeId ?? ""}
-        options={withRetained([defaultOption, ...modes.map(({ id, label }) => ({ value: id, label }))], value.modeId ?? "", unavailable)}
+        options={withRetained([defaultOption, ...modes.map(({ id, label }) => ({ value: id, label }))], value.modeId ?? "",
+          (id) => id === MODE_UNSELECTED ? t("chooseMode") : unavailable(id))}
         onValueChange={(next) => {
           if (!disabled && (next === "" || modes.some((entry) => entry.id === next))) onChange({ ...value, modeId: next || null });
         }}
+        error={modeUnselected ? t("modeChoiceRequired") : undefined}
         disabled={disabled}
       />}
     </>}
