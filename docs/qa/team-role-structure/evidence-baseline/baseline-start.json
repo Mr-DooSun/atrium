@@ -1,0 +1,26 @@
+[
+  {
+    "id": "6ee252c8-6007-4a8d-b58c-25b28d1f8106",
+    "shortId": "6ee252c",
+    "name": "Atrium 독립 검증팀",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "running",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-cb6edbdc59a41217",
+    "created": "just now",
+    "createdAt": "2026-12-11T15:30:42.375Z",
+    "updatedAt": "2026-12-11T15:30:50.300Z",
+    "lastUserMessageAt": "2026-12-11T15:30:42.542Z",
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj4wvs3pcaj",
+      "atrium.team-session-id": "ddec5307-efe2-4411-b038-adb64aa29719",
+      "atrium.team-kind": "leader"
+    },
+    "workspaceId": "wks_cb6edbdc59a41217"
+  }
+]

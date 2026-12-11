@@ -1,0 +1,104 @@
+[
+  {
+    "id": "6bd75849-fa66-4b66-be23-4a097eb46ece",
+    "shortId": "6bd7584",
+    "name": "독립 파일 검증 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-cb6edbdc59a41217",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T15:31:00.057Z",
+    "updatedAt": "2026-12-11T15:31:50.364Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj4wvs3pcaj",
+      "atrium.team-session-id": "verify-readme-install-01",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "verifier",
+      "paseo.parent-agent-id": "6ee252c8-6007-4a8d-b58c-25b28d1f8106"
+    },
+    "workspaceId": "wks_cb6edbdc59a41217"
+  },
+  {
+    "id": "c84251ec-2c54-47c4-9ea6-b4f9401934b7",
+    "shortId": "c84251e",
+    "name": "독립 파일 검증 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-cb6edbdc59a41217",
+    "created": "2 minutes ago",
+    "createdAt": "2026-12-11T15:30:59.164Z",
+    "updatedAt": "2026-12-11T15:31:31.082Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj4wvs3pcaj",
+      "atrium.team-session-id": "verify-plugin-id-03",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "verifier",
+      "paseo.parent-agent-id": "6ee252c8-6007-4a8d-b58c-25b28d1f8106"
+    },
+    "workspaceId": "wks_cb6edbdc59a41217"
+  },
+  {
+    "id": "59ea743d-241a-4231-8709-f75cf19c55c3",
+    "shortId": "59ea743",
+    "name": "독립 파일 검증 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-cb6edbdc59a41217",
+    "created": "2 minutes ago",
+    "createdAt": "2026-12-11T15:30:58.246Z",
+    "updatedAt": "2026-12-11T15:31:28.734Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj4wvs3pcaj",
+      "atrium.team-session-id": "verify-atrium-test-02",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "verifier",
+      "paseo.parent-agent-id": "6ee252c8-6007-4a8d-b58c-25b28d1f8106"
+    },
+    "workspaceId": "wks_cb6edbdc59a41217"
+  },
+  {
+    "id": "6ee252c8-6007-4a8d-b58c-25b28d1f8106",
+    "shortId": "6ee252c",
+    "name": "Atrium 독립 검증팀",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-cb6edbdc59a41217",
+    "created": "2 minutes ago",
+    "createdAt": "2026-12-11T15:30:42.375Z",
+    "updatedAt": "2026-12-11T15:32:20.420Z",
+    "lastUserMessageAt": "2026-12-11T15:30:42.542Z",
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj4wvs3pcaj",
+      "atrium.team-session-id": "ddec5307-efe2-4411-b038-adb64aa29719",
+      "atrium.team-kind": "leader"
+    },
+    "workspaceId": "wks_cb6edbdc59a41217"
+  }
+]

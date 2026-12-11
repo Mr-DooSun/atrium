@@ -14,7 +14,7 @@ export const TeamOperationErrorCodeSchema = z.enum([
   "provider-unavailable", "invalid-model", "mixed-provider-required", "leader-ai-required", "mode-required", "invalid-parent", "has-descendants", "cli-failed", "sdk-failed",
   "invalid-state", "session-unavailable", "team-not-active", "unknown-role", "parent-unavailable",
   "delegation-denied", "worktree-denied", "invalid-hierarchy", "depth-limit", "concurrent-limit",
-  "total-limit", "member-unavailable", "request-conflict", "not-current-leader", "role-in-use",
+  "total-limit", "member-unavailable", "role-has-member", "request-conflict", "not-current-leader", "role-in-use",
 ]);
 export type TeamOperationErrorCode = z.infer<typeof TeamOperationErrorCodeSchema>;
 export const TeamOperationResultSchema = z.discriminatedUnion("status", [

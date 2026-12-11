@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { canTransitionTeam, cloneTeamDraft, createTeamDraft } from "../../shared/team/lifecycle";
-import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, type TeamCollection, type TeamComposition, type TeamRecord, type TeamOrigin } from "../../shared/team/model";
+import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, withoutDefaultStaffing, type TeamCollection, type TeamComposition, type TeamRecord, type TeamOrigin } from "../../shared/team/model";
 import type { TeamMutationResult, TeamRpcErrorCode } from "../../shared/team/rpc";
 
 export class TeamStoreError extends Error {
@@ -81,7 +81,8 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
   }
 
   async function write(collection: TeamCollection): Promise<void> {
-    const data = TeamCollectionSchema.safeParse(collection);
+    // "pool" is the default staffing; leaving it out keeps the file readable by older versions.
+    const data = TeamCollectionSchema.safeParse({ ...collection, teams: collection.teams.map(team => ({ ...team, composition: withoutDefaultStaffing(team.composition) })) });
     if (!data.success || data.data.hostId !== hostId) throw new TeamStoreError("invalid-team");
     const temp = file + "." + randomUUID() + ".tmp";
     try {
@@ -111,7 +112,7 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
   }
 
   function create(input: DraftInput): Promise<WriteResult> {
-    const draft = createTeamDraft({ ...input, hostId, createdAt: now() });
+    const draft = createTeamDraft({ ...input, composition: withoutDefaultStaffing(input.composition), hostId, createdAt: now() });
     return serialize(file, async () => {
       const collection = await list();
       const existing = collection.teams.find(team => team.id === draft.id);
@@ -159,7 +160,7 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
         ? current.closedAt ?? current.updatedAt
         : next.status === "closed" || next.status === "cancelled" ? updatedAt : undefined;
       const { closedAt: _ignored, ...record } = next;
-      const parsed = TeamRecordSchema.safeParse({ ...record, updatedAt, ...(closedAt ? { closedAt } : {}), revision: current.revision + 1 });
+      const parsed = TeamRecordSchema.safeParse({ ...record, composition: withoutDefaultStaffing(record.composition), updatedAt, ...(closedAt ? { closedAt } : {}), revision: current.revision + 1 });
       if (!parsed.success) throw new TeamStoreError("invalid-team");
       await write({ ...collection, teams: collection.teams.map(team => team.id === id ? parsed.data : team) });
       return { status: "saved", team: parsed.data };

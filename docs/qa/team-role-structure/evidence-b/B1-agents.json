@@ -1,0 +1,52 @@
+[
+  {
+    "id": "626ba3ae-e3c1-4c91-a18a-751f6162e2b4",
+    "shortId": "626ba3a",
+    "name": "독립 파일 검증 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-f09b99fb5b86832c",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T16:27:01.401Z",
+    "updatedAt": "2026-12-11T16:27:28.009Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj76c1szn4n",
+      "atrium.team-session-id": "verify-independent-3",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "verifier",
+      "paseo.parent-agent-id": "3f1059c9-c1ee-44e3-85ed-4f7480c700b5"
+    },
+    "workspaceId": "wks_f09b99fb5b86832c"
+  },
+  {
+    "id": "3f1059c9-c1ee-44e3-85ed-4f7480c700b5",
+    "shortId": "3f1059c",
+    "name": "Atrium 독립 검증팀",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-f09b99fb5b86832c",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T16:26:48.115Z",
+    "updatedAt": "2026-12-11T16:27:36.106Z",
+    "lastUserMessageAt": "2026-12-11T16:26:48.261Z",
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj76c1szn4n",
+      "atrium.team-session-id": "5519c890-5450-4827-a59c-1bb1f1664a21",
+      "atrium.team-kind": "leader"
+    },
+    "workspaceId": "wks_f09b99fb5b86832c"
+  }
+]

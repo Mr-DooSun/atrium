@@ -1,4 +1,4 @@
-import type { TeamRecord } from "../../shared/team/model";
+import type { TeamMember, TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamListCategory, type TeamAgentView, type TeamViewIndex, type ProjectTeamRows } from "../../shared/team/view";
 import type { TreeNode } from "../../shared/tree";
 
@@ -84,12 +84,75 @@ export function teamSessionTitle(title: string | null | undefined, view: TeamAge
 }
 
 /** A team's own subtree names members by their role. Outside it the explicit affiliation
- * remains important; a customized name must also remain discoverable inside the subtree. */
-export function teamSessionPresentation(title: string | null | undefined, view: TeamAgentView, roleLabel: string, inOwnTeam: boolean, mergedLeader = false) {
+ * remains important; a customized name must also remain discoverable inside the subtree.
+ * Inside a role group the heading already names the role, so a row shows its request ID. */
+export function teamSessionPresentation(title: string | null | undefined, view: TeamAgentView, roleLabel: string, inOwnTeam: boolean, mergedLeader = false, inRoleGroup = false) {
   const name = teamSessionTitle(title, view);
   const defaultName = view.session.launchTitle ?? (view.kind === "member" ? view.role?.name : view.team.composition.name);
   if (!inOwnTeam) return { title: name, customName: undefined };
-  return { title: mergedLeader && view.kind === "leader" ? view.team.composition.name : roleLabel, customName: title && name !== defaultName && name !== roleLabel ? name : undefined };
+  const shown = mergedLeader && view.kind === "leader" ? view.team.composition.name
+    : inRoleGroup && view.kind === "member" ? view.session.id : roleLabel;
+  return { title: shown, customName: title && name !== defaultName && name !== roleLabel ? name : undefined };
+}
+
+/** The first non-blank line of a member's task, for a one-line row summary. */
+export function taskSummary(task: string): string {
+  return task.split("\n").map(line => line.trim()).find(Boolean) ?? "";
+}
+
+/** Several members of one role under the same parent, drawn as one foldable heading. Display only:
+ * it holds the real tree nodes unchanged and is never an archive, delete or drag target. */
+export interface TeamRoleGroup {
+  kind: "role-group";
+  key: string;
+  team: TeamRecord;
+  role: TeamRole;
+  nodes: readonly TreeNode[];
+  members: readonly TeamMember[];
+}
+export type TeamChildRow = { kind: "row"; node: TreeNode } | TeamRoleGroup;
+
+/** Groups sibling rows that are members of the same team role. A group takes the place of its
+ * first member; a role with one member under this parent stays an ordinary row. */
+export function groupTeamRoleRows(parentKey: string, children: readonly TreeNode[], viewOf: (node: TreeNode) => TeamAgentView | undefined): TeamChildRow[] {
+  const groups = new Map<string, { team: TeamRecord; role: TeamRole; nodes: TreeNode[]; members: TeamMember[] }>();
+  const keyOf = new Map<TreeNode, string>();
+  for (const node of children) {
+    const view = viewOf(node);
+    if (view?.kind !== "member" || !view.role || !("roleId" in view.session)) continue;
+    const key = "__team-role__" + JSON.stringify([view.team.hostId, view.team.id, parentKey, view.role.id]);
+    const group = groups.get(key) ?? { team: view.team, role: view.role, nodes: [], members: [] };
+    group.nodes.push(node);
+    group.members.push(view.session);
+    groups.set(key, group);
+    keyOf.set(node, key);
+  }
+  const rows: TeamChildRow[] = [];
+  const emitted = new Set<string>();
+  for (const node of children) {
+    const key = keyOf.get(node);
+    const group = key ? groups.get(key) : undefined;
+    if (!key || !group || group.nodes.length < 2) { rows.push({ kind: "row", node }); continue; }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    rows.push({ kind: "role-group", key, ...group });
+  }
+  return rows;
+}
+
+/** "Running" is work in progress (including waiting on a permission); "done" finished its turn. */
+export function teamRoleGroupCounts(members: readonly Pick<TeamMember, "status">[]): { running: number; done: number } {
+  return {
+    running: members.filter(member => ["running", "blocked", "creating"].includes(member.status)).length,
+    done: members.filter(member => member.status === "idle").length,
+  };
+}
+
+/** A group nobody is working in starts folded; an explicit fold or unfold is kept either way. */
+export function teamRoleGroupFolded(key: string, counts: { running: number; done: number }, collapsed: ReadonlySet<string>, expanded: ReadonlySet<string>): boolean {
+  if (collapsed.has(key)) return true;
+  if (expanded.has(key)) return false;
+  return counts.running === 0;
 }
 
 /** The current leader can replace the team heading only when it has a visible root row.

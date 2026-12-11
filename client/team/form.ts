@@ -1,5 +1,5 @@
 import { isModeUnselected, type AdjustedAiField } from "../../shared/team/ai-compat";
-import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 import { suggestTeamName } from "./team-name";
 
@@ -13,6 +13,8 @@ export interface RoleForm {
   instructions: string;
   ai: AiSelection | null;
   permissions: TeamRolePermissions;
+  /** Absent means "pool" (a new member per request); a new role starts that way. */
+  staffing?: TeamRoleStaffing;
 }
 export interface TeamForm {
   name: string;
