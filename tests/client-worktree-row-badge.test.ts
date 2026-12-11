@@ -42,11 +42,8 @@ test("a generated wks- folder is never shown, and the badge is quiet", () => {
   assert.match(props.accessibilityLabel, /wks-70db8c9c1a481679/);
 });
 
-test("a row titled with its branch keeps only the icon", () => {
-  const props = badge("/w/wks-6cedb77acfe52486", "fixture/team-managed-ui", "fixture/team-managed-ui");
-  assert.equal(props.label, undefined);
-  assert.equal(props.icon, "FolderGit2");
-  assert.match(props.accessibilityLabel, /fixture\/team-managed-ui/);
+test("a row titled with its branch gets no badge at all", () => {
+  assert.equal(badge("/w/wks-6cedb77acfe52486", "fixture/team-managed-ui", "fixture/team-managed-ui"), null);
 });
 
 test("a folder someone named still shows as a chip", () => {

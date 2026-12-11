@@ -25,13 +25,14 @@ function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProp
   const branch = spec.detached ? t("worktreeDetached", { head: spec.label }) : spec.label;
   const label = spec.folder ? t("worktreeLinked", { folder: spec.folder, branch }) : t("worktreeMain", { branch });
   const chip = showsFolderChip(spec);
-  // A row already titled with its branch keeps only the icon: the same words twice say nothing.
-  const repeatsTitle = !chip && !spec.detached && spec.label === rowTitle;
+  // A row already titled with its branch gets no badge: the same words twice say nothing, and an
+  // icon alone would still cost the row a second line.
+  if (!chip && !spec.detached && spec.label === rowTitle) return null;
   return (
     <WorkspaceRowBadge
       icon={spec.folder ? "FolderGit2" : "GitBranch"}
       // Branch only, in the row's quiet meta color: blue reads as a link or a running state.
-      label={repeatsTitle ? undefined : chip ? `${spec.folder} · ${branch}` : branch}
+      label={chip ? `${spec.folder} · ${branch}` : branch}
       tone="muted"
       accessibilityLabel={`${label}. ${t("worktreePath", { path: info.worktreePath })}`}
     />
