@@ -12,8 +12,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Prefer equivalent Claude account profiles with fresh remaining weekly and five-hour quota when proposing new roles, while preserving explicit account choices and approved teams.
 
+### Added
+
+- Show live counts of agent teams generating, working, waiting for input or awaiting approval beside the Agent Teams sidebar entry, with animated indicators for active work.
+- Show remaining team background commands and their start times in the directory and management view; allow stopping individual verified tasks after confirmation.
+
 ### Changed
 
+- Ask team leads and members to clean up temporary background commands before reporting results, while preserving services the user still needs.
 - Rebuild team creation as a goal, composition and review journey. Keep the first step focused on the goal and planner; disclose execution details and optional context separately. Review role summaries, edit only the settings needed, and approve the saved proposal before execution.
 - Replace the team directory's overlapping lifecycle filters with current and ended views, project search and a single creation entry. Open team dashboards directly from team management actions while keeping ordinary session navigation unchanged.
 - Add a live delegation map to team management with actual leader/member relationships, assigned tasks, provider models and session states. Select a session or unassigned role for its details; retain historical sessions, worktrees, limits and secondary operations behind disclosures. The map adapts to narrow layouts without inventing links or progress.
@@ -22,6 +28,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Keep a submitted completion report visible but defer completion approval while any team session is still active or blocked, and recheck live session status before allowing approval. Include the team lead in the directory running count.
 - Reopen terminal team snapshot subscriptions and retain the last known roster during reconnect. Distinguish planning and proposal-ready drafts, identify duplicate project names by their paths, and prevent selection of a filtered-out project.
 - Keep the tree guides and the worktree color bar continuous through planned team roles in the sidebar.
 - Quiet team rows in the sidebar: idle and running are left to the status orb, member counts to the rows below, and a worktree chip is shown once per run of rows on the same checkout.
