@@ -95,3 +95,26 @@ test("session details name the AI by the catalog's labels, never by stored IDs o
   // but the sentinel still reads as what to do.
   assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, null, words), ["claude-profile-b", "sonnet", "high", "modeChoiceRequired"]);
 });
+
+test("the dashboard's session and unassigned-role details never show the sentinel or raw mode IDs", () => {
+  const { react, mount } = createReact();
+  const { AiSummary } = loadClient<Any>("client/team/management-panel.tsx", ["AiSummary"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t }) },
+      "./proposal-logic": proposalLogic,
+    },
+  });
+  const text = (ai: AiSelection, list?: unknown) => {
+    const tree = mount(AiSummary, { ai, p: {}, providers: list }).tree();
+    return shownStrings(tree).join(" ");
+  };
+  const unchosenText = text(unchosen, providers);
+  assert.ok(!unchosenText.includes(SENTINEL), unchosenText);
+  assert.match(unchosenText, /modeChoiceRequired/);
+  // Even before the catalog loads, the sentinel reads as what to do.
+  assert.ok(!text(unchosen, undefined).includes(SENTINEL));
+  const named = text({ ...unchosen, modeId: "bypassPermissions" }, providers);
+  assert.ok(!named.includes("bypassPermissions"), named);
+  assert.match(named, /Bypass/);
+});
