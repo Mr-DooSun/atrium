@@ -105,7 +105,7 @@ export function TeamAiSelect({
       onValueChange={(next) => {
         const target = available.find((entry) => entry.id === next);
         if (disabled || next === providerId || !target) return;
-        const switched = switchTeamProvider(value, target, { defaultMode });
+        const switched = switchTeamProvider(value, target, { defaultMode, from: provider });
         setLastSwitch(switched.adjusted.length ? switched : null);
         onChange(switched.selection);
       }}

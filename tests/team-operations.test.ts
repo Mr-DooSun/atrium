@@ -396,8 +396,9 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   const rosterResult = (roster.structuredContent as { result: Record<string, unknown> }).result;
   assert.equal("plannerAi" in rosterResult, false);
   assert.equal(rosterResult.leaderAiSource, "inherited");
-  // The planner's own settings sitting in the lead slot are not shown as a lead choice.
-  assert.equal(rosterResult.leaderAi, null);
+  // A draft saved before the source was recorded keeps its lead as stored; only an explicitly
+  // inherited lead is hidden (see team-leader-ai.test.ts).
+  assert.deepEqual(rosterResult.leaderAi, ai);
   const unauthorized = await propose.execute({ leaderInstructions: "x", roles: [] }, { ...context, agent: { ...context.agent, id: "foreign" } } as never);
   assert.equal(unauthorized.isError, true);
   const ok = await propose.execute({ leaderInstructions: "Approved draft.", roles: [role], leaderAi: ai }, context as never);

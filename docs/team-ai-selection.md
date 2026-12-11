@@ -66,3 +66,13 @@
 - Product designer 역할을 fixture-a / Fixture echo / High / Bypass로 둔 뒤 프로필을 fixture-b로 바꿨습니다. 모델·추론·모드가 그대로 남았고(바뀐 값이 없어 알림 없음), 저장한 기록도 `fixture-b / echo / high / bypassPermissions`였습니다.
 - 스크린샷: `team-experience-evidence/ai-selection-team-name.png`, `ai-selection-profile-before.png`, `ai-selection-profile-after.png`.
 - 참고: 플래그 없는 기본 모드의 "Worktree cleanup result mismatch" 실패는 변경 전 커밋(d1d666c)에서도 똑같이 재현됩니다(기존 문제). `--management` 모드는 모두 통과했습니다.
+
+## 리뷰 1차 반영 (team-ai-selection-r2)
+
+- **권한을 넓히지 않음**: 가장 가까운 모드를 고를 때 이전 모드보다 넓은 권한은 고르지 않습니다. 같거나 좁은 모드 중 가장 넓은 것을 고르고, 없으면 묻는 모드(default 등), 그것도 없으면 공급자 기본(null)으로 둡니다. dontAsk(사전 허용 외 거절)는 default보다 아래로 보고, Claude `auto`(분류기 승인)는 default보다 위로 봅니다. 새 팀장·역할의 무인 모드 기본값은 처음 고를 때만 적용되는 규칙이라 그대로입니다.
+- **서버도 팀장 미선택을 막음**: `approve`가 `leaderAiSource: "inherited"`인 초안을 `leader-ai-required`로 거절합니다. 판단 기준은 저장된 출처뿐입니다. 출처 필드가 생기기 전 초안(출처 없음)은 팀장을 저장된 그대로 두고, 차단·숨김·`leader-ai-required`를 적용하지 않습니다.
+- **같은 팀장 재전송**: 이미 정해진 팀장(user/planner)과 같은 값을 플래너가 다시 보내면 새 선택으로 보지 않습니다. 출처와 프로필이 그대로이고 균형 분배도 하지 않습니다. 균형 분배는 이번 제안에서 새로 고른 팀장에만 적용합니다.
+- **기본 모델 해석**: 모델이 null(기본)이면 이전 프로필에서 실제로 쓰던 모델을 기준으로 맞춥니다. 대상 프로필의 기본 모델이 다르면 같은 모델을 명시합니다. 대상에 기본 표시가 없으면 가장 가까운 모델을 고르고, 그 모델이 지원하는 추론 강도로 맞춥니다.
+- **서버 보정 안내**: `team_propose`가 프로필 변경 때문에 값을 보정하면 `composition.aiAdjustments`(`roleId`, 팀장은 null)에 기록합니다. 도구 결과에는 `adjusted`로 돌려주고, 제안 검토 화면은 해당 역할 줄에 `aiAdjusted` 알림을 한 줄 보여 줍니다. 다음 제안이나 사용자의 저장으로 사라집니다.
+- **저장소 기록 격리**: 읽을 수 없는 팀 기록 하나는 그 기록만 건너뛰고 경고 로그를 남깁니다(ID만, 한 번). 나중에 저장할 때 원문 그대로 다시 쓰고, 그 ID로 새 팀을 만들 수 없습니다. 파일 형식·버전·호스트가 틀리거나 기록 사이 ID가 충돌하면 예전처럼 파일 전체를 `storage-corrupt`로 막습니다. `leaderAi` 키가 없는 예전 기록은 읽을 때 플래너 값을 팀장으로 채우고 `inherited`로 표시합니다.
+- 회귀 테스트: `tests/team-ai-selection-review.test.ts`(1~6번, 모두 통합 ff1a539에서 실패를 확인한 뒤 고침).
