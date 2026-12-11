@@ -527,13 +527,13 @@ test("operating teams separate management and configuration while preserving edi
   const screen = mount(mod.TeamProjectScreen, props);
   const tab = (key: string) => findAll(screen.tree(), el => el.props.accessibilityRole === "tab" && findAll(el.props.children, child => child.props.children === key).length > 0)[0]!.props;
   const visible = (childName: string) => findAll(screen.tree(), el => el.props.style?.display !== undefined && findAll(el.props.children, child => typeName(child) === childName).length > 0)[0]!.props.style.display;
-  assert.equal(tab("manageTeam").accessibilityState.selected, true);
+  assert.equal(tab("operateTab").accessibilityState.selected, true);
   assert.equal(visible("TeamManagementView"), "flex");
   assert.equal(visible("TeamEditor"), "none");
-  tab("teamConfiguration").onPress();
+  tab("configureTab").onPress();
   assert.equal(visible("TeamManagementView"), "none");
   assert.equal(visible("TeamEditor"), "flex");
-  tab("manageTeam").onPress();
+  tab("operateTab").onPress();
   assert.equal(visible("TeamEditor"), "none");
   assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 1);
 });

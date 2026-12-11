@@ -158,7 +158,7 @@ try {
   await send(/Frontend engineer/, "fixture ui running");
   await graph.getByRole("button", { name: /Frontend engineer · 실행 중/ }).waitFor({ timeout: 15_000 });
   await shot("15-live-map");
-  await graph.getByRole("button", { name: /Frontend engineer · 대기 상태/ }).waitFor({ timeout: 20_000 });
+  await graph.getByRole("button", { name: /Frontend engineer · 대기/ }).waitFor({ timeout: 20_000 });
   await shot("16-idle-map");
   await page.setViewportSize({ width: 420, height: 900 });
   await graph.scrollIntoViewIfNeeded();

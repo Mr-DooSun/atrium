@@ -117,7 +117,7 @@ function Directory(props: PluginScreenProps) {
   return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 16 : 32, gap: 24, maxWidth: 920, width: "100%", alignSelf: "center" }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: 6, minWidth: 0 }}>
-        <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 28, lineHeight: 36, fontWeight: "700", letterSpacing: -0.6 }}>{t("teamDirectory")}</Text>
+        <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 28, lineHeight: 36, fontWeight: "700", letterSpacing: -0.6 }}>{t("agentTeam")}</Text>
         <Note p={p}>{t("directoryIntro")}</Note>
       </View>
       <Action p={p} primary label={t("newTeam")} onPress={() => { setProjectQuery(""); setCreating(true); }} disabled={locked} />
