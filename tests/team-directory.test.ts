@@ -218,9 +218,11 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   h.setRecords([{ ...draft, planner }]);
   h.elements("Field")[0]!.props.onChange(" ");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusGenerating")));
+  assert.equal(h.elements("TeamGeneratingIndicator").length, 1);
   h.setRecords([{ ...draft, planner: { ...planner, status: "blocked" } }]);
   h.elements("Field")[0]!.props.onChange("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
+  assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
   h.elements("Field")[0]!.props.onChange(" ");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalReady")));

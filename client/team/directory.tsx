@@ -8,8 +8,9 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette } from "../theme";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, isTeamGenerating } from "./status";
+import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
+import { TeamGeneratingIndicator } from "./activity-indicator";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
@@ -150,9 +151,9 @@ function Directory(props: PluginScreenProps) {
       const expanded = expandedId === team.id;
       const state = teamDisplayState(team);
       const proposal = proposalState(team);
-      const statusLabel = t(isTeamGenerating(team) ? "statusGenerating" : proposal ?? TEAM_DISPLAY_STATUS[state]);
-      const tone = proposal === "proposalFailed" || state === "error" ? p.danger : proposal === "proposalBlocked" || state === "blocked" || state === "completion-pending" ? p.warning
-        : proposal === "proposalAnalyzing" || proposal === "proposalStarting" || state === "running" || state === "closing" ? p.running : state === "closed" ? p.success : p.muted;
+      const activity = teamActivity(team);
+      const statusLabel = t(activity === "generating" ? "statusGenerating" : proposal ?? (activity === "working" || activity === "reply" ? TEAM_ACTIVITY[activity].label : TEAM_DISPLAY_STATUS[state]));
+      const tone = activity ? p[TEAM_ACTIVITY[activity].tone] : state === "closed" ? p.success : p.muted;
       return <View key={team.id} testID="team-directory-row" style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 14, overflow: "hidden", backgroundColor: p.background }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 12 }}>
           <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: p.hover, alignItems: "center", justifyContent: "center" }}>
@@ -166,7 +167,7 @@ function Directory(props: PluginScreenProps) {
               <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
               <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running) })}</Note>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", backgroundColor: p.hover, paddingVertical: 3, paddingHorizontal: 7, borderRadius: 6 }}>
-                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />
+                {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />}
                 <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{statusLabel}</Text>
               </View>
             </View>

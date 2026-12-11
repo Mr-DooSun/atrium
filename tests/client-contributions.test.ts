@@ -140,6 +140,9 @@ test("team menu opens its directory without a selected project or workspace, and
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow" },
+      "./use-team-records": { useTeamRecords: () => ({ status: "ready", stream: "live", records: [] }) },
+      "../theme": { palette: () => ({}) },
+      "./status": { summarizeTeamActivity: () => [] },
       "./strings": { teamText: message },
       "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
       "./directory": { TeamDirectoryScreen: () => null },
@@ -149,12 +152,12 @@ test("team menu opens its directory without a selected project or workspace, and
     },
   });
   const opens: Any[] = [];
-  const menu = team.TeamDirectorySidebarItem({ currentScreen: null, openScreen: (screen: Any) => opens.push(screen) });
+  const menu = team.TeamDirectorySidebarItem({ host: { id: "host" }, theme: { colors: {} }, currentScreen: null, openScreen: (screen: Any) => opens.push(screen) });
   assert.equal(menu.props.active, false);
   assert.equal(menu.props.label, "agentTeam");
   menu.props.onPress();
   assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory" }));
-  const active = team.TeamDirectorySidebarItem({ currentScreen: { screenId: "team-directory" }, openScreen: () => undefined });
+  const active = team.TeamDirectorySidebarItem({ host: { id: "host" }, theme: { colors: {} }, currentScreen: { screenId: "team-directory" }, openScreen: () => undefined });
   assert.equal(active.props.active, true);
   const { client } = fakeClient();
   const cleanup = team.registerTeam(new Proxy(client, { get(target, key) {

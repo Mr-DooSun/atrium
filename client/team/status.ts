@@ -1,5 +1,6 @@
 import type { TeamMemberStatus, TeamRecord, TeamSessionStatus, TeamStatus, TeamWorktree } from "../../shared/team/model";
 import { proposalState } from "./form";
+import { teamDisplayState } from "../../shared/team/view";
 
 export const TEAM_STATUS = {
   draft: "statusDraft", starting: "statusStarting", active: "statusActive", paused: "statusPaused", "completion-pending": "statusCompletionPending",
@@ -33,3 +34,50 @@ export const TEAM_DISPLAY_STATUS = {
   "completion-pending": "statusCompletionPending", closing: "statusClosing",
   closed: "statusClosed", cancelled: "statusCancelled",
 } as const satisfies Record<import("../../shared/team/view").TeamDisplayState, string>;
+
+/** Compact, host-scoped activity for the directory and its sidebar entry. A genuinely
+ * blocked session is waiting for input; idle sessions and unassigned roles are not. */
+export const TEAM_ACTIVITY = {
+  reply: { label: "statusAwaitingReply", tone: "warning" },
+  approval: { label: "statusAwaitingApproval", tone: "warning" },
+  error: { label: "sessionFailed", tone: "danger" },
+  generating: { label: "statusGenerating", tone: "running" },
+  working: { label: "statusWorking", tone: "running" },
+  closing: { label: "statusClosing", tone: "running" },
+  paused: { label: "statusPaused", tone: "muted" },
+  idle: { label: "sessionIdle", tone: "muted" },
+} as const;
+export type TeamActivity = keyof typeof TEAM_ACTIVITY;
+
+export function teamActivity(team: TeamRecord): TeamActivity | null {
+  const proposal = proposalState(team);
+  if (proposal === "proposalBlocked") return "reply";
+  if (proposal === "proposalReady") return "approval";
+  if (proposal === "proposalFailed") return "error";
+  if (isTeamGenerating(team)) return "generating";
+  switch (teamDisplayState(team)) {
+    case "blocked": return "reply";
+    case "error": return "error";
+    case "completion-pending": return "approval";
+    case "running": return team.status === "starting" ? "generating" : "working";
+    case "closing": return "closing";
+    case "paused": return "paused";
+    case "waiting":
+    case "idle": return "idle";
+    default: return null;
+  }
+}
+
+/** Each current team contributes once. Ordered so requests for attention appear first. */
+export function summarizeTeamActivity(teams: readonly TeamRecord[], hostId: string) {
+  const counts = new Map<TeamActivity, number>();
+  for (const team of teams) {
+    if (team.hostId !== hostId) continue;
+    const activity = teamActivity(team);
+    if (activity) counts.set(activity, (counts.get(activity) ?? 0) + 1);
+  }
+  return (Object.keys(TEAM_ACTIVITY) as TeamActivity[]).flatMap(activity => {
+    const count = counts.get(activity);
+    return count ? [{ activity, count }] : [];
+  });
+}
