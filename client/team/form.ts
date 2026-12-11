@@ -1,4 +1,5 @@
-import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, leaderAiSource, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
+import type { AdjustedAiField } from "../../shared/team/ai-compat";
+import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 import { suggestTeamName } from "./team-name";
 
@@ -52,7 +53,12 @@ export function blankTeamForm(defaults: Pick<LastAiSelections, "plannerAi"> | nu
 
 /** False while the lead slot only holds the planner's own settings. */
 export function isLeaderChosen(composition: TeamComposition): boolean {
-  return leaderAiSource(composition) !== "inherited";
+  return !isLeaderUnchosen(composition);
+}
+
+/** Fields the server moved to the closest supported value for this role (null: the lead). */
+export function aiAdjustmentFields(composition: Pick<TeamComposition, "aiAdjustments">, roleId: string | null): AdjustedAiField[] {
+  return composition.aiAdjustments?.find(entry => entry.roleId === roleId)?.fields ?? [];
 }
 
 /** Editing the name makes it the user's; clearing it hands naming back to the goal/planner. */
@@ -80,12 +86,14 @@ export function roleForm(defaultAi: AiSelection | null): RoleForm {
 }
 
 const displayLimit = (limit: number | null): string | null => limit === null ? null : String(limit);
-export function editTeamForm(composition: TeamComposition): TeamForm {
+export function editTeamForm(stored: TeamComposition): TeamForm {
+  // Server corrections are a notice about the stored proposal; a saved edit never carries them.
+  const { aiAdjustments: _notice, ...composition } = stored;
   return {
     ...composition,
     // A lead nobody chose is only the planner's own settings. Show it as unchosen so the user (or
     // the planner) picks a lead deliberately; saving still stores the placeholder as "inherited".
-    ...(leaderAiSource(composition) === "inherited" ? { leaderAi: null, leaderAiSource: "inherited" as const } : {}),
+    ...(isLeaderUnchosen(composition) ? { leaderAi: null, leaderAiSource: "inherited" as const } : {}),
     limits: {
       concurrentMembers: displayLimit(composition.limits.concurrentMembers),
       totalMembers: displayLimit(composition.limits.totalMembers),

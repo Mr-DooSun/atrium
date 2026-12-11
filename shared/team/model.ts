@@ -60,6 +60,12 @@ export const TeamCompositionSchema = z.strictObject({
   leaderInstructions: z.string(),
   limits: TeamLimitsSchema,
   roles: z.array(TeamRoleSchema),
+  /** Values the server moved to the closest supported one when a proposal switched a profile.
+   * roleId null is the lead. Shown on the review screen; any saved user edit clears it. */
+  aiAdjustments: z.array(z.strictObject({
+    roleId: TeamIdSchema.nullable(),
+    fields: z.array(z.enum(["model", "thinking", "mode"])).min(1),
+  })).optional(),
 }).superRefine((composition, ctx) => {
   const seen = new Set<string>();
   for (const [index, role] of composition.roles.entries()) {
@@ -75,6 +81,12 @@ export type LeaderAiSource = NonNullable<TeamComposition["leaderAiSource"]>;
 export function leaderAiSource(composition: Pick<TeamComposition, "plannerAi" | "leaderAi" | "leaderAiSource">): LeaderAiSource {
   if (composition.leaderAiSource) return composition.leaderAiSource;
   return JSON.stringify(composition.leaderAi) === JSON.stringify(composition.plannerAi) ? "inherited" : "user";
+}
+
+/** A lead that must still be chosen before the team can start. Only an explicitly recorded
+ * placeholder counts: drafts saved before the source existed keep their lead as it was. */
+export function isLeaderUnchosen(composition: Pick<TeamComposition, "leaderAiSource">): boolean {
+  return composition.leaderAiSource === "inherited";
 }
 
 /** Team lifecycle is independent of the observed status of its sessions. */

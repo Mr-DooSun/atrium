@@ -99,12 +99,17 @@ export function validateCatalogSelection(catalog: readonly CatalogProvider[], se
 export function adaptCatalogSelection(catalog: readonly CatalogProvider[], previous: AiSelection, next: AiSelection): { selection: AiSelection; adjusted: AdjustedAiField[] } {
   const provider = catalog.find(entry => entry.id === next.providerId);
   if (!provider) return { selection: next, adjusted: [] };
-  const defaults = provider.models.filter(model => model.isDefault);
+  const defaultOf = (entry: CatalogProvider | undefined) => {
+    const defaults = entry?.models.filter(model => model.isDefault) ?? [];
+    return defaults.length === 1 ? defaults[0]!.id : null;
+  };
+  // A null model ran as the old profile's default; that is the model to keep.
+  const previousDefault = previous.modelId === null ? defaultOf(catalog.find(entry => entry.id === previous.providerId)) : null;
   return adaptAiSelection(previous, next.providerId, {
     models: provider.models.map(model => ({ id: model.id, thinkingOptionIds: model.thinkingOptionIds })),
-    defaultModelId: defaults.length === 1 ? defaults[0]!.id : null,
+    defaultModelId: defaultOf(provider),
     modeIds: provider.modes.map(mode => mode.id),
-  });
+  }, previousDefault);
 }
 
 /** New leads and roles run unattended by default (bypassPermissions / full-access when offered). */

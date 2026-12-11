@@ -78,12 +78,15 @@ export interface ProviderSwitch {
 /** Choosing another account profile changes only the profile. Model, reasoning and mode carry
  * over when the new profile supports them; otherwise the closest value is used and reported.
  * With nothing chosen before, a lead or role starts in the profile's unattended mode. */
-export function switchTeamProvider(previous: AiSelection | null, provider: TeamProvider, options: { defaultMode?: boolean } = {}): ProviderSwitch {
+export function switchTeamProvider(previous: AiSelection | null, provider: TeamProvider,
+  options: { defaultMode?: boolean; /** The profile being left, to resolve what its default model was. */ from?: TeamProvider } = {}): ProviderSwitch {
   if (previous === null) {
     const first = selectTeamProvider(provider.id);
     return { selection: options.defaultMode ? withTeamDefaultMode(first, provider.modes.map(mode => mode.id)) : first, adjusted: [] };
   }
-  return adaptAiSelection(previous, provider.id, profileChoices(provider));
+  const from = options.from?.id === previous.providerId ? options.from : undefined;
+  const previousDefault = previous.modelId === null && from ? selectedTeamModel(from, null)?.id ?? null : null;
+  return adaptAiSelection(previous, provider.id, profileChoices(provider), previousDefault);
 }
 
 /** A new lead or role leaves the mode at the provider default only if the user chose so. */

@@ -5,7 +5,7 @@ import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
-import { LIMIT_FIELDS, type TeamForm, type RoleForm } from "./form";
+import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
 import { isTeamAiSelectionAvailable, selectedTeamModel } from "./ai-selection";
 import { Action, Field, Note, TeamSection } from "./controls";
 import { teamText } from "./strings";
@@ -27,9 +27,9 @@ interface RoleEditor {
 }
 
 /** A roster row, not a separate dashboard card. The entire row expands for model and role edits. */
-function ProposalRole({ title, ai, instructions, permissions, leader = false, catalog, p, edit }: {
+function ProposalRole({ title, ai, instructions, permissions, leader = false, catalog, p, edit, adjusted = [] }: {
   title: string; ai: AiSelection | null; instructions: string; permissions?: TeamRolePermissions;
-  leader?: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor;
+  leader?: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor; adjusted?: readonly ("model" | "thinking" | "mode")[];
 }) {
   const { t } = useTranslation(teamText);
   const [expanded, setExpanded] = useState(!!edit && !title.trim());
@@ -56,6 +56,7 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
           <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{modelLabel} · {ai ? profileName(catalog, ai.providerId) : t("selectProvider")}</Text>
           {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, lineHeight: 19, marginTop: 2 }}>{instructions}</Text>}
           {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
+          {adjusted.length > 0 && <Note p={p}>{`${t("aiAdjusted")} ${adjusted.map(field => t(field === "thinking" ? "reasoning" : field)).join(" · ")}`}</Note>}
         </View>
         <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
       </View>
@@ -134,9 +135,9 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
     </View>}
     <TeamSection p={p} title={`${t("roles")} · ${shown.roles.length + 1}`}>
       <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: 12, overflow: "hidden" }}>
-        <ProposalRole leader title={t("leader")} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
+        <ProposalRole leader title={t("leader")} adjusted={aiAdjustmentFields(composition, null)} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
           edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
-        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
+        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} adjusted={aiAdjustmentFields(composition, role.id)} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
           edit={editor && { disabled: editor.disabled, onAiChange: ai => editor.onRolePatch(role.id, { ai }),
             onNameChange: name => editor.onRolePatch(role.id, { name }), onInstructionsChange: instructions => editor.onRolePatch(role.id, { instructions }),
             onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }), onRemove: () => editor.onRemoveRole(role.id),
