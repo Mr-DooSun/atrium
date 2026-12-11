@@ -91,6 +91,8 @@ test("session details name the AI by the catalog's labels, never by stored IDs o
   assert.deepEqual(proposalLogic.aiSummaryParts(set, providers, words), ["Claude profile B (claude-profile-b)", "Sonnet", "High", "Bypass"]);
   assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, providers, words), ["Claude profile B (claude-profile-b)", "Sonnet", "High", "modeChoiceRequired"]);
   assert.deepEqual(proposalLogic.aiSummaryParts({ ...set, modelId: null, thinkingOptionId: null, modeId: null }, providers, words), ["Claude profile B (claude-profile-b)", "providerDefault"]);
+  // No model chosen but an effort set: the default model's label for it, not the raw ID.
+  assert.deepEqual(proposalLogic.aiSummaryParts({ ...set, modelId: null, modeId: null }, providers, words), ["Claude profile B (claude-profile-b)", "providerDefault", "High"]);
   // Before the catalog loads (or for a profile that is gone) the IDs are the only names there are,
   // but the sentinel still reads as what to do.
   assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, null, words), ["claude-profile-b", "sonnet", "high", "modeChoiceRequired"]);

@@ -28,7 +28,8 @@ export function aiSummaryParts(ai: AiSelection, providers: readonly TeamProvider
   words: { providerDefault: string; modeChoiceRequired: string }): string[] {
   const provider = providers?.find(entry => entry.id === ai.providerId);
   const profile = provider && provider.label !== ai.providerId ? `${provider.label} (${ai.providerId})` : ai.providerId;
-  const model = provider && ai.modelId !== null ? selectedTeamModel(provider, ai.modelId) : undefined;
+  // With no model chosen the profile's default model (isDefault) still names the reasoning level.
+  const model = provider ? selectedTeamModel(provider, ai.modelId) : undefined;
   const modelLabel = ai.modelId === null ? words.providerDefault : model?.label ?? ai.modelId;
   const reasoning = ai.thinkingOptionId === null ? null
     : model?.thinkingOptions.find(option => option.id === ai.thinkingOptionId)?.label ?? ai.thinkingOptionId;
