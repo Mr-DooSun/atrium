@@ -11,6 +11,7 @@ import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
 import { TeamGeneratingIndicator } from "./activity-indicator";
+import { StatusRing } from "../marks";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
@@ -167,7 +168,7 @@ function Directory(props: PluginScreenProps) {
               <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
               <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running) })}</Note>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", backgroundColor: p.hover, paddingVertical: 3, paddingHorizontal: 7, borderRadius: 6 }}>
-                {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />}
+                {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <StatusRing color={tone} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />}
                 <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{statusLabel}</Text>
               </View>
             </View>

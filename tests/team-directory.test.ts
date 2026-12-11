@@ -251,3 +251,19 @@ test("a draft whose planner is still starting or designing shows as generating",
   assert.equal(status.teamStatusLabel(planner("blocked")), "statusDraft");
   assert.equal(status.teamStatusLabel(fixture("act", "p1", "active")), "statusActive");
 });
+
+
+test("working team rows reuse the chat session running ring and waiting rows do not animate", () => {
+  const h = setup();
+  const team = fixture("working", "p1", "active");
+  const leader = { id: "leader", ai, agentId: "leader-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
+  h.setRecords([{ ...team, leader }]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusWorking"));
+  assert.equal(h.elements("StatusRing").length, 1);
+  assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
+  h.setRecords([{ ...team, leader: { ...leader, status: "blocked" } }]);
+  h.elements("Field")[0]!.props.onChange("");
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  assert.equal(h.elements("StatusRing").length, 0);
+});

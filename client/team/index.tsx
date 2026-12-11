@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { palette } from "../theme";
 import { TEAM_ACTIVITY, summarizeTeamActivity } from "./status";
 import { TeamGeneratingIndicator } from "./activity-indicator";
+import { StatusRing } from "../marks";
 import { useTeamRecords } from "./use-team-records";
 import { TeamDirectoryScreen } from "./directory";
 import { onOpenTeamScreen } from "./open-bus";
@@ -32,7 +33,7 @@ export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, them
       const { label, tone } = TEAM_ACTIVITY[kind];
       const color = p[tone];
       return <View key={kind} testID={`team-sidebar-${kind}`} accessible accessibilityLabel={`${t(label)} ${count}`} style={{ flexDirection: "row", alignItems: "center", gap: 3, maxWidth: 184 }}>
-        {kind === "generating" ? <TeamGeneratingIndicator color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
+        {kind === "generating" ? <TeamGeneratingIndicator color={color} /> : kind === "working" ? <StatusRing color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
         <Text numberOfLines={1} style={{ color, fontSize: 11, flexShrink: 1 }}>{t(label)} {count}</Text>
       </View>;
     })}

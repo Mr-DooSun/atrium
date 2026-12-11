@@ -63,9 +63,13 @@ test("sidebar renders counts and spinner from live records, clears stale state a
   const badges = () => findAll(h.tree().props.trailing, el => el.props.accessibilityLabel != null).map(el => el.props.accessibilityLabel);
   assert.deepEqual(badges(), ["statusAwaitingReply 1", "statusGenerating 1", "statusWorking 1"]);
   assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "TeamGeneratingIndicator").length, 1);
+  const working = findAll(h.tree().props.trailing, el => typeName(el) === "StatusRing");
+  assert.equal(working.length, 1);
+  assert.equal(working[0]?.props.color, "blue");
   records = [active("idle")]; h.update(props);
   assert.deepEqual(badges(), ["sessionIdle 1"]);
   assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "TeamGeneratingIndicator").length, 0);
+  assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "StatusRing").length, 0);
   stream = "error"; h.update(props);
   assert.deepEqual(badges(), ["updatesUnavailable"]);
   stream = "live"; h.update({ ...props, host: { id: "other" } });
