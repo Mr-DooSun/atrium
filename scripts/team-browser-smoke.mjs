@@ -97,12 +97,13 @@ try {
   await page.locator("#overlay-root").getByText("Review sample source", { exact: true }).waitFor();
   await shot("03-session-inspector");
   await closeModal();
+  // Team actions other than the primary one are in the ⋯ menu named "팀 작업".
   await btn("팀 작업").click();
-  await btn("팀 일시 중단").click();
+  await page.getByRole("menuitem", { name: "팀 일시 중단", exact: true }).click();
   await btn("팀 재개").waitFor({ timeout: 20_000 });
   await shot("04-paused");
   await btn("팀 재개").click();
-  await btn("팀 일시 중단").waitFor({ timeout: 20_000 });
+  await btn("대화 열기").waitFor({ timeout: 20_000 });
   await directory();
   await openTeam("fixture-ui-completion");
   await btn("완료 승인 및 종료").click();
