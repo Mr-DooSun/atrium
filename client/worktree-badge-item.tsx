@@ -11,10 +11,12 @@ import { useWorktrees } from "./worktrees";
 
 function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) {
   const { t } = useTranslation(sidebarText);
-  const directory = useWorkspaces({
+  const key = useWorkspaces({
     where: (w) => w.id === workspaceId && w.hostId === host.id,
-    groupBy: (w) => w.directory,
+    // The row's own title is Paseo's: its custom title, else its name (often the branch).
+    groupBy: (w) => JSON.stringify([w.directory, w.title ?? w.name]),
   })[0]?.key;
+  const [directory, rowTitle] = key ? JSON.parse(key) as [string, string | null] : [undefined, null];
   // Workspace folders only: Paseo's rows are workspaces, never single agents.
   const worktrees = useWorktrees({ agents: false });
   const info = typeof directory === "string" ? worktrees.get(worktreeKey(host.id, directory)) ?? null : null;
@@ -22,11 +24,14 @@ function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProp
   if (!info || !spec) return null;
   const branch = spec.detached ? t("worktreeDetached", { head: spec.label }) : spec.label;
   const label = spec.folder ? t("worktreeLinked", { folder: spec.folder, branch }) : t("worktreeMain", { branch });
+  const chip = showsFolderChip(spec);
+  // A row already titled with its branch keeps only the icon: the same words twice say nothing.
+  const repeatsTitle = !chip && !spec.detached && spec.label === rowTitle;
   return (
     <WorkspaceRowBadge
       icon={spec.folder ? "FolderGit2" : "GitBranch"}
       // Branch only, in the row's quiet meta color: blue reads as a link or a running state.
-      label={showsFolderChip(spec) ? `${spec.folder} · ${branch}` : branch}
+      label={repeatsTitle ? undefined : chip ? `${spec.folder} · ${branch}` : branch}
       tone="muted"
       accessibilityLabel={`${label}. ${t("worktreePath", { path: info.worktreePath })}`}
     />
