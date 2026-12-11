@@ -441,13 +441,19 @@ const ROLE_HOLDING_STATUSES: ReadonlySet<TeamMember["status"]> = new Set(["queue
 
 type RoleHoldingTeam = Pick<TeamRecord, "members"> & { leader: Pick<TeamSession, "agentId"> | null };
 
-/** A queued request whose requesting session was replaced or ended can never start: queued work
- * never silently takes a new parent (operations.spawnMember). It must not keep a role occupied. */
-function orphanedReservation(team: RoleHoldingTeam, member: TeamMember): boolean {
-  if (member.status !== "queued" || !member.parentAgentId) return false;
+/** A reservation without an agent whose requesting session was replaced or ended. Its launch is
+ * never retried under a new parent (operations.spawnMember), so only the user can resolve it. */
+export function reservationParentReplaced(team: RoleHoldingTeam, member: TeamMember): boolean {
+  if (member.agentId || !member.parentAgentId || !["queued", "creating", "creation-failed"].includes(member.status)) return false;
   const parent = member.parentMemberId === null ? team.leader : team.members.find(candidate => candidate.id === member.parentMemberId);
   if (!parent || ("status" in parent && ["archived", "removed", "cancelled"].includes(parent.status as string))) return true;
   return parent.agentId !== member.parentAgentId;
+}
+
+/** A queued orphan certainly never started, so it holds no role and no lifetime slot. A creation
+ * attempt from a replaced requester might have produced an agent: it keeps both until archived. */
+export function orphanedReservation(team: RoleHoldingTeam, member: TeamMember): boolean {
+  return member.status === "queued" && reservationParentReplaced(team, member);
 }
 
 /** Members of a role that still hold it, oldest first. */

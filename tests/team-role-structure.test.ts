@@ -400,3 +400,49 @@ test("verifier (4): a creation-failed holder is retried by its own request ID; m
   const team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
   assert.equal(team.members[0].status, "running");
 });
+
+test("re-verify ①: a reservation orphaned by a lead replacement takes no total-limit slot and says it will never start", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1, totalMembers: 2 } });
+  saved(await f.operations.requestMember(f.leader, request("busy", verifier.id)));
+  let team = saved(await f.operations.requestMember(f.leader, request("old", owner.id)));
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  f.idle("busy");
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  const lead = f.actorOf(team, team.leader!.id, "leader");
+  const message = (await (await f.tools(lead)).get("team_message")!({ sessionId: "old", message: "next", messageId: "m" })).structuredContent as ToolContent;
+  assert.equal(message.code, "session-unavailable");
+  assert.equal(message.pendingRequestId, "old");
+  assert.doesNotMatch(message.guidance!, /starts on its own/);
+  assert.match(message.guidance!, /will never start/);
+  assert.match(message.guidance!, /ask the user to cancel \(archive\) it/i);
+  assert.match(message.guidance!, /new requestId/);
+  // The new lead can reassign at once: the orphan holds neither the role nor the last lifetime slot.
+  team = saved(await f.operations.requestMember(lead, request("new", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "new")?.status, "running");
+  assert.equal(team.members.find(entry => entry.id === "old")?.status, "queued");
+});
+
+test("re-verify ②: a creation-failed reservation from a replaced lead keeps the role and names the recovery that works", async t => {
+  const f = await fixture(t);
+  f.failCreate("old");
+  await f.operations.requestMember(f.leader, request("old", owner.id));
+  let team = await f.read();
+  assert.equal(team.members[0].status, "creation-failed");
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  const lead = f.actorOf(team, team.leader!.id, "leader");
+  const tools = await f.tools(lead);
+  // The creation may have produced an agent the SDK has not reported, so the role stays held.
+  const refused = (await tools.get("team_request_member")!(request("new", owner.id))).structuredContent as ToolContent;
+  assert.equal(refused.code, "role-has-member");
+  assert.equal(refused.pendingRequestId, "old");
+  assert.doesNotMatch(refused.guidance!, /Retry team_request_member with the same requestId/);
+  assert.match(refused.guidance!, /requester was replaced/);
+  assert.match(refused.guidance!, /ask the user to cancel \(archive\) it/i);
+  const message = (await tools.get("team_message")!({ sessionId: "old", message: "next", messageId: "m" })).structuredContent as ToolContent;
+  assert.match(message.guidance!, /ask the user to cancel \(archive\) it/i);
+  // Following that guidance works: archiving reconciles the reservation, then a new ID runs.
+  saved(await f.operations.sessionCommand(teamId, "old", "archive"));
+  team = saved(await f.operations.requestMember(lead, request("new", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "new")?.status, "running");
+});

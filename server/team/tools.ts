@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, roleStaffing, type TeamMember, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, reservationParentReplaced, roleStaffing, type TeamMember, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -48,9 +48,14 @@ const ROLE_HAS_MEMBER_GUIDANCE = "This role keeps one member. Send the work to s
 
 /** What an agent can actually do about a member: message it once it has a session, otherwise
  * wait for the queue or retry its own request. A pending member is never offered as a sessionId. */
-function memberGuidance(member: TeamMember, single: boolean): ErrorDetails {
+function memberGuidance(team: TeamRecord, member: TeamMember, single: boolean): ErrorDetails {
   const prefix = single ? "This role keeps one member. " : "";
   if (member.agentId && ["running", "blocked", "idle"].includes(member.status)) return { sessionId: member.id, guidance: ROLE_HAS_MEMBER_GUIDANCE };
+  // Its requester was replaced: the launch is never retried under a new parent, so neither the
+  // same requestId nor waiting helps. Only cancelling it (which reconciles any created agent) does.
+  if (reservationParentReplaced(team, member)) return { pendingRequestId: member.id, guidance: member.status === "queued"
+    ? `${prefix}Request ${member.id} was queued by a requester that has since been replaced, so it will never start. Ask the user to cancel (archive) it in the team screen if it is still listed, and request the work again with a new requestId.`
+    : `${prefix}Request ${member.id} has not started and its requester was replaced before its creation was confirmed, so it cannot be retried from here. Ask the user to cancel (archive) it in the team screen, then request the work again with a new requestId.` };
   if (member.status === "queued") return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: it is queued until a concurrency slot frees and then starts on its own. After it starts, send work to session ${member.id} with team_message. Retrying team_request_member with the same requestId and task only re-checks the queue.` };
   return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: its creation failed or is still in progress. Retry team_request_member with the same requestId and task to start it, then send work to session ${member.id} with team_message.` };
 }
@@ -140,7 +145,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
           if (code !== "role-has-member") return {};
           const team = await store.get(actor.teamId);
           const holder = team && liveSingleRoleMember(team, input.roleId);
-          return holder ? memberGuidance(holder, true) : { guidance: ROLE_HAS_MEMBER_GUIDANCE };
+          return holder ? memberGuidance(team, holder, true) : { guidance: ROLE_HAS_MEMBER_GUIDANCE };
         }),
     }),
     defineAgentTool({
@@ -157,11 +162,11 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
           // A replaced or returned member of a one-member role: point at the member that holds it now.
           if (code === "role-has-member") {
             const holder = liveSingleRoleMember(team, recipient.roleId);
-            return holder ? memberGuidance(holder, true) : {};
+            return holder ? memberGuidance(team, holder, true) : {};
           }
           // A member without a session yet cannot receive messages; say what will make it reachable.
           return !recipient.agentId && ["queued", "creating", "creation-failed"].includes(recipient.status)
-            ? memberGuidance(recipient, !!liveSingleRoleMember(team, recipient.roleId)) : {};
+            ? memberGuidance(team, recipient, roleStaffing(team.composition.roles.find(role => role.id === recipient.roleId) ?? {}) === "single") : {};
         }),
     }),
   ];

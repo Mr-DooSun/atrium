@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { completionActivity } from "../../shared/team/view";
 import { formatTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import {
-  evaluateMemberCreation, evaluateMemberRun, liveSingleRoleMember, roleHolders, roleStaffing, teamMemberCounts,
+  evaluateMemberCreation, evaluateMemberRun, liveSingleRoleMember, orphanedReservation, roleHolders, roleStaffing, teamMemberCounts,
   type TeamComposition, type TeamMember, type TeamRecord, type TeamRole, type TeamSession, type TeamWorktree,
   leaderAiSource, isLeaderUnchosen, TEAM_NAME_MAX,
 } from "../../shared/team/model";
@@ -607,7 +607,8 @@ export function createTeamOperations(deps: {
       const decision = evaluateMemberCreation(team, { roleId: request.roleId, parentMemberId, requiresNewWorktree });
       if (!decision.allowed && decision.reason !== "concurrent-limit") return refuse(decision.reason);
       const limit = team.composition.limits.totalMembers;
-      if (limit !== null && teamMemberCounts(team).total + team.members.filter(member => member.status === "queued").length >= limit)
+      // Queued requests reserve a lifetime slot, except an orphan that can never start.
+      if (limit !== null && teamMemberCounts(team).total + team.members.filter(member => member.status === "queued" && !orphanedReservation(team, member)).length >= limit)
         return refuse("total-limit");
       const role = team.composition.roles.find(candidate => candidate.id === request.roleId)!;
       let workspaceId = parent.workspaceId;

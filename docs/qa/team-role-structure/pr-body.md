@@ -64,6 +64,19 @@
   도구 설명(`:128`)과 리드 프롬프트(`server/team/operations.ts:145`)에도 `pendingRequestId`를 적었다.
 - 테스트: `tests/team-role-structure.test.ts:281, 320, 343, 367, 382`(검증관 `review:` 시나리오를 결함이 없어야 하는 기대값으로 옮김) + 점유 규칙 단위 테스트.
 
+## 독립 검증 재검증 조건 반영 (3번째 커밋)
+
+재검증 결과는 조건부 통과였다. 남은 2건은 리드가 바뀐 뒤 고아가 된 예약 문제였다.
+
+- **① 고아 queued 예약이 누적 한도의 마지막 자리를 차지함.** 부모가 바뀐 queued 예약은 다시는 시작하지 않는다. 그래서 역할 점유와 함께
+  누적 한도 계산에서도 뺀다(`shared/team/model.ts` `orphanedReservation`, `server/team/operations.ts` requestMember의 total-limit 검사).
+  이 예약에 보낸 `team_message` 안내도 "스스로 시작"에서 "다시는 시작하지 않으니 사용자에게 취소(보관)를 요청하고 새 요청 ID로"로 바꿨다.
+- **② 리드가 바뀐 뒤 creation-failed 예약에 대한 안내가 막다른 길.** 생성 결과가 불확실해 중복 위험이 있으므로 점유와 누적 한도는 유지한다.
+  안내만 실제로 되는 복구로 바꿨다: "요청자가 교체되어 여기서는 재시도할 수 없다. 사용자에게 취소(보관)를 요청한 뒤 새 요청 ID로"
+  (`server/team/tools.ts` `memberGuidance`, `shared/team/model.ts` `reservationParentReplaced`). 보관은 SDK와 먼저 맞춰 본 뒤 취소하므로 중복이 생기지 않는다.
+  보관 뒤 새 ID 요청이 running이 되는 것까지 테스트한다.
+- 테스트: `tests/team-role-structure.test.ts`의 "re-verify ①", "re-verify ②"(검증관 `edge:` 시나리오를 고친 기대값으로). 정책은 설계 9.5 "구현하며 정한 정책"에 적었다.
+
 ## 테스트
 
 먼저 실패하게 쓴 테스트(구현 전 `liveSingleRoleMember` export 없음으로 실패 확인):
@@ -77,7 +90,7 @@ exit 0
 $ npm run typecheck:tests  # atrium + toolbox tests
 exit 0
 $ npm test
-test:atrium   ℹ tests 1084  ℹ pass 1084  ℹ fail 0
+test:atrium   ℹ tests 1086  ℹ pass 1086  ℹ fail 0
 test:toolbox  ℹ tests 307   ℹ pass 307   ℹ fail 0
 ```
 
