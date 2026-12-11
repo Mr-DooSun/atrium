@@ -11,9 +11,9 @@ const workspace: WorkspaceRef = { kind: "workspace", key: "workspace", id: "work
 const other: WorkspaceRef = { kind: "workspace", key: "other-tree", id: "other-tree", hostId };
 const project: ProjectRef = { kind: "project", key: "project", id: "project", hostId };
 const target: ArchiveTarget = { kind: "workspace", ref: workspace, rootAgent: agent, worktree: true, hasChanges: true, emptied: { refs: [other], worktrees: 1 } };
-const ordinary: TeamArchivePlan = { kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: [agent.id], blockedReason: null };
-const close: TeamArchivePlan = { kind: "close", teamId: "team", revision: 7, sessionId: null, agentIds: [agent.id, "detached-member"], blockedReason: null };
-const member: TeamArchivePlan = { kind: "member", teamId: "team", revision: 7, sessionId: "member-session", agentIds: ["detached-member"], blockedReason: null };
+const ordinary: TeamArchivePlan = { kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: [agent.id], extraAgentIds: [], blockedReason: null };
+const close: TeamArchivePlan = { kind: "close", teamId: "team", revision: 7, sessionId: null, agentIds: [agent.id, "detached-member"], extraAgentIds: [], blockedReason: null };
+const member: TeamArchivePlan = { kind: "member", teamId: "team", revision: 7, sessionId: "member-session", agentIds: ["detached-member"], extraAgentIds: [], blockedReason: null };
 
 interface HarnessOptions {
   target?: ArchiveTarget;
@@ -136,6 +136,31 @@ test("busy, permission, foreign descendants, shared or historical targets cannot
     await h.confirm();
     assert.equal(h.calls.length, 1);
   }
+});
+
+test("sessions opened under the team can be archived along only after the user agrees", async () => {
+  const asking = { ...close, extraAgentIds: ["helper"], blockedReason: "foreign-descendants" as const };
+  const agreed = { ...close, extraAgentIds: ["helper"] };
+  const h = harness({
+    preview: input => ({ status: "ready", plan: (input as { includeDescendants?: boolean }).includeDescendants ? agreed : asking }),
+    execute: () => ({ status: "completed", team: { status: "closed", members: [], previousLeaders: [], planner: null } }),
+  });
+  await h.begin();
+  const state = h.state.tree();
+  assert.equal(state.consent, true);
+  assert.equal(state.confirmHidden, false, "the one resolvable block offers its action");
+  assert.deepEqual(state.extraTitles, ["archiveUntitledSession"], "an untitled session is named as such, never by its ID");
+  await h.confirm();
+  const previews = h.calls.filter(call => call[0] === "preview").map(call => call[1]);
+  assert.deepEqual(previews.at(-1), { hostId, kind: "workspace", id: workspace.id, includeDescendants: true });
+  const executed = h.calls.find(call => call[0] === "execute")?.[1] as { includeDescendants?: boolean; plan: TeamArchivePlan };
+  assert.equal(executed.includeDescendants, true);
+  assert.deepEqual(executed.plan, agreed);
+
+  // If the sessions changed after the dialog opened, nothing runs and the new plan is shown.
+  const changed = harness({ preview: input => ({ status: "ready", plan: (input as { includeDescendants?: boolean }).includeDescendants ? { ...agreed, extraAgentIds: ["helper", "new"] } : asking }) });
+  await changed.begin(); await changed.confirm();
+  assert.equal(changed.calls.some(call => call[0] === "execute"), false);
 });
 
 test("unavailable RPC, unknown host and remote team evidence fail closed", async () => {

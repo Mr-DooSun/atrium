@@ -17,7 +17,7 @@ const busy = (agent: Agent) => !agent.archivedAt && (!["idle", "closed", "error"
 export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly TeamRecord[], agents: readonly Agent[], workspaces: readonly Workspace[]): TeamArchivePlan {
   const hostTeams = teams.filter(team => team.hostId === target.hostId);
   const plain = (blockedReason: TeamArchivePlan["blockedReason"] = null, agentIds: string[] = []): TeamArchivePlan => ({
-    kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: agentIds.sort(), blockedReason,
+    kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: agentIds.sort(), extraAgentIds: [], blockedReason,
   });
   const records = hostTeams.flatMap(team => sessionEntries(team).map(({session, kind}) => ({team, session, kind,
     agentId: plannedAgentId(team.hostId, team.id, session.id)})));
@@ -63,13 +63,19 @@ export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly 
   const actual = active.filter(a => ids.has(a.id));
   const plan: TeamArchivePlan = {kind, teamId: team.id, revision: team.revision,
     sessionId: kind === "member" ? entry!.session.id : null,
-    agentIds: actual.map(a => a.id).sort(), blockedReason: null};
+    agentIds: actual.map(a => a.id).sort(), extraAgentIds: [], blockedReason: null};
   if (terminal(team) || entry && historical(entry.session.status)) return {...plan, blockedReason: "historical-session"};
   if (selected.some(r => r.session.agentId !== null && r.session.agentId !== r.agentId) ||
       actual.some(a => members(a.id).length !== 1 || selected.find(r => r.agentId === a.id)?.session.workspaceId !== a.workspaceId))
     return {...plan, blockedReason: "ambiguous"};
-  if (actual.some(a => descendants(a.id).some(child => !ids.has(child.id)))) return {...plan, blockedReason: "foreign-descendants"};
-  if (actual.some(busy) || selected.some(r => !historical(r.session.status) && !!r.session.pendingMessage)) return {...plan, blockedReason: "busy"};
-  if (kind === "member" && team.status === "closing") return {...plan, blockedReason: "unavailable"};
-  return plan;
+  const extra = [...new Map(actual.flatMap(a => descendants(a.id)).filter(child => !ids.has(child.id)).map(a => [a.id, a])).values()];
+  // Another team's session (or one claiming to be) under ours is never archived along.
+  if (extra.some(a => members(a.id).length || hasTeamOwnershipHint(a) || !!a.workspaceId && owners(a.workspaceId).some(other => other.id !== team!.id)))
+    return {...plan, blockedReason: "foreign-descendants"};
+  const withExtra = {...plan, extraAgentIds: extra.map(a => a.id).sort()};
+  if (actual.some(busy) || extra.some(busy) || selected.some(r => !historical(r.session.status) && !!r.session.pendingMessage)) return {...withExtra, blockedReason: "busy"};
+  // A session nobody has written to holds no work; one that was used needs the user's consent.
+  if (!target.includeDescendants && extra.some(a => a.lastUserMessageAt != null)) return {...withExtra, blockedReason: "foreign-descendants"};
+  if (kind === "member" && team.status === "closing") return {...withExtra, blockedReason: "unavailable"};
+  return withExtra;
 }
