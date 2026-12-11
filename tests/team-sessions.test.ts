@@ -576,3 +576,10 @@ test("owner archive alone may settle a verified live detached member without rea
   assert.equal((await f.adapter.archive(member, true)).status, "archived");
   assert.deepEqual(f.archived, [agentId]);
 });
+
+test("an unselected execution mode is never launched (no provider-default fallback)", async () => {
+  const f = fake();
+  await assert.rejects(f.adapter.createSession({ ...leader, ai: { ...leader.ai, modeId: "atrium:choose-mode" } }),
+    (error: unknown) => error instanceof TeamSdkError && error.code === "mode-required");
+  assert.equal(f.agentCreates.length, 0);
+});

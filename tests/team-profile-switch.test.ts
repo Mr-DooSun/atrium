@@ -27,19 +27,19 @@ test("PB1 Opus 5.5 / High / Bypass -> PB4 keeps model, reasoning and mode", () =
   assert.deepEqual(selection.switchTeamProvider(defaults, find("claude-pb4")).selection, { ...defaults, providerId: "claude-pb4" });
 });
 
-test("unsupported values move to the closest supported value and are reported", () => {
+test("unsupported model and effort move to the closest value; an unmatched mode is left to choose", () => {
   const switched = selection.switchTeamProvider(pb1, find("claude-small"));
   // Opus is missing: the shared family name picks Sonnet. High -> Medium (nearest lower on a tie).
-  // Bypass is missing: acceptEdits is the closest permission level, never a stricter "plan".
-  assert.deepEqual(switched.selection, { providerId: "claude-small", modelId: "claude-sonnet-5-5", thinkingOptionId: "medium", modeId: "acceptEdits" });
+  // Bypass is missing and the profile has no unattended mode: modes are never guessed.
+  assert.deepEqual(switched.selection, { providerId: "claude-small", modelId: "claude-sonnet-5-5", thinkingOptionId: "medium", modeId: selection.MODE_UNSELECTED });
   assert.deepEqual(switched.adjusted, ["model", "thinking", "mode"]);
   // Across families: no shared model name -> the profile default (whose efforts are medium/xhigh:
   // high is equally far from both, so the lower one); bypassPermissions -> full-access.
   const codex = selection.switchTeamProvider(pb1, find("codex"));
   assert.deepEqual(codex.selection, { providerId: "codex", modelId: null, thinkingOptionId: "medium", modeId: "full-access" });
   assert.deepEqual(codex.adjusted, ["model", "thinking", "mode"]);
-  // Unknown values with no rank fall back to the provider default rather than a guess.
-  assert.deepEqual(adaptAiSelection({ ...pb1, modeId: "custom" }, "codex", { models: [], defaultModelId: null, modeIds: ["auto"] }).selection.modeId, null);
+  // An unknown mode is never replaced by a guess or by the provider default.
+  assert.deepEqual(adaptAiSelection({ ...pb1, modeId: "custom" }, "codex", { models: [], defaultModelId: null, modeIds: ["auto"] }).selection.modeId, selection.MODE_UNSELECTED);
 });
 
 type SelectorModule = typeof import("../client/team/ai-select.tsx");

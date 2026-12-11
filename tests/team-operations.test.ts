@@ -164,7 +164,8 @@ test("planner proposes only a draft, approval archives planner and starts only l
   // The prompt describes the lead's provenance but never quotes an AI selection that could anchor role choices.
   assert.ok(!planner.planner!.launchPrompt!.includes(JSON.stringify(composition.leaderAi)));
   assert.ok(!planner.planner!.launchPrompt!.includes(composition.leaderAi.providerId));
-  assert.match(planner.planner!.launchPrompt!, /Lead \(coordinator\) AI: not chosen yet/);
+  // A lead saved before the source was recorded is the user's lead (review decision D).
+  assert.match(planner.planner!.launchPrompt!, /Lead \(coordinator\) AI: chosen by the user/);
   const actor = f.actor(planner, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, workspaceId)?.kind, "planner");
   assert.equal(findTeamActor([planner], actor.agentId, "foreign-workspace"), null);
@@ -395,7 +396,7 @@ test("agent-open tools are scoped to persisted identity and recheck callers at e
   assert.match(JSON.stringify(roster.structuredContent), /providerCatalog.*example-profile.*example-model/);
   const rosterResult = (roster.structuredContent as { result: Record<string, unknown> }).result;
   assert.equal("plannerAi" in rosterResult, false);
-  assert.equal(rosterResult.leaderAiSource, "inherited");
+  assert.equal(rosterResult.leaderAiSource, "user");
   // A draft saved before the source was recorded keeps its lead as stored; only an explicitly
   // inherited lead is hidden (see team-leader-ai.test.ts).
   assert.deepEqual(rosterResult.leaderAi, ai);
@@ -832,8 +833,9 @@ test("lead provenance: a user-chosen lead is described without IDs, a remembered
   assert.equal(relead.composition.leaderAiSource, "planner");
 });
 
-test("legacy drafts without a recorded source treat a lead equal to the planner as inherited", () => {
-  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai }), "inherited");
+test("legacy drafts without a recorded source keep their lead as the user's, even when it equals the planner", () => {
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai }), "user");
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: { ...ai, providerId: "other" } }), "user");
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "planner" }), "planner");
+  assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "inherited" }), "inherited");
 });

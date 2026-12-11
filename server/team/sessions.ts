@@ -1,3 +1,4 @@
+import { isModeUnselected } from "../../shared/team/ai-compat";
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
@@ -62,7 +63,7 @@ export interface TeamWorktreeObservation {
 
 export type TeamSdkErrorCode = "other-host" | "invalid-target" | "workspace-unavailable" |
   "agent-unavailable" | "ownership-mismatch" | "provider-unavailable" | "invalid-model" |
-  "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed";
+  "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed" | "mode-required";
 
 export class TeamSdkError extends Error {
   constructor(readonly code: TeamSdkErrorCode) { super(code); }
@@ -462,6 +463,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
 
   async function selectConfig(ai: AiSelection, cwd: string) {
     if (!AiSelectionSchema.safeParse(ai).success) refuse("invalid-model");
+    // Last line of defense: a mode left for the user to choose is never sent or omitted.
+    if (isModeUnselected(ai)) refuse("mode-required");
     const result = await sdk(() => paseo.providers.listModels(ai.providerId, { cwd }));
     if (result.error || result.provider !== ai.providerId) refuse("provider-unavailable");
     const models = (result.models ?? []).filter((item) =>

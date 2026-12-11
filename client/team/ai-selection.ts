@@ -97,6 +97,7 @@ export function withTeamDefaultModeFor(providers: readonly TeamProvider[], selec
 }
 
 export { teamDefaultModeId };
+export { isModeUnselected, MODE_UNSELECTED } from "../../shared/team/ai-compat";
 
 export function selectTeamModel(selection: AiSelection, modelId: string | null): AiSelection {
   return { ...selection, modelId, thinkingOptionId: null };

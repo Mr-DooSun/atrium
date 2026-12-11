@@ -1,4 +1,4 @@
-import type { AdjustedAiField } from "../../shared/team/ai-compat";
+import { isModeUnselected, type AdjustedAiField } from "../../shared/team/ai-compat";
 import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 import { suggestTeamName } from "./team-name";
@@ -54,6 +54,11 @@ export function blankTeamForm(defaults: Pick<LastAiSelections, "plannerAi"> | nu
 /** False while the lead slot only holds the planner's own settings. */
 export function isLeaderChosen(composition: TeamComposition): boolean {
   return !isLeaderUnchosen(composition);
+}
+
+/** True when a lead or role has an execution mode left for the user to choose (start is refused). */
+export function needsModeChoice(composition: Pick<TeamComposition, "leaderAi" | "roles">): boolean {
+  return [composition.leaderAi, ...composition.roles.map(role => role.ai)].some(isModeUnselected);
 }
 
 /** Fields the server moved to the closest supported value for this role (null: the lead). */

@@ -1,6 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { AiSelectionSchema, type AiSelection } from "../../shared/team/model";
-import { adaptAiSelection, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField } from "../../shared/team/ai-compat";
+import { adaptAiSelection, isModeUnselected, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField } from "../../shared/team/ai-compat";
 import { TeamSdkError } from "./sessions";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -88,7 +88,8 @@ export function validateCatalogSelection(catalog: readonly CatalogProvider[], se
   if (!provider) throw new TeamSdkError("provider-unavailable");
   const model = selectedCatalogModel(provider, selection);
   if (!model || (selection.thinkingOptionId !== null && !model.thinkingOptionIds.includes(selection.thinkingOptionId)) ||
-      (selection.modeId !== null && !provider.modes.some(mode => mode.id === selection.modeId))) {
+      // A mode left for the user to choose may be saved in a draft; starting it is refused elsewhere.
+      (selection.modeId !== null && !isModeUnselected(selection) && !provider.modes.some(mode => mode.id === selection.modeId))) {
     throw new TeamSdkError("invalid-model");
   }
   return model;

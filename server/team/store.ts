@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -27,11 +26,9 @@ function serialize<T>(file: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-const Envelope = z.object({ version: z.literal(1), hostId: z.string(), teams: z.array(z.unknown()) });
-const reported = new Set<string>();
-
 /** Records saved before the lead had its own selection only had a planner. That planner's settings
- * were the lead, so read them as an unchosen (inherited) lead rather than rejecting the record. */
+ * were the lead, so read them as an unchosen (inherited) lead. This is an old format, not
+ * corruption; every other invalid record still fails the whole store closed. */
 function migrateRecord(entry: unknown): unknown {
   if (!entry || typeof entry !== "object") return entry;
   const record = entry as { composition?: Record<string, unknown> };
@@ -40,22 +37,10 @@ function migrateRecord(entry: unknown): unknown {
   return { ...record, composition: { ...composition, leaderAi: composition.plannerAi, leaderAiSource: "inherited" } };
 }
 
-function recordId(entry: unknown): string | null {
-  const id = entry && typeof entry === "object" ? (entry as { id?: unknown }).id : undefined;
-  return typeof id === "string" ? id : null;
-}
-
-/** Split stored entries into readable records and unreadable ones that are kept verbatim. */
-function readEntries(text: string, hostId: string): { teams: TeamRecord[]; kept: unknown[] } {
-  const envelope = Envelope.safeParse(JSON.parse(text));
-  if (!envelope.success || envelope.data.hostId !== hostId) throw new Error("envelope");
-  const teams: TeamRecord[] = [];
-  const kept: unknown[] = [];
-  for (const entry of envelope.data.teams) {
-    const parsed = TeamRecordSchema.safeParse(migrateRecord(entry));
-    if (parsed.success) teams.push(parsed.data); else kept.push(entry);
-  }
-  return { teams, kept };
+function migrateCollection(data: unknown): unknown {
+  if (!data || typeof data !== "object" || !Array.isArray((data as { teams?: unknown }).teams)) return data;
+  const collection = data as { teams: unknown[] };
+  return { ...collection, teams: collection.teams.map(migrateRecord) };
 }
 
 export function teamStorePath(home: string, hostId: string): string {
@@ -74,31 +59,13 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return structuredClone(empty);
       throw new TeamStoreError("storage-unavailable");
     }
-    // A bad version, identity, JSON payload or a conflict between records is corruption of the
-    // whole file. One unreadable record only hides that record: it is logged, kept verbatim on
-    // every later write and its ID stays reserved. Never reset or drop records.
+    // A bad schema, version, identity or JSON payload is corruption. Never reset or drop records.
+    // (Record-level isolation is deferred: it must be designed together with cleanup ownership.)
     try {
-      const { teams, kept } = readEntries(text, hostId);
-      const stored = TeamCollectionSchema.parse({ version: 1, hostId, teams });
-      for (const entry of kept) {
-        const key = file + "\0" + (recordId(entry) ?? "?");
-        if (reported.has(key)) continue;
-        reported.add(key);
-        console.warn(`Atrium team store: skipped an unreadable team record (${String(recordId(entry) ?? "no ID").slice(0, 128)}); it is kept unchanged.`);
-      }
+      const stored = TeamCollectionSchema.parse(migrateCollection(JSON.parse(text)));
+      if (stored.hostId !== hostId) throw new Error("foreign-host");
       return stored;
     } catch { throw new TeamStoreError("storage-corrupt"); }
-  }
-
-  /** Unreadable entries currently in the file, to be written back unchanged. */
-  async function keptEntries(): Promise<unknown[]> {
-    let text: string;
-    try { text = await readFile(file, "utf8"); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw new TeamStoreError("storage-unavailable");
-    }
-    try { return readEntries(text, hostId).kept; } catch { throw new TeamStoreError("storage-corrupt"); }
   }
 
   async function get(id: string): Promise<TeamRecord | null> {
@@ -108,14 +75,11 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
   async function write(collection: TeamCollection): Promise<void> {
     const data = TeamCollectionSchema.safeParse(collection);
     if (!data.success || data.data.hostId !== hostId) throw new TeamStoreError("invalid-team");
-    const kept = await keptEntries();
-    const reserved = new Set(kept.map(recordId).filter((id): id is string => id !== null));
-    if (data.data.teams.some(team => reserved.has(team.id))) throw new TeamStoreError("invalid-team");
     const temp = file + "." + randomUUID() + ".tmp";
     try {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const handle = await open(temp, "wx", 0o600);
-      try { await handle.writeFile(JSON.stringify({ ...data.data, teams: [...data.data.teams, ...kept] }), "utf8"); await handle.sync(); }
+      try { await handle.writeFile(JSON.stringify(data.data), "utf8"); await handle.sync(); }
       finally { await handle.close(); }
       await rename(temp, file);
       if (process.platform !== "win32") {

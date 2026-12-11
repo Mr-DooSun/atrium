@@ -10,21 +10,40 @@ import * as form from "../client/team/form.ts";
 import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
 import { createTeamStore } from "../server/team/store.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
+import { leaderAiSource } from "../shared/team/model.ts";
 import { claudeProfile, composition, gpt, pb1, plannerFixture, role, saved } from "./helpers/team-planner.ts";
 
-// 1. A closest-value search never widens what runs without approval.
-test("review 1: a mode switch never widens permissions; dontAsk falls back to an asking mode", () => {
-  const to = (modeIds: string[], modeId: string) =>
+// Review 2-A. Mode IDs mean different things per provider, so modes are never ranked. A mode is
+// kept, mapped team-default to team-default, or left unselected (and the team cannot start).
+const UNSELECTED = "atrium:choose-mode";
+test("review 2-A: a mode is kept, mapped between unattended team defaults, or left for the user to choose", () => {
+  const to = (modeIds: string[], modeId: string | null) =>
     adaptAiSelection({ ...pb1, modeId }, "target", { models: [{ id: pb1.modelId!, thinkingOptionIds: ["high"] }], defaultModelId: null, modeIds });
-  // dontAsk denies anything not pre-approved; bypassPermissions would approve everything.
-  assert.deepEqual(to(["default", "bypassPermissions"], "dontAsk"), { selection: { ...pb1, providerId: "target", modeId: "default" }, adjusted: ["mode"] });
-  assert.equal(to(["default", "bypassPermissions"], "plan").selection.modeId, "default");
-  assert.equal(to(["plan", "bypassPermissions"], "acceptEdits").selection.modeId, "plan");
-  // Nothing at or below the old level and no asking mode: leave it to the provider default.
-  assert.deepEqual(to(["bypassPermissions"], "acceptEdits").selection.modeId, null);
-  // Equal or narrower values are still preferred, and an explicit match is untouched.
-  assert.equal(to(["auto", "full-access"], "bypassPermissions").selection.modeId, "full-access");
-  assert.deepEqual(to(["default", "bypassPermissions"], "bypassPermissions").adjusted, []);
+  assert.deepEqual(to(["plan", "default", "bypassPermissions"], "plan"), { selection: { ...pb1, providerId: "target", modeId: "plan" }, adjusted: [] });
+  assert.deepEqual(to(["auto", "auto-review", "full-access"], "bypassPermissions"), { selection: { ...pb1, providerId: "target", modeId: "full-access" }, adjusted: ["mode"] });
+  assert.equal(to(["plan", "default", "bypassPermissions"], "full-access").selection.modeId, "bypassPermissions");
+  // acceptEdits is not Claude auto; dontAsk is not any asking mode; no guess, never null.
+  for (const [modes, mode] of [[["default", "auto", "bypassPermissions"], "acceptEdits"], [["bypassPermissions"], "dontAsk"], [["auto", "full-access"], "default"], [["default"], "bypassPermissions"]] as const) {
+    assert.deepEqual(to([...modes], mode), { selection: { ...pb1, providerId: "target", modeId: UNSELECTED }, adjusted: ["mode"] }, `${mode} -> ${modes}`);
+  }
+  // An explicit "provider default" stays the user's choice.
+  assert.deepEqual(to(["auto"], null).selection.modeId, null);
+  // An unselected mode is never an available, launchable selection.
+  const providers = selection.teamProviders([claudeProfile("claude-pb1")]);
+  assert.equal(selection.isTeamAiSelectionAvailable(providers, { ...pb1, modeId: UNSELECTED }), false);
+});
+
+test("review 2-A: the server saves an unselected mode from a profile switch but refuses to start or update with it", async t => {
+  const narrow = projectProviderCatalog([claudeProfile("claude-narrow", { modes: [{ id: "default", label: "Ask" }] } as never)]);
+  const f = await plannerFixture(t, composition({ leaderAi: gpt, leaderAiSource: "user", leaderInstructions: "Lead.", roles: [role("fix", pb1), role("check", gpt)] }),
+    undefined, catalog => [...catalog, ...narrow]);
+  const moved = saved(await f.operations.propose(f.actor, { leaderInstructions: "Lead.", roles: [role("fix", { ...pb1, providerId: "claude-narrow" }), role("check", gpt)] }));
+  assert.equal(moved.composition.roles[0]!.ai.modeId, UNSELECTED);
+  assert.deepEqual(moved.composition.aiAdjustments, [{ roleId: "fix", fields: ["mode"] }]);
+  const before = await f.read();
+  assert.deepEqual(await f.operations.approve("team", before.revision), { status: "error", code: "mode-required" });
+  const after = await f.read();
+  assert.deepEqual([after.revision, after.workspaceId, after.leader], [before.revision, before.workspaceId, null]);
 });
 
 // 2. The server refuses to start a lead nobody chose, whatever the client shows.
@@ -86,34 +105,53 @@ test("review 5: server-side corrections are recorded for the review notice and c
   assert.equal("aiAdjustments" in unchanged.composition, false);
 });
 
-// 6. One unreadable record must not take every team down, and must never be lost.
-test("review 6: an invalid record is skipped and preserved; a record from before leaderAi existed is migrated", async t => {
+// Review 2-B. Record-level isolation is deferred: an unreadable record fails the store closed as
+// before. A record from before leaderAi existed is an old format, not corruption, and is migrated.
+test("review 2-B: an unreadable record keeps the store closed; a record from before leaderAi existed is migrated", async t => {
   const folder = await mkdtemp(join(tmpdir(), "atrium-store-review-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, "teams.json");
   const now = "2026-12-11T00:00:00.000Z";
   const draft = (id: string) => JSON.parse(JSON.stringify(createTeamDraft({ id, projectId: "project", workspaceId: null, hostId: "host", createdAt: now, composition: composition() })));
-  const good = draft("good");
   const old = draft("old");
   delete old.composition.leaderAi;
   delete old.composition.leaderAiSource;
-  const broken = { ...draft("broken"), status: "not-a-status" };
-  await writeFile(file, JSON.stringify({ version: 1, hostId: "host", teams: [good, old, broken] }));
-  const warnings: unknown[] = [];
-  const warn = console.warn;
-  console.warn = (...args: unknown[]) => { warnings.push(args.join(" ")); };
-  t.after(() => { console.warn = warn; });
+  await writeFile(file, JSON.stringify({ version: 1, hostId: "host", teams: [draft("good"), old] }));
   const store = createTeamStore(file, "host", () => now);
   const teams = (await store.list()).teams;
   assert.deepEqual(teams.map(team => team.id), ["good", "old"]);
   const migrated = teams.find(team => team.id === "old")!.composition;
   assert.deepEqual([migrated.leaderAi, migrated.leaderAiSource], [migrated.plannerAi, "inherited"]);
-  assert.ok(warnings.some(line => String(line).includes("broken")), "the skipped record is logged by ID");
-  // Writing another team keeps the unreadable record byte-for-byte in the file.
-  await store.create({ id: "new", projectId: "project", workspaceId: null, composition: composition() });
-  const stored = JSON.parse(await readFile(file, "utf8")) as { teams: { id: string }[] };
-  assert.deepEqual(stored.teams.map(team => team.id).sort(), ["broken", "good", "new", "old"]);
-  assert.deepEqual(stored.teams.find(team => team.id === "broken"), broken);
-  // Its ID stays reserved: a new team cannot silently shadow it.
-  await assert.rejects(store.create({ id: "broken", projectId: "project", workspaceId: null, composition: composition() }), /invalid-team/);
+
+  const broken = JSON.stringify({ version: 1, hostId: "host", teams: [draft("good"), { ...draft("broken"), status: "not-a-status" }] });
+  await writeFile(file, broken);
+  await assert.rejects(store.list(), /storage-corrupt/);
+  await assert.rejects(store.create({ id: "new", projectId: "project", workspaceId: null, composition: composition() }), /storage-corrupt/);
+  assert.equal(await readFile(file, "utf8"), broken);
+});
+
+// Review 2-C. A refused start changes nothing: no workspace, no revision.
+test("review 2-C: approve refuses an unchosen lead before allocating a workspace or saving", async t => {
+  const f = await plannerFixture(t, composition({ plannerAi: gpt, leaderAi: gpt, leaderInstructions: "Lead.", roles: [role("fix", pb1)] }),
+    undefined, undefined, { startPlanner: false });
+  const before = await f.read();
+  assert.equal(before.workspaceId, null);
+  assert.deepEqual(await f.operations.approve("team", before.revision), { status: "error", code: "leader-ai-required" });
+  const after = await f.read();
+  assert.deepEqual([after.revision, after.workspaceId], [before.revision, null]);
+});
+
+// Review 2-D. A lead without a recorded source was chosen before sources existed: it counts as
+// the user's lead everywhere (screen, approve, planner instructions, roster, re-proposal).
+test("review 2-D: a lead with no recorded source is the user's lead in every view", async t => {
+  const { leaderAiSource: _source, ...legacy } = composition({ plannerAi: gpt, leaderAi: gpt, leaderInstructions: "Lead.", roles: [role("fix", pb1), role("check", gpt)] });
+  assert.equal(leaderAiSource(legacy), "user");
+  assert.equal(form.isLeaderChosen(legacy), true);
+  assert.deepEqual(form.editTeamForm(legacy).leaderAi, gpt);
+  const f = await plannerFixture(t, legacy);
+  assert.match(f.planner.planner!.launchPrompt!, /chosen by the user/);
+  assert.doesNotMatch(f.planner.planner!.launchPrompt!, /not chosen yet/);
+  const proposed = saved(await f.operations.propose(f.actor, { leaderInstructions: "Lead.", roles: legacy.roles }));
+  assert.deepEqual(proposed.composition.leaderAi, gpt);
+  assert.equal(saved(await f.operations.approve("team", proposed.revision)).status, "active");
 });
