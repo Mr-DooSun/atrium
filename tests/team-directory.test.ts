@@ -148,7 +148,7 @@ test("directory displays actual live member sessions and primary workspace branc
   h.elements("Field")[0]!.props.onChange(" ");
   h.details();
   const notes = h.elements("Note").map(note => note.props.children).join("\n");
-  assert.match(notes, /directoryCounts:.*"total":"2","running":"1"/);
+  assert.match(notes, /directoryCounts:.*"total":"2","running":"2"/);
   assert.match(notes, /team-branch.*\/team-worktree/);
   assert.ok(h.elements("Text").some(el => el.props.children === "directoryProjectUnavailable"));
   assert.doesNotMatch(notes, /foreign-branch|raw-project-id/);
@@ -266,4 +266,20 @@ test("working team rows reuse the chat session running ring and waiting rows do 
   h.elements("Field")[0]!.props.onChange("");
   assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
   assert.equal(h.elements("StatusRing").length, 0);
+});
+
+
+test("submitted reports do not display approval while the leader is still running", () => {
+  const h = setup();
+  const record = { ...fixture("reported", "p1", "completion-pending"), completionReport: "Report",
+    leader: { id: "leader", ai, agentId: "agent", workspaceId: "workspace", createdAt: now, status: "running" as const } };
+  h.setRecords([record]);
+  h.elements("Field")[0]!.props.onChange(" ");
+  assert.equal(h.elements("StatusRing").length, 1);
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusWorking"));
+  assert.match(h.elements("Note").map(el => String(el.props.children)).join(" "), /"running":"1"/);
+  h.setRecords([{ ...record, leader: { ...record.leader, status: "idle" } }]);
+  h.elements("Field")[0]!.props.onChange("");
+  assert.equal(h.elements("StatusRing").length, 0);
+  assert.ok(h.elements("Text").some(el => el.props.children === "statusCompletionPending"));
 });

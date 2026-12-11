@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { completionActivity } from "../../shared/team/view";
 import {
   evaluateMemberCreation, evaluateMemberRun, teamMemberCounts,
   type TeamComposition, type TeamMember, type TeamRecord, type TeamSession, type TeamWorktree,
@@ -138,10 +139,12 @@ const plannerPrompt = (composition: TeamComposition) => [
 ].join("\n\n");
 const leaderPrompt = (composition: TeamComposition) => [
   "You are the coordinator of an approved software project team. Use the team roster and messaging tools to collaborate with approved roles. Respect the user's scope, repository rules, and execution limits. Request user approval for changes in scope. Report completion to the user for confirmation.",
+  "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report.",
   "Goal: " + composition.goal, "Leader instructions: " + composition.leaderInstructions,
 ].join("\n\n");
 const memberPrompt = (task: string, roleName: string, instructions: string) => [
   "You are a participant in an approved software project team. Follow the user's authorized scope and project rules, and communicate results to your team using its messaging tools.",
+  "Before returning results, stop temporary background commands you started for this task if they are no longer needed; keep user-approved services running and report any intentionally retained service to the lead.",
   "Role: " + roleName, "Role instructions: " + instructions, "Task: " + task,
 ].join("\n\n");
 
@@ -670,6 +673,12 @@ export function createTeamOperations(deps: {
           if (!["starting", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
           // Closing preserves all worktrees; cleanup requires a separate explicit request.
           const completed = team.status === "completion-pending";
+          if (completed) {
+            // Report submission can precede the leader's turn end. Recheck before approving:
+            // never archive a still-working team as if its report were final.
+            team = await refresh(team, false);
+            if (completionActivity(team)) return refuse("invalid-state");
+          }
           team = await save(team, current => ({ ...current, status: "closing", completionReport: completed ? current.completionReport : null }));
         }
         return deps.finalizeClosure ? deps.finalizeClosure(team.id) : team;

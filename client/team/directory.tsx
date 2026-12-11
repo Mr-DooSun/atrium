@@ -12,6 +12,7 @@ import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity 
 import { teamText } from "./strings";
 import { TeamGeneratingIndicator } from "./activity-indicator";
 import { StatusRing } from "../marks";
+import { TeamBackgroundWork, TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
@@ -166,7 +167,8 @@ function Directory(props: PluginScreenProps) {
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, flexShrink: 1 }}>{projectName(team.projectId)}</Text>
               <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
-              <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running) })}</Note>
+              <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running + (team.leader?.status === "running" ? 1 : 0)) })}</Note>
+              {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", backgroundColor: p.hover, paddingVertical: 3, paddingHorizontal: 7, borderRadius: 6 }}>
                 {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <StatusRing color={tone} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />}
                 <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{statusLabel}</Text>
@@ -179,6 +181,7 @@ function Directory(props: PluginScreenProps) {
           </Pressable>
         </View>
         {expanded && <View style={{ backgroundColor: p.hover, borderTopWidth: 1, borderTopColor: p.guide, padding: 16, gap: 12 }}>
+          {!ended && <TeamBackgroundWork team={team} p={p} disabled={locked} />}
           <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, lineHeight: 18 }}>{goalPreview(team.composition.goal, team.composition.name)}</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             <Action compact p={p} label={t("cloneTeam")} disabled={!projectAvailable || locked} onPress={() => viewTeam(team, true)} />

@@ -5,6 +5,7 @@ import { DEFAULT_TEAM_LIMITS, teamMemberCounts, type TeamRecord, type TeamMember
 import * as operations from "../shared/team/operations-rpc.ts";
 import * as rpc from "../shared/team/rpc.ts";
 import * as logic from "../client/team/management-logic.ts";
+import * as teamView from "../shared/team/view.ts";
 import * as graph from "../client/team/dashboard-logic.ts";
 import * as status from "../client/team/status.ts";
 import * as form from "../client/team/form.ts";
@@ -57,6 +58,7 @@ test("team and session action availability distinguishes queueing, closing, comp
   assert.equal(logic.teamControlAvailability(paused).pause, false);
   assert.equal(logic.teamControlAvailability({ ...paused, leader: { ...paused.leader!, status: "missing" } }).resume, false);
   assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending" }).edit, false);
+  assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending", leader: { ...active.leader!, status: "running" } }).close, false);
   assert.equal(logic.teamControlAvailability({ ...active, status: "closing" }).close, true);
   assert.deepEqual(logic.teamControlAvailability({ ...active, status: "closed" }), { pause: false, resume: false, replace: false, close: false, edit: false });
 
@@ -157,6 +159,7 @@ function setup(teamData = team()) {
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsCard: "SettingsCard", SettingsSection: "SettingsSection", ScrollView: "ScrollView" },
       "../../shared/team/operations-rpc": operations,
       "../../shared/team/model": { teamMemberCounts },
+      "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
       "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" },
       "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },

@@ -295,6 +295,11 @@ test("foreign actors, delegated role restrictions, and cross-team message target
   assert.equal(team.status, "completion-pending");
   assert.equal(team.completionReport, "Completed the feature.");
   assert.equal(f.archived.length, 0);
+  assert.deepEqual(await f.operations.command(teamId, team.revision, "close"), { status: "error", code: "invalid-state" });
+  assert.equal((await f.read()).status, "completion-pending");
+  f.idle(leader.sessionId);
+  f.idle(member.sessionId);
+  team = saved(await f.operations.refreshTeam(teamId));
   const closed = saved(await f.operations.command(teamId, team.revision, "close"));
   assert.equal(closed.status, "closing");
 });
@@ -584,6 +589,10 @@ test("close persists confirmation and invokes resource finalizer, including a cl
   });
   let team = await f.start();
   team = saved(await f.operations.completion(f.actor(team, "leader"), "Verified result"));
+  // The report tool executes within the leader's turn. Approval must wait until it settles.
+  assert.deepEqual(await f.operations.command(team.id, team.revision, "close"), { status: "error", code: "invalid-state" });
+  f.idle(team.leader!.id);
+  team = saved(await f.operations.refreshTeam(team.id));
   team = saved(await f.operations.command(team.id, team.revision, "close"));
   assert.equal(team.status, "closing");
   assert.equal(team.completionReport, "Verified result");

@@ -26,7 +26,10 @@ test("team activity distinguishes generation, working, genuine input requests, a
   assert.equal(status.teamActivity(active("running")), "working");
   assert.equal(status.teamActivity(active("blocked")), "reply");
   assert.equal(status.teamActivity(active("idle")), "idle");
-  assert.equal(status.teamActivity({ ...active("running"), status: "completion-pending" }), "approval");
+  assert.equal(status.teamActivity({ ...active("running"), status: "completion-pending" }), "working");
+  assert.equal(status.teamActivity({ ...active("blocked"), status: "completion-pending" }), "reply");
+  assert.equal(status.teamActivity({ ...active("idle"), status: "completion-pending" }), "approval");
+  assert.equal(status.teamStatusLabel({ ...active("running"), status: "completion-pending" }), "statusWorking");
   assert.equal(status.teamActivity({ ...active("running"), status: "closed" }), null);
   assert.equal(status.teamActivity({ ...active("running"), status: "cancelled" }), null);
   const member = { ...session("running"), id: "member", roleId: "role", task: "task", parentMemberId: null };

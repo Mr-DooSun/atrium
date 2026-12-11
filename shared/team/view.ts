@@ -32,11 +32,22 @@ export function waitingRoles(team: TeamRecord): WaitingRole[] {
   });
 }
 
+/** A submitted report is not proof of quiescence. Keep its durable lifecycle, but expose
+ * actual activity (including late turns and pending sends) until all team sessions settle. */
+export function completionActivity(team: TeamRecord): "running" | "blocked" | null {
+  if (team.status !== "completion-pending") return null;
+  const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members]
+    .filter(session => session !== null && !["archived", "removed", "cancelled", "queued", "missing"].includes(session.status));
+  if (sessions.some(session => session?.status === "blocked")) return "blocked";
+  if (sessions.some(session => session?.pendingMessage || session?.status === "running" || session?.status === "creating")) return "running";
+  return null;
+}
+
 export function teamDisplayState(team: TeamRecord): TeamDisplayState {
   switch (team.status) {
     case "draft": return "draft";
     case "paused": return "paused";
-    case "completion-pending": return "completion-pending";
+    case "completion-pending": return completionActivity(team) ?? "completion-pending";
     case "closing": return "closing";
     case "closed": return "closed";
     case "cancelled": return "cancelled";
@@ -164,12 +175,12 @@ export function applyTeamSidebarSnapshot(snapshot: TeamSidebarSnapshot, generati
   return { ...snapshot, records: records.filter(team => team.hostId === snapshot.hostId) };
 }
 
-/** Management categories are independent from observed agent activity. */
+/** Management categories track lifecycle, except submitted reports awaiting active session settlement. */
 export type TeamListCategory = "operating" | "completion-pending" | "configuring" | "ended";
 
 export function teamListCategory(team: TeamRecord): TeamListCategory {
   if (!isVisibleTeam(team)) return "ended";
-  if (team.status === "completion-pending") return "completion-pending";
+  if (team.status === "completion-pending") return completionActivity(team) ? "operating" : "completion-pending";
   if (team.status === "draft" || team.status === "starting") return "configuring";
   return "operating";
 }
