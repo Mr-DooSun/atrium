@@ -100,7 +100,8 @@ test:toolbox  ℹ tests 307   ℹ pass 307   ℹ fail 0
 설치된 사용자 플러그인과 실사용 데몬은 건드리지 않는다.
 
 1. 이 브랜치 체크아웃에서 `npm ci`.
-2. 임시 `PASEO_HOME`과 빈 로컬 포트로 격리 데몬을 띄우고(`features.webUi.enabled`), 이 체크아웃의 절대 경로를
+2. 임시 `PASEO_HOME`과 빈 로컬 포트로 격리 데몬을 띄우고(`features.webUi.enabled`, **`daemon.mcp.injectIntoAgents: true`** —
+   `RELEASING.md` 격리 예시의 `false` 그대로면 계획 에이전트에 팀 도구가 없어 제안이 저장되지 않는다), 이 체크아웃의 절대 경로를
    `PASEO_HOME="$DIR" "$PASEO" plugin install "$PWD" --host "127.0.0.1:$PORT"`로 설치한다. `plugin ls`와 로그에서 running·Plugin ready 확인.
 3. 격리 웹 UI에서 시험 저장소 `atrium-team-smoke-fixture`로 팀을 만든다. 목표는 실험과 같은 과제
    "독립 검증 3건(①②③) + ① 담당에게 후속 일 1건(④)".

@@ -127,3 +127,36 @@ D 화면 추가 관찰: [D.png](evidence-d/D.png)에서 반장 아래 `개별 �
 ## 재현에 필요한 실행 설정
 
 격리 홈 `config.json`은 loopback `127.0.0.1:6791`, `daemon.mcp.injectIntoAgents: true`, relay 비활성, `pluginsEnabled: true`, `features.webUi.enabled: true`, 정적 UI origin `http://127.0.0.1:6792` CORS 허용으로 설정한다. `/Applications/Paseo.app/Contents/Resources/bin/paseo daemon start --home "$DIR"`로 기동하고 `paseo status --home "$DIR"`의 서버 ID와 브라우저 UI의 서버 ID를 비교한다. `paseo --home "$DIR" plugin install "$PROTO"` 후 `plugin ls`의 소스·running을 확인한다. RELEASING.md의 정적 UI 서버를 사용하고 시험 프로젝트만 격리 데몬에 등록한다. UI에서 고정 과제와 각 절의 역할 지시를 설정하고 전원 `codex/gpt-6.2-sol`, low, full-access, concurrentMembers 5로 실행한다. C·D의 정확한 생성된 제안은 각각 `C-planner.json`, `D-planner.json`에 있다. 각 팀을 종료하기 전 `paseo --home "$DIR" ls --json`과 `logs <리드ID> --json`, 팀원 로그, git status 및 PNG를 보존하고 팀을 종료·workspace 보관한 뒤 정적 서버와 격리 데몬을 중지한다. 시제품은 로컬 복제본에서 각 절의 커밋을 checkout한다. 다른 환경에서는 같은 모델의 가용성과 인증을 별도로 확인해야 한다.
+
+## 재실험(PR #105)
+
+**범위·구성 (확인함).** 플러그인 소스는 팀 worktree 커밋 `2fec02989c5f00a1784b8a8e3b6b5a807bfa5b5f`; 격리 서버 ID `srv_8Xfv3aflFutR`, 포트 6791. `evidence-reexp/plugin.txt`, `plugin-logs.txt`, `daemon-status.txt`에 경로·running·Plugin ready를 남겼다. 고정 과제 본문은 위와 동일하며, 비교 인원수를 맞추라는 리드 지시에 따라 본 실행은 검증 역할 1개(pool)로 ①②③을 별도 세션에 배정하고 ④는 ①에 메시지로 보냈다. single은 별도 소검사이며 본 비교 수치에 포함하지 않았다. 추가 시험 지시로 ④의 수신 주소에 ① 에이전트 UUID를 사용하도록 명시했다.
+
+**계획 (확인함).** 본 실행 계획자는 `source-verifier` 하나를 `staffing: pool`, `canDelegate: false`로 제안했다. pool을 목표에 명시했으므로 자발적인 선택의 독립 증거는 아니다. 별도 single 소검사 계획자는 요청대로 `owner`, `staffing: single`을 제안했다. 원본은 `evidence-reexp/planner.json`, `single-planner.json`. 계획자 도구 권한은 실험자가 허용했다.
+
+| 항목 | 본 실행 결과와 근거 |
+|---|---|
+| 인원·부모 | 리드 1 + 검증 담당 3. 세 담당의 `paseo.parent-agent-id`는 리드 `858c533b-1e80-4c0d-b5d2-388d1b7a068a`. 각 `atrium.team-*` 라벨과 ID는 `evidence-reexp/pool-final.json` (재현함) |
+| ④ 메시지 | 리드가 ① 에이전트 UUID `b524ff3b-adb2-4d93-baa4-c1b34ae90a6d`를 `team_message.sessionId`로 사용했고 `status: saved`; 새 담당은 생기지 않았다. `evidence-reexp/pool-leader.json`, `pool-final.json` (재현함) |
+| 시간·idle | 리드 생성 17:34:02.225 UTC, 마지막 갱신 17:35:14.717 UTC로 약 72초(마지막 갱신을 종료 시각으로 쓴 근사). 4명 모두 idle. `pool-final.json` (확인함) |
+| 리드 맥락 | 담당자 메시지 4건, `agent_message.detail.text` 합계 672자, 토큰 미측정. `pool-leader.json` (확인함) |
+| 실패·재시도 | 리드의 읽기 전용 `rg --files -g AGENTS.md`가 일치 파일 없음으로 exit 1. 후속 메시지는 첫 시도 성공. `pool-leader.json` (확인함) |
+| 보관 전 파일 상태 | fixture와 시험 worktree의 `git status --short` 빈 출력. `fixture-status.txt`, `pool-worktree-status.txt` (확인함) |
+
+**화면 (재현함).** 원래 본 실행에서 상태 snapshot `collapsed.txt`, `expanded.txt`를 보존했다. 같은 역할 `저장소 출처 검증 ×3`의 접힘·펼침, 각 요청 ID 제목과 과제 첫 줄 메타를 확인했다. Paseo `browser_screenshot`은 `screenshot_no_frame`으로 실패했다. 이후 본 팀을 종료한 상태였기 때문에 동일 구성의 별도 화면 전용 시험 팀을 다시 만들어 임시 Chrome 프로필·CDP로 아래 PNG를 촬영했다. 따라서 PNG의 요청 ID와 측정 본 실행의 ID는 다르며 시간·인원 측정에는 이 화면용 실행을 포함하지 않는다. 화면 전용 팀 라벨은 `screenshot-team.json`이다.
+
+| 기준선: 기존 구현 | PR #105: 같은 폭, 펼침 |
+|---|---|
+| ![기준선 사이드바](evidence-baseline/baseline.png) | ![재실험 사이드바](evidence-reexp/baseline-frame.png) |
+
+[접힘 PNG](evidence-reexp/collapsed.png) · [펼침 PNG](evidence-reexp/expanded.png). 접힌 머리는 `×3 · 끝남 3`, 펼친 줄 제목은 요청 ID, 메타는 일 첫 줄이다. 메타는 기본 폭에서 시각적으로 말줄임되며 전체 첫 줄은 UI snapshot에 있다.
+
+**single 소검사 (재현함).** 별도 팀 `gmxj9qcoczui1`에서 `owner`를 `single`로 승인했다. 첫 요청 `check-readme`가 생성된 뒤 다른 요청 ID로 같은 역할을 요청한 결과는 다음과 같았다 (`evidence-reexp/single-leader.json`):
+
+```json
+{"status":"error","code":"role-has-member","sessionId":"check-readme","guidance":"This role keeps one member. Send the work to sessionId with team_message instead of requesting a new member."}
+```
+
+첫 성공 응답의 `result.id`와 거절의 `sessionId`가 일치했다. 이 소검사는 2단계 대비 본 실행의 인원·시간·메시지 수에 포함하지 않는다. `single-final.json`, `single-worktree-status.txt`.
+
+**정리·한계.** 본 시험, single 소검사, 화면 전용 팀은 각각 종료하고 전용 workspace를 보관했다. 임시 Chrome 프로세스·프로필, 정적 서버 및 격리 데몬을 종료했다. 실사용 데몬과 설치된 사용자 플러그인은 변경하지 않았다. 재실험은 각 조건 1회이며 화면 전용 실행은 별도다. 동시 한도 초과, 실패 주입, 자동 정리 및 독립성의 통계적 검증은 수행하지 않았다.

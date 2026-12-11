@@ -1,0 +1,79 @@
+- document "Paseo"
+  - text: "You need to enable JavaScript to run this app."
+  - button "새 워크스페이스" [selected=false ref=@e1]
+    - text: "새 워크스페이스"
+  - button "기록" [selected=false ref=@e2]
+    - text: "기록"
+  - button "검색" [selected=false ref=@e3]
+    - text: "검색"
+  - button "일정" [selected=false ref=@e4]
+    - text: "일정"
+  - button "패널" [selected=false ref=@e5]
+    - text: "패널"
+  - button "에이전트 팀" [selected=false ref=@e6]
+    - text: "에이전트 팀"
+  - text: "승인 대기"
+  - text: "1"
+  - button "모두 접기" [ref=@e7]
+    - text: "모두 접기"
+  - button "목록 메뉴" [ref=@e8]
+  - region
+    - button "Atrium Toolbox로 옮겼습니다" [ref=@e9]
+      - text: "Atrium Toolbox로 옮겼습니다"
+    - button "닫기" [ref=@e10]
+  - button "atrium-team-smoke-fixture" [ref=@e11]
+    - text: "atrium-team-smoke-fixture"
+  - button "atrium-team-smoke-fixture에 새 워크스페이스" [ref=@e12]
+  - button "행 옵션" [ref=@e13]
+  - button "Atrium 출처 검증 열기" [ref=@e16]
+    - text: "Atrium 출처 검증"
+    - button "팀 관리" [ref=@e14]
+    - button "행 옵션" [ref=@e15]
+    - text: "완료 승인 대기"
+    - text: "atrium-team/team-21100a"
+  - button "저장소 출처 검증 ×3 · 접기" [ref=@e17]
+    - text: "저장소 출처 검증 ×3"
+    - text: "끝남 3"
+  - button "에이전트 atrium-source-1 열기" [ref=@e19]
+    - text: "atrium-source-1"
+    - button "행 옵션" [ref=@e18]
+    - text: "① README.md의 로컬 체크아웃 설치 명령 원문, 해당 절과 명령의 줄 번호, 명령이 가리키는 설치 경로를 확인하세요. 저장소 루트 기준 파일 경로를 포함해 team_message로 리드에게 보고하세요. 읽기 전용입니다. 설치, 테스트, typecheck 명령이나 백그라운드 작업을 실행하지 마세요."
+  - button "에이전트 atrium-source-2 열기" [ref=@e21]
+    - text: "atrium-source-2"
+    - button "행 옵션" [ref=@e20]
+    - text: "② package.json의 scripts.test:atrium 키와 명령 원문, 해당 줄 번호를 확인하세요. 저장소 루트 기준 파일 경로를 포함해 team_message로 리드에게 보고하세요. 읽기 전용입니다. 설치, 테스트, typecheck 명령이나 백그라운드 작업을 실행하지 마세요."
+  - button "에이전트 atrium-source-3 열기" [ref=@e23]
+    - text: "atrium-source-3"
+    - button "행 옵션" [ref=@e22]
+    - text: "③ paseo-plugin.json의 최상위 id와 name의 정확한 값 및 각각의 줄 번호를 확인하세요. 저장소 루트 기준 파일 경로를 포함해 team_message로 리드에게 보고하세요. 읽기 전용입니다. 설치, 테스트, typecheck 명령이나 백그라운드 작업을 실행하지 마세요."
+  - button "일반" [ref=@e24]
+    - text: "일반"
+  - button "기본 표시 대화 수" [ref=@e25]
+  - button "새 대화" [ref=@e26]
+  - button "새 대화 시작" [ref=@e27]
+    - text: "새 대화 시작"
+  - button "사용량: Claude (<계정 이메일 가림>) 세션 0% 사용됨, Claude (<계정 이메일 가림>) 주간 100% 사용됨, Codex (<계정 이메일 가림>) 주간 67% 사용됨" [ref=@e28]
+    - text: "0%"
+    - text: "5h"
+    - text: "100%"
+    - text: "wk"
+    - text: "67%"
+    - text: "wk"
+  - button "프로젝트 추가" [ref=@e29]
+  - button "사용량" [ref=@e30]
+  - button "호스트" [ref=@e31]
+  - button "도움말 및 지원" [expanded=false ref=@e32]
+  - button "설정" [ref=@e33]
+  - button "메뉴 닫기" [expanded=true ref=@e34]
+  - text: "프로젝트 추가"
+  - text: "내 컴퓨터의 폴더를 엽니다"
+  - text: "세션 가져오기"
+  - text: "최근 외부 CLI 세션을 가져옵니다"
+  - text: "프로바이더 설정"
+  - text: "Claude Code, Codex 등을 구성합니다"
+  - button "Star" [ref=@e35]
+    - text: "Star"
+  - button "Sponsor" [ref=@e36]
+    - text: "Sponsor"
+  - button "Community" [ref=@e37]
+    - text: "Community"

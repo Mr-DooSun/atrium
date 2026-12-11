@@ -1,0 +1,52 @@
+[
+  {
+    "id": "0d9cb512-cc73-4723-b1f4-c3c0e9de5892",
+    "shortId": "0d9cb51",
+    "name": "README 존재 확인 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-reexp-105/worktrees/16v166qo/wks-edd842e4dd290b96",
+    "created": "just now",
+    "createdAt": "2026-12-11T17:38:31.679Z",
+    "updatedAt": "2026-12-11T17:38:45.489Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj9qcoczui1",
+      "atrium.team-session-id": "check-readme",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "owner",
+      "paseo.parent-agent-id": "f9b098df-e249-4e4a-9610-56072a5c4eff"
+    },
+    "workspaceId": "wks_edd842e4dd290b96"
+  },
+  {
+    "id": "f9b098df-e249-4e4a-9610-56072a5c4eff",
+    "shortId": "f9b098d",
+    "name": "단일 담당자 재요청 검사",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-reexp-105/worktrees/16v166qo/wks-edd842e4dd290b96",
+    "created": "just now",
+    "createdAt": "2026-12-11T17:38:19.523Z",
+    "updatedAt": "2026-12-11T17:38:52.958Z",
+    "lastUserMessageAt": "2026-12-11T17:38:19.690Z",
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj9qcoczui1",
+      "atrium.team-session-id": "dd01bab0-c696-495d-9fbd-3a830b5d186d",
+      "atrium.team-kind": "leader"
+    },
+    "workspaceId": "wks_edd842e4dd290b96"
+  }
+]
