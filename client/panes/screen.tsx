@@ -761,8 +761,8 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
   const [confirming, setConfirming] = useState(false);
   return (
     <View style={{ height: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-      <Icon name="Columns3" size={15} color={p.muted} />
       {/* No "0 panes": the empty screen below already says so. */}
+      {count > 0 ? <Icon name="Columns3" size={15} color={p.muted} /> : null}
       <Text style={{ flex: 1, color: p.muted, ...TYPE.control, fontWeight: "400", textAlign: "left" }}>{count > 0 ? t("count", { n: count }) : ""}</Text>
       {groups}
       {onRestore ? <Pressable accessibilityRole="button" accessibilityLabel={t("restorePane")} onPress={onRestore} hitSlop={6}><Icon name="Minimize2" size={18} color={p.foreground} /></Pressable> : null}
