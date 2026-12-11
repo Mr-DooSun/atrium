@@ -456,7 +456,9 @@ try {
     await rpc("team.archive.execute", { ...memberTarget, plan }, "error");
     console.log("PASS: archive RPC member only, dirty worktree and both active leaders retained; historical retry refused");
   }
-  await finish(await team(clean.id), (management || archiveRpc) ? "retained" : "deleted");
+  // Closing a team always preserves its worktrees. Only the explicit cleanup
+  // requests exercised by --management may remove a verified safe worktree.
+  await finish(await team(clean.id), "retained");
   await finish(await team(dirty.id), "retained");
   await finish(await team(unmerged.id), "retained");
   // A foreign historical session deliberately blocks worktree cleanup as well.
@@ -471,11 +473,11 @@ try {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  requireFact((management || archiveRpc) ? cleanStat?.isDirectory() : cleanStat === null, "Clean worktree closure policy mismatch");
+  requireFact(cleanStat?.isDirectory(), "Clean worktree closure policy mismatch");
   requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Dirty data not retained");
   requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
     (await stat(dirtyPrimaryPath)).isDirectory(), "Primary worktree work was not retained");
-  console.log(`PASS: fixture sessions archived; primary worktrees retained; clean member worktree ${(management || archiveRpc) ? "retained" : "deleted"}; dirty and unmerged member worktrees retained; non-Git project preserved`);
+  console.log("PASS: fixture sessions archived; primary worktrees retained; clean, dirty and unmerged member worktrees retained; non-Git project preserved");
   if (management) {
     step = "inspect ended worktrees and reject unsafe cleanup";
     const cleanClosed = await team(clean.id);
