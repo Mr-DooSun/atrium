@@ -71,14 +71,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 `;
 
 const page = (entries: unknown[]) => ({ entries, pageInfo: { hasMore: false, nextCursor: null } });
-function ctx(hostId = "host-1") {
+function ctx(hostId = "host-1", hooks: { onAgentList?(): void; onWorkspaceList?(): void } = {}) {
   return {
     paseo: {
       hosts: { list: async () => ({ self: { serverId: hostId } }) },
-      agents: { list: async () => page(state().agents.map((agent) => ({ agent }))) },
+      agents: { list: async () => { hooks.onAgentList?.(); return page(state().agents.map((agent) => ({ agent }))); } },
       workspaces: {
-        list: async (o: { filter: { projectId?: string } }) =>
-          page(state().workspaces.filter((w) => !o.filter.projectId || w.projectId === o.filter.projectId)),
+        list: async (o: { filter: { projectId?: string } }) => {
+          hooks.onWorkspaceList?.();
+          return page(state().workspaces.filter((w) => !o.filter.projectId || w.projectId === o.filter.projectId));
+        },
         archive: async (id: string) => {
           const s = state();
           if (s.failArchive === id) return { error: "nope" };
@@ -293,6 +295,37 @@ describe("agent.delete", () => {
       assert.deepEqual(state().agents, []);
     });
   }
+  for (const archivedAt of [null, "2026-12-11T00:00:00Z"]) {
+    test(`delete keeps General workspace when a new ${archivedAt ? "archived" : "idle"} conversation appears during workspace lookup`, async () => {
+      seed([{ id: "chat", status: "idle", workspaceId: "general" }], {
+        workspaces: [{ id: "general", projectId: "chats", projectRootPath: "/fixture/.paseo-chat", workspaceKind: "directory" }],
+      });
+      const late: Agent = { id: "new-chat", status: archivedAt ? "closed" : "idle", workspaceId: "general", archivedAt };
+      const context = ctx("host-1", { onWorkspaceList() {
+        const s = state();
+        assert.equal(s.agents.length, 0, "original session must already be permanently deleted");
+        s.agents.push(late);
+        setState(s);
+      } });
+      assert.deepEqual(await handleAgentDelete({ agentId: "chat", hostId: "host-1" }, context), { ok: true, deleted: ["chat"], keptWorkspaces: 1 });
+      assert.deepEqual(state().agents, [late]);
+      assert.equal(state().workspaces.length, 1);
+      assert.equal(state().archived, undefined);
+    });
+  }
+  test("delete keeps the workspace when the final occupancy lookup fails", async () => {
+    seed([{ id: "chat", status: "idle", workspaceId: "general" }], {
+      workspaces: [{ id: "general", projectId: "chats", projectRootPath: "/fixture/.paseo-chat", workspaceKind: "directory" }],
+    });
+    let workspacesListed = false;
+    const context = ctx("host-1", {
+      onWorkspaceList() { workspacesListed = true; },
+      onAgentList() { if (workspacesListed) throw new Error("Synthetic late read failure"); },
+    });
+    assert.deepEqual(await handleAgentDelete({ agentId: "chat", hostId: "host-1" }, context), { ok: true, deleted: ["chat"], keptWorkspaces: 1 });
+    assert.equal(state().workspaces.length, 1);
+    assert.equal(state().archived, undefined);
+  });
   test("keeps an emptied worktree with uncommitted changes; archives a clean one", async () => {
     const repo = (name: string, dirty: boolean) => {
       const dir = join(root, name);
