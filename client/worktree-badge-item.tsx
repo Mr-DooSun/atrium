@@ -5,7 +5,7 @@
 import { useTranslation, useWorkspaces, type PluginClientContext, type PluginWorkspaceRowBadgeItemProps } from "@getpaseo/plugin/client";
 import { WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { worktreeKey } from "../shared/project-rpc";
-import { worktreeBadge } from "./look";
+import { showsFolderChip, worktreeBadge } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { useWorktrees } from "./worktrees";
 
@@ -25,8 +25,9 @@ function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProp
   return (
     <WorkspaceRowBadge
       icon={spec.folder ? "FolderGit2" : "GitBranch"}
-      label={spec.folder ? `${spec.folder} · ${branch}` : branch}
-      tone={spec.tone === "linked" ? "info" : "muted"}
+      // Branch only, in the row's quiet meta color: blue reads as a link or a running state.
+      label={showsFolderChip(spec) ? `${spec.folder} · ${branch}` : branch}
+      tone="muted"
       accessibilityLabel={`${label}. ${t("worktreePath", { path: info.worktreePath })}`}
     />
   );

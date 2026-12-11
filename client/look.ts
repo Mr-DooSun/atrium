@@ -68,12 +68,19 @@ export function worktreeBadge(
 /**
  * Whether the badge draws its folder chip. Paseo names a worktree's folder after its branch
  * (`feat/x` in `x`), so a chip that only repeats the branch's last part is dropped and the branch
- * gets the room; the folder stays in the badge's accessibility label.
+ * gets the room; the folder stays in the badge's accessibility label. A folder Paseo generated
+ * (`wks-<hex>`) is never drawn either.
  */
 export function showsFolderChip(spec: WorktreeBadgeSpec): boolean {
-  if (!spec.folder) return false;
+  if (!spec.folder || isGeneratedFolder(spec.folder)) return false;
   if (spec.detached) return true;
   return lastSegment(spec.label) !== spec.folder;
+}
+
+/** Paseo names the worktrees it creates `wks-<hex>`: an id, not a name anyone chose, so it stays
+ * out of sight (standards §1.4) and only the accessibility label carries it. */
+export function isGeneratedFolder(folder: string): boolean {
+  return /^wks-[0-9a-f]{6,}$/i.test(folder);
 }
 
 /** Shared FNV-1a keeps existing worktree slots unchanged. */

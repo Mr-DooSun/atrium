@@ -64,21 +64,35 @@ test("sidebar renders counts and spinner from live records, clears stale state a
   const props = { host: { id: "host" }, theme: { colors: {} }, currentScreen: null, openScreen: (value: unknown) => opens.push(plain(value)) };
   const h = mount(TeamDirectorySidebarItem, props);
   const badges = () => findAll(h.tree().props.trailing, el => el.props.accessibilityLabel != null).map(el => el.props.accessibilityLabel);
-  assert.deepEqual(badges(), ["statusAwaitingReply 1", "statusGenerating 1", "statusWorking 1"]);
+  // One badge: the most urgent activity and its count; the full breakdown is only read out.
+  assert.deepEqual(badges(), ["statusAwaitingReply 1, statusGenerating 1, statusWorking 1"]);
+  const shown = () => findAll(h.tree().props.trailing, el => typeof el.props.testID === "string" && el.props.testID !== "team-sidebar-activity").map(el => el.props.testID);
+  assert.deepEqual(shown(), ["team-sidebar-reply"]);
+  assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "TeamGeneratingIndicator").length, 0);
+  records = [planning("running"), { ...active("running"), id: "working" }]; h.update(props);
+  assert.deepEqual(shown(), ["team-sidebar-generating"]);
   assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "TeamGeneratingIndicator").length, 1);
+  records = [{ ...active("running"), id: "working" }]; h.update(props);
   const working = findAll(h.tree().props.trailing, el => typeName(el) === "StatusRing");
   assert.equal(working.length, 1);
   assert.equal(working[0]?.props.color, "blue");
+  // Idle teams need nothing from the user, so the row stays quiet.
   records = [active("idle")]; h.update(props);
-  assert.deepEqual(badges(), ["sessionIdle 1"]);
-  assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "TeamGeneratingIndicator").length, 0);
-  assert.equal(findAll(h.tree().props.trailing, el => typeName(el) === "StatusRing").length, 0);
+  assert.equal(h.tree().props.trailing, undefined);
   stream = "error"; h.update(props);
   assert.deepEqual(badges(), ["updatesUnavailable"]);
   stream = "live"; h.update({ ...props, host: { id: "other" } });
   assert.equal(h.tree().props.trailing, undefined);
   h.tree().props.onPress();
   assert.deepEqual(opens, [{ screenId: "team-directory" }]);
+});
+
+test("the sidebar badge follows the standards' priority and never shows idle alone", () => {
+  assert.equal(status.topTeamActivity([]), null);
+  assert.equal(status.topTeamActivity([{ activity: "idle", count: 3 }]), null);
+  assert.deepEqual(status.topTeamActivity([{ activity: "reply", count: 1 }, { activity: "error", count: 2 }, { activity: "idle", count: 4 }]), { activity: "error", count: 2 });
+  assert.deepEqual(status.topTeamActivity([{ activity: "approval", count: 1 }, { activity: "working", count: 5 }]), { activity: "approval", count: 1 });
+  assert.deepEqual(status.topTeamActivity([{ activity: "paused", count: 1 }, { activity: "idle", count: 1 }]), { activity: "paused", count: 1 });
 });
 
 test("generation indicator uses an animated native spinner rather than a static status dot", () => {

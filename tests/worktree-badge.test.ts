@@ -1,7 +1,7 @@
 // The sidebar's worktree badge decision (worktreeBadge) and per-worktree color (worktreeColor).
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { isDark, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "../client/look.ts";
+import { isDark, isGeneratedFolder, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "../client/look.ts";
 import { checkoutKey, type WorktreeInfo } from "../shared/project-rpc.ts";
 
 type GitInfo = Extract<WorktreeInfo, { kind: "git" }>;
@@ -263,6 +263,14 @@ describe("showsFolderChip", () => {
   test("a folder that says something else keeps its chip", () => {
     assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/app-feature", branch: "feature/x" }))!), true);
     assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/x", detached: true, head: "abc1234" }))!), true);
+  });
+
+  test("a folder Paseo generated (wks-<hex>) is never drawn", () => {
+    assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/wks-70db8c9c1a481679", branch: "atrium-team/70db8c9c1a481679" }))!), false);
+    assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/wks-6cedb77acfe52486", branch: "fixture/team-managed-ui" }))!), false);
+    assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/wks-0c96e1b8", detached: true, head: "abc1234" }))!), false);
+    assert.equal(isGeneratedFolder("wks-notes"), false);
+    assert.equal(isGeneratedFolder("my-wks-0c96e1b8"), false);
   });
 
   test("the main checkout has no chip", () => {

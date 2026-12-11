@@ -83,3 +83,15 @@ export function summarizeTeamActivity(teams: readonly TeamRecord[], hostId: stri
     return count ? [{ activity, count }] : [];
   });
 }
+
+/** Which activity speaks for all teams when only one fits (docs/design/ui-ux-standards.md §5.2).
+ * Idle never takes the badge: a quiet sidebar means nothing needs the user. */
+export const TEAM_ACTIVITY_PRIORITY = ["error", "reply", "approval", "generating", "working", "closing", "paused"] as const satisfies readonly TeamActivity[];
+
+export function topTeamActivity(summary: readonly { activity: TeamActivity; count: number }[]): { activity: TeamActivity; count: number } | null {
+  for (const activity of TEAM_ACTIVITY_PRIORITY) {
+    const entry = summary.find(item => item.activity === activity && item.count > 0);
+    if (entry) return entry;
+  }
+  return null;
+}
