@@ -86,8 +86,9 @@ try {
   const name = await row("Atrium UX browser fixture").count() ? "Atrium UX browser fixture " + Date.now().toString(36) : "Atrium UX browser fixture";
   await shot("01-directory");
   await page.getByRole("tab", { name: /종료됨/ }).click();
-  await row("fixture-unmerged").getByRole("button", { name: /상세 보기/ }).click();
-  await btn("워크트리 확인").click();
+  // Secondary actions are in each row's ⋯ menu.
+  await row("fixture-unmerged").getByRole("button", { name: /더 보기/ }).click();
+  await page.getByRole("menuitem", { name: "워크트리 확인", exact: true }).click();
   await page.waitForTimeout(750);
   await shot("02-history-inspection");
   await page.getByRole("tab", { name: /현재 팀/ }).click();

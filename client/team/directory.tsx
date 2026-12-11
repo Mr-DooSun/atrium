@@ -1,18 +1,21 @@
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useProjects, useWorkspaces, useRpc, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
 import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../../shared/team/operations-rpc";
 import { palette } from "../theme";
+import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
+import { ActionMenu } from "./menu";
+import { directoryMeta, directoryStatusNeedsWords, relativeTime } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
 import { TeamGeneratingIndicator } from "./activity-indicator";
 import { StatusRing } from "../marks";
-import { TeamBackgroundWork, TeamBackgroundWorkCount } from "./background-work";
+import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
@@ -33,18 +36,6 @@ function canClean(team: TeamRecord, row: InspectionRow | undefined): row is Insp
   }
   return team.worktrees.some(tree => tree.id === row.id && tree.status === "retained" &&
     (row.state === "safe" || row.state === "deleted"));
-}
-
-/** The directory is an index, not a document reader. Keep Markdown goals legible
- * and bounded even before native/web line clamping. The editor retains the original. */
-function goalPreview(goal: string, name: string): string {
-  const clean = (line: string) => line.trim().replace(/^#{1,6}\s+/, "").replace(/^[-*+]\s+/, "");
-  const lines = goal.split(/\r?\n/).map(clean).filter(Boolean);
-  const title = clean(name);
-  const body = lines.filter(line => line !== title && !/^\d+\.\s/.test(line));
-  const preview = (body.length ? body : lines).join(" ").replace(/\s+/g, " ");
-  const chars = Array.from(preview);
-  return chars.length > 180 ? chars.slice(0, 177).join("") + "…" : preview;
 }
 
 const inspectionKey = (kind: InspectionRow["kind"], id: string) => JSON.stringify([kind, id]);
@@ -73,7 +64,7 @@ function Directory(props: PluginScreenProps) {
   const visibleProjects = options.filter(option => distinctName(option).toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [inspection, setInspection] = useState<{ id: string; revision: number; states: Record<string, InspectionRow> } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,105 +104,112 @@ function Directory(props: PluginScreenProps) {
     });
   };
   const confirmLabel = confirmation?.worktree ? confirmation.worktree.state === "deleted" ? "directoryReconcile" : "directoryClean" : "directoryDelete";
-  const heading = (value: string) => <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 16 }}>{value}</Text>;
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: props.layout?.compact ? 16 : 32, gap: 24, maxWidth: 920, width: "100%", alignSelf: "center" }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, gap: 6, minWidth: 0 }}>
-        <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: 28, lineHeight: 36, fontWeight: "700", letterSpacing: -0.6 }}>{t("agentTeam")}</Text>
-        <Note p={p}>{t("directoryIntro")}</Note>
+  const heading = (value: string) => <Text style={{ color: p.foreground, ...TYPE.heading }}>{value}</Text>;
+  const compact = !!props.layout?.compact;
+  const now = Date.now();
+  const tabs = <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: SPACE.lg }}>
+    {categories.map(category => <Pressable key={category} accessibilityRole="tab" accessibilityLabel={t(categoryLabels[category]) + " (" + matching.filter(team => inCategory(team, category)).length + ")"} accessibilityState={{ selected: filter === category }}
+      onPress={() => { setFilter(category); setInspection(null); }} style={({ pressed }) => ({ minHeight: TOUCH_TARGET, justifyContent: "center", borderBottomWidth: 2, borderBottomColor: filter === category ? p.foreground : "transparent", opacity: pressed ? 0.7 : 1 })}>
+      <Text style={{ color: filter === category ? p.foreground : p.muted, ...TYPE.body, fontWeight: filter === category ? "600" : "400" }}>{t(categoryLabels[category])}  {matching.filter(team => inCategory(team, category)).length}</Text>
+    </Pressable>)}
+  </View>;
+  // A search box without a separate label line: the placeholder shows, the label is read out.
+  const search = <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, flexGrow: compact ? 1 : 0, flexBasis: compact ? "100%" : 280,
+    paddingHorizontal: SPACE.md, minHeight: 36, borderRadius: RADIUS.md, borderWidth: 1, borderColor: searchFocused ? p.running : p.guide, backgroundColor: p.hover }}>
+    <Icon name="Search" size={14} color={p.muted} />
+    <TextInput accessibilityLabel={t("directorySearch")} placeholder={t("directorySearch")} placeholderTextColor={p.muted} value={query} onChangeText={setQuery}
+      onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+      style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, paddingVertical: SPACE.xs }} />
+  </View>;
+  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: 920, width: "100%", alignSelf: "center" }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
+        <Text accessibilityRole="header" style={{ color: p.foreground, ...(compact ? TYPE.title : TYPE.display) }}>{t("agentTeam")}</Text>
+        {records.status === "ready" && records.records.every(team => team.hostId !== hostId) && <Note p={p}>{t("directoryIntro")}</Note>}
       </View>
       <Action p={p} primary label={t("newTeam")} onPress={() => { setProjectQuery(""); setCreating(true); }} disabled={locked} />
     </View>
-    <View style={{ gap: 16 }}>
-      <View accessibilityRole="tablist" style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: p.guide, gap: 20 }}>
-        {categories.map(category => <Pressable key={category} accessibilityRole="tab" accessibilityLabel={t(categoryLabels[category]) + " (" + matching.filter(team => inCategory(team, category)).length + ")"} accessibilityState={{ selected: filter === category }}
-          onPress={() => { setFilter(category); setExpandedId(null); setInspection(null); }} style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", borderBottomWidth: 2, borderBottomColor: filter === category ? p.foreground : "transparent", opacity: pressed ? 0.7 : 1 })}>
-          <Text style={{ color: filter === category ? p.foreground : p.muted, fontSize: 14, fontWeight: filter === category ? "600" : "400" }}>{t(categoryLabels[category])}  {matching.filter(team => inCategory(team, category)).length}</Text>
-        </Pressable>)}
+    <View style={{ gap: SPACE.sm }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+        {tabs}
+        {!compact && search}
       </View>
-      <Field p={p} label={t("directorySearch")} value={query} onChange={setQuery} />
+      {compact && search}
     </View>
     {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
     {records.status === "error" && <Note p={p} error>{t("teamsLoadFailed")}</Note>}
     {(records.stream === "error" || records.stream === "closed") && <Note p={p}>{t("updatesUnavailable")}</Note>}
     {error && <Note p={p} error>{t("operationFailed")}</Note>}
     {(records.status === "error" || records.stream === "error" || records.stream === "closed") && <Action p={p} compact label={t("refreshTeams")} onPress={() => void records.refresh()} disabled={busy} />}
-    {records.status === "ready" && !visible.length && <View style={{ alignItems: "center", paddingVertical: 44, paddingHorizontal: 16, gap: 12, borderWidth: 1, borderColor: p.guide, borderRadius: 14 }}>
-      <View style={{ backgroundColor: p.hover, padding: 14, borderRadius: 16 }}><Icon name="Users" size={25} color={p.muted} /></View>
-      <Text style={{ color: p.foreground, textAlign: "center", fontWeight: "500", fontSize: 15, lineHeight: 21 }}>{t(query.trim() ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Text>
+    {records.status === "ready" && !visible.length && <View style={{ alignItems: "center", paddingVertical: SPACE.xl, gap: SPACE.sm }}>
+      <Text style={{ color: p.muted, textAlign: "center", ...TYPE.body }}>{t(query.trim() ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Text>
+      {query.trim() ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
     </View>}
-    {visible.length > 0 && <View style={{ gap: 12 }}>
+    {visible.length > 0 && <View accessibilityRole="list" style={{ borderTopWidth: 1, borderTopColor: p.guide }}>
     {visible.map(team => {
       const ended = teamListCategory(team) === "ended";
       const members = activeTeamMembers(team);
-      const primary = workspaceInfo.find(workspace => workspace.id === team.workspaceId && workspace.projectId === team.projectId);
       const closedAt = teamClosedAt(team);
       const states = inspection?.id === team.id && inspection.revision === team.revision ? inspection.states : null;
       const primaryRow = states?.[inspectionKey("primary", team.id)];
       const evidence = team.primaryWorktreeCleanup;
+      const primary = workspaceInfo.find(workspace => workspace.id === team.workspaceId && workspace.projectId === team.projectId);
       const projectAvailable = options.some(option => option.id === team.projectId);
-      const expanded = expandedId === team.id;
       const state = teamDisplayState(team);
       const proposal = proposalState(team);
       const activity = teamActivity(team);
       const statusLabel = t(activity === "generating" ? "statusGenerating" : proposal ?? (activity === "working" || activity === "reply" ? TEAM_ACTIVITY[activity].label : TEAM_DISPLAY_STATUS[state]));
       const tone = activity ? p[TEAM_ACTIVITY[activity].tone] : state === "closed" ? p.success : p.muted;
-      return <View key={team.id} testID="team-directory-row" style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 14, overflow: "hidden", backgroundColor: p.background }}>
-        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 12 }}>
-          <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: p.hover, alignItems: "center", justifyContent: "center" }}>
-            <Icon name={ended ? "Archive" : team.status === "draft" ? "FileText" : "Users"} size={18} color={tone} />
-          </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel].join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
-            onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, paddingVertical: 18, gap: 6, borderRadius: 10, backgroundColor: pressed ? p.pressed : "transparent" })}>
-            <Text numberOfLines={1} style={{ color: p.foreground, fontWeight: "600", fontSize: 16, lineHeight: 22 }}>{team.composition.name}</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-              <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, flexShrink: 1 }}>{projectName(team.projectId)}</Text>
-              <Text style={{ color: p.muted, fontSize: 12 }}>·</Text>
-              <Note p={p}>{t("directoryCounts", { total: String(ended ? team.members.length : members.n), running: String(members.running + (team.leader?.status === "running" ? 1 : 0)) })}</Note>
-              {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", backgroundColor: p.hover, paddingVertical: 3, paddingHorizontal: 7, borderRadius: 6 }}>
-                {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <StatusRing color={tone} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />}
-                <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{statusLabel}</Text>
+      const words = directoryStatusNeedsWords(activity, ended, team.status === "cancelled");
+      const running = members.running + (team.leader?.status === "running" ? 1 : 0);
+      const at = closedAt ?? team.updatedAt ?? team.createdAt;
+      const meta = directoryMeta(projectName(team.projectId), relativeTime(at, now), ended ? 0 : running, t("runningCount", { n: running }));
+      return <View key={team.id} testID="team-directory-row" accessibilityRole="none" style={{ borderBottomWidth: 1, borderBottomColor: p.guide }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, new Date(at).toLocaleString()].join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
+            onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
+              paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
+            <View style={{ width: 16, alignItems: "center" }}>
+              {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <StatusRing color={tone} />
+                : ended ? <Icon name="Archive" size={14} color={p.muted} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone }} />}
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600", flexShrink: 1 }}>{team.composition.name}</Text>
+                {words && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "50%", marginLeft: "auto" }}>{statusLabel}</Text>}
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>{meta.join(" · ")}</Text>
+                {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
               </View>
             </View>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t(expanded ? "directoryHideDetails" : "directoryDetails") + " · " + team.composition.name} accessibilityState={{ expanded }}
-            onPress={() => setExpandedId(expanded ? null : team.id)} style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 8, backgroundColor: pressed ? p.pressed : "transparent", justifyContent: "center", alignItems: "center" })}>
-            <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={17} color={p.muted} />
-          </Pressable>
-        </View>
-        {expanded && <View style={{ backgroundColor: p.hover, borderTopWidth: 1, borderTopColor: p.guide, padding: 16, gap: 12 }}>
-          {!ended && <TeamBackgroundWork team={team} p={p} disabled={locked} />}
-          <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13, lineHeight: 18 }}>{goalPreview(team.composition.goal, team.composition.name)}</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            <Action compact p={p} label={t("cloneTeam")} disabled={!projectAvailable || locked} onPress={() => viewTeam(team, true)} />
-          </View>
-          <Note p={p}>{t("directoryCreated") + ": " + new Date(team.createdAt).toLocaleString()}</Note>
-          {closedAt && <Note p={p}>{t("directoryClosed") + ": " + new Date(closedAt).toLocaleString()}</Note>}
-          <Note p={p}>{t("directoryPrimary") + ": " + (evidence ? evidence.branch + " · " + evidence.path + " · " + t(evidence.status === "deleted" ? "worktreeDeleted" : "inspectionUnknown")
-            : primary ? (primary.kind === "git" ? primary.branch ?? t("inspectionUnknown") : t("directoryNonGit")) + " · " + primary.path
-            : primaryRow?.path ? (primaryRow.branch ?? t("inspectionUnknown")) + " · " + primaryRow.path
-            : team.workspaceId ? t("inspectionUnknown") : t("workspaceUnassigned")) + (primaryRow ? " · " + t(inspectionLabels[primaryRow.state]) : "")}</Note>
-          {canClean(team, primaryRow) && <Action p={p} danger label={t(primaryRow.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked} onPress={() => setConfirmation({ team, worktree: primaryRow })} />}
-          {!team.workspaceId && !team.worktrees.length && <Note p={p}>{t("noWorktrees")}</Note>}
-          {team.worktrees.map(tree => {
-            const row = states?.[inspectionKey("member", tree.id)];
-            return <View key={tree.id} style={{ gap: 5 }}>
-              <Note p={p}>{tree.branch + " · " + t(TEAM_WORKTREE_STATUS[tree.status]) + (states ? " · " + t(inspectionLabels[row?.state ?? "unknown"]) : "")}</Note>
-              {tree.path && <Note p={p}>{tree.path}</Note>}
-              {canClean(team, row) && <Action p={p} danger label={t(row.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked}
-                onPress={() => setConfirmation({ team, worktree: { ...row, branch: tree.branch, path: tree.path ?? undefined } })} />}
-            </View>;
-          })}
-          {ended && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Action p={p} label={t("directoryInspect")} disabled={locked} onPress={() => void run(async () => {
+          <ActionMenu p={p} label={t("moreActions") + " · " + team.composition.name} items={[
+            { label: t("cloneTeam"), icon: "Copy", disabled: !projectAvailable || locked, onPress: () => viewTeam(team, true) },
+            ended && { label: t("directoryInspect"), icon: "SearchCheck", disabled: locked, onPress: () => void run(async () => {
               setInspection(null);
               const result = await inspect({ hostId, id: team.id });
               if (result.status !== "ready") throw new Error("Inspection failed");
               setInspection({ id: team.id, revision: team.revision, states: Object.fromEntries(result.worktrees.map(tree => [inspectionKey(tree.kind, tree.id), tree])) });
-            })} />
-            <Action p={p} danger label={t("directoryDelete")} disabled={locked} onPress={() => setConfirmation({ team })} />
-          </View>}
+            }) },
+            ended && { label: t("directoryDelete"), icon: "Trash2", danger: true, disabled: locked, onPress: () => setConfirmation({ team }) },
+          ]} />
+        </View>
+        {/* Worktree cleanup: only for an ended team someone asked to inspect. */}
+        {ended && states && <View style={{ marginLeft: 36, marginBottom: SPACE.md, padding: SPACE.md, gap: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: p.hover }}>
+          <Note p={p}>{t("directoryPrimary") + ": " + (evidence ? evidence.branch + " · " + t(evidence.status === "deleted" ? "worktreeDeleted" : "inspectionUnknown")
+            : primary ? (primary.kind === "git" ? primary.branch ?? t("inspectionUnknown") : t("directoryNonGit"))
+            : primaryRow?.branch ?? (team.workspaceId ? t("inspectionUnknown") : t("workspaceUnassigned"))) + (primaryRow ? " · " + t(inspectionLabels[primaryRow.state]) : "")}</Note>
+          {canClean(team, primaryRow) && <Action p={p} compact danger label={t(primaryRow.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked} onPress={() => setConfirmation({ team, worktree: primaryRow })} />}
+          {!team.workspaceId && !team.worktrees.length && <Note p={p}>{t("noWorktrees")}</Note>}
+          {team.worktrees.map(tree => {
+            const row = states[inspectionKey("member", tree.id)];
+            return <View key={tree.id} style={{ gap: SPACE.xs }}>
+              <Note p={p}>{tree.branch + " · " + t(TEAM_WORKTREE_STATUS[tree.status]) + " · " + t(inspectionLabels[row?.state ?? "unknown"])}</Note>
+              {canClean(team, row) && <Action p={p} compact danger label={t(row.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked}
+                onPress={() => setConfirmation({ team, worktree: { ...row, branch: tree.branch, path: tree.path ?? undefined } })} />}
+            </View>;
+          })}
         </View>}
       </View>;
     })}
