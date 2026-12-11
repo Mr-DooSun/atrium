@@ -6,7 +6,10 @@ import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSess
 import { teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { Action, Field, Note } from "./controls";
-import { ActionMenu } from "./menu";
+import { ActionMenu, TeamCompactContext } from "./menu";
+import { useTeamProviderCatalog } from "./ai-select";
+import type { TeamProvider } from "./ai-selection";
+import { aiSummaryParts } from "./proposal-logic";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { newTeamId } from "./form";
 import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, type TeamSessionEntry } from "./management-logic";
@@ -53,24 +56,26 @@ function Disclosure({ label, expanded, onPress, p, children, icon }: {
   </View>;
 }
 
-function AiSummary({ ai, p }: { ai: AiSelection; p: Palette }) {
+/** The profile, model, reasoning and mode by their catalog names; never a stored ID such as
+ * bypassPermissions or the "choose the mode again" sentinel. */
+function AiSummary({ ai, p, providers }: { ai: AiSelection; p: Palette; providers?: readonly TeamProvider[] }) {
   const { t } = useTranslation(teamText);
-  return <Note p={p}>{[ai.providerId, ai.modelId ?? t("providerDefault"), ai.thinkingOptionId, ai.modeId].filter((value) => value !== null).join(" · ")}</Note>;
+  return <Note p={p}>{aiSummaryParts(ai, providers, { providerDefault: t("providerDefault"), modeChoiceRequired: t("modeChoiceRequired") }).join(" · ")}</Note>;
 }
 
-function TeamConfigurationSummary({ team, p }: { team: TeamRecord; p: Palette }) {
+function TeamConfigurationSummary({ team, p, providers }: { team: TeamRecord; p: Palette; providers?: readonly TeamProvider[] }) {
   const { t } = useTranslation(teamText);
   return <View style={{ gap: 12 }}>
     <View style={{ gap: 5 }}>
       <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>{t("leader")}</Text>
-      <AiSummary ai={team.composition.leaderAi} p={p} />
+      <AiSummary ai={team.composition.leaderAi} p={p} providers={providers} />
       {team.composition.leaderInstructions && <Detail label={t("instructions")} value={team.composition.leaderInstructions} p={p} />}
     </View>
     <View style={{ gap: 12 }}>
       <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>{t("roles")} ({team.composition.roles.length})</Text>
       {team.composition.roles.map(role => <View key={role.id} style={{ gap: 4, borderTopWidth: 1, borderColor: p.guide, paddingTop: 12 }}>
         <Heading p={p}>{role.name}</Heading>
-        <AiSummary ai={role.ai} p={p} />
+        <AiSummary ai={role.ai} p={p} providers={providers} />
         {role.instructions && <Detail label={t("instructions")} value={role.instructions} p={p} />}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
           <Detail label={t("canDelegate")} value={t(role.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
@@ -107,9 +112,9 @@ function ActualWorkspace({ team, workspaceId, p }: { team: TeamRecord; workspace
   return <Detail label={t("workspace")} value={workspaceId === null ? t("workspaceUnassigned") : t("workspaceUnavailable")} p={p} />;
 }
 
-function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onOpenConversation }: {
+function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onOpenConversation, providers }: {
   team: TeamRecord; entry: TeamSessionEntry; p: Palette; navigation: Navigation; disabled: boolean;
-  run: RunAction; onArchive(entry: TeamSessionEntry): void; onOpenConversation?(): void;
+  run: RunAction; onArchive(entry: TeamSessionEntry): void; onOpenConversation?(): void; providers?: readonly TeamProvider[];
 }) {
   const { t } = useTranslation(teamText);
   const { kind, session } = entry;
@@ -134,7 +139,7 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onO
     <View style={{ gap: 6 }}>
       <Heading p={p}>{title}</Heading>
       <SessionStatus status={session.status} p={p} />
-      <AiSummary ai={session.ai} p={p} />
+      <AiSummary ai={session.ai} p={p} providers={providers} />
     </View>
     {entry.kind === "member" && <Detail label={t("task")} value={entry.session.task} p={p} />}
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -261,6 +266,8 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const command = useRpc(teamCommand);
   const sessionCommand = useRpc(teamSessionCommand);
   const refresh = useRpc(refreshTeam);
+  // Display names for profiles, models, reasoning and modes in the session details.
+  const providers = useTeamProviderCatalog(team.hostId)?.providers;
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"operationFailed" | "conflict" | "teamMissing" | null>(null);
@@ -351,7 +358,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const inspector = <>
     {error && <Note p={p} error>{t(error)}</Note>}
     {busy && <Note p={p}>{t("operationPending")}</Note>}
-    {selectedSession && <SessionCard key={selectedSession.session.id} team={team} entry={selectedSession} p={p} navigation={navigation}
+    {selectedSession && <SessionCard key={selectedSession.session.id} team={team} entry={selectedSession} p={p} navigation={navigation} providers={providers}
       disabled={locked} run={run} onOpenConversation={() => setSelection(null)} onArchive={(entry) => {
         if (!locked && sessionControlAvailability(team, entry).archive) {
           setSelection(null);
@@ -361,7 +368,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       }} />}
     {selectedRole && <>
       <Note p={p}>{t("waitingRole")}</Note>
-      <AiSummary ai={selectedRole.ai} p={p} />
+      <AiSummary ai={selectedRole.ai} p={p} providers={providers} />
       <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
       <Detail label={t("canDelegate")} value={t(selectedRole.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
       <Detail label={t("canCreateWorktree")} value={t(selectedRole.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
@@ -451,7 +458,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       </Disclosure>
       {showConfiguration && <Disclosure label={t("teamConfiguration")} icon="Settings" p={p}
         expanded={configurationExpanded} onPress={() => setConfigurationExpanded(value => !value)}>
-        {configurationExpanded && <TeamConfigurationSummary team={team} p={p} />}
+        {configurationExpanded && <TeamConfigurationSummary team={team} p={p} providers={providers} />}
       </Disclosure>}
     </View>
     </View>
@@ -496,7 +503,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
 export function TeamManagementPanel(props: PluginAgentPanelProps) {
   // Re-key the body if host/workspace/agent changes so local message drafts and confirmations
   // cannot cross identities, even if the host keeps the same mounted panel component.
-  return <TeamPanelBody key={JSON.stringify([props.host.id, props.workspaceId, props.params.agentId])} props={props} />;
+  return <TeamCompactContext.Provider value={!!props.layout?.compact}>
+    <TeamPanelBody key={JSON.stringify([props.host.id, props.workspaceId, props.params.agentId])} props={props} />
+  </TeamCompactContext.Provider>;
 }
 
 function TeamPanelBody({ props }: { props: PluginAgentPanelProps }) {

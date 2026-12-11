@@ -84,3 +84,39 @@ test("a mode chip appears only when the mode differs from the team default", () 
   assert.deepEqual(proposalLogic.roleSummaryParts("Claude profile B (claude-profile-b)", "Sonnet", "High"), ["Claude profile B (claude-profile-b)", "Sonnet", "High"]);
   assert.deepEqual(proposalLogic.roleSummaryParts("profile", "model", null), ["profile", "model"]);
 });
+
+test("session details name the AI by the catalog's labels, never by stored IDs or the sentinel", () => {
+  const words = { providerDefault: "providerDefault", modeChoiceRequired: "modeChoiceRequired" };
+  const set: AiSelection = { providerId: "claude-profile-b", modelId: "sonnet", thinkingOptionId: "high", modeId: "bypassPermissions" };
+  assert.deepEqual(proposalLogic.aiSummaryParts(set, providers, words), ["Claude profile B (claude-profile-b)", "Sonnet", "High", "Bypass"]);
+  assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, providers, words), ["Claude profile B (claude-profile-b)", "Sonnet", "High", "modeChoiceRequired"]);
+  assert.deepEqual(proposalLogic.aiSummaryParts({ ...set, modelId: null, thinkingOptionId: null, modeId: null }, providers, words), ["Claude profile B (claude-profile-b)", "providerDefault"]);
+  // No model chosen but an effort set: the default model's label for it, not the raw ID.
+  assert.deepEqual(proposalLogic.aiSummaryParts({ ...set, modelId: null, modeId: null }, providers, words), ["Claude profile B (claude-profile-b)", "providerDefault", "High"]);
+  // Before the catalog loads (or for a profile that is gone) the IDs are the only names there are,
+  // but the sentinel still reads as what to do.
+  assert.deepEqual(proposalLogic.aiSummaryParts(unchosen, null, words), ["claude-profile-b", "sonnet", "high", "modeChoiceRequired"]);
+});
+
+test("the dashboard's session and unassigned-role details never show the sentinel or raw mode IDs", () => {
+  const { react, mount } = createReact();
+  const { AiSummary } = loadClient<Any>("client/team/management-panel.tsx", ["AiSummary"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t }) },
+      "./proposal-logic": proposalLogic,
+    },
+  });
+  const text = (ai: AiSelection, list?: unknown) => {
+    const tree = mount(AiSummary, { ai, p: {}, providers: list }).tree();
+    return shownStrings(tree).join(" ");
+  };
+  const unchosenText = text(unchosen, providers);
+  assert.ok(!unchosenText.includes(SENTINEL), unchosenText);
+  assert.match(unchosenText, /modeChoiceRequired/);
+  // Even before the catalog loads, the sentinel reads as what to do.
+  assert.ok(!text(unchosen, undefined).includes(SENTINEL));
+  const named = text({ ...unchosen, modeId: "bypassPermissions" }, providers);
+  assert.ok(!named.includes("bypassPermissions"), named);
+  assert.match(named, /Bypass/);
+});

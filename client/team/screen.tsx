@@ -7,7 +7,7 @@ import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTea
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
-import { ActionMenu } from "./menu";
+import { ActionMenu, TeamCompactContext } from "./menu";
 import { isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
@@ -57,7 +57,9 @@ export function TeamScreen(props: TeamScreenProps) {
     return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
   }
   const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null, ...(originAgentId ? { originAgentId } : {}) };
-  return <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />;
+  return <TeamCompactContext.Provider value={!!props.layout?.compact}>
+    <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />
+  </TeamCompactContext.Provider>;
 }
 
 function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenProps; p: Palette }) {
@@ -602,7 +604,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
       {reviewable && !dirty && !proposalInProgress && !leaderChosen && <Note p={p} error>{t("leaderAiRequired")}</Note>}
       {/* Why Start (or Approve) is off; the role row itself carries a "choose a mode" chip. */}
-      {((reviewable && !dirty && !proposalInProgress) || canEditActive) && modeChoicePending && <Note p={p} error>{t("modeChoiceRequired")}</Note>}
+      {((reviewable && !dirty && !proposalInProgress) || canEditActive || (!draft && record?.status === "starting")) && modeChoicePending && <Note p={p} error>{t("modeChoiceRequired")}</Note>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {showGoalForm && (record === null || plannerMayStart && !dirty) && <Action label={t("startPlanner")} p={p} primary
           disabled={locked || !canGenerate || (!!record && (dirty || changedRemotely))}
@@ -620,8 +622,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
             { label: t("cancelDraft"), icon: "Trash2", danger: true, disabled: locked, onPress: () => setConfirm({ action: "cancel", revision: record.revision }) },
           ]} />
         </View>}
-        {!draft && record?.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !executionPath} onPress={() => {
-          if (executionPath) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
+        {!draft && record?.status === "starting" && <Action label={t("retry")} p={p} disabled={locked || !executionPath || modeChoicePending} onPress={() => {
+          // The recovery path takes the same lock as Start: an unchosen mode is never launched.
+          if (executionPath && !modeChoicePending) void perform(() => approve({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision }));
         }} />}
       </View>
     </View>}

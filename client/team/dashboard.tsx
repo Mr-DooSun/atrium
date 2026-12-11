@@ -35,10 +35,13 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const attention = !historical && ["running", "blocked", "failed", "creation-failed", "missing", "creating", "queued"].includes(session.status);
+  // A member shows its task; the lead shows what the whole team is for, so every card uses its
+  // fixed map height the same way (QA-2-02). Planner and past leads stay title and status.
+  const task = kind === "member" ? entry.session.task : kind === "leader" ? team.composition.goal : null;
   // The provider logo says which AI runs it; the model name stays in the accessibility label.
   const logo = kind === "leader" ? <Icon name="Network" color={p.foreground} size={15} />
     : mark ? <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} /> : <Icon name="Bot" color={p.foreground} size={15} />;
-  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), session.ai.providerId, session.ai.modelId, kind === "member" ? entry.session.task : null].filter(Boolean).join(" · ")}
+  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), session.ai.providerId, session.ai.modelId, task].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: focused ? 2 : 1,
@@ -54,7 +57,7 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
     </View>
     {!compact && <SessionStatus status={session.status} p={p} />}
     {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: compact ? 8 : 12, bottom: compact ? 8 : 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
-    {!compact && kind === "member" && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{entry.session.task}</Text>}
+    {!compact && !!task && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{task}</Text>}
   </Pressable>;
 }
 

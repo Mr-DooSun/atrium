@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as proposalLogic from "../client/team/proposal-logic.ts";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
@@ -161,7 +162,7 @@ function setup(teamData = team()) {
       "../../shared/team/model": { teamMemberCounts },
       "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
-      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" },
+      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" }, "./proposal-logic": proposalLogic,
       "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
     },
   });

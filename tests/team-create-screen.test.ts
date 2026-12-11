@@ -951,3 +951,20 @@ test("a planner that returns no proposal still offers a manual recovery path wit
     assert.deepEqual(h.calls[1], { name: "team.approve", input: { hostId: saved.hostId, id: saved.id, expectedRevision: 1 } });
   }
 });
+
+test("retrying a start that is already under way takes the same lock while a mode must be chosen again", async () => {
+  const unchosen = { ...ai, modeId: aiSelection.MODE_UNSELECTED };
+  const starting: TeamRecord = { ...planned(), status: "starting",
+    composition: { ...composition, roles: [{ ...composition.roles[0]!, ai: unchosen }] } };
+  const h = setup(starting);
+  const retry = h.action("retry");
+  assert.equal(retry.disabled, true);
+  retry.onPress();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(h.calls.length, 0);
+  assert.ok(h.el("Note", props => props.children === "modeChoiceRequired" && props.error));
+  // With the mode chosen, the same retry is available again.
+  const chosen: TeamRecord = { ...starting, composition };
+  const ready = setup(chosen);
+  assert.equal(ready.action("retry").disabled, false);
+});

@@ -97,7 +97,8 @@ try {
   await page.getByRole("tab", { name: /현재 팀/ }).click();
   await openTeam("fixture-ui-active");
   await graph.getByRole("button", { name: /Reviewer/ }).click();
-  await exactText("Review sample source").first().waitFor();
+  // Only the opened details count: the map node shows the same task text.
+  await page.locator('[data-testid="team-session-inspector"], #overlay-root').getByText("Review sample source", { exact: true }).filter({ visible: true }).first().waitFor();
   await shot("03-session-inspector");
   await closeModal();
   // Team actions other than the primary one are in the ⋯ menu named "팀 작업".
