@@ -53,6 +53,7 @@ function fake(actualHost = hostId) {
   let homeArgs = ["--home", "/test/fake-daemon"];
   let failAfterAgentCreate = false;
   let failHead = false;
+  let existingBranches: string[] = [];
   let worktreeCommit = rootCommit;
   let failAfterWorkspaceCreate = false;
   let createdWorkspaceFields: Partial<Workspace> = {};
@@ -143,6 +144,7 @@ function fake(actualHost = hostId) {
         if (failHead) return { ...ok(), code: 128 };
         return ok((args[1].startsWith("/test/teams/") ? worktreeCommit : rootCommit) + "\n");
       }
+      if (command === "git" && args[2] === "for-each-ref") return ok(existingBranches.map(branch => "refs/heads/" + branch + "\n").join(""));
       const id = args[3];
       if (args[2] === "inspect") return ok(JSON.stringify({ Id: inspectId ?? id }));
       if (args[2] === "stop") agents.set(id, { ...agents.get(id)!, status: "idle" });
@@ -154,6 +156,7 @@ function fake(actualHost = hostId) {
     failAgent: () => { failAfterAgentCreate = true; },
     failWorkspace: () => { failAfterWorkspaceCreate = true; },
     failHead: () => { failHead = true; },
+    setExistingBranches: (branches: string[]) => { existingBranches = branches; },
     setWorktreeCommit: (commit: string) => { worktreeCommit = commit; },
     setCreatedWorkspaceFields: (fields: Partial<Workspace>) => { createdWorkspaceFields = fields; },
     clearHome: () => { homeArgs = []; },
@@ -431,19 +434,20 @@ test("Git teams get isolated deterministic worktrees and ordinary directories ke
   assert.equal(idA, plannedTeamWorkspaceId(hostId, a.teamId));
   assert.notEqual(idA, idB);
   assert.notEqual(idB, idC);
-  const expectedWorktree = (teamId: string) => ({
+  const expectedBranch = (teamId: string, slug: string) => "atrium-team/" + slug + "-" + plannedTeamWorkspaceId(hostId, teamId).slice(4, 10);
+  const expectedWorktree = (teamId: string, slug: string) => ({
     kind: "worktree", action: "branch-off", projectId: "project-A", cwd: "/test/project",
-    refName: rootCommit, baseBranch: rootCommit, branchName: plannedTeamBranch(hostId, teamId), worktreeSlug: plannedTeamWorktreeSlug(hostId, teamId),
+    refName: rootCommit, baseBranch: rootCommit, branchName: expectedBranch(teamId, slug), worktreeSlug: plannedTeamWorktreeSlug(hostId, teamId),
   });
   assert.deepEqual(f.workspaceCreates.map(x => x.source), [
-    expectedWorktree(a.teamId), expectedWorktree(b.teamId),
+    expectedWorktree(a.teamId, "team-a"), expectedWorktree(b.teamId, "team-b"),
     { kind: "directory", projectId: "directory-A", path: "/test/directory" },
   ]);
   assert.equal(f.workspaceCreates[0].callerAgentId, undefined);
   assert.equal(f.workspaceCreates[0].agent, undefined);
   assert.deepEqual(f.workspaceCreates[0].metadata?.["atrium.team.workspace"], {
     version: 2, hostId, teamId: a.teamId, projectId: a.projectId, mode: "worktree",
-    branch: plannedTeamBranch(hostId, a.teamId), baseRef: rootCommit,
+    branch: expectedBranch(a.teamId, "team-a"), baseRef: rootCommit,
   });
   assert.notEqual(f.workspaces.get(idA)?.workspaceDirectory, f.workspaces.get(idB)?.workspaceDirectory);
   assert.notEqual(f.workspaces.get(idA)?.workspaceDirectory, "/test/project");
@@ -472,6 +476,30 @@ test("team worktree retry reconciles ambiguous creation and refuses foreign iden
   assert.equal(f.workspaceCreates.length, 1);
 });
 
+test("new primary branch is readable, bounded, stable after team rename and extends on ref conflicts", async () => {
+  const f = fake();
+  const target = { projectId: "project-A", teamId: "team-readable", title: "Fix the Sidebar Ordering Very Long" };
+  const suffix = plannedTeamWorkspaceId(hostId, target.teamId).slice(4);
+  const prefix = "atrium-team/fix-the-sidebar-ordering-";
+  f.setExistingBranches([prefix + suffix.slice(0, 6), prefix + suffix.slice(0, 8) + "/user-task"]);
+  const id = await f.adapter.ensureTeamWorkspace(target);
+  const source = f.workspaceCreates[0].source;
+  assert.equal(source.kind, "worktree");
+  assert.equal(source.kind === "worktree" && source.branchName, prefix + suffix.slice(0, 10));
+  assert.equal(await f.adapter.ensureTeamWorkspace({ ...target, title: "Renamed", existingWorkspaceId: id }), id);
+  assert.equal(f.workspaceCreates.length, 1);
+
+  const korean = { ...target, teamId: "team-korean", title: "한글 제목" };
+  await f.adapter.ensureTeamWorkspace(korean);
+  const koreanSource = f.workspaceCreates[1].source;
+  assert.equal(koreanSource.kind === "worktree" && koreanSource.branchName,
+    "atrium-team/team-" + plannedTeamWorkspaceId(hostId, korean.teamId).slice(4, 10));
+  const blocked = fake();
+  blocked.setExistingBranches(["atrium-team"]);
+  await assert.rejects(blocked.adapter.ensureTeamWorkspace(target));
+  assert.equal(blocked.workspaceCreates.length, 0);
+});
+
 test("legacy v1 dedicated Git directory bindings remain usable without creating a worktree", async () => {
   const f = fake();
   const target = { projectId: "project-A", teamId: "team-A", title: "Team A" };
@@ -481,6 +509,19 @@ test("legacy v1 dedicated Git directory bindings remain usable without creating 
   assert.equal(await f.adapter.ensureTeamWorkspace({ ...target, existingWorkspaceId: id }), id);
   assert.equal(f.workspaceCreates.length, 0);
   assert.equal(f.commands.length, 0);
+});
+
+test("legacy v2 primary worktree keeps its exact hex branch after upgrade and rename", async () => {
+  const f = fake();
+  const target = { projectId: "project-A", teamId: "team-A", title: "Renamed Team" };
+  const id = plannedTeamWorkspaceId(hostId, target.teamId);
+  const branch = plannedTeamBranch(hostId, target.teamId);
+  const slug = plannedTeamWorktreeSlug(hostId, target.teamId);
+  f.workspaces.set(id, workspace({ id, workspaceKind: "worktree", worktreeSlug: slug, workspaceDirectory: "/test/teams/" + slug,
+    gitRuntime: { currentBranch: branch, isPaseoOwnedWorktree: true },
+    metadata: { "atrium.team.workspace": { version: 2, hostId, teamId: target.teamId, projectId: target.projectId, mode: "worktree", branch, baseRef: rootCommit } } }));
+  assert.equal(await f.adapter.ensureTeamWorkspace({ ...target, existingWorkspaceId: id }), id);
+  assert.equal(f.workspaceCreates.length, 0);
 });
 
 test("Git teams fail closed without a committed HEAD or verified isolated worktree", async () => {
@@ -515,7 +556,7 @@ test("fresh Git workspace may prove branch ownership through SDK checkout while 
   const directory = "/test/teams/" + plannedTeamWorktreeSlug(hostId, target.teamId);
   const project = {
     projectKey: target.projectId, projectName: "test",
-    checkout: { cwd: directory, isGit: true as const, currentBranch: plannedTeamBranch(hostId, target.teamId),
+    checkout: { cwd: directory, isGit: true as const, currentBranch: "atrium-team/team-a-" + plannedTeamWorkspaceId(hostId, target.teamId).slice(4, 10),
       remoteUrl: null, worktreeRoot: directory, isPaseoOwnedWorktree: true as const, mainRepoRoot: "/test/project" },
   };
   const f = fake();
