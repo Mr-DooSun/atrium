@@ -8,17 +8,25 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
-- Edit provider profiles, models, role instructions, permissions, goals and limits inline on generated team proposal cards, without leaving the review screen.
-
-- Prefer equivalent Claude account profiles with fresh remaining weekly and five-hour quota when proposing new roles, while preserving explicit account choices and approved teams.
+## [0.23.0] - 2026-12-12
 
 ### Added
 
+- Edit provider profiles, models, role instructions, permissions, goals and limits inline on generated team proposal cards, without leaving the review screen.
+- Suggest a short team name from the goal when the name is left blank; it stays editable, and the planner may refine it while it is still automatic.
+- Add UI/UX standards for Atrium screens (information density, one primary action per area, status, empty and error states, narrow widths, light/dark and Korean/English) and apply them across the sidebar, Panes and agent team screens.
 - Show live counts of agent teams generating, working, waiting for input or awaiting approval beside the Agent Teams sidebar entry, with animated indicators for active work.
 - Show remaining team background commands and their start times in the directory and management view; allow stopping individual verified tasks after confirmation.
 
 ### Changed
 
+- Prefer equivalent Claude account profiles with fresh remaining weekly and five-hour quota when proposing new roles, while preserving explicit account choices and approved teams.
+- Keep the model, reasoning effort and execution mode when switching a role or lead between account profiles, changing only what the new profile does not support and saying what changed. An execution mode with no safe equivalent is left for the user to choose again before the team starts; a permission is never widened automatically.
+- Default new leads and roles to unattended execution: Bypass for Claude and Full access for Codex. User choices are kept.
+- Let the planner propose the team lead's AI for the goal instead of copying the planner's own settings; a lead must be chosen before the team starts. Ask planners and leads to size delegation to the work rather than following a fixed set of roles.
+- Name new team branches after the team with a short unique suffix (`atrium-team/<name>-<hash>`) instead of a long hexadecimal ID. Existing teams keep their branches.
+- Quieter screens: the Agent Teams sidebar entry shows one status and a count; worktree badges hide workspace IDs; Atrium tree rows fit two lines; Panes headers keep only status and close until hovered or selected. The team directory is a divided list with a ⋯ menu; the dashboard shows a one-line summary, moves team actions into a ⋯ menu and opens session details beside the map on wide screens; proposal review shows profile, model and reasoning on one line. Team terms are simplified, and touch targets are at least 44 pt.
+- Fold a team session's shared operating instructions in Panes under its goal, role and task.
 - Ask team leads and members to clean up temporary background commands before reporting results, while preserving services the user still needs.
 - Rebuild team creation as a goal, composition and review journey. Keep the first step focused on the goal and planner; disclose execution details and optional context separately. Review role summaries, edit only the settings needed, and approve the saved proposal before execution.
 - Replace the team directory's overlapping lifecycle filters with current and ended views, project search and a single creation entry. Open team dashboards directly from team management actions while keeping ordinary session navigation unchanged.
@@ -28,6 +36,12 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Restore an archived General chat from Recently archived: archiving a General chat now keeps its workspace, and a shared General workspace is archived only when its last chat is deleted. Chats archived together with their workspace by an earlier version point to Paseo History.
+- Archive a team even when a non-team session (a new tab or helper agent) was opened under one of its sessions: unused ones are archived along, and used ones are listed and archived only after you choose Archive all. Another team's sessions still block the archive.
+- Recheck a workspace for new sessions right before archiving it on delete, and protect archived chats in General worktrees.
+- Keep the team directory working on mobile runtimes without `Intl.RelativeTimeFormat`, and show relative times in the app language.
+- Approve configuration changes to teams started before this version, and keep a user-chosen lead when the same lead is sent again.
+- Keep the isolated and browser smoke tests aligned with the retained-worktree closure policy and their required flags.
 - Keep a submitted completion report visible but defer completion approval while any team session is still active or blocked, and recheck live session status before allowing approval. Include the team lead in the directory running count.
 - Reopen terminal team snapshot subscriptions and retain the last known roster during reconnect. Distinguish planning and proposal-ready drafts, identify duplicate project names by their paths, and prevent selection of a filtered-out project.
 - Keep the tree guides and the worktree color bar continuous through planned team roles in the sidebar.
@@ -378,7 +392,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.23.0
 [0.22.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.22.0
 [0.21.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.21.0
 [0.20.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.20.0
