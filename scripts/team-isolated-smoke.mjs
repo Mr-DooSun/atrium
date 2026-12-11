@@ -456,7 +456,9 @@ try {
     await rpc("team.archive.execute", { ...memberTarget, plan }, "error");
     console.log("PASS: archive RPC member only, dirty worktree and both active leaders retained; historical retry refused");
   }
-  await finish(await team(clean.id), (management || archiveRpc) ? "retained" : "deleted");
+  // Closing a team always preserves its worktrees. Only the explicit cleanup
+  // requests exercised by --management may remove a verified safe worktree.
+  await finish(await team(clean.id), "retained");
   await finish(await team(dirty.id), "retained");
   await finish(await team(unmerged.id), "retained");
   // A foreign historical session deliberately blocks worktree cleanup as well.
@@ -471,11 +473,11 @@ try {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  requireFact((management || archiveRpc) ? cleanStat?.isDirectory() : cleanStat === null, "Clean worktree closure policy mismatch");
+  requireFact(cleanStat?.isDirectory(), "Clean worktree closure policy mismatch");
   requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Dirty data not retained");
   requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
     (await stat(dirtyPrimaryPath)).isDirectory(), "Primary worktree work was not retained");
-  console.log(`PASS: fixture sessions archived; primary worktrees retained; clean member worktree ${(management || archiveRpc) ? "retained" : "deleted"}; dirty and unmerged member worktrees retained; non-Git project preserved`);
+  console.log("PASS: fixture sessions archived; primary worktrees retained; clean, dirty and unmerged member worktrees retained; non-Git project preserved");
   if (management) {
     step = "inspect ended worktrees and reject unsafe cleanup";
     const cleanClosed = await team(clean.id);
@@ -543,6 +545,8 @@ try {
     let activeUi = await makeTeam(ids[4], archiveRpc ? workspace : plainWorkspace);
     if (archiveRpc) {
       activeUi = await requestMember(activeUi, "fixture request member ui");
+      requireFact(activeUi.members[0]?.roleId === "reviewer" && activeUi.members[0].task === "Review sample source",
+        "UI fixture Reviewer assignment mismatch");
       await writeFile(join(await containedExistingPath(activeUi.worktrees[0].path), "ui-dirty.txt"), "Preserve UI test changes\n");
       console.log("PASS: disposable UI team includes an active member and dirty worktree for archive interaction");
     }
@@ -561,10 +565,14 @@ try {
     const web = await fetch(`http://${host}/`, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
     requireFact(web.ok || (web.status >= 300 && web.status < 400), "Isolated web UI unavailable");
     await web.body?.cancel();
+    // The browser runner needs an actual Reviewer session, not just a proposed
+    // role. Plain --hold-ui remains useful for manual unassigned-role checks.
+    await writeFile(join(home, "ui-fixture.json"), JSON.stringify({ archiveRpc }));
     step = "bounded isolated web UI hold";
     console.log(`UI READY: http://${host}/`);
     console.log(`UI HOME: ${home}`);
     console.log(`UI FIXTURES: ${ids[4]}, ${ids[5]}, # Fixture UI user title, and retained ended fixtures`);
+    console.log(archiveRpc ? "UI BROWSER SMOKE: ready" : "UI BROWSER SMOKE: requires --archive-rpc --hold-ui (restart for an assigned Reviewer session)");
     console.log(`UI HOLD: only synthetic data; PID ${process.pid}; stop with Ctrl-C or SIGTERM; automatic cleanup after 20 minutes`);
     await delay(20 * 60 * 1000, undefined, { signal: holdAbort.signal }).catch(error => {
       if (error.name !== "AbortError") throw error;

@@ -1,5 +1,5 @@
 // Browser-level acceptance test for the disposable --hold-ui daemon only.
-// Run after scripts/team-isolated-smoke.mjs prints UI READY and UI HOME.
+// Run after scripts/team-isolated-smoke.mjs <ref> --archive-rpc --hold-ui prints UI READY and UI HOME.
 // Usage: ATRIUM_PLAYWRIGHT_DIR=/tmp/... node scripts/team-browser-smoke.mjs <url> <fixture-home> <artifact-dir>
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -29,6 +29,10 @@ assert.ok(config.agents.providers["fixture-a"].command.some(value => value.endsW
 assert.ok(config.agents.providers["fixture-b"].command.some(value => value.endsWith("team-echo-agent.cjs")));
 const hostId = (await readFile(join(home, "server-id"), "utf8")).trim();
 assert.ok(hostId);
+const uiFixture = await readFile(join(home, "ui-fixture.json"), "utf8").then(JSON.parse).catch(() => null);
+if (uiFixture?.archiveRpc !== true) {
+  throw new Error("Browser smoke requires --archive-rpc --hold-ui to create an assigned Reviewer session. Restart the isolated harness with both flags and use the new UI READY URL and UI HOME.");
+}
 const out = resolve(artifactArg);
 await mkdir(out, { recursive: true });
 const require = createRequire(join(resolve(process.env.ATRIUM_PLAYWRIGHT_DIR), "package.json"));

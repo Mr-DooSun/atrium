@@ -73,7 +73,7 @@ node scripts/team-isolated-smoke.mjs feat/team-experience-redesign --management 
 The harness creates a fresh temporary HOME and PASEO_HOME, loopback daemon with an ephemeral port, copied plugin checkout and synthetic ACP providers. It exercises two teams and independent Git worktrees, proposal refinement/revision guard, archive preview and execution, replay rejection, restart recovery and cleanup safety. Never target an existing daemon or real account. The hold mode prints `UI READY: http://127.0.0.1:<port>/`, fixture identifiers and its own PID; it stays up for 20 minutes or until Ctrl-C/SIGTERM, then removes the fixture home. The branch needs to contain the final screen changes before this verification. If a test fails, record and fix the actual failure; do not rerun against a different branch or treat backend success as rendered UI proof.
 
 Useful fixture data (all synthetic):
-- `fixture-ui-active`: active lead + member in separate Git worktree, deliberate dirty file when `--archive-rpc`.
+- `fixture-ui-active`: with `--archive-rpc`, an active lead and assigned Reviewer member in a separate Git worktree with a deliberate dirty file. Without that flag, a non-Git lead-only team with an unassigned Reviewer role is available for manual inspection.
 - `fixture-ui-completion`: completion pending with actual report.
 - `# Fixture UI user title`: unapproved draft with hand-authored prefix.
 - Ended clean, unmerged and non-Git fixtures for history/cleanup.
@@ -83,7 +83,7 @@ Open URL in browser and select the Atrium Dev sidebar. Inspect the directory, op
 
 ## Repeatable browser acceptance run
 
-The script `scripts/team-browser-smoke.mjs` drives the actual Paseo Web UI (not a component mock) and writes screenshots of the main journey. It verifies that the supplied loopback address belongs to the temporary fixture home with only the fixture ACP profiles before opening or mutating anything. It needs a clean `--hold-ui` instance, Google Chrome installed, and a local Playwright Core installation. It does not modify ordinary user data, app preferences or the installed production plugin.
+The script `scripts/team-browser-smoke.mjs` drives the actual Paseo Web UI (not a component mock) and writes screenshots of the main journey. It verifies that the supplied loopback address belongs to the temporary fixture home with only the fixture ACP profiles before opening or mutating anything. It needs a fresh isolated daemon started with **both `--archive-rpc --hold-ui`** as above (`--management` additionally verifies explicit cleanup), Google Chrome installed, and a local Playwright Core installation. Step 03 opens the assigned Reviewer session and checks its task; plain `--hold-ui` creates only an unassigned role, so the browser runner rejects that fixture before launching Chrome. Use the fixture whose harness prints `UI BROWSER SMOKE: ready`. It does not modify ordinary user data, app preferences or the installed production plugin.
 
 ```sh
 BROWSER_DEPS="$(mktemp -d)"
