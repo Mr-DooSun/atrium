@@ -4,12 +4,19 @@ import { TeamRecordSchema } from "./model";
 
 export const teamArchiveTargetSchema = z.strictObject({
   hostId: z.string().min(1), kind: z.enum(["agent", "workspace", "team"]), id: z.string().min(1),
+  /** The user agreed to archive the sessions opened under the team's sessions (extraAgentIds) too. */
+  includeDescendants: z.boolean().optional(),
 });
 export type TeamArchiveTarget = z.infer<typeof teamArchiveTargetSchema>;
 export const teamArchivePlanSchema = z.strictObject({
   kind: z.enum(["ordinary", "close", "member"]),
   teamId: z.string().nullable(), revision: z.number().int().nonnegative().nullable(),
   sessionId: z.string().nullable(), agentIds: z.array(z.string()),
+  /** Ordinary sessions opened under the team's sessions (a tab, a helper agent). Paseo's archive
+   * cascades down the parent chain, so they are archived first. Empty ones go without asking;
+   * if any was used, blockedReason is "foreign-descendants" until includeDescendants is set.
+   * "foreign-descendants" with no extraAgentIds means another team's session: never archived. */
+  extraAgentIds: z.array(z.string()),
   blockedReason: z.enum(["busy", "foreign-descendants", "shared-workspace", "historical-session", "ambiguous", "unavailable"]).nullable(),
 });
 export type TeamArchivePlan = z.infer<typeof teamArchivePlanSchema>;

@@ -39,6 +39,10 @@ export interface ArchiveState {
   confirming: boolean;
   plan?: ArchivePlan | null;
   affectedTitles?: readonly string[];
+  /** Titles of sessions opened under the team's sessions, archived along. */
+  extraTitles?: readonly string[];
+  /** Blocked only until the user agrees to archive those sessions too. */
+  consent?: boolean;
   remoteOrdinary?: boolean;
   previewPending?: boolean;
   error?: string | null;
@@ -79,8 +83,16 @@ export function useArchive(
   const [pending, setPending] = useState(false);
   const [previewPending, setPreviewPending] = useState(false);
   const [plan, setPlan] = useState<ArchivePlan | null>(null);
-  const affectedGroups = useAgents({ where: a => !!target && a.hostId === target.ref.hostId && (plan?.agentIds.includes(a.id) ?? false), groupBy: a => a.title || a.id });
-  const affectedTitles = plan?.agentIds.map(id => affectedGroups.find(group => group.items?.some(ref => ref.id === id))?.key ?? id);
+  // Tolerate a plan without the field (an older server during an update).
+  const extraIds = plan?.extraAgentIds ?? [];
+  const affectedGroups = useAgents({ where: a => !!target && a.hostId === target.ref.hostId &&
+    ((plan?.agentIds.includes(a.id) || extraIds.includes(a.id)) ?? false), groupBy: a => a.title || a.id });
+  const titleOf = (id: string) => affectedGroups.find(group => group.items?.some(ref => ref.id === id))?.key ?? id;
+  const affectedTitles = plan?.agentIds.map(titleOf);
+  // Sessions opened under the team's sessions; untitled ones are shown as such, never as raw IDs.
+  const extraTitles = extraIds.map(id => { const title = titleOf(id); return title === id ? tt("archiveUntitledSession") : title; });
+  // The only block the user can resolve here: agree to archive those sessions along.
+  const consent = plan?.blockedReason === "foreign-descendants" && extraIds.length > 0;
   const [remoteOrdinary, setRemoteOrdinary] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -127,7 +139,7 @@ export function useArchive(
   };
 
   const confirm = useCallback(async () => {
-    if (!target || !scope || inFlight.current || previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || plan?.blockedReason) return;
+    if (!target || !scope || inFlight.current || previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (plan?.blockedReason && !consent)) return;
     inFlight.current = true;
     setPending(true);
     const agent = target.kind === "workspace" ? target.rootAgent : target.kind === "agent" ? target.ref : null;
@@ -137,7 +149,18 @@ export function useArchive(
       setError(null);
       if (plan) {
         if (ownHost !== scope.hostId) throw new Error(tt("archiveUnavailable"));
-        const result = await execute({ ...scope, plan });
+        let approved = plan;
+        if (consent) {
+          // Re-check with consent: the sessions may have changed since the dialog opened.
+          const checked = await preview({ ...scope, includeDescendants: true });
+          if (checked.status !== "ready" || checked.plan.blockedReason ||
+              JSON.stringify(checked.plan.extraAgentIds) !== JSON.stringify(extraIds)) {
+            setError(tt("archiveUnavailable")); setPlan(checked.status === "ready" ? checked.plan : null);
+            return;
+          }
+          approved = checked.plan;
+        }
+        const result = await execute({ ...scope, ...(consent ? { includeDescendants: true } : {}), plan: approved });
         if (result.status === "completed" && (plan.kind === "close" ? result.team.status === "closed" || result.team.status === "cancelled" : plan.kind === "member" && [...result.team.members, ...result.team.previousLeaders, result.team.planner].some(session => session?.id === plan.sessionId && ["archived", "removed", "cancelled"].includes(session.status)))) {
           toast.show(tt(plan.kind === "close" ? "archiveTeamDone" : "archiveMemberDone"));
           setConfirming(false);
@@ -195,13 +218,13 @@ export function useArchive(
       if (ordinaryStarted) setConfirming(false);
     }
     if (archived && project) openProject(project);
-  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key]);
+  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, consent, extraIds, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key]);
 
   return {
     confirming,
     pending,
-    begin, cancel, plan, affectedTitles, previewPending, error, remoteOrdinary,
-    confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || !!plan?.blockedReason,
+    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, error, remoteOrdinary,
+    confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (!!plan?.blockedReason && !consent),
     confirm,
   };
 }
@@ -259,14 +282,20 @@ export function ArchiveModal({
   const { t: tt } = useTranslation(teamText);
   const teamPlan = state.plan && state.plan.kind !== "ordinary" ? state.plan : null;
   danger = teamPlan ? true : danger;
-  const l = labels ?? (teamPlan ? { heading: tt(teamPlan.kind === "close" ? "archiveTeamTitle" : "archiveSession"), icon: "Archive", confirm: tt(teamPlan.kind === "close" ? "archiveTeam" : "archiveSession"), pending: t("archiving"), cancel: t("cancel") } : { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") });
+  const l = labels ?? (teamPlan ? { heading: tt(teamPlan.kind === "close" ? "archiveTeamTitle" : "archiveSession"), icon: "Archive",
+    confirm: tt(state.consent ? "archiveWithDescendants" : teamPlan.kind === "close" ? "archiveTeam" : "archiveSession"), pending: t("archiving"), cancel: t("cancel") }
+    : { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") });
+  const extras = state.extraTitles ?? [];
   let warning: string;
   if (state.previewPending) {
     warning = tt("archiveChecking");
+  } else if (state.consent) {
+    // Say what is in the way and the one thing to do about it (standards: cause + one action).
+    warning = tt("archiveDescendantsConsent", { n: extras.length });
   } else if (state.plan?.blockedReason) {
     warning = tt("archiveUnavailable") + " · " + tt(archiveBlockText[state.plan.blockedReason]);
   } else if (teamPlan) {
-    warning = tt(teamPlan.kind === "close" ? "archiveTeamHint" : "archiveMemberHint", { n: teamPlan.agentIds.length });
+    warning = tt(teamPlan.kind === "close" ? "archiveTeamHint" : "archiveMemberHint", { n: teamPlan.agentIds.length + (teamPlan.extraAgentIds?.length ?? 0) });
   } else if (state.error && state.confirmHidden) {
     warning = "";
   } else if ("warning" in content) {
@@ -301,10 +330,10 @@ export function ArchiveModal({
         <Text style={{ color: danger ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>
           {warning}
         </Text>
-        {teamPlan && !teamPlan.blockedReason && !!state.affectedTitles?.length ? (
+        {teamPlan && (!teamPlan.blockedReason || state.consent) && (!!state.affectedTitles?.length || extras.length > 0) ? (
           <ScrollView style={{ maxHeight: 144 }}>
             <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
-              {state.affectedTitles.join("\n")}
+              {[...(state.consent ? [] : state.affectedTitles ?? []), ...extras].join("\n")}
             </Text>
           </ScrollView>
         ) : null}

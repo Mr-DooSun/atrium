@@ -43,8 +43,10 @@ test("member archive targets only one; foreign descendants and active turns bloc
   const agents = [agent(leader), agent(member)];
   const selected = plan("agent", member, [a], agents);
   assert.equal(selected.kind, "member"); assert.deepEqual(selected.agentIds, [member]); assert.equal(selected.sessionId, "member");
-  const child = agent("foreign", "shared", {labels: {"paseo.parent-agent-id": member}});
-  assert.equal(plan("agent", member, [a], [...agents, child]).blockedReason, "foreign-descendants");
+  // A used ordinary session under a team session needs consent; it is listed, never silently archived.
+  const child = agent("foreign", "shared", {labels: {"paseo.parent-agent-id": member}, lastUserMessageAt: stamp});
+  const blocked = plan("agent", member, [a], [...agents, child]);
+  assert.equal(blocked.blockedReason, "foreign-descendants"); assert.deepEqual(blocked.extraAgentIds, ["foreign"]);
   assert.equal(plan("team", a.id, [a], [agent(leader), agent(member, "shared", {status:"running"})]).blockedReason, "busy");
   assert.equal(plan("team", a.id, [a], [agent(leader), agent(member, "shared", {attentionReason:"permission"})]).blockedReason, "busy");
   assert.equal(plan("team", a.id, [a], [agent(leader), agent(member, "shared", {status:"error"})]).blockedReason, null);
@@ -75,4 +77,31 @@ test("ordinary ancestor cannot cascade into a team session; normal error and arc
   assert.equal(plan("agent","ordinary",[a],agents).blockedReason,"foreign-descendants");
   assert.equal(plan("agent","error",[a],agents).blockedReason,null);
   assert.equal(plan("agent","archived",[a],agents).blockedReason,null);
+});
+
+test("sessions opened under team sessions: empty ones go along, used ones need consent, another team's never", () => {
+  const a = team("a"), b = team("b"), [leader, member] = ids(a);
+  const base = [agent(leader), agent(member), ...ids(b).map(id => agent(id))];
+  const under = (id: string, parent: string, patch: Partial<Agent> = {}) => agent(id, "shared", {labels: {"paseo.parent-agent-id": parent}, lastUserMessageAt: null, ...patch});
+  const empty = under("empty-tab", leader);
+  let result = plan("team", a.id, [a, b], [...base, empty]);
+  assert.equal(result.blockedReason, null); assert.deepEqual(result.extraAgentIds, ["empty-tab"]);
+  assert.deepEqual(result.agentIds, [leader, member].sort());
+  // A used one, including a grandchild of an empty one, asks first; consent lifts only that block.
+  const used = under("used-helper", "empty-tab", {lastUserMessageAt: stamp});
+  result = plan("team", a.id, [a, b], [...base, empty, used]);
+  assert.equal(result.blockedReason, "foreign-descendants"); assert.deepEqual(result.extraAgentIds, ["empty-tab", "used-helper"]);
+  const agreed = calculateTeamArchive({hostId: "local", kind: "team", id: a.id, includeDescendants: true}, [a, b], [...base, empty, used], [ws("shared")]);
+  assert.equal(agreed.blockedReason, null); assert.deepEqual(agreed.extraAgentIds, ["empty-tab", "used-helper"]);
+  // A running one is busy even with consent.
+  const running = calculateTeamArchive({hostId: "local", kind: "team", id: a.id, includeDescendants: true}, [a, b], [...base, under("busy-tab", leader, {status: "running"})], [ws("shared")]);
+  assert.equal(running.blockedReason, "busy");
+  // Another team's session (or one with team labels) is never offered.
+  const foreignTeam = under(b.leader!.agentId!, member);
+  const other = calculateTeamArchive({hostId: "local", kind: "team", id: a.id, includeDescendants: true}, [a, b], [agent(leader), agent(member), foreignTeam, agent(b.members[0].agentId!)], [ws("shared")]);
+  assert.equal(other.blockedReason, "foreign-descendants"); assert.deepEqual(other.extraAgentIds, []);
+  const labelled = under("labelled", leader, {labels: {"paseo.parent-agent-id": leader, "atrium.team-id": "x"}});
+  assert.deepEqual(plan("team", a.id, [a, b], [...base, labelled]).extraAgentIds, []);
+  // Archived sessions under the team are not in the way.
+  assert.deepEqual(plan("team", a.id, [a, b], [...base, under("old", leader, {archivedAt: stamp, lastUserMessageAt: stamp})]).extraAgentIds, []);
 });
