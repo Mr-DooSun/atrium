@@ -184,6 +184,11 @@ async function finish(record, expectedWorktreeStatus, recoverAfterRestart = fals
     });
     await foreign.refresh();
     requireFact(!foreign.archivedAt, "Unexpectedly archived foreign fixture");
+    // A session someone used holds work: the team must ask before archiving it along.
+    // (An empty one, never written to, is archived along without asking.)
+    await foreign.send("fixture hello", { messageId: randomUUID() });
+    await waitFor("Foreign descendant used", async () => (await foreign.refresh())?.agent,
+      agent => !!agent?.lastUserMessageAt && agent.status === "idle");
   }
   let first;
   if (archiveRpc && !foreign) {
@@ -202,7 +207,8 @@ async function finish(record, expectedWorktreeStatus, recoverAfterRestart = fals
   } else {
     if (archiveRpc && foreign) {
       const { plan } = await rpc("team.archive.preview", { kind: "agent", id: reported.leader.agentId }, "ready");
-      requireFact(plan.blockedReason === "foreign-descendants", "Archive RPC did not block foreign descendant");
+      requireFact(plan.blockedReason === "foreign-descendants" && plan.extraAgentIds.includes(foreign.id),
+        "Archive RPC did not ask before archiving a used foreign descendant");
       await rpc("team.archive.execute", { kind: "agent", id: reported.leader.agentId, plan }, "error");
       await foreign.refresh();
       requireFact(!foreign.archivedAt && (await team(record.id)).status === "completion-pending", "Blocked archive modified another session or the team");
