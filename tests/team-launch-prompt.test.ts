@@ -93,3 +93,53 @@ for (const senderName of [undefined, "Team lead"]) {
     assert.ok(textOf(row.tree()).includes(legacy));
   });
 }
+
+// The leader must answer the user in the user's language whatever language members use. The rule is
+// plain English on the wire and names no language, so it works for any user.
+async function launchedPrompts(t: Parameters<typeof plannerFixture>[0], goal: string) {
+  const memberRole = { ...role("review", pb1), name: "Review", instructions: "Check the change.",
+    permissions: { canDelegate: true, canCreateWorktree: false } };
+  const f = await plannerFixture(t, composition({ goal }));
+  const proposed = saved(await f.operations.propose(f.actor, { leaderAi: gpt, leaderInstructions: "Coordinate.", roles: [memberRole] }));
+  const started = saved(await f.operations.approve("team", proposed.revision));
+  saved(await f.operations.requestMember({ teamId: "team", sessionId: started.leader!.id, agentId: started.leader!.agentId!, kind: "leader" }, {
+    requestId: "lang-1", roleId: memberRole.id, task: "Review it", placement: { kind: "team" },
+  }));
+  const leader = f.launched.find(request => request.kind === "leader")!.prompt!;
+  const member = f.launched.find(request => request.kind === "member")!.prompt!;
+  return { leader, member, leaderCommon: leader.slice(0, leader.indexOf(CLOSE)), memberCommon: member.slice(0, member.indexOf(CLOSE)) };
+}
+
+test("leader common instructions require the user's language for every message to the user", async t => {
+  const { leaderCommon } = await launchedPrompts(t, "목표: 로그인 화면 고치기");
+  assert.match(leaderCommon, /speak to the user in the user's own language/);
+  assert.match(leaderCommon, /progress updates, questions, approval requests and the final report/);
+  assert.match(leaderCommon, /most recent message that has an identifiable language \(ignore messages that are only emoji, code, paths or commands\)/);
+  assert.match(leaderCommon, /if there is none, use the language of the Goal below, which is the user's own words/);
+  assert.match(leaderCommon, /use the Leader instructions only if the Goal's language is unclear/);
+  const order = ["most recent message", "language of the Goal", "Leader instructions only if"].map(text => leaderCommon.indexOf(text));
+  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], "message, then Goal, then Leader instructions");
+  assert.match(leaderCommon, /switches language, follow the switch/);
+});
+
+test("leader language rule keeps member message language out of the user's language and translates relayed reports", async t => {
+  const { leaderCommon } = await launchedPrompts(t, "Fix the login screen");
+  assert.match(leaderCommon, /Messages to and from team members may be in any language and never decide the language you use with the user/);
+  assert.match(leaderCommon, /relay a member's report, translate and summarize it in the user's language/);
+  assert.match(leaderCommon, /Keep code, file paths, commands, identifiers and quoted error text exactly as written/);
+});
+
+test("leader language rule sits inside the common block and hardcodes no language", async t => {
+  const { leader, leaderCommon } = await launchedPrompts(t, "Fix the login screen");
+  const ruleAt = leader.indexOf("speak to the user in the user's own language");
+  assert.ok(ruleAt > leader.indexOf(OPEN) && ruleAt < leader.indexOf(CLOSE));
+  const rule = leaderCommon.slice(leaderCommon.indexOf("Language:"), leaderCommon.indexOf("\n\n", leaderCommon.indexOf("Language:")));
+  assert.ok(rule.startsWith("Language:"));
+  assert.doesNotMatch(rule, /korean|english|japanese|chinese|spanish|french|german|[ᄀ-ᇿ가-힣]/i);
+});
+
+test("member launch prompt carries no user-language rule, so members may report to the lead in any language", async t => {
+  const { memberCommon } = await launchedPrompts(t, "Fix the login screen");
+  assert.doesNotMatch(memberCommon, /user's own language|user's language|Language:/);
+  assert.match(memberCommon, /Report to: the current team lead/);
+});
