@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- OVERVIEW.md and OVERVIEW.zh-CN.md end the "Moving from Atrium" section with a line that says what Atrium (`mr-doosun/atrium`) is.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

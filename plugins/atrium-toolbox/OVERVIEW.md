@@ -19,6 +19,8 @@ Paseo's usage panel covers your default Claude and Codex accounts. Atrium Toolbo
 
 Atrium versions before the split included these screens and usage cards. Update Atrium first, then install Atrium Toolbox: both use the same usage source IDs (Claude profiles and Codex profiles), so the cards keep their order, hidden state and sidebar pins, and Paseo refuses a second copy of the same source instead of showing duplicate cards. Atrium no longer registers `/mcp` or `/plugins`. If Atrium Toolbox was installed while an older Atrium was enabled and shows as failed, update Atrium, then reload Atrium Toolbox in Settings, Plugins.
 
+Atrium (`mr-doosun/atrium`) is the companion plugin with an agent tree sidebar that shows Claude Code and Codex subagents under their parent, and split-view Panes for many agent chats side by side.
+
 ## Setup
 
 Requires Paseo 0.16.1 or later. `/mcp`, `/plugins` and the usage cards work right away.

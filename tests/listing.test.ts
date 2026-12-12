@@ -10,6 +10,7 @@ import { pluginRoot } from "./helpers/plugin-root.ts";
 // The plugin under test (ATRIUM_PLUGIN); Atrium is the repository root.
 const root = pluginRoot;
 const manifest = JSON.parse(readFileSync(join(root, "paseo-plugin.json"), "utf8")) as {
+  name?: string;
   description?: string;
   icon?: string;
   media?: string[];
@@ -72,11 +73,30 @@ test("translations: canonical non-en tags, only non-empty name/description", () 
   assert.deepEqual(problems, []);
 });
 
-// Atrium intentionally uses the English listing description in every marketplace locale.
+const SEARCH_TERMS = ["sidebar", "tree", "subagent", "sub-agent", "worktree", "Claude Code", "Codex", "split-view", "panes"];
+const LOCALES = ["ar", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"];
+
+// The registry search indexes name, description and translations, so the words people search for
+// stay in the English sentence and, in Latin script, in every translation.
 if (process.env.ATRIUM_PLUGIN !== "atrium-toolbox") {
-  test("Atrium marketplace description uses the English base text in all locales", () => {
-    assert.match(manifest.description ?? "", /^AI agent teams and a multi-agent sidebar for Paseo\./);
-    assert.ok(Object.values(manifest.translations ?? {}).every((entry) => !("description" in entry)));
+  test("Atrium marketplace description is one English sentence with the search terms", () => {
+    const description = manifest.description ?? "";
+    assert.match(description, /^Agent tree sidebar for Paseo:/);
+    assert.equal((description.match(/[.!?](?:\s|$)/g) ?? []).length, 1, "one sentence");
+    for (const term of SEARCH_TERMS) assert.ok(description.toLowerCase().includes(term.toLowerCase()), `description contains ${term}`);
+  });
+
+  test("Atrium marketplace description is translated for all 8 locales and keeps the search terms", () => {
+    const translations = manifest.translations ?? {};
+    assert.deepEqual(Object.keys(translations).sort(), [...LOCALES].sort());
+    const problems: string[] = [];
+    for (const [tag, entry] of Object.entries(translations)) {
+      const description = typeof entry.description === "string" ? entry.description : "";
+      if (!description) problems.push(`${tag}: description missing`);
+      for (const term of SEARCH_TERMS) if (!description.toLowerCase().includes(term.toLowerCase())) problems.push(`${tag}: ${term} missing`);
+      if ("name" in entry && entry.name !== manifest.name) problems.push(`${tag}: name differs from the English name`);
+    }
+    assert.deepEqual(problems, []);
   });
 }
 

@@ -216,3 +216,4 @@ Toolbox `atrium-toolbox-vX.Y.Z`. 개발판 `atrium-toolbox-dev`는 `../atrium-to
 | 2026-12-07 | 태그: Atrium `vX.Y.Z` 유지, Toolbox `atrium-toolbox-vX.Y.Z`(GitHub Release는 `--latest=false`) | getpaseo/plugins는 태그 형식을 제한하지 않고 태그-커밋 일치만 심사, 업데이트는 commit·pluginPath로 판단. 제출 URL ref에 `/` 금지(PR #61) |
 | 2026-12-07 | Atrium CHANGELOG는 루트에 둠(`plugins/*/CHANGELOG.md` 대신) | Atrium이 루트에 남음 |
 | 2026-12-07 | 에이전트 팀은 읽기만 하는 Atrium 안 모듈(`team`), `atrium-agent-team`으로 떼지 않음 | SDK에 다른 플러그인이 Atrium 트리에 줄을 넣는 통로가 없음. 별도 화면은 팀 플러그인에 이미 있음(PR #58) |
+| 2026-12-12 | Atrium 표시 이름을 `Atrium: Agent Tree Sidebar`로 바꾸고 소개 한 문장을 트리 사이드바와 분할 보기 중심으로 좁힘(번역 8개). id `atrium`은 그대로 | 마켓플레이스 검색이 이름과 소개를 색인하므로 검색어(sidebar, tree, subagent, worktree, split-view, panes)를 이름과 소개에 둠. id를 바꾸면 기존 사용자가 업데이트를 못 받음 |

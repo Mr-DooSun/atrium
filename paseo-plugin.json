@@ -1,13 +1,40 @@
 {
   "id": "atrium",
-  "name": "Atrium",
-  "description": "AI agent teams and a multi-agent sidebar for Paseo. Plan and approve teams, choose Claude Code, Codex or other registered profiles for each role, delegate across Git worktrees, track nested agents, organize project and session groups, and monitor parallel chats in split-view panes.",
+  "name": "Atrium: Agent Tree Sidebar",
+  "description": "Agent tree sidebar for Paseo: child agents nest under their parent across worktrees, and Claude Code and Codex subagents (sub-agents) show as rows under their parent, with split-view panes and agent teams.",
+  "translations": {
+    "ko": {
+      "description": "Paseo용 에이전트 트리 사이드바(agent tree sidebar): 다른 에이전트가 시작한 에이전트는 worktree를 넘어 부모 아래에 중첩되고, Claude Code와 Codex의 서브에이전트(subagent, sub-agent)는 부모 아래 행으로 표시되며, 분할 보기 패널(split-view panes)과 에이전트 팀도 있습니다."
+    },
+    "ja": {
+      "description": "Paseo向けのエージェントツリーサイドバー(agent tree sidebar): 子エージェントはworktreeをまたいで親の下に入れ子で表示され、Claude CodeとCodexのサブエージェント(subagent、sub-agent)は親の下の行として表示され、分割表示のペイン(split-view panes)とエージェントチームも使えます。"
+    },
+    "zh-CN": {
+      "name": "Atrium: Agent Tree Sidebar",
+      "description": "Paseo 的代理树侧边栏（agent tree sidebar）：由其他代理启动的代理可跨 worktree 显示在父代理下方，Claude Code 和 Codex 的子代理（subagent、sub-agent）作为行显示在父代理下方，并提供分屏（split-view panes）和代理团队。"
+    },
+    "es": {
+      "description": "Barra lateral en árbol de agentes (agent tree sidebar) para Paseo: los agentes hijos se anidan bajo su padre aunque estén en otro worktree, y los subagentes (subagent, sub-agent) de Claude Code y Codex aparecen como filas bajo su padre, con paneles en vista dividida (split-view panes) y equipos de agentes."
+    },
+    "fr": {
+      "description": "Barre latérale en arbre d'agents (agent tree sidebar) pour Paseo : les agents enfants s'imbriquent sous leur parent d'un worktree à l'autre, et les sous-agents (subagent, sub-agent) de Claude Code et de Codex apparaissent comme des lignes sous leur parent, avec des volets en vue scindée (split-view panes) et des équipes d'agents."
+    },
+    "pt-BR": {
+      "description": "Barra lateral em árvore de agentes (agent tree sidebar) para o Paseo: os agentes filhos ficam aninhados sob o pai mesmo em outro worktree, e os subagentes (subagent, sub-agent) do Claude Code e do Codex aparecem como linhas sob o pai, com painéis em visualização dividida (split-view panes) e equipes de agentes."
+    },
+    "ru": {
+      "description": "Боковая панель с деревом агентов (agent tree sidebar) для Paseo: дочерние агенты вкладываются под родителя, даже если они работают в другом worktree, а субагенты (subagent, sub-agent) Claude Code и Codex показываются строками под родителем, с панелями в режиме разделённого просмотра (split-view panes) и командами агентов."
+    },
+    "ar": {
+      "description": "شريط جانبي شجري للوكلاء (agent tree sidebar) في Paseo: يندرج الوكلاء الذين بدأهم وكلاء آخرون تحت الوكيل الأب حتى لو كانوا في worktree مختلف، ويظهر الوكلاء الفرعيون (subagent وsub-agent) في Claude Code وCodex كصفوف تحت الأب، مع ألواح العرض المقسّم (split-view panes) وفرق الوكلاء."
+    }
+  },
   "icon": "assets/icon.png",
   "media": [
-    "assets/listing-00-agent-teams.jpg",
-    "assets/listing-01-team-profiles.jpg",
     "assets/listing-02-project-sidebar.jpg",
-    "assets/listing-03-panes.jpg"
+    "assets/listing-03-panes.jpg",
+    "assets/listing-00-agent-teams.jpg",
+    "assets/listing-01-team-profiles.jpg"
   ],
   "requirements": {
     "paseo": ">=0.16.1"

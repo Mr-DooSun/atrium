@@ -35,7 +35,7 @@ git worktree add -b <type>/<name> ../atrium-<name> origin/main
 
 | | ID | 설정의 이름 | 소스 |
 |---|---|---|---|
-| 운영판 | `atrium` | Atrium | 마켓플레이스 `mr-doosun/atrium` |
+| 운영판 | `atrium` | Atrium: Agent Tree Sidebar | 마켓플레이스 `mr-doosun/atrium` |
 | 개발판 | `atrium-dev` | Atrium Dev | 전용 worktree `../atrium-live` (폴더 소스) |
 | 운영판 | `atrium-toolbox` | Atrium Toolbox | 마켓플레이스 `mr-doosun/atrium-toolbox` |
 | 개발판 | `atrium-toolbox-dev` | Atrium Toolbox Dev | 전용 worktree `../atrium-toolbox-live`의 `plugins/atrium-toolbox` (폴더 소스) |
@@ -49,7 +49,7 @@ PASEO=/Applications/Paseo.app/Contents/Resources/bin/paseo
 REF=origin/main
 git worktree add --detach ../atrium-live "$REF"
 ln -s ../atrium/node_modules ../atrium-live/node_modules
-sed -i '' -e 's/"id": "atrium"/"id": "atrium-dev"/' -e 's/"name": "Atrium"/"name": "Atrium Dev"/' ../atrium-live/paseo-plugin.json
+sed -i '' -e 's/"id": "atrium"/"id": "atrium-dev"/' -e 's/"name": "Atrium: Agent Tree Sidebar"/"name": "Atrium Dev"/' ../atrium-live/paseo-plugin.json
 sed -i '' 's/= undefined;/= "Atrium Dev";/' ../atrium-live/client/dev-label.ts
 cp ~/.paseo/config.json ~/.paseo/config.json.bak-$(date +%Y%m%d)-atrium
 $PASEO plugin install mr-doosun/atrium          # 운영판
@@ -66,7 +66,7 @@ $PASEO plugin disable atrium && $PASEO plugin enable atrium-dev   # 개발판으
 ```
 
 - 둘 다 켜서 한쪽이 `failed`가 되면, 그쪽을 끈다.
-- manifest와 `client/dev-label.ts`의 개발판 설정은 `atrium-live`에만 둔다. 개발판은 플러그인 목록, 사이드바 보기 선택기, 사이드바 상단에 `Atrium Dev`로 표시된다.
+- manifest와 `client/dev-label.ts`의 개발판 설정은 `atrium-live`에만 둔다. 개발판은 플러그인 목록, 사이드바 보기 선택기, 사이드바 상단에 `Atrium Dev`로 표시된다. sed는 이름이 정확히 `Atrium: Agent Tree Sidebar`인 번역(zh-CN)의 `name`도 함께 바꾼다. 다르게 쓴 번역 이름이 생기면 `-e`를 더한다.
 - 사이드바 보기 선택은 플러그인 ID별이다(`atrium/atrium`, `atrium-dev/atrium`). 바꾼 뒤 설정 → 사이드바 → 보기에서 켠 쪽의 이름을 고른다.
 - 사이드바 순서 같은 atrium 데이터(`~/.paseo/atrium/`, 예전 경로 `~/.paseo/nested-agents/`)는 두 판이 함께 쓴다.
 - 운영판 업데이트: `$PASEO plugin update atrium --yes`. 폴더 소스인 개발판은 업데이트 대상이 아니다.
@@ -77,7 +77,7 @@ $PASEO plugin disable atrium && $PASEO plugin enable atrium-dev   # 개발판으
 git -C ../atrium-live checkout -- paseo-plugin.json client/dev-label.ts
 git -C ../atrium-live fetch origin
 git -C ../atrium-live checkout --detach origin/<branch>
-sed -i '' -e 's/"id": "atrium"/"id": "atrium-dev"/' -e 's/"name": "Atrium"/"name": "Atrium Dev"/' ../atrium-live/paseo-plugin.json
+sed -i '' -e 's/"id": "atrium"/"id": "atrium-dev"/' -e 's/"name": "Atrium: Agent Tree Sidebar"/"name": "Atrium Dev"/' ../atrium-live/paseo-plugin.json
 sed -i '' 's/= undefined;/= "Atrium Dev";/' ../atrium-live/client/dev-label.ts
 # 사용자 확인 후
 $PASEO plugin reload atrium-dev
