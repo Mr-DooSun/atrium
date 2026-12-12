@@ -375,14 +375,12 @@ test("worktree requests reject malformed Git branch/base refs before SDK creatio
   assert.equal(f.workspaceCreates.length, 1);
 });
 
-test("session reconciliation verifies actual provider, model and real parent against immutable metadata", async () => {
+test("session reconciliation verifies the real parent against immutable metadata", async () => {
   const f = fake();
   const leaderId = (await f.adapter.createSession(leader)).agentId;
   const memberId = (await f.adapter.createSession(member)).agentId;
   const original = f.agents.get(memberId)!;
   const invalid: Partial<Agent>[] = [
-    { provider: "claude-work" },
-    { model: "wrong/model" },
     { labels: { ...original.labels, "paseo.parent-agent-id": "unrelated-parent" } },
     { labels: {} },
   ];
@@ -401,6 +399,32 @@ test("session reconciliation verifies actual provider, model and real parent aga
   assert.equal(f.sends.length, 0);
   const originalLeader = f.agents.get(leaderId)!;
   f.agents.set(leaderId, { ...originalLeader, labels: { "paseo.parent-agent-id": "foreign" } });
+  await assert.rejects(f.adapter.reconcileSession(leader), errorCode("ownership-mismatch"));
+});
+
+test("a user switch of a team session's provider account or model keeps its team ownership", async () => {
+  // Paseo lets the user move a running session to another provider profile or model (for example
+  // when one account hits its usage limit). Team membership is identified by the deterministic
+  // session ID and immutable team metadata, not by the AI the session currently runs on.
+  const f = fake();
+  const leaderId = (await f.adapter.createSession(leader)).agentId;
+  const memberId = (await f.adapter.createSession(member)).agentId;
+  // Each session moves to an AI different from the one it was created with.
+  assert.notEqual(f.agents.get(leaderId)!.provider, "codex-work");
+  assert.notEqual(f.agents.get(memberId)!.provider, "claude-work");
+  f.agents.set(leaderId, { ...f.agents.get(leaderId)!, provider: "codex-work", model: "gpt/model" });
+  f.agents.set(memberId, { ...f.agents.get(memberId)!, provider: "claude-work", model: "sonnet" });
+  assert.equal((await f.adapter.reconcileSession(leader))?.agentId, leaderId);
+  assert.equal((await f.adapter.reconcileSession(member))?.agentId, memberId);
+  await f.adapter.send(member, "after switch", { messageId: "after-switch" });
+  assert.equal(f.sends.length, 1);
+  // A switched lead can still delegate: its sub-member's parent check uses the same identity rule.
+  const second = { ...member, sessionId: "member-2" };
+  assert.equal((await f.adapter.createSession(second)).agentId !== undefined, true);
+  // The switch does not loosen identity: a foreign parent or missing metadata is still refused.
+  f.agents.set(memberId, { ...f.agents.get(memberId)!, labels: { "paseo.parent-agent-id": "unrelated-parent" } });
+  await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));
+  f.agents.set(leaderId, { ...f.agents.get(leaderId)!, metadata: {} });
   await assert.rejects(f.adapter.reconcileSession(leader), errorCode("ownership-mismatch"));
 });
 
@@ -590,7 +614,6 @@ test("archived detached member reconciles by historical ownership, not a live pa
     { labels: { ...labels, "paseo.parent-agent-id": "foreign" } },
     { workspaceId: "foreign" },
     { metadata: {} },
-    { model: "foreign" },
   ]) {
     f.agents.set(agentId, { ...archived, ...patch });
     await assert.rejects(f.adapter.reconcileSession(member), errorCode("ownership-mismatch"));

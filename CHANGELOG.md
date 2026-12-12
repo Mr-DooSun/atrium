@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep a team session in its team after you switch it to another provider account or model in Paseo (for example when a usage limit is reached). Team tools no longer refuse the lead or a member with `ownership-mismatch`; ownership is checked by the session ID, the team metadata and the real parent, not by the AI the session currently runs on.
+
 ## [0.24.0] - 2026-12-12
 
 ### Added
