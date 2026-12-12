@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-12
+
 ### Added
 
 - Choose a staffing mode for each agent team role: `pool` (default, each request starts a new member, as before) or `single` (one member keeps the role and receives follow-up work by message). The planner suggests `single` for roles that carry context such as implementation, and `pool` for independent verification; the review screen has a "one member only" switch. Existing team files keep working unchanged.
@@ -404,7 +406,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.24.0
 [0.23.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.23.0
 [0.22.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.22.0
 [0.21.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.21.0
