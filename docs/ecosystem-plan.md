@@ -166,9 +166,21 @@ Toolbox `atrium-toolbox-vX.Y.Z`. 개발판 `atrium-toolbox-dev`는 `../atrium-to
 
 ### 4. 출시 (사용자 승인 후에만)
 
-- [ ] Toolbox 첫 판과 사용량을 뺀 Atrium 판을 0단계에서 정한 순서로 낸다.
-- [ ] PR 머지 → 버전·CHANGELOG 확정 → 태그·GitHub Release → getpaseo/plugins 등록.
-- [ ] 등록 전에 두 소개글의 검색성을 점검한다.
+- [x] Toolbox 첫 판과 사용량을 뺀 Atrium 판을 0단계에서 정한 순서로 낸다.
+- [x] PR 머지 → 버전·CHANGELOG 확정 → 태그·GitHub Release → getpaseo/plugins 등록.
+- [x] 등록 전에 두 소개글의 검색성을 점검한다. (등록 전에 점검했다는 기록은 없다. 2026-12-12에 다시 확인했다.)
+
+4단계 결과: 0단계 결정 (a)의 순서대로 냈다.
+- Atrium v0.16.0(태그 `v0.16.0` = dcaf5e6, #63)이 먼저 마켓플레이스에 올라갔다.
+  getpaseo/plugins 04b06b82(#4690), 2026-12-06 20:09Z.
+- 그다음 Toolbox v0.1.0(태그 `atrium-toolbox-v0.1.0` = 8f6b824, #64)을 제출하고(issue #4706, 12-06 22:59Z) 등록했다.
+  getpaseo/plugins 3f7518fd(#4707), 12-07 00:05Z. pluginPath `plugins/atrium-toolbox`, 심사 passed.
+- Toolbox GitHub Release는 Latest로 표시하지 않았다.
+- 마켓플레이스에 올라간 Atrium v0.22.0은 `index.server.ts`에서 사용량 소스를 등록하지 않는다.
+  그래서 Toolbox v0.1.0과 같이 켜도 `claude-profiles`·`codex-profiles`가 겹치지 않는다.
+- 2026-12-12 검색성 점검(docs/listing-audit.md 1.2절 규칙): Toolbox 소개 한 문장에 RELEASING.md가 요구한 검색어 8개
+  (MCP, plugins, marketplace, usage limits, Claude Code, Codex, Antigravity, multi-account)가 모두 있다.
+  Atrium 소개는 #112에서 트리 사이드바·분할 보기 중심의 한 문장과 8개 언어 번역으로 다시 썼다.
 
 ### 5a. 에이전트 팀 설계 (문서만, 1단계 이후 2~3단계와 동시에 가능)
 
