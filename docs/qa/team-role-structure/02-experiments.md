@@ -4,7 +4,7 @@
 
 ## 고정 과제
 
-시험 저장소 `/Users/doo/develop/_project/personal/atrium-team-smoke-fixture`, 기준 commit `593fa90f7eed43b5acd1db15e6358ba153c82041`. 저장소 파일은 수정하지 않는다. 모든 안에서 아래 문안을 그대로 리드에게 전달한다. 재실험도 동일 문안을 사용한다.
+시험 저장소 `<projects>/atrium-team-smoke-fixture`, 기준 commit `593fa90f7eed43b5acd1db15e6358ba153c82041`. 저장소 파일은 수정하지 않는다. 모든 안에서 아래 문안을 그대로 리드에게 전달한다. 재실험도 동일 문안을 사용한다.
 
 > 세 명의 검증 담당에게 각각 독립적으로 다음을 맡기세요. ① README의 로컬 설치 명령과 파일 위치 확인, ② package.json의 Atrium 테스트 명령 확인, ③ paseo-plugin.json에서 플러그인 ID와 이름 확인. 각 담당은 파일 경로와 확인 결과를 리드에게 보고하세요. 세 보고를 받은 후 ① 담당자에게 README의 typecheck 명령을 추가 확인하도록 후속 일을 보내세요. 리드는 네 결과를 출처와 함께 요약하세요. 코드는 수정하지 마세요.
 

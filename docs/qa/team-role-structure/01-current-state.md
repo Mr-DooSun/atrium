@@ -6,9 +6,9 @@
 
 조사 기준(2026-12-12):
 
-- 코드: worktree `/Users/doo/develop/_project/personal/atrium-team-role-structure`, 브랜치
+- 코드: worktree `<projects>/atrium-team-role-structure`, 브랜치
   `feat/team-role-structure`, `origin/main` `d5afeed`. 아래 `file:line`은 모두 이 커밋 기준이다.
-- 실제 팀: paseo MCP `list_agents`(cwd `/Users/doo/.paseo/worktrees/29kdz75k/wks-aa1ba60506f846f0`,
+- 실제 팀: paseo MCP `list_agents`(cwd `~/.paseo/worktrees/29kdz75k/wks-aa1ba60506f846f0`,
   `includeArchived: true`, `limit: 200`, `sinceHours: 720`)로 **읽기만** 했다. Nexus 팀에는 메시지·보관·종료를
   하지 않았고, 그 팀의 저장 파일(`~/.paseo/atrium/team/*.json`)도 읽지 않았다.
 - 표시: **확인함** = 코드나 명령 출력에서 직접 읽음. **재현함** = 직접 돌려서 봄. **추정** = 근거에서 추론했지만

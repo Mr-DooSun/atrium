@@ -1,2 +1,2 @@
 PLUGIN                STATUS      ENABLED   SOURCE                                                           REVISION          DIRECTORY                                                        ERROR                                   
-atrium                running     yes       /Users/doo/develop/_project/personal/atrium-team-role-structure  -                 /Users/doo/develop/_project/personal/atrium-team-role-structure                                          
+atrium                running     yes       <projects>/atrium-team-role-structure  -                 <projects>/atrium-team-role-structure                                          
