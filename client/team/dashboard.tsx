@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
-import { useTranslation } from "@getpaseo/plugin/client";
+import { useAgents, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import type { TeamRecord, TeamRole } from "../../shared/team/model";
+import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { providerMark } from "../provider-icons";
 import { graphLayout, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT, NODE_HEIGHT } from "./dashboard-logic";
@@ -10,6 +10,9 @@ import { RADIUS, SPACE, TYPE } from "../tokens";
 import type { TeamSessionEntry } from "./management-logic";
 import { TEAM_SESSION_STATUS } from "./status";
 import { teamText } from "./strings";
+import { actualAiDiffers, actualAiGroupKey, aiIdName, parseActualAiGroupKey, switchedAiShort, type ActualAi } from "./actual-ai";
+import { aiSummaryParts } from "./proposal-logic";
+import type { TeamProvider } from "./ai-selection";
 
 export type MapSelection = { kind: "session" | "role"; id: string };
 export type TeamMapModel = ReturnType<typeof teamGraph>;
@@ -23,6 +26,43 @@ export function SessionStatus({ status, p }: { status: TeamSessionEntry["session
   </View>;
 }
 
+/** The AI this live session actually runs on, from Paseo's agent snapshot on the team's host and the
+ * session's own workspace. Null without a live session. Read for display only; never saved. */
+export function useActualAi(team: TeamRecord, session: TeamSession | TeamMember): ActualAi | null {
+  const live = !!session.agentId && !!session.workspaceId && !["archived", "removed", "cancelled", "queued"].includes(session.status);
+  const groups = useAgents({
+    where: agent => live && agent.ref.hostId === team.hostId && agent.id === session.agentId && agent.workspaceId === session.workspaceId,
+    groupBy: agent => actualAiGroupKey(agent),
+  });
+  return groups.length === 1 ? parseActualAiGroupKey(String(groups[0].key)) : null;
+}
+
+/** When the user switched the session's account or model: the full "Actual: X (approved: Y)" for
+ * accessibility labels, and the card's short parts (accounts, models only if they differ). */
+function useSwitchedAiWords(team: TeamRecord, session: TeamSession | TeamMember): { actual: ActualAi; words: string; short: { actual: string; approved: string } } | null {
+  const { t } = useTranslation(teamText);
+  const actual = useActualAi(team, session);
+  if (!actualAiDiffers(session.ai, actual)) return null;
+  const short = switchedAiShort(session.ai, actual);
+  return { actual, words: `${t("actualAi", { ai: aiIdName(actual) })} (${t("approvedAi", { ai: aiIdName(session.ai) })})`,
+    short: { actual: t("actualAiShort", { ai: short.actual }), approved: t("approvedAiShort", { ai: short.approved }) } };
+}
+
+/** Session details: the approved AI, or the actual AI first with the approved one beside it. */
+export function SessionAi({ team, session, providers, p }: { team: TeamRecord; session: TeamSession | TeamMember; providers?: readonly TeamProvider[]; p: Palette }) {
+  const { t } = useTranslation(teamText);
+  const actual = useActualAi(team, session);
+  const words = { providerDefault: t("providerDefault"), modeChoiceRequired: t("modeChoiceRequired") };
+  const approved = aiSummaryParts(session.ai, providers, words).join(" · ");
+  const style = { color: p.muted, fontSize: TYPE.control.fontSize, lineHeight: TYPE.control.lineHeight, flexShrink: 1 } as const;
+  if (!actualAiDiffers(session.ai, actual)) return <Text style={style}>{approved}</Text>;
+  const now = aiSummaryParts({ ...actual, thinkingOptionId: null, modeId: null }, providers, words).join(" · ");
+  return <View style={{ gap: 2 }}>
+    <Text style={{ ...style, color: p.warning }}>{t("actualAi", { ai: now })}</Text>
+    <Text style={style}>{t("approvedAi", { ai: approved })}</Text>
+  </View>;
+}
+
 function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
   entry: TeamSessionEntry; team: TeamRecord; p: Palette; historical?: boolean; compact?: boolean; onPress(): void;
 }) {
@@ -30,7 +70,9 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
   const { kind, session } = entry;
   const title = kind === "member" ? team.composition.roles.find(role => role.id === entry.session.roleId)?.name ?? t("role")
     : t(kind === "leader" ? "leader" : kind === "planner" ? "planner" : "previousLeader");
-  const mark = providerMark(session.ai.providerId);
+  // A session the user moved to another account or model shows the AI it actually runs on.
+  const switched = useSwitchedAiWords(team, session);
+  const mark = providerMark(switched?.actual.providerId ?? session.ai.providerId);
   const color = sessionTone(session.status, p);
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -41,7 +83,7 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
   // The provider logo says which AI runs it; the model name stays in the accessibility label.
   const logo = kind === "leader" ? <Icon name="Network" color={p.foreground} size={15} />
     : mark ? <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} /> : <Icon name="Bot" color={p.foreground} size={15} />;
-  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), session.ai.providerId, session.ai.modelId, task].filter(Boolean).join(" · ")}
+  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), ...(switched ? [switched.words] : [session.ai.providerId, session.ai.modelId]), task].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: focused ? 2 : 1,
@@ -53,11 +95,17 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
       {compact ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} /> : null}
       {logo}
       <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{title}</Text>
+      {compact && switched ? <View testID="team-map-switched-badge" accessible accessibilityLabel={switched.words}><Icon name="ArrowUpDown" color={p.warning} size={13} /></View> : null}
       <Icon name="ChevronRight" color={hovered ? p.running : p.muted} size={14} />
     </View>
     {!compact && <SessionStatus status={session.status} p={p} />}
+    {/* One line: only the actual part may shrink, so the approved account always stays readable. */}
+    {!compact && switched && <View testID="team-map-switched-ai" style={{ flexDirection: "row", minWidth: 0 }}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.warning, ...TYPE.meta, flexShrink: 1, minWidth: 0 }}>{switched.short.actual}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta, flexShrink: 0 }}>{" · " + switched.short.approved}</Text>
+    </View>}
     {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: compact ? 8 : 12, bottom: compact ? 8 : 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
-    {!compact && !!task && <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{task}</Text>}
+    {!compact && !!task && <Text numberOfLines={switched ? 1 : 2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{task}</Text>}
   </Pressable>;
 }
 

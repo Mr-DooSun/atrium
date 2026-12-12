@@ -136,7 +136,7 @@ test("map measures container width, renders live nodes, and opens exact selectio
   const { TeamMap } = loadClient<typeof import("../client/team/dashboard.tsx")>("client/team/dashboard.tsx", [], {
     react,
     modules: {
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
       "./dashboard-logic": graphLogic, "./status": status,
       "../provider-icons": { providerMark: () => null }, "./strings": {},
@@ -176,7 +176,7 @@ test("the lead's map card uses its height like a member's: the team goal under i
   const { NodeCard } = loadClient<any>("client/team/dashboard.tsx", ["NodeCard"], {
     react,
     modules: {
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
       "./dashboard-logic": graphLogic, "./status": status,
       "../provider-icons": { providerMark: () => null }, "./strings": {},

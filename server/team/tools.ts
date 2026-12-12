@@ -61,7 +61,12 @@ function memberGuidance(team: TeamRecord, member: TeamMember, single: boolean): 
 }
 const CONCURRENT_LIMIT_GUIDANCE = "The approved concurrency limit is reached. Retry with the same messageId after a running member finishes.";
 
-function roster(team: TeamRecord) {
+type ActualAi = { providerId: string; modelId: string | null } | null;
+
+/** actualAi is the AI a live session runs on now (the user may switch account or model while it
+ * runs), next to the approved selection (leaderAi, roles[].ai). It is always present so every
+ * session has the same shape to compare; null means no live session or an unreadable snapshot. */
+function roster(team: TeamRecord, actual: ReadonlyMap<string, ActualAi> = new Map()) {
   return {
     teamId: team.id, revision: team.revision, name: team.composition.name, nameSource: team.composition.nameSource ?? "user",
     goal: team.composition.goal, status: team.status, limits: team.composition.limits,
@@ -70,10 +75,10 @@ function roster(team: TeamRecord) {
     leaderAi: isLeaderUnchosen(team.composition) ? null : team.composition.leaderAi, leaderAiSource: leaderAiSource(team.composition),
     leaderInstructions: team.composition.leaderInstructions,
     roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions, staffing: roleStaffing(role) })),
-    leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,
+    leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId, actualAi: actual.get(team.leader.id) ?? null } : null,
     members: team.members.map(member => ({
       id: member.id, roleId: member.roleId, parentMemberId: member.parentMemberId, status: member.status,
-      task: member.task, workspaceId: member.workspaceId,
+      task: member.task, workspaceId: member.workspaceId, actualAi: actual.get(member.id) ?? null,
     })),
   };
 }
@@ -105,12 +110,12 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
 
   const readRoster = defineAgentTool({
     name: "team_roster",
-    description: "Read this team's current draft or approved roles, limits, session IDs and status. In planner sessions this also includes the current available provider/account-profile/model catalog for proposing suitable AI selections. IDs are used for team messages.",
+    description: "Read this team's current draft or approved roles, limits, session IDs and status. In planner sessions this also includes the current available provider/account-profile/model catalog for proposing suitable AI selections. IDs are used for team messages. leader.actualAi and members[].actualAi give the provider profile and model a live session actually runs on now (the user may switch them while it runs); compare them with leaderAi and roles[].ai, the approved selections. null means no live session or an unreadable one.",
     input: z.strictObject({}),
     execute: (_, context) => call(context, (operations, actor) => operations.roster(actor),
       async (team, operations) => expected.kind === "planner"
         ? { ...roster(team), providerCatalog: await operations.providerCatalog(team) }
-        : roster(team)),
+        : roster(team, await operations.actualAi(team))),
   });
   if (expected.kind === "planner") {
     return [
