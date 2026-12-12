@@ -24,6 +24,7 @@ import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
 import type { ChatItem } from "../shared/chat/rpc.ts";
 import type { TreeNode } from "../shared/tree.ts";
+import { sidebarText } from "../client/sidebar-strings.ts";
 
 const summary = (parentId: string, over: Partial<SubagentSummary> = {}): SubagentSummary => ({
   parentId,
@@ -32,6 +33,41 @@ const summary = (parentId: string, over: Partial<SubagentSummary> = {}): Subagen
   failed: [],
   done: null,
   ...over,
+});
+
+test("a subagent row opens regular chat when given onOpenParent, with the matching action label", () => {
+  const parent = { kind: "agent", id: "parent", key: "host:parent", hostId: "host" };
+  const panes: unknown[] = [];
+  let chatOpens = 0;
+  const { SubagentRows } = loadClient("client/subagent-rows.tsx", [], {
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgent: () => "Parent",
+        useTranslation: () => ({
+          t: (key: keyof typeof sidebarText.resources.en, args: Record<string, string>) =>
+            sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_match, name: string) => args[name]),
+        }),
+      },
+      "./subagent-rows-logic": { doneLine, moreRunning, subagentChatRowId, subagentRowText },
+      "./panes/drop-bus": { openInPanes: (payload: unknown) => panes.push(payload) },
+    },
+  });
+  const props = {
+    parent, summary: summary(parent.id, { running: [{ id: "call-1", label: "Review", status: "running" }], runningTotal: 1 }),
+    placement: { indent: 0, guides: [], laneColor: null }, p: {},
+  };
+  const row = (onOpenParent?: () => void) =>
+    findAll(SubagentRows({ ...props, onOpenParent }), (el) => typeName(el) === "SubagentLine")[0].props;
+  const inChat = row(() => chatOpens++);
+  assert.equal(inChat.label, "Running subagent: Review. Open Parent");
+  inChat.onPress();
+  assert.equal(chatOpens, 1);
+  assert.equal(panes.length, 0);
+  const inPanes = row();
+  assert.equal(inPanes.label, "Running subagent: Review. Open Parent in panes");
+  inPanes.onPress();
+  assert.equal(chatOpens, 1);
+  assert.equal((panes[0] as { focus: string }).focus, "tool:call-1");
 });
 const running = (id: string, label = id, type?: string) => ({ id, label, type, status: "running" as const });
 const failed = (id: string, label = id) => ({ id, label, status: "failed" as const });

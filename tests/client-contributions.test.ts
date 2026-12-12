@@ -60,6 +60,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     loadEntry()(client);
     const idsOf = (method: string) => contributions.filter((c) => c.method === method).map((c) => c.value).sort();
     assert.deepEqual(idsOf("addSidebarView"), ["atrium"]);
+    assert.deepEqual(idsOf("addSettingsScreen"), ["sidebar"]);
     assert.deepEqual(idsOf("addScreen"), ["panes", "team-create", "team-directory"]);
     assert.deepEqual(idsOf("addAgentPanel"), ["team-management"]);
     assert.deepEqual(idsOf("addWorkspacePanel"), ["agent-team"]);
@@ -101,7 +102,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
   test("no contribution method outside the ones audited here slips in unchecked", () => {
     const { client, contributions } = fakeClient();
     loadEntry()(client);
-    const audited = new Set(["addSidebarView", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addWorkspaceRowBadgeItem", "addCommandCenterItem", "addAgentPanel", "addWorkspacePanel"]);
+    const audited = new Set(["addSidebarView", "addSettingsScreen", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addWorkspaceRowBadgeItem", "addCommandCenterItem", "addAgentPanel", "addWorkspacePanel"]);
     for (const { method } of contributions) assert.ok(audited.has(method), `${method} is new: check its id rule`);
   });
 });
@@ -113,9 +114,9 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     let cleanup: () => void = () => undefined;
     assert.doesNotThrow(() => { cleanup = loadEntry(warnings)(client); });
     const kinds = new Set(contributions.map((c) => c.method));
-    for (const kept of ["addSidebarView", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
+    for (const kept of ["addSidebarView", "addSettingsScreen", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 10, "the sidebar, panes and team contributions are all there");
+    assert.equal(contributions.length, 11, "the sidebar, settings, panes and team contributions are all there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });

@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Device settings for showing subagent rows, worktree badges, Recently archived, and Panes shortcuts in the sidebar. All four are on by default.
+
 ### Fixed
 
 - Keep the count and states of a sidebar role group visible with a long role name. The Role ×N heading had them on one line, so a long name cut off "×N" and the running and done counts and the group read like a single member with sub-sessions under it. The count now stays beside the name and a second line says "Same role, N sessions" with the running and done counts.

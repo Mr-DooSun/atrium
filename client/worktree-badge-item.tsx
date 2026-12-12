@@ -2,14 +2,23 @@
 // Paseo calls it for every workspace of the plugin's host, the only host whose folders the plugin's
 // daemon can look into. It says only what Paseo's row does not: a linked worktree's folder, a
 // detached HEAD, or a main checkout off its default branch (same rule as the Atrium tree).
-import { useTranslation, useWorkspaces, type PluginClientContext, type PluginWorkspaceRowBadgeItemProps } from "@getpaseo/plugin/client";
+import { useSettings, useTranslation, useWorkspaces, type PluginClientContext, type PluginWorkspaceRowBadgeItemProps } from "@getpaseo/plugin/client";
 import { WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { worktreeKey } from "../shared/project-rpc";
+import { sidebarSettings } from "../shared/sidebar/settings";
+import { sidebarFeatures } from "../shared/sidebar/settings-logic";
 import { showsFolderChip, worktreeBadge } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { useWorktrees } from "./worktrees";
 
-function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) {
+function WorktreeRowBadge(props: PluginWorkspaceRowBadgeItemProps) {
+  const settings = useSettings(sidebarSettings);
+  return sidebarFeatures(settings).showWorktreeBadges
+    ? <WorkspaceWorktreeBadge {...props} />
+    : null;
+}
+
+function WorkspaceWorktreeBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) {
   const { t } = useTranslation(sidebarText);
   const key = useWorkspaces({
     where: (w) => w.id === workspaceId && w.hostId === host.id,
