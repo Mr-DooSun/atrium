@@ -57,7 +57,7 @@ Claude Code 的 Agent 工具和 Codex 的子代理运行在发起它们的代理
 
 ## 已移至 Atrium Toolbox
 
-`/mcp`、`/plugins` 界面和额外 Claude、Codex 账户的用量卡片已从 Atrium 移到 Atrium Toolbox（`mr-doosun/atrium-toolbox`），这是一个可在同一插件目录中安装的独立插件。请先更新 Atrium，再安装 Atrium Toolbox；用量卡片的顺序、隐藏状态和侧边栏固定都会保留。Atrium 不再注册 `/mcp` 和 `/plugins`，因此打开的是 Atrium Toolbox 的命令。Atrium 侧边栏顶部会显示一次迁移提示，新安装的用户也会看到；关闭后，该设备上不再显示。此提示会在本版本之后的第二个次版本中移除。
+`/mcp`、`/plugins` 界面和额外 Claude、Codex 账户的用量卡片已从 Atrium 移到 Atrium Toolbox（`mr-doosun/atrium-toolbox`），这是一个可在同一插件目录中安装的独立插件。请先更新 Atrium，再安装 Atrium Toolbox；用量卡片的顺序、隐藏状态和侧边栏固定都会保留。Atrium 不再注册 `/mcp` 和 `/plugins`，因此打开的是 Atrium Toolbox 的命令。Atrium 侧边栏顶部会显示一次迁移提示，新安装的用户也会看到；关闭后，该设备上不再显示。此提示是临时的，会在之后的版本中移除。
 
 ## 环境要求
 
@@ -97,6 +97,7 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 - 停止团队会话时，适配器通过本地 Paseo CLI 验证准确的代理 ID，并对该代理执行 `stop <agent> --json`。
 
 - 在会话目录运行只读 Git 命令 `rev-parse`、`worktree list`、`symbolic-ref`、`for-each-ref` 以读取工作树和默认分支。忽略守护进程的 `GIT_DIR` 等变量，结果短时缓存。
+- 团队规划助手加载提供方列表时，且仅当守护进程向插件提供了 `PASEO_HOME`：使用守护进程自身目录运行 Paseo CLI，即 `paseo --home $PASEO_HOME usage ls --json`，超时 4 秒。它读取守护进程缓存的用量报告，规划助手据此优先选择有额度余量的 Claude 配置文件；不会刷新凭证、启动代理或读取账户文件，失败只表示没有额度数据。
 - 仅在你于侧边栏确认删除之后：使用守护进程自身目录运行 Paseo CLI（`paseo --home $PASEO_HOME`）。它会读取 `inspect <agent> --json`、`project ls --json`，在工作区文件夹未知时读取 `workspace ls --background --json`，然后对会话及每个子会话运行 `delete <agent> --json`。为兼容旧客户端，保留旧的项目删除 RPC，但此侧边栏不再调用它。删除会话后，会通过守护进程 API 归档每个不再有会话的工作区，对工作树会先在其文件夹中运行同样的 `git status`。旧的项目删除 RPC 在删除前会在每个工作区文件夹中运行 `git status --porcelain --untracked-files=all --ignore-submodules=none`，且不获取可选锁。守护进程 API 还会列出代理和工作区（包括已归档和后台的），以确认没有正在运行的内容。
 
 **读取的文件**

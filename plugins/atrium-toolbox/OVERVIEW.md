@@ -70,4 +70,4 @@ Atrium Toolbox runs on the daemon host with your user's permissions. It sends no
 - Codex limits come from the newest snapshot in local session logs, shown with the time it was recorded; they can be out of date, and a window past its reset time shows 0%.
 - Codex MCP servers are user scope only. The toolbox shows sign-in steps for MCP servers that require authentication in the CLI. Antigravity plugins are browsed in Antigravity itself.
 
-The agent tree sidebar, subagent rows and split-view Panes stay in Atrium (`mr-doosun/atrium`), a separate plugin.
+Atrium (`mr-doosun/atrium`) is the companion plugin with an agent tree sidebar that shows Claude Code and Codex subagents under their parent, and split-view Panes for many agent chats side by side.

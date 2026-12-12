@@ -69,4 +69,4 @@ Atrium Toolbox 在守护进程所在主机上以当前用户的权限运行。�
 - Codex 限额来自本地会话日志中的最新快照，会显示采样时间。快照可能过期，越过重置时间后显示为 0%。
 - Codex 的 MCP 服务器仅支持用户范围。需要在 CLI 中认证的 MCP 服务器会显示对应登录步骤。Antigravity 的插件目录在 Antigravity 中浏览。
 
-代理树侧边栏、子代理行和分屏页面仍在 Atrium（`mr-doosun/atrium`）中，它是一个单独的插件。
+Atrium（`mr-doosun/atrium`）是配套插件，提供把 Claude Code 和 Codex 的子代理显示在父代理下方的代理树侧边栏，以及并排查看多场代理对话的分屏页面。
