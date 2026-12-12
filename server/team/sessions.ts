@@ -249,8 +249,11 @@ function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof ses
   // stored ownership metadata and workspace are still checked, and archive separately checks
   // actual descendants. Never treat a detached live session as authenticated for team work.
   const liveDetachedMember = forArchive && metadata.kind === "member" && metadata.parentAgentId !== null && actualParent === null && !agent.archivedAt;
-  return agent.provider === metadata.ai.providerId && agent.model === metadata.resolvedModelId &&
-    (metadata.ai.modelId === null || metadata.ai.modelId === metadata.resolvedModelId) &&
+  // The provider profile and model the session currently runs on are configuration, not identity.
+  // Paseo lets the user move a running session to another account or model (for example when a
+  // usage limit is reached); that must not cut the session off from its team. Identity is the
+  // deterministic session ID, the immutable team metadata and the real parent relationship.
+  return (metadata.ai.modelId === null || metadata.ai.modelId === metadata.resolvedModelId) &&
     (actualParent === metadata.parentAgentId || archivedDetachedMember || liveDetachedMember) &&
     (metadata.kind === "member" ? metadata.parentAgentId !== null : metadata.parentAgentId === null);
 }
