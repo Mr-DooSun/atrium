@@ -70,7 +70,7 @@ function SubworkPicker({ value, onChange, disabled, p }: { value: RoleSubwork; o
       {ROLE_SUBWORK_LEVELS.map(level => {
         const selected = level === value;
         return <Pressable key={level} accessibilityRole="radio" accessibilityLabel={label[level]} accessibilityHint={hint[level]}
-          accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => onChange(level)}
+          accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => onChange(level)}
           style={({ pressed }) => ({ minHeight: 32, justifyContent: "center", paddingHorizontal: SPACE.md, borderRadius: RADIUS.sm,
             backgroundColor: selected ? p.background : pressed ? p.pressed : "transparent", borderWidth: 1, borderColor: selected ? p.guide : "transparent",
             opacity: disabled ? DISABLED_OPACITY : 1 })}>

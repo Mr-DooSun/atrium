@@ -785,6 +785,34 @@ test("proposal member card truncates instructions until expanded and then disclo
   assert.ok(textOf(card.tree()).includes("reasoning · High"));
 });
 
+test("the subwork picker is a radio group with one checked step; choosing a step writes its permissions", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown; SubworkPicker: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole", "SubworkPicker"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const role = composition.roles[0];
+  const changes: unknown[] = [];
+  const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: { canDelegate: false, canCreateWorktree: true },
+    catalog: availableCatalog, p: palette, edit: { disabled: false, onAiChange() {}, onInstructionsChange() {}, onPermissionsChange: (next: unknown) => changes.push(next) } });
+  findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props.onPress();
+  const picker = findAll(card.tree(), el => typeName(el) === "SubworkPicker")[0]!;
+  assert.equal(picker.props.value, "app");
+  picker.props.onChange("solo");
+  picker.props.onChange("team");
+  assert.deepEqual(changes, [
+    { canDelegate: false, canCreateWorktree: true, appSubagents: false },
+    { canDelegate: true, canCreateWorktree: true },
+  ]);
+  const chosen: string[] = [];
+  const steps = mount(mod.SubworkPicker, { value: "app", disabled: false, p: palette, onChange: (level: string) => chosen.push(level) });
+  const radios = findAll(steps.tree(), el => el.props.accessibilityRole === "radio");
+  assert.deepEqual(radios.map(el => el.props.accessibilityLabel), ["subworkSolo", "subworkApp", "subworkTeam"]);
+  // A radio says "checked", not "selected", so screen readers announce the chosen step.
+  assert.deepEqual(radios.map(el => el.props.accessibilityState.checked), [false, true, false]);
+  radios[0].props.onPress();
+  assert.deepEqual(chosen, ["solo"]);
+});
+
 test("inline role edits retain the proposal overview, persist the selected profile and lock revision or approval until saved", async () => {
   const plan = planned();
   const h = setup(plan);
