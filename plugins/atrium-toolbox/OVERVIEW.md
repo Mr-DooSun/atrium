@@ -19,6 +19,8 @@ Paseo's usage panel covers your default Claude and Codex accounts. Atrium Toolbo
 
 Atrium versions before the split included these screens and usage cards. Update Atrium first, then install Atrium Toolbox: both use the same usage source IDs (Claude profiles and Codex profiles), so the cards keep their order, hidden state and sidebar pins, and Paseo refuses a second copy of the same source instead of showing duplicate cards. Atrium no longer registers `/mcp` or `/plugins`. If Atrium Toolbox was installed while an older Atrium was enabled and shows as failed, update Atrium, then reload Atrium Toolbox in Settings, Plugins.
 
+Atrium (`mr-doosun/atrium`) is the companion plugin with an agent tree sidebar that shows Claude Code and Codex subagents under their parent, and split-view Panes for many agent chats side by side.
+
 ## Setup
 
 Requires Paseo 0.16.1 or later. `/mcp`, `/plugins` and the usage cards work right away.
@@ -69,5 +71,3 @@ Atrium Toolbox runs on the daemon host with your user's permissions. It sends no
 - Claude limits come from Anthropic's usage endpoint; accounts that use an API key, a custom base URL, Bedrock, Vertex or Foundry show no limits, and an expired login shows Paseo's re-login prompt.
 - Codex limits come from the newest snapshot in local session logs, shown with the time it was recorded; they can be out of date, and a window past its reset time shows 0%.
 - Codex MCP servers are user scope only. The toolbox shows sign-in steps for MCP servers that require authentication in the CLI. Antigravity plugins are browsed in Antigravity itself.
-
-Atrium (`mr-doosun/atrium`) is the companion plugin with an agent tree sidebar that shows Claude Code and Codex subagents under their parent, and split-view Panes for many agent chats side by side.

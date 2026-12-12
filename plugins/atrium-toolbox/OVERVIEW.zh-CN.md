@@ -19,6 +19,8 @@ Paseo 的用量面板涵盖默认 Claude 和 Codex 账户。对于配置为 Pase
 
 拆分前的 Atrium 版本包含这些界面和用量卡片。请先更新 Atrium，再安装 Atrium Toolbox：两者使用相同的用量来源 ID（Claude profiles 和 Codex profiles），因此卡片的顺序、隐藏状态和侧边栏固定都会保留；同一来源重复注册时 Paseo 会拒绝，不会出现重复卡片。Atrium 不再注册 `/mcp` 和 `/plugins`。如果在旧版 Atrium 仍启用时安装了 Atrium Toolbox 并显示为失败，请先更新 Atrium，再在「设置 → 插件」中重新加载 Atrium Toolbox。
 
+Atrium（`mr-doosun/atrium`）是配套插件，提供把 Claude Code 和 Codex 的子代理显示在父代理下方的代理树侧边栏，以及并排查看多场代理对话的分屏页面。
+
 ## 环境要求
 
 需要 Paseo 0.16.1 或更高版本。`/mcp`、`/plugins` 和用量卡片可直接使用。
@@ -68,5 +70,3 @@ Atrium Toolbox 在守护进程所在主机上以当前用户的权限运行。�
 - Claude 限额来自 Anthropic 的用量端点。使用 API 密钥、自定义服务地址、Bedrock、Vertex 或 Foundry 的账户不会显示该限额。凭证过期时，Paseo 会提示重新登录。
 - Codex 限额来自本地会话日志中的最新快照，会显示采样时间。快照可能过期，越过重置时间后显示为 0%。
 - Codex 的 MCP 服务器仅支持用户范围。需要在 CLI 中认证的 MCP 服务器会显示对应登录步骤。Antigravity 的插件目录在 Antigravity 中浏览。
-
-Atrium（`mr-doosun/atrium`）是配套插件，提供把 Claude Code 和 Codex 的子代理显示在父代理下方的代理树侧边栏，以及并排查看多场代理对话的分屏页面。

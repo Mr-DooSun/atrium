@@ -1,6 +1,6 @@
 # Atrium
 
-A Paseo plugin with an agent tree sidebar and split-view panes for working with many agents at once. Agents started by other agents nest under their parent, even in another worktree of the same project, and Claude Code and Codex subagents show on the parent row. Panes open many agent chats side by side. Atrium also provides agent team management, named project and session groups, Collapse all with an option to start parent rows collapsed, restore for recently archived sessions and worktree badges.
+A Paseo plugin with an agent tree sidebar and split-view panes for working with many agents at once. Agents started by other agents nest under their parent, even in another worktree of the same project, and Claude Code and Codex subagents show as rows under their parent. Panes open many agent chats side by side. Atrium also provides agent team management, named project and session groups, Collapse all with an option to start parent rows collapsed, restore for recently archived sessions and worktree badges.
 
 > **MCP, plugins and usage limits moved to [Atrium Toolbox](https://github.com/Mr-DooSun/atrium/blob/main/plugins/atrium-toolbox/README.md).** The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts are now a separate plugin, `mr-doosun/atrium-toolbox`. Update Atrium first, then install Atrium Toolbox (see [Install](#install)).
 

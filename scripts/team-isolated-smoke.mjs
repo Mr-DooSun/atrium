@@ -336,7 +336,7 @@ try {
     run("git", ["clone", "--branch", ref, "--single-branch", sourceRoot, source], "local isolated Dev clone", env);
     const manifestPath = join(source, "paseo-plugin.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    requireFact(manifest.id === "atrium" && manifest.name === "Atrium", "Unexpected distribution manifest");
+    requireFact(manifest.id === "atrium" && (manifest.name === "Atrium" || manifest.name === "Atrium: Agent Tree Sidebar"), "Unexpected distribution manifest");
     await writeFile(manifestPath, JSON.stringify({ ...manifest, id: pluginId, name: "Atrium Dev" }, null, 2) + "\n");
     const devLabelPath = join(source, "client", "dev-label.ts");
     const devLabel = await readFile(devLabelPath, "utf8");
