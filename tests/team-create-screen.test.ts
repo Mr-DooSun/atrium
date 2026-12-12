@@ -1094,7 +1094,7 @@ test("a review row names a mode the catalog does not list by a status, never its
   const catalog = { state: "ready", refresh() {}, providers: aiSelection.teamProviders([{ provider: "claude-profile", enabled: true, status: "ready",
     models: [{ provider: "claude-profile", id: "sonnet", label: "Sonnet" }], modes: [{ id: "bypassPermissions", label: "Bypass" }, { id: "plan", label: "" }] }] as never) };
   for (const modeId of ["retired-mode", "plan"]) {
-    const card = mount(mod.ProposalRole, { title: "Reviewer", ai: { ...ai, modeId }, instructions: "", catalog, p: palette, showProfile: false });
+    const card = mount(mod.ProposalRole, { title: "Reviewer", ai: { ...ai, modeId }, instructions: "", staffing: "single", catalog, p: palette, showProfile: false });
     // The chip next to the row, then the expanded details.
     assert.deepEqual(findAll(card.tree(), el => typeName(el) === "Chip").map(el => el.props.label), ["modeUnknown"]);
     findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props.onPress();
@@ -1210,4 +1210,16 @@ test("a role card marks pool staffing with a chip; single, the default for new r
   // "pool" is stored as no value; both read as pool.
   assert.deepEqual(chips(), ["staffingPoolChip"]);
   assert.deepEqual(chips("pool"), ["staffingPoolChip"]);
+});
+
+test("the text-link action is still a native button, so Enter opens it from the keyboard", () => {
+  const { react, mount } = createReact();
+  const { Action } = loadClient<{ Action: (params: unknown) => unknown }>("client/team/controls.tsx", ["Action"], {
+    react, modules: { "@getpaseo/plugin/client/ui": { TextInput: "TextInput" } },
+  });
+  for (const link of [true, false]) {
+    const view = mount(Action, { label: "refinementConversation", onPress() {}, p: palette, link });
+    const pressable = findAll(view.tree(), el => typeName(el) === "Pressable")[0]!;
+    assert.equal(pressable.props.accessibilityRole, "button", `link=${link}`);
+  }
 });
