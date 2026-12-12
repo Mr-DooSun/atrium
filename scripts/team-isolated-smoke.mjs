@@ -337,7 +337,11 @@ try {
     const manifestPath = join(source, "paseo-plugin.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     requireFact(manifest.id === "atrium" && (manifest.name === "Atrium" || manifest.name === "Atrium: Agent Tree Sidebar"), "Unexpected distribution manifest");
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, id: pluginId, name: "Atrium Dev" }, null, 2) + "\n");
+    const translations = Object.fromEntries(Object.entries(manifest.translations ?? {}).map(([tag, entry]) => [
+      tag,
+      "name" in entry ? { ...entry, name: "Atrium Dev" } : entry,
+    ]));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, id: pluginId, name: "Atrium Dev", translations }, null, 2) + "\n");
     const devLabelPath = join(source, "client", "dev-label.ts");
     const devLabel = await readFile(devLabelPath, "utf8");
     requireFact(devLabel.includes('= undefined;'), "Unexpected distribution Dev label");
