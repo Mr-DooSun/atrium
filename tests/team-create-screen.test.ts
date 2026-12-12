@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import * as proposalLogic from "../client/team/proposal-logic.ts";
+import * as providerIcons from "../client/provider-icons.ts";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
-import { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, type AiSelection, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
+import { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork, type AiSelection, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
 import * as rpc from "../shared/team/rpc.ts";
 import * as operations from "../shared/team/operations-rpc.ts";
 import * as aiSelection from "../client/team/ai-selection.ts";
@@ -142,7 +143,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch" },
       "../../shared/team/rpc": rpc, "../../shared/team/operations-rpc": operations,
-      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT },
+      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork },
       "../theme": { palette: () => palette }, "./status": status,
       "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => availableCatalog },
       "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {}, "./refinement": refinement,
@@ -319,7 +320,7 @@ test("workspace screen refuses a host mismatch before constructing the project-s
     react,
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
-      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, TeamIdSchema: { safeParse: () => ({ success: true }) } },
+      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork, TeamIdSchema: { safeParse: () => ({ success: true }) } },
       "../theme": { palette: () => palette }, "./strings": { teamText: {} }, "./status": status,
     },
   });
@@ -740,7 +741,7 @@ test("a missing selected team never renders a new draft and shows explicit loadi
 test("proposal overview makes each model/profile selection and role count visible before manual editing", () => {
   const { react, mount } = createReact();
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "../provider-icons": providerIcons, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette });
   const roles = findAll(overview.tree(), el => typeName(el) === "ProposalRole");
@@ -748,10 +749,13 @@ test("proposal overview makes each model/profile selection and role count visibl
   assert.equal(roles[0].props.leader, true);
   assert.equal(roles[0].props.ai.providerId, codex.providerId);
   assert.equal(roles[1].props.ai.providerId, ai.providerId);
-  // Profile counts sit in the roster heading, not under the goal.
-  const heading = String(findAll(overview.tree(), el => typeName(el) === "TeamSection")[0]!.props.title);
-  assert.ok(heading.includes("claude-profile"));
-  assert.ok(heading.includes("codex-profile"));
+  // AI families sit in the roster heading as marks with counts, not under the goal; the profiles stay in their labels.
+  const families = findAll(overview.tree(), el => el.props.testID === "team-roster-family").map(el => String(el.props.accessibilityLabel));
+  assert.equal(families.length, 2);
+  assert.ok(families.some(label => label.includes("claude-profile")));
+  assert.ok(families.some(label => label.includes("codex-profile")));
+  // One profile per family: the rows name the model, not the account (§11.5).
+  assert.deepEqual(roles.map(role => role.props.showProfile), [false, false]);
   const goal = () => findAll(overview.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
   assert.equal(goal().accessibilityState.expanded, false);
   goal().onPress();
@@ -761,7 +765,7 @@ test("proposal overview makes each model/profile selection and role count visibl
 test("proposal member card truncates instructions until expanded and then discloses permissions", () => {
   const { react, mount } = createReact();
   const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
-    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const role = composition.roles[0];
   const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions,
@@ -769,13 +773,57 @@ test("proposal member card truncates instructions until expanded and then disclo
   const header = () => findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
   assert.equal(header().accessibilityState.expanded, false);
   assert.ok(textOf(card.tree()).includes("Sonnet"));
-  assert.ok(textOf(card.tree()).includes("claude-profile"));
+  // The only profile of its family: the mark says the family, the row does not repeat the account.
+  assert.ok(!textOf(card.tree()).includes("claude-profile"));
+  assert.ok(String(header().accessibilityLabel).includes("claude-profile"));
   assert.ok(findAll(card.tree(), el => el.props.numberOfLines === 2).length);
   header().onPress();
   assert.equal(header().accessibilityState.expanded, true);
   assert.equal(findAll(card.tree(), el => el.props.numberOfLines === 2).length, 0);
-  assert.ok(textOf(card.tree()).includes("canDelegate · permissionDenied"));
+  assert.ok(textOf(card.tree()).includes("claude-profile"));
+  assert.ok(textOf(card.tree()).includes("subwork · subworkApp"));
   assert.ok(textOf(card.tree()).includes("reasoning · High"));
+});
+
+test("the subwork picker is a radio group with one checked step; choosing a step writes its permissions", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown; SubworkPicker: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole", "SubworkPicker"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const role = composition.roles[0];
+  const changes: unknown[] = [];
+  const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: { canDelegate: false, canCreateWorktree: true },
+    catalog: availableCatalog, p: palette, edit: { disabled: false, onAiChange() {}, onInstructionsChange() {}, onPermissionsChange: (next: unknown) => changes.push(next) } });
+  findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props.onPress();
+  // The editor sits below the row at the card's full width, not in the tree's indented text column:
+  // the host's settings rows need that width to show the selected profile and model in full.
+  const [row, editor] = (card.tree().props.children as unknown[]).filter(Boolean) as ReturnType<typeof card.tree>[];
+  assert.equal(findAll(row, el => typeName(el) === "TeamAiSelect").length, 0);
+  assert.equal(findAll(editor, el => typeName(el) === "TeamAiSelect").length, 1);
+  const picker = findAll(card.tree(), el => typeName(el) === "SubworkPicker")[0]!;
+  assert.equal(picker.props.value, "app");
+  picker.props.onChange("solo");
+  picker.props.onChange("team");
+  assert.deepEqual(changes, [
+    { canDelegate: false, canCreateWorktree: true, appSubagents: false },
+    { canDelegate: true, canCreateWorktree: true },
+  ]);
+  const chosen: string[] = [];
+  const steps = mount(mod.SubworkPicker, { value: "app", disabled: false, p: palette, onChange: (level: string) => chosen.push(level) });
+  // Desktop pointer: compact steps. Touch or compact layouts: 44pt (standards §8.3).
+  const heights = (mounted: { tree(): ReturnType<typeof steps.tree> }) => findAll(mounted.tree(), el => el.props.accessibilityRole === "radio")
+    .map(el => (el.props.style as (state: { pressed: boolean }) => { minHeight: number })({ pressed: false }).minHeight);
+  assert.deepEqual(heights(steps), [32, 32, 32]);
+  const touchMod = loadClient<{ SubworkPicker: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["SubworkPicker"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./menu": { useTeamTouch: () => true }, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork } },
+  });
+  assert.deepEqual(heights(mount(touchMod.SubworkPicker, { value: "app", disabled: false, p: palette, onChange() {} })), [44, 44, 44]);
+  const radios = findAll(steps.tree(), el => el.props.accessibilityRole === "radio");
+  assert.deepEqual(radios.map(el => el.props.accessibilityLabel), ["subworkSolo", "subworkApp", "subworkTeam"]);
+  // A radio says "checked", not "selected", so screen readers announce the chosen step.
+  assert.deepEqual(radios.map(el => el.props.accessibilityState.checked), [false, true, false]);
+  radios[0].props.onPress();
+  assert.deepEqual(chosen, ["solo"]);
 });
 
 test("inline role edits retain the proposal overview, persist the selected profile and lock revision or approval until saved", async () => {
@@ -804,7 +852,7 @@ test("expanded proposal role exposes editable AI, role, instructions and permiss
   const { react, mount } = createReact();
   const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
-      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
+      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork },
       "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const role = composition.roles[0];
@@ -814,14 +862,18 @@ test("expanded proposal role exposes editable AI, role, instructions and permiss
       onAiChange: (v: unknown) => changes.push(v), onNameChange: (v: unknown) => changes.push(v),
       onInstructionsChange: (v: unknown) => changes.push(v), onPermissionsChange: (v: unknown) => changes.push(v) } });
   const header = () => findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
-  assert.equal(header().accessibilityLabel, "Reviewer · manualEdit");
+  assert.match(String(header().accessibilityLabel), /^Reviewer · .*claude-profile.* · manualEdit$/);
   header().onPress();
   const props = (name: string, label?: string) => findAll(card.tree(), el => typeName(el) === name && (!label || el.props.label === label))[0]!.props;
   props("TeamAiSelect").onChange(codex);
   props("Field", "roleName").onChange("Verifier");
   props("Field", "instructions").onChange("Test locally");
-  props("SettingsSwitch", "canDelegate").onValueChange(true);
-  assert.deepEqual(plain(changes), [codex, "Verifier", "Test locally", { canDelegate: true, canCreateWorktree: false }]);
+  const picker = () => findAll(card.tree(), el => typeName(el) === "SubworkPicker")[0]!.props;
+  assert.equal(picker().value, "app");
+  picker().onChange("team");
+  picker().onChange("solo");
+  assert.deepEqual(plain(changes), [codex, "Verifier", "Test locally", { canDelegate: true, canCreateWorktree: false },
+    { canDelegate: false, canCreateWorktree: false, appSubagents: false }]);
 });
 
 test("creation rail derives stage from persisted planner and proposals, not editor toggles", () => {
@@ -875,7 +927,7 @@ test("proposal overview hides limit controls initially and allows disclosing the
   const { react, mount } = createReact();
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
-      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS },
+      "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork },
       "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const initial = form.editTeamForm(composition);

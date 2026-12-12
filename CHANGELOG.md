@@ -11,10 +11,13 @@ features or behavior changes go in a minor release (0.2.0).
 ### Added
 
 - Device settings for showing subagent rows, worktree badges, Recently archived, and Panes shortcuts in the sidebar. All four are on by default.
+- Choose how each team role may split its own work, in three steps on the review screen: **Alone** (does the whole task in its session), **App subagents** (may use its AI app's own subagents, such as Claude Code's Task tool or Codex subagents, inside its session; the default, and what roles saved before this did) and **Team helpers** (may also request team members). The member's launch prompt says which applies. Only "Alone" is written to the team file (`appSubagents: false`), so older versions still read every other role.
+- A member allowed to request team members can now request a helper of its own role, without the planner adding a separate role for sub-members. The helper reports to that member, and a single-staffed role stays with the member that holds it.
 
 ### Changed
 
 - The marketplace listing now leads with the agent tree sidebar and split-view panes. The display name is "Atrium: Agent Tree Sidebar" (the plugin ID `atrium` is unchanged), the description is one sentence naming the sidebar, subagent rows, worktrees, Claude Code, Codex, split-view panes and agent teams, and the description is translated into the eight supported languages (this reverses the English-only listing of 0.18.0). The screenshots now start with the sidebar tree, then panes, then agent teams. OVERVIEW.md, OVERVIEW.zh-CN.md and README.md put the tree and panes first and the rest of the features below.
+- The proposal's team roles read as a tree: the lead on top, members hanging under it on a guide line, and "Add role" as its last branch. Each row shows the provider mark, the role name with its trailing parenthesis (a PR scope, "no code changes") as a dimmed note, and model · reasoning. A profile is named only where the team uses several of one family or the provider has no mark. Chips show only what differs from the usual: team helpers, alone, worktree, one member, mode. The heading counts AI families with their marks, and the collapsed execution limits show "Concurrent 5 · Total 20 · Depth 3".
 
 ### Removed
 

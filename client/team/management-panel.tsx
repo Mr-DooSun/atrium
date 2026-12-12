@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { useRpc, useTranslation, useWorkspace, useWorkspaces, type PluginAgentPanelProps, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamClosureIssue, type TeamOperationResult } from "../../shared/team/operations-rpc";
-import { roleStaffing, teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
+import { roleStaffing, roleSubwork, teamMemberCounts, type AiSelection, type RoleSubwork, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { Action, Field, Note } from "./controls";
 import { ActionMenu, TeamCompactContext } from "./menu";
@@ -27,6 +27,8 @@ type Navigation = PluginScreenProps["navigation"];
 type TeamCommand = "pause" | "resume" | "replace-leader" | "close";
 type SessionCommand = "stop" | "archive" | "retry";
 type RunAction = (action: () => Promise<TeamOperationResult>, onSaved?: () => void) => Promise<void>;
+
+const SUBWORK_KEY = { solo: "subworkSolo", app: "subworkApp", team: "subworkTeam" } as const satisfies Record<RoleSubwork, string>;
 
 function Heading({ children, p }: { children: string; p: Palette }) {
   return <Text style={{ color: p.foreground, fontSize: 15, fontWeight: "700", marginBottom: 4 }}>{children}</Text>;
@@ -78,7 +80,7 @@ function TeamConfigurationSummary({ team, p, providers }: { team: TeamRecord; p:
         <AiSummary ai={role.ai} p={p} providers={providers} />
         {role.instructions && <Detail label={t("instructions")} value={role.instructions} p={p} />}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
-          <Detail label={t("canDelegate")} value={t(role.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
+          <Detail label={t("subwork")} value={t(SUBWORK_KEY[roleSubwork(role.permissions)])} p={p} />
           <Detail label={t("canCreateWorktree")} value={t(role.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
           <Detail label={t("staffing")} value={t(roleStaffing(role) === "single" ? "staffingSingle" : "staffingPool")} p={p} />
         </View>
@@ -371,7 +373,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       <Note p={p}>{t("waitingRole")}</Note>
       <AiSummary ai={selectedRole.ai} p={p} providers={providers} />
       <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
-      <Detail label={t("canDelegate")} value={t(selectedRole.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
+      <Detail label={t("subwork")} value={t(SUBWORK_KEY[roleSubwork(selectedRole.permissions)])} p={p} />
       <Detail label={t("canCreateWorktree")} value={t(selectedRole.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
       <Detail label={t("staffing")} value={t(roleStaffing(selectedRole) === "single" ? "staffingSingle" : "staffingPool")} p={p} />
     </>}

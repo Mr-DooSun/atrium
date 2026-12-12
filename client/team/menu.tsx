@@ -14,6 +14,14 @@ import { teamText } from "./strings";
  * layout.compact, or a window under 600px). */
 export const TeamCompactContext = createContext(false);
 
+/** Touch layouts get 44pt targets (standards §8.3): the host's compact layout, a window under
+ * 600px, or a native app. */
+export function useTeamTouch(): boolean {
+  const hostCompact = useContext(TeamCompactContext);
+  const { width } = useWindowDimensions();
+  return hostCompact || Platform.OS !== "web" || width < 600;
+}
+
 export interface MenuEntry {
   label: string;
   icon: string;

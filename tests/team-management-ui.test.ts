@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import * as proposalLogic from "../client/team/proposal-logic.ts";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
-import { DEFAULT_TEAM_LIMITS, roleStaffing, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
+import { DEFAULT_TEAM_LIMITS, roleStaffing, roleSubwork, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
 import * as operations from "../shared/team/operations-rpc.ts";
 import * as rpc from "../shared/team/rpc.ts";
 import * as logic from "../client/team/management-logic.ts";
@@ -159,7 +159,7 @@ function setup(teamData = team()) {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsCard: "SettingsCard", SettingsSection: "SettingsSection", ScrollView: "ScrollView" },
       "../../shared/team/operations-rpc": operations,
-      "../../shared/team/model": { roleStaffing, teamMemberCounts },
+      "../../shared/team/model": { roleStaffing, roleSubwork, teamMemberCounts },
       "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
       "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus", SessionAi: "SessionAi" }, "./proposal-logic": proposalLogic,

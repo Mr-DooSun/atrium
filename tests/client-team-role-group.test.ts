@@ -12,7 +12,7 @@ import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as aiSelection from "../client/team/ai-selection";
 import * as form from "../client/team/form";
 import * as proposalLogic from "../client/team/proposal-logic";
-import { DEFAULT_TEAM_LIMITS } from "../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork } from "../shared/team/model";
 import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox";
 
 const { groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, teamSessionPresentation, taskSummary } = sidebarLogic;
@@ -142,7 +142,7 @@ function proposalRole() {
   const { react, mount } = createReact();
   const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form,
-      "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic,
+      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic,
       "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   return { mount, ProposalRole: mod.ProposalRole };

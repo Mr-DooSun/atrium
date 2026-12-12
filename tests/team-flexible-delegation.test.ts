@@ -13,7 +13,7 @@ test("planner and lead instructions size the team to the work instead of a fixed
   assert.doesNotMatch(planner, /identify implementation ownership and independent verification/);
   assert.match(planner, /There is no fixed template/);
   assert.match(planner, /a small, focused change may need a single role/);
-  assert.match(planner, /Grant canDelegate to a role whose share may be large enough to split further/);
+  assert.match(planner, /Grant canDelegate to a role whose share may be large enough to need separate team members/);
   assert.match(buildProposalRetryPrompt(), /one is fine for a small change/);
   assert.match(buildRefinementPrompt("Add a role"), /there is no fixed role template/);
 
