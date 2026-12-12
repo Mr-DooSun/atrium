@@ -46,6 +46,7 @@ export function SubagentRows({
   const name = useAgent(parent, (a) => a.title ?? a.provider) ?? "";
   const open = (focus?: string) =>
     guard(onOpenParent ?? (() => openInPanes({ kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}) })));
+  const action = t(onOpenParent ? "subagentOpenParent" : "subagentOpenParentInPanes", { name });
   const more = moreRunning(summary);
   const done = doneLine(summary);
   const doneText = done
@@ -65,7 +66,7 @@ export function SubagentRows({
             key={`running:${row.id}`}
             kind="running"
             text={text}
-            label={t("subagentRunningRow", { label: text, name })}
+            label={t("subagentRunningRow", { label: text, action })}
             onPress={open(subagentChatRowId(row.id))}
             {...line}
           />
@@ -75,7 +76,7 @@ export function SubagentRows({
         <SubagentLine
           kind="more"
           text={t("subagentMoreRunning", { n: more })}
-          label={`${t("subagentMoreRunning", { n: more })} · ${t("subagentOpenParent", { name })}`}
+          label={`${t("subagentMoreRunning", { n: more })} · ${action}`}
           onPress={open()}
           {...line}
         />
@@ -87,14 +88,14 @@ export function SubagentRows({
             key={`failed:${row.id}`}
             kind="failed"
             text={text}
-            label={t("subagentFailedRow", { label: text, name })}
+            label={t("subagentFailedRow", { label: text, action })}
             onPress={open(subagentChatRowId(row.id))}
             {...line}
           />
         );
       })}
       {doneText ? (
-        <SubagentLine kind="done" text={doneText} label={`${doneText} · ${t("subagentOpenParent", { name })}`} onPress={open()} {...line} />
+        <SubagentLine kind="done" text={doneText} label={`${doneText} · ${action}`} onPress={open()} {...line} />
       ) : null}
     </View>
   );

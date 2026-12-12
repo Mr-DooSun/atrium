@@ -16,7 +16,7 @@ function PanesSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps)
   const { t } = useTranslation(panesText);
   const count = usePanes().length;
   const settings = useSettings(sidebarSettings);
-  if (!sidebarFeatures(settings.status === "ready" ? settings.values : undefined).showPanes) return null;
+  if (!sidebarFeatures(settings).showPanes) return null;
   return (
     <SidebarRow
       icon="Columns3"

@@ -13,7 +13,7 @@ import { useWorktrees } from "./worktrees";
 
 function WorktreeRowBadge(props: PluginWorkspaceRowBadgeItemProps) {
   const settings = useSettings(sidebarSettings);
-  return settings.status !== "loading" && sidebarFeatures(settings.status === "ready" ? settings.values : undefined).showWorktreeBadges
+  return sidebarFeatures(settings).showWorktreeBadges
     ? <WorkspaceWorktreeBadge {...props} />
     : null;
 }

@@ -8,8 +8,13 @@ export const sidebarFeatureDefaults = {
 export type SidebarFeature = keyof typeof sidebarFeatureDefaults;
 export type SidebarFeatures = Record<SidebarFeature, boolean>;
 
-/** Visibility follows device preferences and defaults to the existing sidebar while they load. */
-export function sidebarFeatures(values?: Partial<SidebarFeatures>): SidebarFeatures {
+type SidebarFeatureSettings =
+  | { status: "ready"; values: Partial<SidebarFeatures> }
+  | { status: "loading" | "error" | "invalid" };
+
+/** Keep the default sidebar visible while settings load or if they cannot be read. */
+export function sidebarFeatures(settings: SidebarFeatureSettings): SidebarFeatures {
+  const values = settings.status === "ready" ? settings.values : undefined;
   return {
     showSubagents: values?.showSubagents ?? sidebarFeatureDefaults.showSubagents,
     showWorktreeBadges: values?.showWorktreeBadges ?? sidebarFeatureDefaults.showWorktreeBadges,

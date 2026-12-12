@@ -19,7 +19,7 @@ function badgeFixture(path: string, branch: string, rowTitle: string | null) {
     react,
     modules: {
       "@getpaseo/plugin/client": {
-        useSettings: () => ({ status: "ready", values }),
+        useSettings: () => ({ status: "ready", values: values ?? {} }),
         useTranslation: () => ({ t: (key: string, params?: Record<string, string>) => `${key}:${JSON.stringify(params ?? {})}` }),
         useWorkspaces: () => [{ key: JSON.stringify([path, rowTitle]) }],
       },

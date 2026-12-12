@@ -9,7 +9,7 @@ const toggles: readonly SidebarFeature[] = ["showSubagents", "showWorktreeBadges
 const allOn = { showSubagents: true, showWorktreeBadges: true, showRecentlyArchived: true, showPanes: true };
 
 test("empty and legacy version 1 settings enable all four features", () => {
-  assert.deepEqual(sidebarFeatures(), allOn);
+  assert.deepEqual(sidebarFeatures({ status: "ready", values: {} }), allOn);
   assert.deepEqual(sidebarSettings.schema.parse({}), { collapseParentsByDefault: false, toolboxMovedDismissed: false, ...allOn });
   assert.deepEqual(sidebarSettings.schema.parse({ toolboxMovedDismissed: true, collapseParentsByDefault: true }), {
     collapseParentsByDefault: true, toolboxMovedDismissed: true, ...allOn,
@@ -40,19 +40,58 @@ test("each switch controls only its feature and saves the rest of the device set
   });
   const screen = mount(SidebarSettings, {});
   const switches = () => findAll(screen.tree(), (el) => typeName(el) === "SettingsSwitch");
-  assert.deepEqual(switches().map((el) => el.props.label), toggles);
+  assert.deepEqual(switches().map((el) => el.props.label), [...toggles, "collapseParentsByDefault"]);
   for (const key of toggles) {
     const toggle = () => switches().find((el) => el.props.label === key)!.props;
     assert.equal(toggle().value, true);
     toggle().onValueChange(false);
     screen.update({});
     assert.equal(toggle().value, false);
-    assert.deepEqual(sidebarFeatures(values), { ...allOn, [key]: false });
+    assert.deepEqual(sidebarFeatures({ status: "ready", values }), { ...allOn, [key]: false });
     assert.deepEqual(values, { ...original, [key]: false });
     toggle().onValueChange(true);
     screen.update({});
     assert.equal(toggle().value, true);
     assert.deepEqual(values, original);
+  }
+  const collapse = () => switches().find((el) => el.props.label === "collapseParentsByDefault")!.props;
+  assert.equal(collapse().value, true);
+  collapse().onValueChange(false);
+  screen.update({});
+  assert.equal(collapse().value, false);
+  assert.deepEqual(values, { ...original, collapseParentsByDefault: false });
+});
+
+test("loading and unreadable settings keep all four features on while showing any error once", () => {
+  let status: "loading" | "error" | "invalid" | "ready" = "loading";
+  const { react, mount } = createReact();
+  const { SidebarSettings } = loadClient("client/sidebar-settings.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useSettings: () => ({
+          status,
+          values: sidebarSettings.schema.parse(status === "ready" ? {} : Object.fromEntries(toggles.map((key) => [key, false]))),
+          error: "Settings could not be read",
+          saveError: status === "ready" ? "Settings could not be saved" : null,
+        }),
+        useTranslation: () => ({ t: message.message }),
+      },
+      "../shared/sidebar/settings-logic": { sidebarFeatures },
+    },
+  });
+  const screen = mount(SidebarSettings, {});
+  for (const next of ["loading", "error", "invalid", "ready"] as const) {
+    status = next;
+    screen.update({});
+    const switches = findAll(screen.tree(), (el) => typeName(el) === "SettingsSwitch");
+    assert.deepEqual(switches.map((el) => el.props.value), [true, true, true, true, false]);
+    assert.ok(switches.every((el) => el.props.error === undefined));
+    const alerts = findAll(screen.tree(), (el) => el.props.accessibilityRole === "alert");
+    assert.equal(alerts.length, next === "loading" ? 0 : 1);
+    if (next !== "loading") {
+      assert.equal(alerts[0].props.children.props.label, next === "ready" ? "Settings could not be saved" : "Settings could not be read");
+    }
   }
 });
 

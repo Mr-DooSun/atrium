@@ -264,10 +264,7 @@ const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 export function NestedSidebar(view: PluginSidebarViewProps) {
   const { t } = useTranslation(sidebarText);
   const sidebarPrefs = useSettings(sidebarSettings);
-  const { showSubagents, showWorktreeBadges, showRecentlyArchived, showPanes } = sidebarFeatures(
-    sidebarPrefs.status === "ready" ? sidebarPrefs.values : undefined,
-  );
-  const featuresLoaded = sidebarPrefs.status !== "loading";
+  const { showSubagents, showWorktreeBadges, showRecentlyArchived, showPanes } = sidebarFeatures(sidebarPrefs);
   // Every host's free chat folder lives in the pinned General section below, not in the tree.
   const chatDir = useChatDir();
   const pendingPermissions = usePendingPermissions();
@@ -320,7 +317,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     };
   }, [workspaceOrder, agentOrder, byProject, byCreator, byWorkspace, byParent]);
 
-  const worktrees = useWorktrees({ enabled: featuresLoaded && showWorktreeBadges });
+  const worktrees = useWorktrees({ enabled: showWorktreeBadges });
   const agentsByCwd = useAgents({ where: visibleAgent, groupBy: (a) => a.cwd });
   const workspacesByDir = useWorkspaces({ where: inTree, groupBy: (w) => w.directory });
   const rowCheckouts = useMemo(() => {
@@ -1100,7 +1097,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   return (
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
-    {featuresLoaded && showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
+    {showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
     {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
     {devLabel && reordering ? (
       <Text
@@ -1186,7 +1183,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           </Fragment>
         );
       })}
-      {featuresLoaded && showRecentlyArchived && !reordering ? <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} /> : null}
+      {showRecentlyArchived && !reordering ? <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} /> : null}
     </ScrollView>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} showPanes={showPanes} />
