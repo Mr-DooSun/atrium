@@ -1,5 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, Platform, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
+import { PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -98,7 +98,6 @@ import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
 import { sidebarFeatures } from "../shared/sidebar/settings-logic";
-import { ToolboxMovedNotice } from "./toolbox-moved";
 import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
@@ -1148,17 +1147,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           }}
         />
       )}
-      {!reordering && sidebarPrefs.status === "ready" && !sidebarPrefs.values.toolboxMovedDismissed ? (
-        <ToolboxMovedNotice
-          p={p}
-          touch={ctx.compact || Platform.OS !== "web"}
-          onDismiss={() => {
-            if (sidebarPrefs.status === "ready" && !sidebarPrefs.saving) {
-              void sidebarPrefs.save({ ...sidebarPrefs.values, toolboxMovedDismissed: true }, sidebarPrefs.revision);
-            }
-          }}
-        />
-      ) : null}
       {reordering
         ? null
         : groupLists.map(({ group, nodes }, i) => (

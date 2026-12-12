@@ -10,9 +10,10 @@ const allOn = { showSubagents: true, showWorktreeBadges: true, showRecentlyArchi
 
 test("empty and legacy version 1 settings enable all four features", () => {
   assert.deepEqual(sidebarFeatures({ status: "ready", values: {} }), allOn);
-  assert.deepEqual(sidebarSettings.schema.parse({}), { collapseParentsByDefault: false, toolboxMovedDismissed: false, ...allOn });
+  assert.deepEqual(sidebarSettings.schema.parse({}), { collapseParentsByDefault: false, ...allOn });
+  // A version 1 document saved by an earlier Atrium may still carry the retired toolboxMovedDismissed key.
   assert.deepEqual(sidebarSettings.schema.parse({ toolboxMovedDismissed: true, collapseParentsByDefault: true }), {
-    collapseParentsByDefault: true, toolboxMovedDismissed: true, ...allOn,
+    collapseParentsByDefault: true, ...allOn,
   });
 });
 

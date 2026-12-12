@@ -16,6 +16,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 - The marketplace listing now leads with the agent tree sidebar and split-view panes. The display name is "Atrium: Agent Tree Sidebar" (the plugin ID `atrium` is unchanged), the description is one sentence naming the sidebar, subagent rows, worktrees, Claude Code, Codex, split-view panes and agent teams, and the description is translated into the eight supported languages (this reverses the English-only listing of 0.18.0). The screenshots now start with the sidebar tree, then panes, then agent teams. OVERVIEW.md, OVERVIEW.zh-CN.md and README.md put the tree and panes first and the rest of the features below.
 
+### Removed
+
+- The one-time "Moved to Atrium Toolbox" notice at the top of the Atrium sidebar, with its strings in every language and its device setting `toolboxMovedDismissed`. `/mcp`, `/plugins` and the usage limits stay in Atrium Toolbox; OVERVIEW still describes the move. A saved `toolboxMovedDismissed` value is ignored and dropped the next time the sidebar settings are saved; the settings version stays 1.
+
 ### Fixed
 
 - Keep the count and states of a sidebar role group visible with a long role name. The Role ×N heading had them on one line, so a long name cut off "×N" and the running and done counts and the group read like a single member with sub-sessions under it. The count now stays beside the name and a second line says "Same role, N sessions" with the running and done counts.
