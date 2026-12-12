@@ -158,7 +158,7 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
 test("a saved model, reasoning or mode the profile no longer offers reads as a status, never its stored ID", () => {
   const { mod, mount } = loadSelector();
   const catalog = { state: "ready" as const, providers, refresh() {} };
-  const value = { ...approved, modelId: "claude-gone-9-9", thinkingOptionId: "gone-effort", modeId: "gone-mode" };
+  const value: AiSelection = { ...approved, modelId: "claude-gone-9-9", thinkingOptionId: "gone-effort", modeId: "gone-mode" };
   const view = mount(mod.TeamAiSelect, { catalog, value, onChange: () => {} });
   const control = (testID: string) => findAll(view.tree(), (el) => el.props.testID === testID)[0]!.props;
   const labelOf = (testID: string, id: string) => (Array.from(control(testID).options) as { value: string; label: string }[])
