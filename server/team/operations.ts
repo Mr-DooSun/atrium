@@ -168,7 +168,7 @@ const memberPrompt = (team: TeamRecord, task: string, role: TeamRole, parentMemb
   memberSubworkNote(role),
   // A helper of its own role does not hold a single role; the member that requested it does.
   ...(roleStaffing(role) !== "single" ? [] : isRoleHelper(team, { roleId: role.id, parentMemberId })
-    ? ["You are a helper of the member that holds your role; it keeps the role, and its follow-up work on this task arrives in this same session as team messages."]
+    ? ["You are a helper for part of another member's task in your own role: the member that requested you (see Report to) sends follow-up work on this task to this same session as team messages. You do not hold the role; the lead sends the role's own follow-up work to the member that holds it."]
     : ["Your role keeps one member: follow-up work on this task arrives in this same session as team messages."]),
   reportTarget(team, parentMemberId),
 ], ["Role: " + role.name, "Role instructions: " + role.instructions, "Task: " + task]);
@@ -669,7 +669,10 @@ export function createTeamOperations(deps: {
     });
   }
 
-  async function deliver(team: TeamRecord, sessionId: string, message: string, messageId: string, sourceAgentId?: string): Promise<TeamRecord> {
+  /** sender: the team session that sent the message (team_message); absent for the user's own send
+   * and for the lead's launch prompt. */
+  async function deliver(team: TeamRecord, sessionId: string, message: string, messageId: string, sender?: TeamActor): Promise<TeamRecord> {
+    const sourceAgentId = sender?.agentId;
     const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
     if (!entry || (entry.kind === "leader" && team.leader?.id !== sessionId) || !entry.session.agentId)
       return refuse("session-unavailable");
@@ -679,9 +682,13 @@ export function createTeamOperations(deps: {
     if (entry.kind === "member" && "roleId" in session) {
       // Only the member that holds a single role may be resumed by a message; reviving an earlier
       // failed or returned member would leave two members of a one-member role running.
-      // A helper of its own role never holds it, so its requester may keep sending it work.
+      // A helper of its own role never holds it: the member that requested it may keep sending it
+      // work, and the helpers it requested in turn may report back to it. Anyone else (the lead, an
+      // unrelated member) is sent to the role's member. The user's own send is not limited.
       const holder = liveSingleRoleMember(team, session.roleId);
-      if (holder && holder.id !== session.id && !isRoleHelper(team, session)) return refuse("role-has-member");
+      const fromRequesterOrOwnHelper = !sender || sender.sessionId === session.parentMemberId
+        || team.members.some(member => member.id === sender.sessionId && member.parentMemberId === session.id);
+      if (holder && holder.id !== session.id && !(isRoleHelper(team, session) && fromRequesterOrOwnHelper)) return refuse("role-has-member");
     }
     if (entry.kind === "member") {
       const decision = evaluateMemberRun(team, session.id);
@@ -710,7 +717,7 @@ export function createTeamOperations(deps: {
         : sessionEntries(team).find(entry => entry.session.agentId === recipient)?.session.id ?? recipient;
       if (actor.kind === "planner" || team.status !== "active" || recipientId === actor.sessionId) return refuse("invalid-state");
       team = (await authenticate(team, actor)).team;
-      return deliver(team, recipientId, message, messageId, actor.agentId);
+      return deliver(team, recipientId, message, messageId, actor);
     });
   }
 

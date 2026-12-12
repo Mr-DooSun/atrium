@@ -13,7 +13,7 @@ import { createTeamStore } from "../server/team/store.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
 import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
 import {
-  DEFAULT_TEAM_LIMITS, TeamRoleSchema, liveSingleRoleMember, roleStaffing,
+  DEFAULT_TEAM_LIMITS, TeamRoleSchema, liveSingleRoleMember, roleStaffing, teamMemberCounts,
   type TeamComposition, type TeamMember, type TeamRecord, type TeamRole,
 } from "../shared/team/model.ts";
 import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
@@ -461,7 +461,8 @@ test("a delegating member of a single role may request a helper of its own role;
   // The helper reports to the member that asked for it, not to the lead.
   const helperPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "helper-1")!.prompt!)!;
   assert.match(helperPrompt.common, /Report to: lead-dev-1 \(Lead developer\)/);
-  assert.match(helperPrompt.common, /You are a helper of the member that holds your role/);
+  assert.match(helperPrompt.common, /You are a helper for part of another member's task in your own role/);
+  assert.match(helperPrompt.common, /You do not hold the role/);
   assert.doesNotMatch(helperPrompt.common, /Your role keeps one member/);
   // The holder keeps the role: follow-up work from the lead is still routed to it.
   assert.equal(liveSingleRoleMember(team, leadDev.id)?.id, "lead-dev-1");
@@ -538,4 +539,68 @@ test("a team file saved before app subagents existed round-trips; only a solo ro
   // Back to the default: the key is gone again, so an older plugin reads the file.
   assert.deepEqual(await saveRole(permissions), permissions);
   assert.equal((await readFile(file, "utf8")).includes("appSubagents"), false);
+});
+
+test("only a helper's requester and the helpers it requested reach it; the lead and other members go to the role's member", async t => {
+  const leadDev: TeamRole = { id: "lead-dev", name: "Lead developer", instructions: "Own the change.", ai, staffing: "single",
+    permissions: { canDelegate: true, canCreateWorktree: false } };
+  const f = await fixture(t, { ...composition, roles: [owner, leadDev] });
+  let team = saved(await f.operations.requestMember(f.leader, request("lead-dev-1", leadDev.id)));
+  team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  const holder = f.actorOf(team, "lead-dev-1", "member");
+  team = saved(await f.operations.requestMember(holder, request("helper-1", leadDev.id)));
+  const helper = f.actorOf(team, "helper-1", "member");
+  // A helper of the helper (A -> H -> H2): it reports to H, and H, not A, is its requester.
+  team = saved(await f.operations.requestMember(helper, request("helper-2", leadDev.id)));
+  const nested = f.actorOf(team, "helper-2", "member");
+  const nestedPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "helper-2")!.prompt!)!.common;
+  assert.match(nestedPrompt, /Report to: helper-1 \(Lead developer\)/);
+  assert.match(nestedPrompt, /You do not hold the role/);
+  assert.equal(liveSingleRoleMember(team, leadDev.id)?.id, "lead-dev-1");
+  for (const id of ["lead-dev-1", "helper-1", "helper-2", "owner-1"]) f.idle(id);
+  const refused = { status: "error", code: "role-has-member" };
+  // The lead and an unrelated member cannot wake a helper; the tool answer names the role's member.
+  assert.deepEqual(await f.operations.communicate(f.leader, "helper-1", "Do this", "lead-to-h"), refused);
+  assert.deepEqual(await f.operations.communicate(f.actorOf(team, "owner-1", "member"), "helper-1", "Do this", "owner-to-h"), refused);
+  assert.deepEqual(await f.operations.communicate(f.leader, "helper-2", "Do this", "lead-to-h2"), refused);
+  // The holder is not the nested helper's requester either.
+  assert.deepEqual(await f.operations.communicate(holder, "helper-2", "Do this", "a-to-h2"), refused);
+  const answer = await (await f.tools(f.leader)).get("team_message")!({ sessionId: "helper-1", message: "Do this", messageId: "lead-to-h-tool" });
+  assert.equal((answer.structuredContent as ToolContent).sessionId, "lead-dev-1");
+  // The requester sends follow-up work to its helper.
+  saved(await f.operations.communicate(holder, "helper-1", "One more part", "a-to-h"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "helper-1");
+  f.idle("helper-1");
+  saved(await f.operations.communicate(helper, "helper-2", "One more part", "h-to-h2"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "helper-2");
+  // Results flow back up: H2 -> H (a helper hearing from its own helper) and H -> A (the holder).
+  f.idle("helper-1"); f.idle("helper-2");
+  saved(await f.operations.communicate(nested, "helper-1", "Done", "h2-to-h"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "helper-1");
+  saved(await f.operations.communicate(helper, "lead-dev-1", "Done", "h-to-a"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "lead-dev-1");
+  // The user's own message from the team screen is not limited.
+  f.idle("helper-1");
+  saved(await f.operations.send(teamId, "helper-1", "From the user", "user-to-h"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "helper-1");
+});
+
+test("switching a pool role to single counts a member and its same-role helpers as one; a second independent member blocks it", async t => {
+  const builder: TeamRole = { id: "builder", name: "Builder", instructions: "Build.", ai, permissions: { canDelegate: true, canCreateWorktree: false } };
+  const f = await fixture(t, { ...composition, roles: [builder] });
+  const toSingle = (roles: TeamRole[]) => ({ ...composition, roles: roles.map(role => ({ ...role, staffing: "single" as const })) });
+  let team = saved(await f.operations.requestMember(f.leader, request("b-1", builder.id)));
+  // A pool member's child of the same role, as an earlier version could also create, is its helper.
+  team = saved(await f.operations.requestMember(f.actorOf(team, "b-1", "member"), request("b-1-helper", builder.id)));
+  const helper = team.members.find(entry => entry.id === "b-1-helper")!;
+  assert.equal(helper.parentMemberId, "b-1");
+  // Helpers still count toward the limits.
+  assert.deepEqual(teamMemberCounts(team), { concurrent: 2, total: 2 });
+  // Parent plus helper: allowed, and the parent holds the role.
+  team = saved(await f.operations.updateComposition(teamId, team.revision, toSingle([builder])));
+  assert.equal(liveSingleRoleMember(team, builder.id)?.id, "b-1");
+  // Back to pool, add an independent member from the lead: two holders, so single is refused.
+  team = saved(await f.operations.updateComposition(teamId, team.revision, { ...composition, roles: [builder] }));
+  team = saved(await f.operations.requestMember(f.leader, request("b-2", builder.id)));
+  assert.deepEqual(await f.operations.updateComposition(teamId, team.revision, toSingle([builder])), { status: "error", code: "role-has-member" });
 });

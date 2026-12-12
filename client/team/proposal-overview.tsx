@@ -11,6 +11,7 @@ import { limitsSummary, modeChip, profilesToName, roleSummaryParts, splitRoleNam
 import { providerMark } from "../provider-icons";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { Action, Field, Note } from "./controls";
+import { useTeamTouch } from "./menu";
 import { teamText } from "./strings";
 
 /** Exact profile IDs remain visible because several accounts can share a friendly name. */
@@ -64,6 +65,8 @@ function SubworkPicker({ value, onChange, disabled, p }: { value: RoleSubwork; o
   const { t } = useTranslation(teamText);
   const label = { solo: t("subworkSolo"), app: t("subworkApp"), team: t("subworkTeam") };
   const hint = { solo: t("subworkSoloHint"), app: t("subworkAppHint"), team: t("subworkTeamHint") };
+  // 44pt on touch and compact layouts (standards §8.3); a long label wraps the row of steps, never past it.
+  const touch = useTeamTouch();
   return <View style={{ gap: SPACE.sm }}>
     <Text style={{ color: p.foreground, ...TYPE.control }}>{t("subwork")}</Text>
     <View accessibilityRole="radiogroup" accessibilityLabel={t("subwork")} style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.xs, padding: SPACE.xxs, borderRadius: RADIUS.md, backgroundColor: p.hover, alignSelf: "flex-start", maxWidth: "100%" }}>
@@ -71,10 +74,10 @@ function SubworkPicker({ value, onChange, disabled, p }: { value: RoleSubwork; o
         const selected = level === value;
         return <Pressable key={level} accessibilityRole="radio" accessibilityLabel={label[level]} accessibilityHint={hint[level]}
           accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => onChange(level)}
-          style={({ pressed }) => ({ minHeight: 32, justifyContent: "center", paddingHorizontal: SPACE.md, borderRadius: RADIUS.sm,
+          style={({ pressed }) => ({ minHeight: touch ? TOUCH_TARGET : 32, minWidth: touch ? TOUCH_TARGET : undefined, maxWidth: "100%", justifyContent: "center", paddingHorizontal: SPACE.md, borderRadius: RADIUS.sm,
             backgroundColor: selected ? p.background : pressed ? p.pressed : "transparent", borderWidth: 1, borderColor: selected ? p.guide : "transparent",
             opacity: disabled ? DISABLED_OPACITY : 1 })}>
-          <Text numberOfLines={1} style={{ color: selected ? p.foreground : p.muted, ...TYPE.control, fontWeight: selected ? "600" : "400" }}>{label[level]}</Text>
+          <Text numberOfLines={1} style={{ color: selected ? p.foreground : p.muted, ...TYPE.control, fontWeight: selected ? "600" : "400", flexShrink: 1 }}>{label[level]}</Text>
         </Pressable>;
       })}
     </View>

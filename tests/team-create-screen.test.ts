@@ -805,6 +805,14 @@ test("the subwork picker is a radio group with one checked step; choosing a step
   ]);
   const chosen: string[] = [];
   const steps = mount(mod.SubworkPicker, { value: "app", disabled: false, p: palette, onChange: (level: string) => chosen.push(level) });
+  // Desktop pointer: compact steps. Touch or compact layouts: 44pt (standards §8.3).
+  const heights = (mounted: { tree(): ReturnType<typeof steps.tree> }) => findAll(mounted.tree(), el => el.props.accessibilityRole === "radio")
+    .map(el => (el.props.style as (state: { pressed: boolean }) => { minHeight: number })({ pressed: false }).minHeight);
+  assert.deepEqual(heights(steps), [32, 32, 32]);
+  const touchMod = loadClient<{ SubworkPicker: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["SubworkPicker"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./menu": { useTeamTouch: () => true }, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork } },
+  });
+  assert.deepEqual(heights(mount(touchMod.SubworkPicker, { value: "app", disabled: false, p: palette, onChange() {} })), [44, 44, 44]);
   const radios = findAll(steps.tree(), el => el.props.accessibilityRole === "radio");
   assert.deepEqual(radios.map(el => el.props.accessibilityLabel), ["subworkSolo", "subworkApp", "subworkTeam"]);
   // A radio says "checked", not "selected", so screen readers announce the chosen step.
