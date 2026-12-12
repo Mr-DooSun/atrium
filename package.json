@@ -1,6 +1,6 @@
 {
   "name": "atrium",
-  "version": "0.25.1",
+  "version": "0.26.0",
   "private": true,
   "description": "Agent tree sidebar for Paseo: child agents nest under their parent across worktrees, and Claude Code and Codex subagents (sub-agents) show as rows under their parent, with split-view panes and agent teams.",
   "license": "MIT",
