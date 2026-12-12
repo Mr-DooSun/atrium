@@ -6,8 +6,8 @@ import { ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork, type AiSelection, ty
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
-import { isModeUnselected, isTeamAiSelectionAvailable, selectedTeamModel } from "./ai-selection";
-import { limitsSummary, modeChip, profilesToName, roleSummaryParts, splitRoleName } from "./proposal-logic";
+import { isModeUnselected, isTeamAiSelectionAvailable } from "./ai-selection";
+import { aiModelLabels, limitsSummary, modeChip, profilesToName, roleSummaryParts, splitRoleName } from "./proposal-logic";
 import { providerMark } from "../provider-icons";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { Action, Field, Note } from "./controls";
@@ -95,17 +95,15 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
   const { t } = useTranslation(teamText);
   const [expanded, setExpanded] = useState(!!edit && !title.trim());
   const provider = ai && catalog.providers.find(entry => entry.id === ai.providerId);
-  const model = provider && ai && selectedTeamModel(provider, ai.modelId);
-  const modelLabel = model?.label ?? ai?.modelId ?? (ai ? t("providerDefault") : t("selectProvider"));
+  const { model: modelLabel, reasoning } = aiModelLabels(ai, provider, { providerDefault: t("providerDefault"), selectProvider: t("selectProvider") });
   // An unchosen lead is not an unavailable one; the selector below asks for a profile instead.
   const available = catalog.state !== "ready" || !ai || isTeamAiSelectionAvailable(catalog.providers, ai);
-  const reasoning = model?.thinkingOptions.find(entry => entry.id === ai?.thinkingOptionId)?.label ?? ai?.thinkingOptionId;
   // Never the stored sentinel (atrium:choose-mode): say what to do instead.
   const mode = isModeUnselected(ai) ? t("modeChoiceRequired") : provider?.modes.find(entry => entry.id === ai?.modeId)?.label ?? ai?.modeId;
   const { title: heading, note } = title.trim() ? splitRoleName(title) : { title: t("roleName"), note: null };
   const expansionLabel = expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
   // Model first; the profile only where the team has several of this family (§11.5).
-  const summary = ai ? roleSummaryParts(modelLabel, reasoning ?? null, showProfile ? ai.providerId : null) : [t("selectProvider")];
+  const summary = ai ? roleSummaryParts(modelLabel, reasoning, showProfile ? ai.providerId : null) : [t("selectProvider")];
   const chip = modeChip(ai, provider ?? undefined);
   const subwork = permissions ? roleSubwork(permissions) : null;
   const subworkLabel = { solo: t("subworkSolo"), app: t("subworkApp"), team: t("subworkTeam") };

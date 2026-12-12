@@ -1,6 +1,6 @@
 // What a proposal role row says in one line (docs/design/ui-ux-standards.md §2.2, §11.5):
 // profile · model · reasoning, and a mode chip only when the mode is not the team's default.
-import type { AiSelection } from "../../shared/team/model";
+import { roleSubwork, type AiSelection, type TeamComposition, type TeamLimits } from "../../shared/team/model";
 import { isModeUnselected, selectedTeamModel, teamDefaultModeId, type TeamProvider } from "./ai-selection";
 
 /** At most three items, empty ones left out. */
@@ -77,4 +77,30 @@ export function limitsSummary(limits: Record<"concurrentMembers" | "totalMembers
   // The editor holds typed text; blank is unlimited, as it is when saved.
   const value = (n: number | string | null) => n === null || String(n).trim() === "" ? words.unlimited : String(n).trim();
   return [words.concurrent(value(limits.concurrentMembers)), words.total(value(limits.totalMembers)), words.depth(value(limits.delegationDepth))].join(" · ");
+}
+
+/** The model and reasoning a role shows, in the catalog's display names ("Opus 5.5", "High").
+ * The review rows and the start confirmation both use this. The stored ID is the fallback only
+ * while the catalog has no entry for it (still loading, or a profile that is gone). */
+export function aiModelLabels(ai: AiSelection | null, provider: TeamProvider | null | undefined,
+  words: { providerDefault: string; selectProvider: string }): { model: string; reasoning: string | null } {
+  const model = provider && ai ? selectedTeamModel(provider, ai.modelId) : undefined;
+  return {
+    model: model?.label ?? ai?.modelId ?? (ai ? words.providerDefault : words.selectProvider),
+    reasoning: model?.thinkingOptions.find(option => option.id === ai?.thinkingOptionId)?.label ?? ai?.thinkingOptionId ?? null,
+  };
+}
+
+/** What starting a team sets in motion, from the reviewed composition: how many roles were
+ * approved, how many may create worktrees or request team helpers, and the member limits. */
+export function launchFacts(composition: Pick<TeamComposition, "roles" | "limits">): {
+  roles: number; worktreeRoles: number; helperRoles: number; limits: TeamLimits;
+} {
+  const { roles, limits } = composition;
+  return {
+    roles: roles.length,
+    worktreeRoles: roles.filter(role => role.permissions.canCreateWorktree).length,
+    helperRoles: roles.filter(role => roleSubwork(role.permissions) === "team").length,
+    limits,
+  };
 }

@@ -127,7 +127,7 @@ const palette: Palette = {
 type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (props: unknown) => unknown };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const refinement = loadClient<typeof import("../client/team/refinement.tsx")>("client/team/refinement.tsx");
-function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean } = {}) {
+function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown } = {}) {
   const { react, mount } = createReact({ runEffects });
   const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
   const saved: TeamRecord[] = [];
@@ -137,7 +137,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
     react,
     modules: {
       "@getpaseo/plugin/client": {
-        useTranslation: () => ({ t: (key: string) => key }),
+        useTranslation: () => ({ t: options.t ?? ((key: string) => key) }),
         useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return contract.name === "team.origin.preview" ? options.preview : Array.isArray(result) ? result.shift() : result; },
         useWorkspace: (ref: { id?: string; hostId?: string } | string) => typeof ref === "object" && ref.id === workspace.id && ref.hostId === scope.hostId ? { directory: "/example/root", id: workspace.id, hostId: scope.hostId, projectId: scope.projectId } : null,
       },
@@ -148,12 +148,13 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
       "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => availableCatalog },
       "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {}, "./refinement": refinement,
       "./management-logic": managementLogic, "./management-panel": { TeamManagementView: () => null }, "./panel-bus": panelBus,
+      "./proposal-logic": proposalLogic,
     },
   });
   const props = {
     record, draftId: "stable-draft", scope: { ...scope, ...(options.originAgentId ? { originAgentId: options.originAgentId } : {}) }, rootPath: "/example/root", workspaces: options.noWorkspaces ? [] : [workspace],
     defaults: null, p: palette, disabled: false, onDirty() {}, onBusy() {},
-    navigation: undefined, onRecord: (team: TeamRecord) => saved.push(team), onRemember: (value: TeamComposition) => remembered.push(value),
+    navigation: options.navigation, onRecord: (team: TeamRecord) => saved.push(team), onRemember: (value: TeamComposition) => remembered.push(value),
   };
   const component = mount(mod.TeamEditor, props);
   const el = (name: string, filter: (props: Record<string, any>) => boolean) =>
@@ -274,7 +275,8 @@ test("unsaved role and limit edits prevent approval and remote proposals require
   overview().editor.onPatch({ limits: { ...overview().editor.form.limits, concurrentMembers: null } });
   assert.equal(overview().editor.form.limits.concurrentMembers, null);
   assert.equal(h.action("startTeam"), undefined);
-  assert.equal(h.action("creationRefine").disabled, true);
+  // Asking the planner waits until local edits are saved; the footer note says why.
+  assert.equal(h.action("creationRefine"), undefined);
   assert.equal(h.action("manualEdit"), undefined, "one unified roster, not a duplicate form");
   assert.equal(h.action("saveDraft").disabled, false);
   const remote = { ...plan, revision: 2, composition: { ...plan.composition, leaderInstructions: "New proposal" } };
@@ -837,7 +839,7 @@ test("inline role edits retain the proposal overview, persist the selected profi
   assert.equal(h.action("cancelDraft"), undefined);
   const footer = findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!;
   assert.deepEqual(findAll(footer, el => typeName(el) === "Action").map(el => el.props.label), ["saveDraft", "discardChanges"]);
-  assert.equal(h.action("creationRefine").disabled, true);
+  assert.equal(h.action("creationRefine"), undefined);
   assert.equal(h.action("saveDraft").disabled, false);
   h.action("saveDraft").onPress();
   await flush();
@@ -1019,4 +1021,90 @@ test("retrying a start that is already under way takes the same lock while a mod
   const chosen: TeamRecord = { ...starting, composition };
   const ready = setup(chosen);
   assert.equal(ready.action("retry").disabled, false);
+});
+
+test("launch facts count the approved roles, worktree and team-helper roles, and keep the limits", () => {
+  const roles = [
+    { ...composition.roles[0], id: "a", permissions: { canDelegate: false, canCreateWorktree: false } },
+    { ...composition.roles[0], id: "b", permissions: { canDelegate: true, canCreateWorktree: true } },
+    { ...composition.roles[0], id: "c", permissions: { canDelegate: false, canCreateWorktree: true, appSubagents: false } },
+  ];
+  const limits = { concurrentMembers: 4, totalMembers: null, delegationDepth: 2 };
+  assert.deepEqual(proposalLogic.launchFacts({ roles, limits }), { roles: 3, worktreeRoles: 2, helperRoles: 1, limits });
+  assert.deepEqual(proposalLogic.launchFacts({ roles: [], limits }), { roles: 0, worktreeRoles: 0, helperRoles: 0, limits });
+});
+
+test("model labels are the catalog's display names; the stored ID shows only when the catalog has no entry", () => {
+  const words = { providerDefault: "default", selectProvider: "choose" };
+  const claude = availableCatalog.providers.find(entry => entry.id === "claude-profile");
+  const codexProvider = availableCatalog.providers.find(entry => entry.id === "codex-profile");
+  assert.deepEqual(proposalLogic.aiModelLabels(ai, claude, words), { model: "Sonnet", reasoning: "High" });
+  // No model chosen: the profile's default model, by its name.
+  assert.deepEqual(proposalLogic.aiModelLabels(codex, codexProvider, words), { model: "Codex model", reasoning: null });
+  // A model the catalog does not list (a profile that is gone): the review rows' fallback.
+  assert.deepEqual(proposalLogic.aiModelLabels({ ...ai, modelId: "retired-model" }, claude, words), { model: "retired-model", reasoning: "high" });
+  assert.deepEqual(proposalLogic.aiModelLabels(null, undefined, words), { model: "choose", reasoning: null });
+});
+
+test("the start confirmation says what starting does, from the reviewed values, with the start button last", async () => {
+  const roles = [
+    { ...composition.roles[0], id: "review", name: "Reviewer" },
+    { ...composition.roles[0], id: "build", name: "Builder", permissions: { canDelegate: true, canCreateWorktree: true } },
+    { ...composition.roles[0], id: "solo", name: "Solo writer", permissions: { canDelegate: false, canCreateWorktree: true, appSubagents: false } },
+  ];
+  const plan = planned({ ...draft(), composition: { ...composition, leaderAi: ai, roles, limits: { concurrentMembers: 4, totalMembers: null, delegationDepth: 2 } } });
+  const t = (key: string, params?: Record<string, string>) => params ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(",")})` : key;
+  const h = setup(plan, false, { t });
+  h.action("startTeam").onPress();
+  const summary = findAll(h.component.tree(), el => el.props.testID === "team-launch-summary")[0]!;
+  const text = textOf(summary);
+  assert.ok(text.includes("Build team"), "the target name");
+  assert.ok(text.includes("launchLead(ai=Sonnet · High)"), text);
+  assert.ok(text.includes("launchMembers(n=3)"));
+  assert.ok(text.includes("launchPlanner"));
+  assert.ok(text.includes("launchLimits(limits=limitConcurrentShort(n=4) · limitTotalShort(n=unlimited) · limitDepthShort(n=2))"), text);
+  assert.ok(text.includes("launchWorktreeRoles(n=2,total=3)"));
+  assert.ok(text.includes("launchHelperRoles(n=1,total=3)"));
+  assert.ok(text.includes("launchReversible"));
+  // No role list again, and no stored IDs.
+  for (const hidden of ["Reviewer", "Builder", "Solo writer", "sonnet", "claude-profile", "high)"]) assert.ok(!text.includes(hidden), hidden);
+  assert.ok(!textOf(h.component.tree()).includes("launchLead(ai=sonnet"));
+  // Buttons on the right; keep editing is quiet, Start team is the one filled button, at the far end.
+  const row = findAll(h.component.tree(), el => el.props.testID === "team-confirm-actions")[0]!;
+  assert.equal(row.props.style.justifyContent, "flex-end");
+  const buttons = findAll(row, el => typeName(el) === "Action").map(el => el.props);
+  assert.deepEqual(buttons.map(button => button.label), ["keepEditing", "startTeam"]);
+  assert.deepEqual(buttons.map(button => !!button.primary), [false, true]);
+  assert.equal(buttons[0].quiet, true);
+  h.confirm("startTeam");
+  await flush();
+  assert.equal(h.calls.at(-1)?.name, "team.approve");
+});
+
+test("the review footer has one filled button; changes are secondary and the planner conversation is a link", () => {
+  const opened: unknown[] = [];
+  const h = setup(planned(), false, { navigation: { openAgent: (target: unknown) => opened.push(target) } });
+  const footer = findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!;
+  const buttons = findAll(footer, el => typeName(el) === "Action").map(el => el.props);
+  assert.deepEqual(buttons.map(button => button.label), ["startTeam", "creationRefine", "refinementConversation"]);
+  assert.deepEqual(buttons.map(button => !!button.primary), [true, false, false]);
+  assert.equal(buttons[1].quiet ?? false, false, "secondary: outlined");
+  assert.equal(buttons[2].link, true);
+  // Nothing of this is left in the scrolled content.
+  const content = findAll(h.component.tree(), el => el.props.testID === "team-creation-content")[0]!;
+  assert.equal(findAll(content, el => typeName(el) === "Action" && ["creationRefine", "refinementConversation", "startTeam"].includes(el.props.label)).length, 0);
+  buttons[2].onPress();
+  assert.deepEqual(plain(opened), [{ agentId: "agent-1", serverId: "host-1" }]);
+  // Asking for changes opens the request in the page; the footer keeps Start team only.
+  buttons[1].onPress();
+  const after = findAll(findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!, el => typeName(el) === "Action").map(el => el.props.label);
+  assert.deepEqual(after, ["startTeam"]);
+});
+
+test("the page title scrolls with the editor content: one scroll region, the footer outside it", () => {
+  const h = setup(planned());
+  h.component.update({ ...h.props, header: "PageHeader" } as typeof h.props);
+  const content = findAll(h.component.tree(), el => el.props.testID === "team-creation-content")[0]!;
+  assert.equal((content.props.children as unknown[])[0], "PageHeader");
+  assert.equal(findAll(content, el => el.props.testID === "team-creation-footer").length, 0);
 });
