@@ -1023,27 +1023,66 @@ test("retrying a start that is already under way takes the same lock while a mod
   assert.equal(ready.action("retry").disabled, false);
 });
 
-test("launch facts count the approved roles, worktree and team-helper roles, and keep the limits", () => {
+test("launch facts count the approved roles, the roles that may request helpers and place them in new worktrees, and keep the limits", () => {
   const roles = [
     { ...composition.roles[0], id: "a", permissions: { canDelegate: false, canCreateWorktree: false } },
     { ...composition.roles[0], id: "b", permissions: { canDelegate: true, canCreateWorktree: true } },
     { ...composition.roles[0], id: "c", permissions: { canDelegate: false, canCreateWorktree: true, appSubagents: false } },
   ];
   const limits = { concurrentMembers: 4, totalMembers: null, delegationDepth: 2 };
-  assert.deepEqual(proposalLogic.launchFacts({ roles, limits }), { roles: 3, worktreeRoles: 2, helperRoles: 1, limits });
+  // A role's worktree permission counts only with team helpers: the lead may always use a new worktree.
+  assert.deepEqual(proposalLogic.launchFacts({ roles, limits }), { roles: 3, worktreeRoles: 1, helperRoles: 1, limits });
   assert.deepEqual(proposalLogic.launchFacts({ roles: [], limits }), { roles: 0, worktreeRoles: 0, helperRoles: 0, limits });
 });
 
-test("model labels are the catalog's display names; the stored ID shows only when the catalog has no entry", () => {
-  const words = { providerDefault: "default", selectProvider: "choose" };
+test("model labels are the catalog's display names; without one a status stands in and no ID shows", () => {
+  const words = { providerDefault: "default", selectProvider: "choose", loading: "loading", unknown: "unknown" };
   const claude = availableCatalog.providers.find(entry => entry.id === "claude-profile");
   const codexProvider = availableCatalog.providers.find(entry => entry.id === "codex-profile");
   assert.deepEqual(proposalLogic.aiModelLabels(ai, claude, words), { model: "Sonnet", reasoning: "High" });
   // No model chosen: the profile's default model, by its name.
   assert.deepEqual(proposalLogic.aiModelLabels(codex, codexProvider, words), { model: "Codex model", reasoning: null });
-  // A model the catalog does not list (a profile that is gone): the review rows' fallback.
-  assert.deepEqual(proposalLogic.aiModelLabels({ ...ai, modelId: "retired-model" }, claude, words), { model: "retired-model", reasoning: "high" });
+  // A model the catalog no longer lists: a status, and the stored reasoning ID is left out.
+  assert.deepEqual(proposalLogic.aiModelLabels({ ...ai, modelId: "retired-model" }, claude, words), { model: "unknown", reasoning: null });
+  // The catalog is still loading.
+  assert.deepEqual(proposalLogic.aiModelLabels(ai, undefined, words, false), { model: "loading", reasoning: null });
+  // A listed model without a display name, and a reasoning level without one.
+  const [unnamed] = aiSelection.teamProviders([{ provider: "claude-profile", enabled: true, status: "ready",
+    models: [{ provider: "claude-profile", id: "sonnet", label: "", thinkingOptions: [{ id: "high", label: "" }] }] }] as never);
+  assert.deepEqual(proposalLogic.aiModelLabels(ai, unnamed, words), { model: "unknown", reasoning: null });
   assert.deepEqual(proposalLogic.aiModelLabels(null, undefined, words), { model: "choose", reasoning: null });
+});
+
+test("a review row never shows or speaks a stored model ID; profiles go by their host names", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown; profileName: (catalog: unknown, id: string) => string }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const row = (selection: AiSelection, catalog: unknown) => {
+    const card = mount(mod.ProposalRole, { title: "Reviewer", ai: selection, instructions: "", catalog, p: palette, showProfile: false });
+    const header = findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
+    return { text: textOf(card.tree()), spoken: String(header.accessibilityLabel) };
+  };
+  const retired = row({ ...ai, modelId: "retired-model", thinkingOptionId: "deep" }, availableCatalog);
+  for (const shown of [retired.text, retired.spoken]) {
+    assert.ok(shown.includes("modelUnknown"), shown);
+    assert.ok(!shown.includes("retired-model") && !shown.includes("deep"), shown);
+  }
+  const loading = row(ai, { state: "loading", providers: [], refresh() {} });
+  assert.ok(loading.text.includes("modelLoading") && !loading.text.includes("sonnet") && !loading.spoken.includes("sonnet"));
+  // A host name for the profile; its ID only where two profiles share that name.
+  const named = { providers: aiSelection.teamProviders([
+    { provider: "work-claude", label: "Work Claude", enabled: true, status: "ready", models: [] },
+    { provider: "team-a", label: "Shared", enabled: true, status: "ready", models: [] },
+    { provider: "team-b", label: "Shared", enabled: true, status: "ready", models: [] },
+    { provider: "mail-profile", label: "someone@example.com", enabled: true, status: "ready", models: [] },
+  ] as never) };
+  assert.equal(mod.profileName(named, "work-claude"), "Work Claude");
+  assert.equal(mod.profileName(named, "team-a"), "Shared (team-a)");
+  // An account email is never shown; with no other name the profile keeps its ID.
+  assert.equal(mod.profileName(named, "mail-profile"), "mail-profile");
+  const spoken = row({ ...ai, providerId: "work-claude", modelId: null }, { state: "ready", ...named, refresh() {} }).spoken;
+  assert.ok(spoken.startsWith("Reviewer · Work Claude · ") && !spoken.includes("work-claude"), spoken);
 });
 
 test("the start confirmation says what starting does, from the reviewed values, with the start button last", async () => {
@@ -1063,7 +1102,7 @@ test("the start confirmation says what starting does, from the reviewed values, 
   assert.ok(text.includes("launchMembers(n=3)"));
   assert.ok(text.includes("launchPlanner"));
   assert.ok(text.includes("launchLimits(limits=limitConcurrentShort(n=4) · limitTotalShort(n=unlimited) · limitDepthShort(n=2))"), text);
-  assert.ok(text.includes("launchWorktreeRoles(n=2,total=3)"));
+  assert.ok(text.includes("launchWorktreeRoles(n=1,total=3)"));
   assert.ok(text.includes("launchHelperRoles(n=1,total=3)"));
   assert.ok(text.includes("launchReversible"));
   // No role list again, and no stored IDs.
@@ -1072,6 +1111,11 @@ test("the start confirmation says what starting does, from the reviewed values, 
   // Buttons on the right; keep editing is quiet, Start team is the one filled button, at the far end.
   const row = findAll(h.component.tree(), el => el.props.testID === "team-confirm-actions")[0]!;
   assert.equal(row.props.style.justifyContent, "flex-end");
+  // Only the text scrolls; the buttons stay below it, visible as soon as the sheet opens.
+  const body = findAll(h.component.tree(), el => el.props.testID === "team-confirm-body")[0]!;
+  assert.equal(findAll(body, el => el.props.testID === "team-confirm-actions").length, 0);
+  assert.equal(findAll(body, el => el.props.testID === "team-launch-summary").length, 1);
+  assert.equal(findAll(h.component.tree(), el => el.props.scrollable === false && findAll(el, inner => inner === row).length === 1).length, 1);
   const buttons = findAll(row, el => typeName(el) === "Action").map(el => el.props);
   assert.deepEqual(buttons.map(button => button.label), ["keepEditing", "startTeam"]);
   assert.deepEqual(buttons.map(button => !!button.primary), [false, true]);
@@ -1099,6 +1143,19 @@ test("the review footer has one filled button; changes are secondary and the pla
   buttons[1].onPress();
   const after = findAll(findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!, el => typeName(el) === "Action").map(el => el.props.label);
   assert.deepEqual(after, ["startTeam"]);
+});
+
+test("unsaved edits hide the change request but keep the planner conversation link; opening it keeps the edits", () => {
+  const opened: unknown[] = [];
+  const h = setup(planned(), false, { navigation: { openAgent: (target: unknown) => opened.push(target) } });
+  const overview = () => h.el("TeamProposalOverview", () => true)!;
+  overview().editor.onRolePatch("review", { instructions: "Edited locally" });
+  const footer = () => findAll(findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!, el => typeName(el) === "Action").map(el => el.props);
+  assert.deepEqual(footer().map(button => button.label), ["saveDraft", "discardChanges", "refinementConversation"]);
+  footer().at(-1)!.onPress();
+  assert.deepEqual(plain(opened), [{ agentId: "agent-1", serverId: "host-1" }]);
+  assert.equal(overview().editor.form.roles[0].instructions, "Edited locally");
+  assert.equal(h.action("saveDraft").disabled, false);
 });
 
 test("the page title scrolls with the editor content: one scroll region, the footer outside it", () => {

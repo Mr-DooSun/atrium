@@ -14,10 +14,13 @@ import { Action, Field, Note } from "./controls";
 import { useTeamTouch } from "./menu";
 import { teamText } from "./strings";
 
-/** Exact profile IDs remain visible because several accounts can share a friendly name. */
-function profileName(catalog: TeamProviderCatalog, id: string): string {
+/** A profile by the name the host gives it. teamProviders never keeps an account email as a
+ * label, so a profile whose only name was an email reads as its ID. The ID is added only where
+ * another profile in the catalog has the same name, so two accounts stay apart. */
+export function profileName(catalog: Pick<TeamProviderCatalog, "providers">, id: string): string {
   const provider = catalog.providers.find(entry => entry.id === id);
-  return provider && provider.label !== id ? `${provider.label} (${id})` : id;
+  if (!provider || provider.label === id) return id;
+  return catalog.providers.some(entry => entry.id !== id && entry.label === provider.label) ? `${provider.label} (${id})` : provider.label;
 }
 
 /** Roles of one provider family share a mark; the mark is the family, the profile ID tells accounts apart. */
@@ -95,7 +98,9 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
   const { t } = useTranslation(teamText);
   const [expanded, setExpanded] = useState(!!edit && !title.trim());
   const provider = ai && catalog.providers.find(entry => entry.id === ai.providerId);
-  const { model: modelLabel, reasoning } = aiModelLabels(ai, provider, { providerDefault: t("providerDefault"), selectProvider: t("selectProvider") });
+  const { model: modelLabel, reasoning } = aiModelLabels(ai, provider, {
+    providerDefault: t("providerDefault"), selectProvider: t("selectProvider"), loading: t("modelLoading"), unknown: t("modelUnknown"),
+  }, catalog.state === "ready");
   // An unchosen lead is not an unavailable one; the selector below asks for a profile instead.
   const available = catalog.state !== "ready" || !ai || isTeamAiSelectionAvailable(catalog.providers, ai);
   // Never the stored sentinel (atrium:choose-mode): say what to do instead.
@@ -103,11 +108,12 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
   const { title: heading, note } = title.trim() ? splitRoleName(title) : { title: t("roleName"), note: null };
   const expansionLabel = expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
   // Model first; the profile only where the team has several of this family (§11.5).
-  const summary = ai ? roleSummaryParts(modelLabel, reasoning, showProfile ? ai.providerId : null) : [t("selectProvider")];
+  const summary = ai ? roleSummaryParts(modelLabel, reasoning, showProfile ? profileName(catalog, ai.providerId) : null) : [t("selectProvider")];
   const chip = modeChip(ai, provider ?? undefined);
   const subwork = permissions ? roleSubwork(permissions) : null;
   const subworkLabel = { solo: t("subworkSolo"), app: t("subworkApp"), team: t("subworkTeam") };
-  const accessibleAi = ai ? `${profileName(catalog, ai.providerId)} · ${summary.join(" · ")}` : summary.join(" · ");
+  // The row names the profile only where it must; the spoken label always does, once.
+  const accessibleAi = ai ? (showProfile ? summary : [profileName(catalog, ai.providerId), ...summary]).join(" · ") : summary.join(" · ");
   // The editor takes the card's full width, as before the tree: the host's settings rows give their
   // label a 160px basis, so the indented column left the selected profile and model cut short.
   const editor = expanded && edit ? <View style={{ marginHorizontal: SPACE.xs, marginBottom: SPACE.sm, padding: SPACE.md, gap: SPACE.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>

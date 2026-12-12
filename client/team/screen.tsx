@@ -416,7 +416,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     const facts = launchFacts(record.composition);
     const lead = record.composition.leaderAi;
     const labels = aiModelLabels(lead, catalog.providers.find(entry => entry.id === lead.providerId),
-      { providerDefault: t("providerDefault"), selectProvider: t("selectProvider") });
+      { providerDefault: t("providerDefault"), selectProvider: t("selectProvider"), loading: t("modelLoading"), unknown: t("modelUnknown") }, catalog.state === "ready");
     const limits = limitsSummary(facts.limits, {
       concurrent: n => t("limitConcurrentShort", { n }), total: n => t("limitTotalShort", { n }), depth: n => t("limitDepthShort", { n }), unlimited: t("unlimited"),
     });
@@ -512,7 +512,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const showRefinement = draft && !!record && hasPlanner && !showFallback;
   const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing");
 
+  // Asking the planner waits for local edits to be saved; reading its conversation never does.
   const showRefinementActions = showRefinement && !refinementOpen && !proposalInProgress && !dirty;
+  const showConversationLink = showRefinement && !refinementOpen && !proposalInProgress && !showPlannerStatus;
   const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -637,15 +639,15 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           onPress={record === null ? proposeNewTeam : start} />}
         {draft && record && reviewable && !dirty && <Action label={t("startTeam")} p={p} primary={!refinementOpen && proposal !== "proposalBlocked" && !proposalInProgress}
           disabled={locked || !canApprove || refinementOpen} onPress={() => setConfirm({ action: "approve", revision: record.revision })} />}
-        {/* One filled button (Start team); asking the planner for changes is secondary, and its
-            conversation is a link (standards §3). While local edits are unsaved, both wait. */}
-        {showRefinementActions && canSend && <Action label={t("creationRefine")} p={p} disabled={locked || changedRemotely || conflict} onPress={() => setRefinementOpen(true)} />}
-        {showRefinementActions && openPlanner && !showPlannerStatus && <Action label={t("refinementConversation")} p={p} link onPress={openPlanner} />}
         {draft && (record === null || dirty) && <Action label={t("saveDraft")} p={p} primary={record !== null && dirty}
           disabled={locked || !canSave} onPress={saveForm} />}
         {canEditActive && record && <Action label={t("approveChanges")} p={p} primary disabled={locked || !canUpdate}
           onPress={() => { if (composition && canUpdate) setConfirm({ action: "update", revision: record.revision, composition }); }} />}
         {record && dirty && <Action label={t("discardChanges")} p={p} quiet disabled={locked || proposalInProgress} onPress={resetForm} />}
+        {/* One filled button (Start team); asking the planner for changes is secondary, and its
+            conversation is a link (standards §3). */}
+        {showRefinementActions && canSend && <Action label={t("creationRefine")} p={p} disabled={locked || changedRemotely || conflict} onPress={() => setRefinementOpen(true)} />}
+        {showConversationLink && openPlanner && <Action label={t("refinementConversation")} p={p} link onPress={openPlanner} />}
         {/* Deleting the draft is never beside the primary action: it waits in ⋯ at the far end (standards §3). */}
         {record && draft && !dirty && <View style={{ marginLeft: "auto" }}>
           <ActionMenu p={p} testID="team-draft-menu" items={[
@@ -659,7 +661,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </View>
     </View>}
     {confirm !== null && <Modal title={confirmationTitle} open onOpenChange={(open) => { if (!open) setConfirm(null); }}>
-      <Modal.Content>
+      {/* Only the text scrolls; the buttons stay at the bottom of the dialog or sheet, so the
+          confirming action is visible as soon as it opens, at any width or language. */}
+      <Modal.Content scrollable={false}>
+        <ScrollView testID="team-confirm-body" style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: SPACE.md }}>
         {/* Starting says what happens next, not the roles again: they were just reviewed. */}
         {launchLines ? <View testID="team-launch-summary" style={{ gap: SPACE.md, minWidth: 0 }}>
           <Text style={{ color: p.foreground, ...TYPE.heading }}>{record!.composition.name}</Text>
@@ -673,8 +678,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           <Note p={p}>{t("launchReversible")}</Note>
         </View> : <Note p={p}>{confirmationHint}</Note>}
         {confirm !== null && !confirmationCurrent && <Note p={p} error>{t("conflict")}</Note>}
+        </ScrollView>
         {/* Buttons sit on the right; the confirming action is the last one, at the far end. */}
-        <View testID="team-confirm-actions" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACE.sm, marginTop: SPACE.md }}>
+        <View testID="team-confirm-actions" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACE.sm, paddingTop: SPACE.md, flexShrink: 0 }}>
           <Action label={t("keepEditing")} p={p} quiet onPress={() => setConfirm(null)} />
           <Action label={confirmationTitle} p={p} primary danger={confirm?.action === "cancel"}
             disabled={locked || !confirmationCurrent || (confirm?.action === "approve" && !canApprove) || (confirm?.action === "update" && !canUpdate)}

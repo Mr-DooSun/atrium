@@ -93,7 +93,7 @@ test("provider catalog drops unrelated snapshot metadata and diagnostics", () =>
   }])[0]!;
   assert.deepEqual(entry, {
     id: "sample", label: "sample", available: true,
-    models: [{ id: "model", label: "Model", isDefault: false, isSelectable: true, thinkingOptions: [] }],
+    models: [{ id: "model", label: "Model", named: true, isDefault: false, isSelectable: true, thinkingOptions: [] }],
     modes: [],
   });
 });
