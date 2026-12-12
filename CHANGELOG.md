@@ -15,6 +15,11 @@ features or behavior changes go in a minor release (0.2.0).
 - Ask the team planner to name roles after the work they do (for example "PR review"), not as a person or numbered member such as "Member C". It applies to new proposals and revisions.
 - Rollback caution: because new roles are now `single`, most teams created from this version on cannot be read by Atrium 0.23.0 or earlier, and rolling back to such a version makes the whole team file on that host unreadable.
 
+### Fixed
+
+- The team AI selector and the review rows no longer show a stored model, reasoning or mode ID. A saved model, reasoning level or mode that the profile no longer offers reads as "Unavailable model" or "Unavailable setting", and a mode the catalog does not name reads as "Unknown mode". A profile that is gone still shows its ID, which is the name its owner gave it in Paseo.
+- Open **View planner conversation** with Enter. The text link was a `role="link"` element without an address, which the web does not activate from the keyboard; it is now a button that looks like a link.
+
 ## [0.26.0] - 2026-12-12
 
 ### Added

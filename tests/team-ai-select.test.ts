@@ -155,6 +155,30 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
   assert.deepEqual(plain(changed.at(-1)), selection.selectTeamModel(approved, null));
 });
 
+test("a saved model, reasoning or mode the profile no longer offers reads as a status, never its stored ID", () => {
+  const { mod, mount } = loadSelector();
+  const catalog = { state: "ready" as const, providers, refresh() {} };
+  const value: AiSelection = { ...approved, modelId: "claude-gone-9-9", thinkingOptionId: "gone-effort", modeId: "gone-mode" };
+  const view = mount(mod.TeamAiSelect, { catalog, value, onChange: () => {} });
+  const control = (testID: string) => findAll(view.tree(), (el) => el.props.testID === testID)[0]!.props;
+  const labelOf = (testID: string, id: string) => (Array.from(control(testID).options) as { value: string; label: string }[])
+    .find(option => option.value === id)?.label;
+  assert.equal(labelOf("team-model", "claude-gone-9-9"), "unavailableModel");
+  // The model is gone, so its reasoning cannot be named either; neither stored ID shows in the summary.
+  const hint = String(control("team-ai-advanced").hint);
+  assert.equal(hint, "unavailableSetting · unavailableSetting");
+  control("team-ai-advanced").onPress();
+  assert.equal(labelOf("team-effort", "gone-effort"), "unavailableSetting");
+  assert.equal(labelOf("team-mode", "gone-mode"), "unavailableSetting");
+  // What people see or hear: every label and hint (option values stay the stored IDs).
+  const shown = JSON.stringify(plain(view.tree()), (key, item) => key === "value" ? undefined : item);
+  assert.doesNotMatch(shown, /claude-gone-9-9|gone-effort|gone-mode/);
+
+  // A profile ID is the name its owner gave it in Paseo, so a removed profile keeps it.
+  view.update({ catalog, value: { ...approved, providerId: "removed" }, onChange: () => {} });
+  assert.equal(labelOf("team-provider", "removed"), "unavailableChoice:removed");
+});
+
 test("disabled and loading/unavailable selectors do not accept changes", () => {
   const { mod, mount } = loadSelector();
   let changes = 0;

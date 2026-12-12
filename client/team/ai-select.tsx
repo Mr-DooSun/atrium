@@ -84,6 +84,9 @@ export function TeamAiSelect({
   const available = catalog.providers.filter((entry) => entry.available);
   const providerId = value?.providerId ?? "";
   const provider = available.find((entry) => entry.id === providerId);
+  // A profile ID is the name its owner gave it in Paseo, so a profile that is gone keeps it. A model,
+  // reasoning or mode ID is a stored internal value: a saved one the profile no longer offers reads
+  // as a translated status instead (docs/design/ui-ux-standards.md §8).
   const unavailable = (id: string) => t("unavailableChoice", { name: id });
   const defaultOption = { label: t("providerDefault"), value: "" };
   const providerOptions = [
@@ -128,7 +131,7 @@ export function TeamAiSelect({
         testID="team-model"
         label={t("model")}
         value={value.modelId ?? ""}
-        options={withRetained(modelOptions, value.modelId ?? "", unavailable)}
+        options={withRetained(modelOptions, value.modelId ?? "", () => t("unavailableModel"))}
         onValueChange={(next) => {
           if (disabled || next === (value.modelId ?? "")) return;
           if ((next === "" && defaultModel) || models.some((entry) => entry.id === next)) onChange(selectTeamModel(value, next || null));
@@ -144,9 +147,9 @@ export function TeamAiSelect({
           modes.length > 0 || value.modeId !== null ? t("mode") : null,
         ].filter(Boolean).join(" · ")}
         hint={[
-          thinkingOptions.find(option => option.id === value.thinkingOptionId)?.label ?? value.thinkingOptionId,
+          value.thinkingOptionId === null ? null : thinkingOptions.find(option => option.id === value.thinkingOptionId)?.label || t("unavailableSetting"),
           // Never the stored sentinel: say what to do instead.
-          modeUnselected ? t("modeChoiceRequired") : modes.find(option => option.id === value.modeId)?.label ?? value.modeId,
+          modeUnselected ? t("modeChoiceRequired") : value.modeId === null ? null : modes.find(option => option.id === value.modeId)?.label || t("unavailableSetting"),
         ].filter(Boolean).join(" · ") || t("providerDefault")}
         actionLabel={t(advancedOpen ? "directoryHideDetails" : "directoryDetails")}
         onPress={() => setAdvancedOpen(open => !open)}
@@ -155,7 +158,7 @@ export function TeamAiSelect({
         testID="team-effort"
         label={t("reasoning")}
         value={value.thinkingOptionId ?? ""}
-        options={withRetained([defaultOption, ...thinkingOptions.map(({ id, label }) => ({ value: id, label }))], value.thinkingOptionId ?? "", unavailable)}
+        options={withRetained([defaultOption, ...thinkingOptions.map(({ id, label }) => ({ value: id, label }))], value.thinkingOptionId ?? "", () => t("unavailableSetting"))}
         onValueChange={(next) => {
           if (!disabled && (next === "" || thinkingOptions.some((entry) => entry.id === next))) onChange({ ...value, thinkingOptionId: next || null });
         }}
@@ -166,7 +169,7 @@ export function TeamAiSelect({
         label={t("mode")}
         value={value.modeId ?? ""}
         options={withRetained([defaultOption, ...modes.map(({ id, label }) => ({ value: id, label }))], value.modeId ?? "",
-          (id) => id === MODE_UNSELECTED ? t("chooseMode") : unavailable(id))}
+          (id) => id === MODE_UNSELECTED ? t("chooseMode") : t("unavailableSetting"))}
         onValueChange={(next) => {
           if (!disabled && (next === "" || modes.some((entry) => entry.id === next))) onChange({ ...value, modeId: next || null });
         }}

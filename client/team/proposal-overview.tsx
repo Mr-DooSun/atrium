@@ -104,7 +104,9 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
   // An unchosen lead is not an unavailable one; the selector below asks for a profile instead.
   const available = catalog.state !== "ready" || !ai || isTeamAiSelectionAvailable(catalog.providers, ai);
   // Never the stored sentinel (atrium:choose-mode): say what to do instead.
-  const mode = isModeUnselected(ai) ? t("modeChoiceRequired") : provider?.modes.find(entry => entry.id === ai?.modeId)?.label ?? ai?.modeId;
+  // Never a stored ID: a mode the catalog does not name reads as a translated status.
+  const modeName = (id: string) => catalog.state !== "ready" ? t("modelLoading") : provider?.modes.find(entry => entry.id === id)?.label || t("modeUnknown");
+  const mode = isModeUnselected(ai) ? t("modeChoiceRequired") : ai?.modeId == null ? undefined : modeName(ai.modeId);
   const { title: heading, note } = title.trim() ? splitRoleName(title) : { title: t("roleName"), note: null };
   const expansionLabel = expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
   // Model first; the profile only where the team has several of this family (§11.5).
@@ -162,7 +164,7 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
               {/* New roles are single; pool (stored as no value) is the choice worth a chip. */}
               {staffing !== "single" && <Chip label={t("staffingPoolChip")} p={p} />}
               {chip && <Chip tone={chip.kind === "choose" ? "danger" : "muted"} p={p}
-                label={chip.kind === "choose" ? t("chooseMode") : chip.modeId === null ? t("providerDefault") : provider?.modes.find(entry => entry.id === chip.modeId)?.label ?? chip.modeId} />}
+                label={chip.kind === "choose" ? t("chooseMode") : chip.modeId === null ? t("providerDefault") : modeName(chip.modeId)} />}
             </View>
             {!expanded && !!instructions.trim() && <Text numberOfLines={2} style={{ color: p.foreground, ...TYPE.control, fontWeight: "400", marginTop: SPACE.xxs }}>{instructions}</Text>}
             {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}

@@ -18,12 +18,14 @@ export function TeamSection({ title, children, p }: { title: string; children: R
 }
 
 /** primary: filled, one per area. Default: outlined (secondary). quiet: text only (cancel, close).
- * link: underlined text that leads somewhere else, below every button in weight (standards §3). */
+ * link: underlined text that leads somewhere else, below every button in weight (standards §3).
+ * A link still renders as a native button: on the web a role="link" element without an href is a
+ * div that Enter does not activate, so keyboard users could not open it. */
 export function Action({ label, onPress, p, disabled = false, danger = false, primary = false, compact = false, quiet = false, link = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean; compact?: boolean; quiet?: boolean; link?: boolean }) {
   const [focused, setFocused] = useState(false);
   const filled = primary && !danger && !link;
   const bare = quiet || link;
-  return <Pressable accessibilityRole={link ? "link" : "button"} accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: compact ? 36 : TOUCH_TARGET, justifyContent: "center", paddingHorizontal: link ? SPACE.xs : compact ? SPACE.md : SPACE.lg, paddingVertical: compact ? SPACE.xs : SPACE.sm, borderRadius: RADIUS.md,
       backgroundColor: filled ? disabled ? p.pressed : p.foreground : pressed ? p.pressed : "transparent",
