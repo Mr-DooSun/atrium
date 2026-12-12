@@ -1086,6 +1086,23 @@ test("a review row never shows or speaks a stored model ID; profiles go by their
   assert.ok(spoken.startsWith("Reviewer · Work Claude · ") && !spoken.includes("work-claude"), spoken);
 });
 
+test("a review row names a mode the catalog does not list by a status, never its stored ID", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const catalog = { state: "ready", refresh() {}, providers: aiSelection.teamProviders([{ provider: "claude-profile", enabled: true, status: "ready",
+    models: [{ provider: "claude-profile", id: "sonnet", label: "Sonnet" }], modes: [{ id: "bypassPermissions", label: "Bypass" }, { id: "plan", label: "" }] }] as never) };
+  for (const modeId of ["retired-mode", "plan"]) {
+    const card = mount(mod.ProposalRole, { title: "Reviewer", ai: { ...ai, modeId }, instructions: "", catalog, p: palette, showProfile: false });
+    // The chip next to the row, then the expanded details.
+    assert.deepEqual(findAll(card.tree(), el => typeName(el) === "Chip").map(el => el.props.label), ["modeUnknown"]);
+    findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props.onPress();
+    const expanded = textOf(card.tree());
+    assert.ok(expanded.includes("mode · modeUnknown") && !expanded.includes(modeId), expanded);
+  }
+});
+
 test("the start confirmation says what starting does, from the reviewed values, with the start button last", async () => {
   const roles = [
     { ...composition.roles[0], id: "review", name: "Reviewer" },
