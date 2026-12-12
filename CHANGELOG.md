@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-12
+
 ### Added
 
 - Device settings for showing subagent rows, worktree badges, Recently archived, and Panes shortcuts in the sidebar. All four are on by default.
@@ -444,7 +446,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.25.1...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.26.0
 [0.25.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.25.1
 [0.25.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.25.0
 [0.24.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.24.0
