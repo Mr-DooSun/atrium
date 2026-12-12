@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
@@ -7,7 +7,7 @@ import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTea
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
-import { ActionMenu, TeamCompactContext } from "./menu";
+import { ActionMenu, TeamCompactContext, useTeamTouch } from "./menu";
 import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
@@ -19,6 +19,8 @@ import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
 import { TeamManagementView } from "./management-panel";
 import { allUsedRolesRetained, canEditTeamConfiguration, roleInUse } from "./management-logic";
 import { TeamProposalOverview } from "./proposal-overview";
+import { aiModelLabels, launchFacts, limitsSummary, roleSummaryParts } from "./proposal-logic";
+import { SPACE, TYPE } from "../tokens";
 import { TeamRefinement, buildRefinementPrompt, canRequestRefinement, buildProposalRetryPrompt } from "./refinement";
 
 type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
@@ -155,30 +157,35 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
 
   const inset = props.layout?.compact ? 12 : 24;
   const recordsStale = records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || records.stream === "closed" || records.stream === "error";
+  // The create and configure screens scroll as one page with their title; only the management
+  // view keeps its title and tabs above its own scroll.
+  const editorShown = !(selectedId !== null && selected === null) && !(selected === null && preferences.status === "loading");
+  const headerInEditor = editorShown && showEditor && !operational;
+  const header = <View style={{ gap: 12 }}>
+    <View style={{ gap: 8 }}>
+      {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Icon name="Folder" size={15} color={p.muted} />
+        <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
+      </View>}
+      {(!operational || view === "configuration") && <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: props.layout?.compact ? 26 : 30, fontWeight: "700", lineHeight: 38, letterSpacing: -0.8 }}>
+        {operational && selected ? t("teamConfiguration") : t(selectedId !== null && !selected ? "manageTeam" : "createTeam")}
+      </Text>}
+    </View>
+    {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
+    {selectedId === null && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
+    {(records.stream === "closed" || records.stream === "error") && <Note p={p}>{t("updatesUnavailable")}</Note>}
+    {recordsStale && <Action label={t("refreshTeams")} p={p} quiet compact onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />}
+    {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+      {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
+        disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
+        style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
+        <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "operateTab" : "configureTab")}</Text>
+      </Pressable>)}
+    </View>}
+  </View>;
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: p.background }}>
     <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 760, alignSelf: "center" }}>
-      <View style={{ gap: 12, paddingHorizontal: inset, paddingTop: inset }}>
-        <View style={{ gap: 8 }}>
-          {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon name="Folder" size={15} color={p.muted} />
-            <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
-          </View>}
-          {(!operational || view === "configuration") && <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: props.layout?.compact ? 26 : 30, fontWeight: "700", lineHeight: 38, letterSpacing: -0.8 }}>
-            {operational && selected ? t("teamConfiguration") : t(selectedId !== null && !selected ? "manageTeam" : "createTeam")}
-          </Text>}
-        </View>
-        {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
-        {selectedId === null && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
-        {(records.stream === "closed" || records.stream === "error") && <Note p={p}>{t("updatesUnavailable")}</Note>}
-        {recordsStale && <Action label={t("refreshTeams")} p={p} quiet compact onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />}
-        {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-          {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
-            disabled={editorBusy || managementBusy || cloneBusy} onPress={() => setView(item)}
-            style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderBottomWidth: 2, borderBottomColor: view === item ? p.foreground : "transparent" }}>
-            <Text style={{ color: view === item ? p.foreground : p.muted, fontSize: 14, fontWeight: view === item ? "600" : "400" }}>{t(item === "management" ? "operateTab" : "configureTab")}</Text>
-          </Pressable>)}
-        </View>}
-      </View>
+      {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
         <ScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}>
           {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
@@ -191,7 +198,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
         : selected === null && preferences.status === "loading"
           ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
-            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation} inset={inset}
+            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation} inset={inset} header={headerInEditor ? header : undefined}
             disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
             onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>
@@ -208,9 +215,11 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     </Modal>}
   </View>;
 }
-function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, inset = 24, onDirty, onBusy, onRecord, onRemember }: {
+function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, inset = 24, header, onDirty, onBusy, onRecord, onRemember }: {
   record: TeamRecord | null; draftId: string; scope: Scope; rootPath?: string; workspaces: readonly WorkspaceOption[];
   defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean; inset?: number;
+  /** The page title, scrolled with the content so the screen has one scroll region. */
+  header?: ReactNode;
   onDirty(value: boolean): void; onBusy(value: boolean): void; onRecord(team: TeamRecord): void; onRemember(composition: TeamComposition): void;
 }) {
   const { t } = useTranslation(teamText);
@@ -402,6 +411,26 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   };
   const confirmationTitle = confirm?.action === "cancel" ? t("cancelDraft") : confirm?.action === "update" ? t("approveChanges") : t("startTeam");
   const confirmationHint = confirm?.action === "cancel" ? t("cancelDraftHint") : confirm?.action === "update" ? t("approveChangesHint") : t("approveHint");
+  // What starting this reviewed revision sets in motion, in the same display names as the review rows.
+  const launchLines = confirm?.action === "approve" && record ? (() => {
+    const facts = launchFacts(record.composition);
+    const lead = record.composition.leaderAi;
+    const labels = aiModelLabels(lead, catalog.providers.find(entry => entry.id === lead.providerId),
+      { providerDefault: t("providerDefault"), selectProvider: t("selectProvider"), loading: t("modelLoading"), unknown: t("modelUnknown") }, catalog.state === "ready");
+    const limits = limitsSummary(facts.limits, {
+      concurrent: n => t("limitConcurrentShort", { n }), total: n => t("limitTotalShort", { n }), depth: n => t("limitDepthShort", { n }), unlimited: t("unlimited"),
+    });
+    const total = String(facts.roles);
+    return [
+      t("launchLead", { ai: roleSummaryParts(labels.model, labels.reasoning, null).join(" · ") }),
+      t("launchMembers", { n: total }),
+      t("launchPlanner"),
+      t("launchLimits", { limits }),
+      t("launchWorktreeRoles", { n: String(facts.worktreeRoles), total }),
+      t("launchHelperRoles", { n: String(facts.helperRoles), total }),
+    ];
+  })() : null;
+  const sheet = useTeamTouch();
   const openAgent = (agentId: string) => navigation?.openAgent({ agentId, serverId: scope.hostId });
   const send = () => {
     if (!record || !planner || !canRequestRefinement({ record, disabled: locked, dirty: dirty || changedRemotely || conflict, revising: proposalInProgress, message })) return;
@@ -484,11 +513,15 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const showRefinement = draft && !!record && hasPlanner && !showFallback;
   const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing");
 
+  // Asking the planner waits for local edits to be saved; reading its conversation never does.
+  const showRefinementActions = showRefinement && !refinementOpen && !proposalInProgress && !dirty;
+  const showConversationLink = showRefinement && !refinementOpen && !proposalInProgress && !showPlannerStatus;
   const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
     <ScrollView testID="team-creation-content" style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: 16, paddingBottom: 24, gap: 20 }}>
+      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 20 }}>
+    {header}
     {draft && <CreationRail p={p} phase={phase} />}
     {showGoalForm && <>
       <View style={{ gap: 8 }}>
@@ -565,16 +598,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {participantOverview(record)}
       {originSection}
     </>}
-    {showRefinement && (refinementOpen || !proposalInProgress && (canSend || openPlanner && !showPlannerStatus)) && <>
-      {refinementOpen ? <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
+    {showRefinement && refinementOpen && <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
         onSend={send} onOpenConversation={!showPlannerStatus ? openPlanner : undefined}
         onClose={() => { if (!proposalInProgress) { setRefinementOpen(false); setMessage(""); messageId.current = newTeamId(); } }}
-        disabled={locked || dirty || changedRemotely || conflict || !canSend} revising={proposalInProgress} unsaved={dirty || conflict} />
-        : <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          {canSend && <Action label={t("creationRefine")} p={p} disabled={locked || dirty || changedRemotely || conflict} onPress={() => setRefinementOpen(true)} />}
-          {openPlanner && !showPlannerStatus && <Action label={t("refinementConversation")} p={p} quiet onPress={openPlanner} />}
-        </View>}
-    </>}
+        disabled={locked || dirty || changedRemotely || conflict || !canSend} revising={proposalInProgress} unsaved={dirty || conflict} />}
     {!draft && record && <>
       <View style={{ gap: 8 }}>
         <Field label={t("goal")} p={p} value={shownForm.goal} onChange={(goal) => patch({ goal })} disabled={!editable} multiline />
@@ -618,6 +645,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {canEditActive && record && <Action label={t("approveChanges")} p={p} primary disabled={locked || !canUpdate}
           onPress={() => { if (composition && canUpdate) setConfirm({ action: "update", revision: record.revision, composition }); }} />}
         {record && dirty && <Action label={t("discardChanges")} p={p} quiet disabled={locked || proposalInProgress} onPress={resetForm} />}
+        {/* One filled button (Start team); asking the planner for changes is secondary, and its
+            conversation is a link (standards §3). */}
+        {showRefinementActions && canSend && <Action label={t("creationRefine")} p={p} disabled={locked || changedRemotely || conflict} onPress={() => setRefinementOpen(true)} />}
+        {showConversationLink && openPlanner && <Action label={t("refinementConversation")} p={p} link onPress={openPlanner} />}
         {/* Deleting the draft is never beside the primary action: it waits in ⋯ at the far end (standards §3). */}
         {record && draft && !dirty && <View style={{ marginLeft: "auto" }}>
           <ActionMenu p={p} testID="team-draft-menu" items={[
@@ -631,31 +662,44 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </View>
     </View>}
     {confirm !== null && <Modal title={confirmationTitle} open onOpenChange={(open) => { if (!open) setConfirm(null); }}>
-      <Modal.Content>
-        <Note p={p}>{confirmationHint}</Note>
-        {confirm?.action === "approve" && record && <TeamCard p={p}>
-          <Text style={{ color: p.foreground, fontSize: 14, fontWeight: "700" }}>{record.composition.name}</Text>
-          <View style={{ gap: 4 }}>
-            <Text style={{ color: p.foreground, fontWeight: "600" }}>{t("leader")}</Text>
-            <Note p={p}>{[record.composition.leaderAi.providerId, record.composition.leaderAi.modelId].filter(Boolean).join(" · ")}</Note>
+      {/* In a sheet (touch, compact) only the text scrolls and the buttons stay at its bottom, so
+          the confirming action shows as soon as it opens in any language. A desktop dialog keeps
+          its own height and scroll. */}
+      <Modal.Content scrollable={!sheet}>
+        <ConfirmBody sheet={sheet}>
+        {/* Starting says what happens next, not the roles again: they were just reviewed. */}
+        {launchLines ? <View testID="team-launch-summary" style={{ gap: SPACE.md, minWidth: 0 }}>
+          <Text style={{ color: p.foreground, ...TYPE.heading }}>{record!.composition.name}</Text>
+          <Text style={{ color: p.muted, ...TYPE.control }}>{t("launchWhatHappens")}</Text>
+          <View style={{ gap: SPACE.sm }}>
+            {launchLines.map(line => <View key={line} style={{ flexDirection: "row", gap: SPACE.sm, minWidth: 0 }}>
+              <Text style={{ color: p.muted, ...TYPE.body }}>{"\u2022"}</Text>
+              <Text style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body }}>{line}</Text>
+            </View>)}
           </View>
-          {record.composition.roles.map(role => <View key={role.id} style={{ gap: 4 }}>
-            <Text style={{ color: p.foreground, fontWeight: "600" }}>{role.name}</Text>
-            <Note p={p}>{[role.ai.providerId, role.ai.modelId].filter(Boolean).join(" · ")}</Note>
-          </View>)}
-        </TeamCard>}
+          <Note p={p}>{t("launchReversible")}</Note>
+        </View> : <Note p={p}>{confirmationHint}</Note>}
         {confirm !== null && !confirmationCurrent && <Note p={p} error>{t("conflict")}</Note>}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+        </ConfirmBody>
+        {/* Buttons sit on the right; the confirming action is the last one, at the far end. */}
+        <View testID="team-confirm-actions" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACE.sm, paddingTop: SPACE.md, flexShrink: 0 }}>
+          <Action label={t("keepEditing")} p={p} quiet onPress={() => setConfirm(null)} />
           <Action label={confirmationTitle} p={p} primary danger={confirm?.action === "cancel"}
             disabled={locked || !confirmationCurrent || (confirm?.action === "approve" && !canApprove) || (confirm?.action === "update" && !canUpdate)}
             onPress={confirm?.action === "cancel" ? cancel : confirm?.action === "update" ? submitUpdate : submit} />
-          <Action label={t("keepEditing")} p={p} onPress={() => setConfirm(null)} />
         </View>
       </Modal.Content>
     </Modal>}
   </View>;
 }
 
+
+/** The confirmation text: its own scroll in a sheet, plain in a desktop dialog that scrolls itself. */
+function ConfirmBody({ sheet, children }: { sheet: boolean; children: ReactNode }) {
+  return sheet
+    ? <ScrollView testID="team-confirm-body" style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: SPACE.md }}>{children}</ScrollView>
+    : <View testID="team-confirm-body" style={{ gap: SPACE.md }}>{children}</View>;
+}
 
 function CreationRail({ phase, p }: { phase: TeamCreationPhase; p: Palette }) {
   const { t } = useTranslation(teamText);

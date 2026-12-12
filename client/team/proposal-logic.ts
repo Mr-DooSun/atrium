@@ -1,6 +1,6 @@
 // What a proposal role row says in one line (docs/design/ui-ux-standards.md §2.2, §11.5):
 // profile · model · reasoning, and a mode chip only when the mode is not the team's default.
-import type { AiSelection } from "../../shared/team/model";
+import { roleSubwork, type AiSelection, type TeamComposition, type TeamLimits } from "../../shared/team/model";
 import { isModeUnselected, selectedTeamModel, teamDefaultModeId, type TeamProvider } from "./ai-selection";
 
 /** At most three items, empty ones left out. */
@@ -77,4 +77,36 @@ export function limitsSummary(limits: Record<"concurrentMembers" | "totalMembers
   // The editor holds typed text; blank is unlimited, as it is when saved.
   const value = (n: number | string | null) => n === null || String(n).trim() === "" ? words.unlimited : String(n).trim();
   return [words.concurrent(value(limits.concurrentMembers)), words.total(value(limits.totalMembers)), words.depth(value(limits.delegationDepth))].join(" · ");
+}
+
+/** The model and reasoning a role shows, in the catalog's display names ("Opus 5.5", "High").
+ * The review rows and the start confirmation both use this. Stored IDs never show: while the
+ * catalog loads, for a model it no longer lists, or for one without a name, a translated status
+ * stands in, and a reasoning level without a name is left out. */
+export function aiModelLabels(ai: AiSelection | null, provider: TeamProvider | null | undefined,
+  words: { providerDefault: string; selectProvider: string; loading: string; unknown: string }, catalogReady = true): { model: string; reasoning: string | null } {
+  if (!ai) return { model: words.selectProvider, reasoning: null };
+  if (!catalogReady) return { model: words.loading, reasoning: null };
+  const model = provider ? selectedTeamModel(provider, ai.modelId) : undefined;
+  if (!model) return { model: ai.modelId === null ? words.providerDefault : words.unknown, reasoning: null };
+  return {
+    model: model.named === false ? words.unknown : model.label,
+    reasoning: model.thinkingOptions.find(option => option.id === ai.thinkingOptionId)?.label || null,
+  };
+}
+
+/** What starting a team sets in motion, from the reviewed composition: how many roles were
+ * approved, how many may request team helpers and place them in new worktrees, and the member
+ * limits. The lead may always place a member in a new worktree; a role's own permission matters
+ * only for the helpers its members request. */
+export function launchFacts(composition: Pick<TeamComposition, "roles" | "limits">): {
+  roles: number; worktreeRoles: number; helperRoles: number; limits: TeamLimits;
+} {
+  const { roles, limits } = composition;
+  return {
+    roles: roles.length,
+    worktreeRoles: roles.filter(role => role.permissions.canDelegate && role.permissions.canCreateWorktree).length,
+    helperRoles: roles.filter(role => roleSubwork(role.permissions) === "team").length,
+    limits,
+  };
 }

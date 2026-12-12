@@ -17,15 +17,19 @@ export function TeamSection({ title, children, p }: { title: string; children: R
   </View>;
 }
 
-export function Action({ label, onPress, p, disabled = false, danger = false, primary = false, compact = false, quiet = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean; compact?: boolean; quiet?: boolean }) {
+/** primary: filled, one per area. Default: outlined (secondary). quiet: text only (cancel, close).
+ * link: underlined text that leads somewhere else, below every button in weight (standards §3). */
+export function Action({ label, onPress, p, disabled = false, danger = false, primary = false, compact = false, quiet = false, link = false }: { label: string; onPress(): void; p: Palette; disabled?: boolean; danger?: boolean; primary?: boolean; compact?: boolean; quiet?: boolean; link?: boolean }) {
   const [focused, setFocused] = useState(false);
-  const filled = primary && !danger;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+  const filled = primary && !danger && !link;
+  const bare = quiet || link;
+  return <Pressable accessibilityRole={link ? "link" : "button"} accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-    style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: compact ? 36 : TOUCH_TARGET, justifyContent: "center", paddingHorizontal: compact ? SPACE.md : SPACE.lg, paddingVertical: compact ? SPACE.xs : SPACE.sm, borderRadius: RADIUS.md,
+    style={({ pressed }) => ({ alignSelf: "flex-start", maxWidth: "100%", minHeight: compact ? 36 : TOUCH_TARGET, justifyContent: "center", paddingHorizontal: link ? SPACE.xs : compact ? SPACE.md : SPACE.lg, paddingVertical: compact ? SPACE.xs : SPACE.sm, borderRadius: RADIUS.md,
       backgroundColor: filled ? disabled ? p.pressed : p.foreground : pressed ? p.pressed : "transparent",
-      borderWidth: 1, borderColor: focused ? p.running : filled && !disabled ? p.foreground : quiet ? "transparent" : p.guide, opacity: disabled ? DISABLED_OPACITY : 1 })}>
-    <Text style={{ color: filled ? disabled ? p.muted : p.background : danger ? p.danger : quiet ? p.muted : p.foreground, ...TYPE.control, textAlign: "center" }}>{label}</Text>
+      borderWidth: 1, borderColor: focused ? p.running : filled && !disabled ? p.foreground : bare ? "transparent" : p.guide, opacity: disabled ? DISABLED_OPACITY : 1 })}>
+    <Text style={{ color: filled ? disabled ? p.muted : p.background : danger ? p.danger : bare ? p.muted : p.foreground, ...TYPE.control, textAlign: "center",
+      ...(link ? { fontWeight: "400", textDecorationLine: "underline" } : {}) }}>{label}</Text>
   </Pressable>;
 }
 

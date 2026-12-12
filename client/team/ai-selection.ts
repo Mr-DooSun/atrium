@@ -10,6 +10,8 @@ interface Option {
   label: string;
 }
 interface Model extends Option {
+  /** The catalog gave the model a display name; label falls back to the ID for the selector only. */
+  named?: boolean;
   isDefault: boolean;
   isSelectable: boolean;
   thinkingOptions: Option[];
@@ -42,6 +44,7 @@ export function teamProviders(entries: readonly Entry[]): TeamProvider[] {
     models: (entry.models ?? []).filter((model) => model.provider === entry.provider).map((model) => ({
       id: model.id,
       label: model.label || model.id,
+      named: !!model.label,
       isDefault: model.isDefault === true,
       isSelectable: model.isSelectable !== false,
       thinkingOptions: (model.thinkingOptions ?? []).map(({ id, label }) => ({ id, label })),
