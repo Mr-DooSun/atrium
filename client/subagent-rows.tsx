@@ -1,6 +1,6 @@
 // Subagent lines under an agent row: in the project tree and under General chats. They are light
 // rows hanging off their parent, not sessions: no menu, drag, fold or chevron of their own. Each
-// opens the parent in panes; a running or failed one also asks the pane to show its tool call.
+// opens the parent; in panes a running or failed one also asks to show its tool call.
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
@@ -31,6 +31,7 @@ export function SubagentRows({
   placement,
   p,
   guard = (fn) => fn,
+  onOpenParent,
 }: {
   summary: SubagentSummary;
   parent: AgentRef;
@@ -38,11 +39,13 @@ export function SubagentRows({
   p: Palette;
   /** Wraps a press handler (the tree drops the click that ends a drag). */
   guard?: (fn: () => void) => () => void;
+  /** Open the parent in its regular chat when the sidebar's Panes shortcuts are hidden. */
+  onOpenParent?: () => void;
 }) {
   const { t } = useTranslation(sidebarText);
   const name = useAgent(parent, (a) => a.title ?? a.provider) ?? "";
   const open = (focus?: string) =>
-    guard(() => openInPanes({ kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}) }));
+    guard(onOpenParent ?? (() => openInPanes({ kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}) })));
   const more = moreRunning(summary);
   const done = doneLine(summary);
   const doneText = done

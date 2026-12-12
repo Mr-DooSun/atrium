@@ -48,7 +48,9 @@ describe("toolbox moved notice", () => {
 describe("the dismissal setting", () => {
   test("defaults to not dismissed, also for a document saved before the field existed", () => {
     assert.equal(sidebarSettings.schema.parse({}).toolboxMovedDismissed, false);
-    assert.deepEqual(sidebarSettings.schema.parse({ collapseParentsByDefault: true }), { collapseParentsByDefault: true, toolboxMovedDismissed: false });
+    const legacy = sidebarSettings.schema.parse({ collapseParentsByDefault: true });
+    assert.equal(legacy.collapseParentsByDefault, true);
+    assert.equal(legacy.toolboxMovedDismissed, false);
   });
 
   test("the sidebar saves the whole document, so dismissing keeps Start parent rows collapsed and the other way round", () => {

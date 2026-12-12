@@ -60,12 +60,14 @@ export function ChatSection({
   p,
   chatDir,
   subagents,
+  showPanes,
 }: {
   view: PluginSidebarViewProps;
   p: Palette;
   chatDir: string | null;
   /** A chat's subagents (own host only), from the sidebar's one stream; null when none show. */
   subagents?: (agent: AgentRef) => SubagentSummary | null;
+  showPanes: boolean;
 }) {
   const toast = useToast();
   const { t } = useTranslation(chatText);
@@ -344,6 +346,7 @@ export function ChatSection({
                       reference={ref}
                       family={family}
                       subagents={subagents?.(ref) ?? null}
+                      showPanes={showPanes}
                       folded={collapsed.has(ref.key)}
                       onToggle={() => toggleCollapsed(ref.key)}
                       view={view}
@@ -421,6 +424,7 @@ function ChatRow({
   reference,
   family,
   subagents,
+  showPanes,
   folded,
   onToggle,
   view,
@@ -429,6 +433,7 @@ function ChatRow({
   reference: AgentRef;
   family: (root: AgentRef, workspaceKey: string) => ChatFamily;
   subagents: SubagentSummary | null;
+  showPanes: boolean;
   /** The chat's subagent lines are folded away (same folded set as the tree's rows). */
   folded: boolean;
   onToggle(): void;
@@ -485,7 +490,7 @@ function ChatRow({
         anchor={menuOpen}
         open={menuOpen !== null}
         onClose={() => setMenuOpen(null)}
-        onOpenInPanes={() => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label })}
+        onOpenInPanes={showPanes ? () => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label }) : undefined}
         onArchive={canArchive ? archive.begin : undefined}
         onDelete={canDelete ? del.begin : undefined}
         p={p}
@@ -572,7 +577,8 @@ function ChatRow({
       </Pressable>
       {foldable && !folded && subagents ? (
         // One level in from the chat's provider mark (at 30); General draws no tree lines or lanes.
-        <SubagentRows summary={subagents} parent={reference} placement={{ indent: 30 + 24, guides: [], laneColor: null }} p={p} />
+        <SubagentRows summary={subagents} parent={reference} placement={{ indent: 30 + 24, guides: [], laneColor: null }} p={p}
+          onOpenParent={showPanes ? undefined : () => view.navigation.openAgent(reference)} />
       ) : null}
     </>
   );

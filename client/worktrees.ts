@@ -26,12 +26,13 @@ const NO_WORKTREES: ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> 
  * about, and the map is keyed by `worktreeKey(hostId, cwd)`: the same path on another host is a
  * different folder. Other hosts' rows keep Paseo's own branch line.
  */
-export function useWorktrees(options: { agents?: boolean } = {}): ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> {
+export function useWorktrees(options: { agents?: boolean; enabled?: boolean } = {}): ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> {
   const withAgents = options.agents ?? true;
+  const enabled = options.enabled ?? true;
   const fetchWorktrees = useRpc(projectWorktrees);
   const queryClient = useQueryClient();
   const ownHost = useOwnHost();
-  const onOwnHost = useCallback((s: { hostId: string }) => ownHost !== null && s.hostId === ownHost, [ownHost]);
+  const onOwnHost = useCallback((s: { hostId: string }) => enabled && ownHost !== null && s.hostId === ownHost, [enabled, ownHost]);
   // Agents grouped by the folder they work in: one entry per distinct cwd.
   const byCwd = useAgents({ where: (a) => withAgents && visibleAgent(a) && onOwnHost(a), groupBy: (a) => a.cwd });
   // Sorted and distinct, so the key only changes when the set of folders does, not their order.
@@ -44,10 +45,11 @@ export function useWorktrees(options: { agents?: boolean } = {}): ReadonlyMap<st
   const cwdsKey = cwds.join("\n");
   const query = useQuery({
     queryKey: ["atrium", "worktrees", ownHost, cwdsKey],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const found = new Map<string, Extract<WorktreeInfo, { kind: "git" }>>();
       if (ownHost === null) return found;
       for (let i = 0; i < cwds.length; i += MAX_WORKTREE_CWDS) {
+        if (signal.aborted) return found;
         const { hostId, worktrees } = await fetchWorktrees({ cwds: cwds.slice(i, i + MAX_WORKTREE_CWDS) });
         // Another daemon answers now (the sidebar was moved to another host, or ownHost was only
         // a guess): its folders are not ownHost's. Learn its name; the next round asks its own sessions.
@@ -61,7 +63,7 @@ export function useWorktrees(options: { agents?: boolean } = {}): ReadonlyMap<st
       }
       return found;
     },
-    enabled: ownHost !== null && cwds.length > 0,
+    enabled: enabled && ownHost !== null && cwds.length > 0,
     staleTime: WORKTREE_REFRESH_MS,
     refetchInterval: WORKTREE_REFRESH_MS,
     refetchIntervalInBackground: false,
@@ -74,5 +76,5 @@ export function useWorktrees(options: { agents?: boolean } = {}): ReadonlyMap<st
   const last = useRef<{ host: string | null; map: ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> }>({ host: null, map: NO_WORKTREES });
   if (last.current.host !== ownHost) last.current = { host: ownHost, map: NO_WORKTREES };
   if (ownHost !== null && query.data && query.isPlaceholderData === false) last.current = { host: ownHost, map: query.data };
-  return last.current.map;
+  return enabled ? last.current.map : NO_WORKTREES;
 }

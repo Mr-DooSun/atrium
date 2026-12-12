@@ -1,8 +1,10 @@
 // Panes entry: the screen, a sidebar header row that opens it, and Command Center items.
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { useTranslation } from "@getpaseo/plugin/client";
+import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { panesText } from "../chat-strings";
+import { sidebarSettings } from "../../shared/sidebar/settings";
+import { sidebarFeatures } from "../../shared/sidebar/settings-logic";
 import { onOpenInPanes, openInPanes } from "./drop-bus";
 import { addPane } from "./layout";
 import { PanesScreen } from "./screen";
@@ -13,6 +15,8 @@ export const PANES_SCREEN = "panes";
 function PanesSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   const { t } = useTranslation(panesText);
   const count = usePanes().length;
+  const settings = useSettings(sidebarSettings);
+  if (!sidebarFeatures(settings.status === "ready" ? settings.values : undefined).showPanes) return null;
   return (
     <SidebarRow
       icon="Columns3"

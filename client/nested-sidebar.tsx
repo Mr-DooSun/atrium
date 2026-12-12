@@ -97,6 +97,7 @@ import { useWorktrees } from "./worktrees";
 import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./collapsed-store";
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
+import { sidebarFeatures } from "../shared/sidebar/settings-logic";
 import { ToolboxMovedNotice } from "./toolbox-moved";
 import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
@@ -218,6 +219,7 @@ interface Ctx {
   rootGroup(projectKey: string): string;
   /** The session being dragged toward the panes screen; null when none is. */
   paneDrag: DragTarget | null;
+  showPanes: boolean;
   /** A session row says which session it stands for, so dragging it out can carry it. */
   setPayload(key: string, payload: SessionDragPayload | null): void;
   /** The subagents of an agent (by its sidebar key) on the plugin's own host; null when none show. */
@@ -261,6 +263,11 @@ const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 
 export function NestedSidebar(view: PluginSidebarViewProps) {
   const { t } = useTranslation(sidebarText);
+  const sidebarPrefs = useSettings(sidebarSettings);
+  const { showSubagents, showWorktreeBadges, showRecentlyArchived, showPanes } = sidebarFeatures(
+    sidebarPrefs.status === "ready" ? sidebarPrefs.values : undefined,
+  );
+  const featuresLoaded = sidebarPrefs.status !== "loading";
   // Every host's free chat folder lives in the pinned General section below, not in the tree.
   const chatDir = useChatDir();
   const pendingPermissions = usePendingPermissions();
@@ -313,7 +320,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     };
   }, [workspaceOrder, agentOrder, byProject, byCreator, byWorkspace, byParent]);
 
-  const worktrees = useWorktrees();
+  const worktrees = useWorktrees({ enabled: featuresLoaded && showWorktreeBadges });
   const agentsByCwd = useAgents({ where: visibleAgent, groupBy: (a) => a.cwd });
   const workspacesByDir = useWorkspaces({ where: inTree, groupBy: (w) => w.directory });
   const rowCheckouts = useMemo(() => {
@@ -667,6 +674,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       .catch(() => undefined);
   }, []);
   useEffect(() => () => endPane(null), [endPane]);
+  useEffect(() => {
+    if (!showPanes) endPane(null);
+  }, [showPanes, endPane]);
   const insideSidebar = useCallback(
     (x: number) => frameBox.current.right > frameBox.current.left && !outsideSidebar(x, frameBox.current.left, frameBox.current.right),
     [],
@@ -785,12 +795,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const noChatText = t("panesNoChat");
   const noChatRef = useRef({ toast, noChatText });
   noChatRef.current = { toast, noChatText };
+  const showPanesRef = useRef(showPanes);
+  showPanesRef.current = showPanes;
   /** One step of the gesture: a reorder move, or a pane drag once the pointer leaves the sidebar. */
   const step = (target: DragTarget) => {
     const { dragMove, dragEnd, endPane } = latestDrag.current;
-    const payload = isProjectsGroup(target.group) ? undefined : payloads.current.get(target.key);
+    const canDragToPanes = showPanes && !isProjectsGroup(target.group);
+    const payload = canDragToPanes ? payloads.current.get(target.key) : undefined;
     if (noChatDrag.current) return;
-    if (!payload && !isProjectsGroup(target.group) && isPaneDrag({
+    if (!payload && canDragToPanes && isPaneDrag({
       x: lastX.current,
       startX: pressX.current,
       left: frameBox.current.left,
@@ -853,7 +866,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           if (compactRef.current || target === null) return false;
           if (Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx)) return true;
           // A sideways start on a session can only be a pull toward the panes.
-          return !isProjectsGroup(target.group) && Math.abs(g.dx) > 6;
+          return showPanesRef.current && !isProjectsGroup(target.group) && Math.abs(g.dx) > 6;
         },
         onPanResponderGrant: (e) => {
           lastY.current = e.nativeEvent.pageY;
@@ -902,17 +915,22 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const [subagentMap, setSubagentMap] = useState<SubagentMap>(() => new Map());
   const onSubagentEvent = useCallback((event: SubagentEvent) => setSubagentMap((prev) => applySubagentEvent(prev, event)), []);
   const clearSubagents = useCallback(() => setSubagentMap(new Map()), []);
+  useEffect(() => {
+    if (!showSubagents) clearSubagents();
+  }, [showSubagents, clearSubagents]);
   const subagentsOf = useCallback(
-    (agentKey: string) => summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost),
-    [subagentMap, agentRefs, ownHost],
+    (agentKey: string) => showSubagents ? summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost) : null,
+    [showSubagents, subagentMap, agentRefs, ownHost],
   );
   const subagentRunning = useCallback((agentKey: string) => hasRunningSubagents(subagentsOf(agentKey)), [subagentsOf]);
-  const chatSubagents = useCallback((agent: AgentRef) => summaryForAgent(subagentMap, agent, ownHost), [subagentMap, ownHost]);
+  const chatSubagents = useCallback(
+    (agent: AgentRef) => showSubagents ? summaryForAgent(subagentMap, agent, ownHost) : null,
+    [showSubagents, subagentMap, ownHost],
+  );
 
   // Kept across reloads (web, Electron), like the project and session order.
   const [collapsed, toggleCollapsed] = useCollapsed();
   const expanded = useExpanded();
-  const sidebarPrefs = useSettings(sidebarSettings);
   const foldByDefault = sidebarPrefs.status === "ready" && sidebarPrefs.values.collapseParentsByDefault;
   // Until the setting is known, remember opens: one made while it loads must not be lost if it's on.
   const remember = sidebarPrefs.status !== "ready" || foldByDefault;
@@ -1052,6 +1070,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     guard,
     rootGroup,
     paneDrag,
+    showPanes,
     setPayload,
     subagents: subagentsOf,
     subagentRunning,
@@ -1081,7 +1100,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   return (
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
-    {ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
+    {featuresLoaded && showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
     {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
     {devLabel && reordering ? (
       <Text
@@ -1167,10 +1186,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           </Fragment>
         );
       })}
-      {reordering ? null : <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} />}
+      {featuresLoaded && showRecentlyArchived && !reordering ? <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} /> : null}
     </ScrollView>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} />
+    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} showPanes={showPanes} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}
@@ -1835,6 +1854,7 @@ function Node({
         <SubagentRows
           summary={subagents}
           parent={parentRef}
+          onOpenParent={ctx.showPanes ? undefined : () => ctx.view.navigation.openAgent(parentRef)}
           placement={{
             // One level in, like a child row.
             indent: slotX(depth + 1),
@@ -2404,7 +2424,7 @@ function WorkspaceRow({
       anchor={menu}
       open={menu !== null}
       onClose={() => setMenu(null)}
-      onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
+      onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onRename={node.sharedWorkspace ? undefined : rename.begin}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, label)}
       onManageTeam={manageTeam}
@@ -2596,7 +2616,7 @@ function AgentRow({
       anchor={menu}
       open={menu !== null}
       onClose={() => setMenu(null)}
-      onOpenInPanes={payload ? () => openInPanes(payload) : undefined}
+      onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
       onCreateTeam={ctx.teamHost === reference.hostId && workspace && !membership ? () => openTeamScreen(reference.hostId, workspace.project.id, undefined, undefined, undefined, reference.id) : undefined}
