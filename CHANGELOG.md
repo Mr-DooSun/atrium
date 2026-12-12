@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Show the AI a team session actually runs on when you have switched it to another provider account or model in Paseo. The team map card and the session details name the actual account and model next to the approved one (for example "Actual: claude-pb10 · claude-opus-5-5 (approved: claude-pb11 · claude-opus-5-5)"), and `team_roster` gives the lead and each member an `actualAi`. It is read from the live session and never saved; the approved AI is unchanged.
+
 ### Fixed
 
 - Keep a team session in its team after you switch it to another provider account or model in Paseo (for example when a usage limit is reached). Team tools no longer refuse the lead or a member with `ownership-mismatch`; ownership is checked by the session ID, the team metadata and the real parent, not by the AI the session currently runs on.

@@ -162,7 +162,7 @@ function setup(teamData = team()) {
       "../../shared/team/model": { roleStaffing, teamMemberCounts },
       "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
-      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" }, "./proposal-logic": proposalLogic,
+      "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus", SessionAi: "SessionAi" }, "./proposal-logic": proposalLogic,
       "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
     },
   });

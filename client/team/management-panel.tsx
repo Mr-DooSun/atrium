@@ -21,7 +21,7 @@ import { StatusRing } from "../marks";
 import { TeamBackgroundWork } from "./background-work";
 import { useTeamRecords } from "./use-team-records";
 import { sessionTone, teamGraph } from "./dashboard-logic";
-import { SessionStatus, TeamMap, type MapSelection } from "./dashboard";
+import { SessionAi, SessionStatus, TeamMap, type MapSelection } from "./dashboard";
 
 type Navigation = PluginScreenProps["navigation"];
 type TeamCommand = "pause" | "resume" | "replace-leader" | "close";
@@ -140,7 +140,7 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onO
     <View style={{ gap: 6 }}>
       <Heading p={p}>{title}</Heading>
       <SessionStatus status={session.status} p={p} />
-      <AiSummary ai={session.ai} p={p} providers={providers} />
+      <SessionAi team={team} session={session} p={p} providers={providers} />
     </View>
     {entry.kind === "member" && <Detail label={t("task")} value={entry.session.task} p={p} />}
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

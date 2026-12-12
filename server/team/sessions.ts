@@ -482,14 +482,14 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return id;
   }
 
-  async function readSession(target: TeamSessionTarget, forArchive = false): Promise<{ handle: AgentHandle; observation: TeamSessionObservation } | null> {
+  async function readSession(target: TeamSessionTarget, forArchive = false): Promise<{ handle: AgentHandle; snapshot: AgentSnapshot; observation: TeamSessionObservation } | null> {
     await guardHost();
     validateSessionTarget(target);
     const id = plannedAgentId(hostId, target.teamId, target.sessionId);
     const handle = paseo.agents.ref(id);
     const snapshot = (await sdk(() => handle.refresh()))?.agent;
     if (!snapshot) return null;
-    return { handle, observation: verifySession(hostId, target, snapshot, forArchive) };
+    return { handle, snapshot, observation: verifySession(hostId, target, snapshot, forArchive) };
   }
 
   async function readParent(agentId: string, target: { teamId: string; projectId: string }) {
@@ -529,6 +529,13 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
 
   async function reconcileSession(target: TeamSessionTarget, forArchive = false): Promise<TeamSessionObservation | null> {
     return (await readSession(target, forArchive))?.observation ?? null;
+  }
+
+  /** The provider profile and model a verified team session runs on right now. The user may switch
+   * them while it runs (they are not identity), so this is read live for display and never stored. */
+  async function readSessionAi(target: TeamSessionTarget): Promise<{ providerId: string; modelId: string | null } | null> {
+    const snapshot = (await readSession(target))?.snapshot;
+    return snapshot ? { providerId: snapshot.provider, modelId: snapshot.model ?? null } : null;
   }
 
   async function createSession(target: TeamSessionCreate): Promise<TeamSessionObservation> {
@@ -697,5 +704,5 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return observed.observation;
   }
 
-  return { ensureTeamWorkspace, createSession, reconcileSession, createWorktree, reconcileWorktree, send, archive, stop };
+  return { ensureTeamWorkspace, createSession, reconcileSession, readSessionAi, createWorktree, reconcileWorktree, send, archive, stop };
 }

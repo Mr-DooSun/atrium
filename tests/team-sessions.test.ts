@@ -428,6 +428,22 @@ test("a user switch of a team session's provider account or model keeps its team
   await assert.rejects(f.adapter.reconcileSession(leader), errorCode("ownership-mismatch"));
 });
 
+test("the AI a team session actually runs on is read from its verified live snapshot, never stored", async () => {
+  const f = fake();
+  await f.adapter.createSession(leader);
+  const memberId = (await f.adapter.createSession(member)).agentId;
+  const created = f.agents.get(memberId)!;
+  assert.deepEqual(await f.adapter.readSessionAi(member), { providerId: created.provider, modelId: created.model });
+  f.agents.set(memberId, { ...created, provider: "claude-work", model: "sonnet" });
+  assert.deepEqual(await f.adapter.readSessionAi(member), { providerId: "claude-work", modelId: "sonnet" });
+  // The observation used for the stored record does not carry it.
+  assert.deepEqual(Object.keys((await f.adapter.reconcileSession(member))!).sort(), ["agentId", "status", "workspaceId"]);
+  // No session yet: nothing to read. A session that is not this team's is refused, as for any read.
+  assert.equal(await f.adapter.readSessionAi({ ...member, sessionId: "never-created" }), null);
+  f.agents.set(memberId, { ...created, metadata: {} });
+  await assert.rejects(f.adapter.readSessionAi(member), errorCode("ownership-mismatch"));
+});
+
 test("explicit models are checked against the selected profile and missing choices fail before creation", async () => {
   const f = fake();
   await assert.rejects(f.adapter.createSession({ ...leader, ai: { ...leader.ai, modelId: "gpt/model" } }), errorCode("invalid-model"));

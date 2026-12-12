@@ -490,6 +490,19 @@ export function createTeamOperations(deps: {
     });
   }
 
+  /** The AI each live lead/member session actually runs on, by session ID; null when it has no
+   * session or its snapshot cannot be read and verified. Display only: never saved to the record. */
+  async function actualAi(team: TeamRecord): Promise<Map<string, { providerId: string; modelId: string | null } | null>> {
+    const sessions = [...(team.leader ? [{ kind: "leader" as const, session: team.leader as Session }] : []),
+      ...team.members.map(session => ({ kind: "member" as const, session: session as Session }))];
+    const read = await Promise.all(sessions.map(async ({ kind, session }) => {
+      if (!session.agentId || !session.workspaceId || ["archived", "removed", "cancelled", "queued"].includes(session.status)) return [session.id, null] as const;
+      try { return [session.id, await adapter.readSessionAi(target(team, kind, session))] as const; }
+      catch { return [session.id, null] as const; }
+    }));
+    return new Map(read);
+  }
+
   async function providerCatalog(team: TeamRecord) {
     try {
       const catalog = await deps.readProviderCatalog(team);
@@ -798,5 +811,5 @@ export function createTeamOperations(deps: {
     });
   }
 
-  return { startPlanner, approve, updateComposition, command, sessionCommand, send, refreshTeam, roster, providerCatalog, propose, requestMember, communicate, completion };
+  return { startPlanner, approve, updateComposition, command, sessionCommand, send, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, completion };
 }
