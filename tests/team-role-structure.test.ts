@@ -250,7 +250,8 @@ test("planner, lead and member prompts carry the staffing, follow-up and report-
   assert.match(planner, /staffing/);
   assert.match(planner, /"single".*follow-up work goes to the same member/);
   assert.match(planner, /"pool".*judged independently or run in parallel/);
-  assert.match(planner, /include the roles those sub-members will use/);
+  assert.match(planner, /may request helpers of its own role, so do not add roles only to serve as its sub-members/);
+  assert.match(planner, /permissions\.appSubagents \(default true; omit it\)/);
 
   const lead = f.launched.find(entry => entry.kind === "leader")!.prompt!;
   assert.match(lead, /Send follow-up work .* with team_message/);
@@ -445,4 +446,96 @@ test("re-verify ②: a creation-failed reservation from a replaced lead keeps th
   saved(await f.operations.sessionCommand(teamId, "old", "archive"));
   team = saved(await f.operations.requestMember(lead, request("new", owner.id)));
   assert.equal(team.members.find(entry => entry.id === "new")?.status, "running");
+});
+
+test("a delegating member of a single role may request a helper of its own role; the role still routes to it", async t => {
+  const leadDev: TeamRole = { id: "lead-dev", name: "Lead developer", instructions: "Own the change.", ai, staffing: "single",
+    permissions: { canDelegate: true, canCreateWorktree: false } };
+  const f = await fixture(t, { ...composition, roles: [owner, leadDev] });
+  let team = saved(await f.operations.requestMember(f.leader, request("lead-dev-1", leadDev.id)));
+  const holder = f.actorOf(team, "lead-dev-1", "member");
+  team = saved(await f.operations.requestMember(holder, request("helper-1", leadDev.id)));
+  const helper = team.members.find(entry => entry.id === "helper-1")!;
+  assert.equal(helper.parentMemberId, "lead-dev-1");
+  assert.equal(helper.status, "running");
+  // The helper reports to the member that asked for it, not to the lead.
+  const helperPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "helper-1")!.prompt!)!;
+  assert.match(helperPrompt.common, /Report to: lead-dev-1 \(Lead developer\)/);
+  assert.match(helperPrompt.common, /You are a helper of the member that holds your role/);
+  assert.doesNotMatch(helperPrompt.common, /Your role keeps one member/);
+  // The holder keeps the role: follow-up work from the lead is still routed to it.
+  assert.equal(liveSingleRoleMember(team, leadDev.id)?.id, "lead-dev-1");
+  assert.deepEqual(await f.operations.requestMember(f.leader, request("lead-dev-2", leadDev.id)), { status: "error", code: "role-has-member" });
+  // Follow-up work for the helper reaches it: it is not a second holder of the role.
+  f.idle("helper-1");
+  saved(await f.operations.communicate(holder, "helper-1", "One more part", "helper-more-1"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "helper-1");
+  f.idle("lead-dev-1");
+  saved(await f.operations.communicate(f.leader, "lead-dev-1", "Next", "holder-more-1"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "lead-dev-1");
+  // A single member that may not delegate cannot get a helper either.
+  team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.deepEqual(await f.operations.requestMember(f.actorOf(team, "owner-1", "member"), request("owner-helper", owner.id)), { status: "error", code: "delegation-denied" });
+});
+
+test("member prompts say how the role may split its task: alone, app subagents, or team helpers", async t => {
+  const solo: TeamRole = { id: "solo", name: "Solo", instructions: "Alone.", ai, permissions: { canDelegate: false, canCreateWorktree: false, appSubagents: false } };
+  const f = await fixture(t, { ...composition, roles: [verifier, solo, captain] });
+  saved(await f.operations.requestMember(f.leader, request("v-1", verifier.id)));
+  saved(await f.operations.requestMember(f.leader, request("s-1", solo.id)));
+  saved(await f.operations.requestMember(f.leader, request("c-1", captain.id)));
+  const operationsOf = (id: string) => splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === id)!.prompt!)!.common;
+  assert.match(operationsOf("v-1"), /may use your AI app's own subagents inside this session/);
+  assert.match(operationsOf("v-1"), /cannot request team members/);
+  assert.match(operationsOf("s-1"), /Do this task yourself in this session\. Do not start your AI app's own subagents/);
+  assert.match(operationsOf("c-1"), /request team members with team_request_member/);
+  assert.match(operationsOf("c-1"), /request your own role \(roleId "captain"\)/);
+});
+
+test("only a member of the same role skips role-has-member; any other request for a held single role is refused", async t => {
+  const leadDev: TeamRole = { id: "lead-dev", name: "Lead developer", instructions: "Own the change.", ai, staffing: "single",
+    permissions: { canDelegate: true, canCreateWorktree: false } };
+  const f = await fixture(t, { ...composition, roles: [owner, leadDev, captain] });
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  team = saved(await f.operations.requestMember(f.leader, request("lead-dev-1", leadDev.id)));
+  team = saved(await f.operations.requestMember(f.leader, request("captain-1", captain.id)));
+  // A delegating member of another role asks for the held single role: refused, as the lead would be.
+  assert.deepEqual(await f.operations.requestMember(f.actorOf(team, "captain-1", "member"), request("captain-owner", owner.id)), { status: "error", code: "role-has-member" });
+  // A delegating member asks for a different held single role: refused; its own helper exemption is for its own role only.
+  assert.deepEqual(await f.operations.requestMember(f.actorOf(team, "lead-dev-1", "member"), request("lead-owner", owner.id)), { status: "error", code: "role-has-member" });
+  // Its own role is allowed, and the role still has one holder.
+  team = saved(await f.operations.requestMember(f.actorOf(team, "lead-dev-1", "member"), request("lead-helper", leadDev.id)));
+  assert.equal(liveSingleRoleMember(team, leadDev.id)?.id, "lead-dev-1");
+  assert.equal(liveSingleRoleMember(team, owner.id)?.id, "owner-1");
+});
+
+test("a team file saved before app subagents existed round-trips; only a solo role carries appSubagents", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "atrium-role-subwork-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, "teams.json");
+  const legacyRole = { id: "dev", name: "Dev", instructions: "", ai, permissions };
+  const created = createTeamStore(file, hostId);
+  saved(await created.create({ id: "old", projectId, workspaceId: null, composition: { ...composition, roles: [legacyRole] } }) as TeamOperationResult);
+  // The file as an older plugin wrote it: no appSubagents anywhere.
+  const raw = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(JSON.stringify(raw).includes("appSubagents"), false);
+  await writeFile(file, JSON.stringify(raw));
+  const store = createTeamStore(file, hostId);
+  let team = (await store.get("old"))!;
+  assert.deepEqual(team.composition.roles[0].permissions, permissions);
+  const saveRole = async (rolePermissions: TeamRole["permissions"]) => {
+    team = saved(await store.saveDraft("old", team.revision, { ...team.composition, roles: [{ ...legacyRole, permissions: rolePermissions }] }) as TeamOperationResult);
+    return JSON.parse(await readFile(file, "utf8")).teams[0].composition.roles[0].permissions;
+  };
+  // Saving unchanged, or with the default spelled out, writes nothing new.
+  assert.deepEqual(await saveRole(permissions), permissions);
+  assert.deepEqual(await saveRole({ ...permissions, appSubagents: true }), permissions);
+  // "Alone" is the only value written.
+  assert.deepEqual(await saveRole({ ...permissions, appSubagents: false }), { ...permissions, appSubagents: false });
+  assert.deepEqual((await store.get("old"))!.composition.roles[0].permissions, { ...permissions, appSubagents: false });
+  // Team helpers include the app's own subagents, so a contradictory false is not written.
+  assert.deepEqual(await saveRole({ canDelegate: true, canCreateWorktree: false, appSubagents: false }), { canDelegate: true, canCreateWorktree: false });
+  // Back to the default: the key is gone again, so an older plugin reads the file.
+  assert.deepEqual(await saveRole(permissions), permissions);
+  assert.equal((await readFile(file, "utf8")).includes("appSubagents"), false);
 });

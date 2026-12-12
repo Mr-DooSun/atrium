@@ -37,3 +37,44 @@ export function aiSummaryParts(ai: AiSelection, providers: readonly TeamProvider
     : ai.modeId === null ? null : provider?.modes.find(option => option.id === ai.modeId)?.label ?? ai.modeId;
   return [profile, modelLabel, reasoning, mode].filter((part): part is string => !!part);
 }
+
+/** A role name's trailing parenthesis (a PR scope, "no code changes") is a note, not the name:
+ * "Polish the listing (docs(listing) PR)" reads as the title "Polish the listing" and the note
+ * "docs(listing) PR". Nested parentheses stay inside the note; a name that is only a parenthesis
+ * stays as it is. */
+export function splitRoleName(name: string): { title: string; note: string | null } {
+  const trimmed = name.trim();
+  const close = trimmed.at(-1);
+  if (close !== ")" && close !== "）") return { title: trimmed, note: null };
+  let depth = 0;
+  for (let index = trimmed.length - 1; index >= 0; index--) {
+    const ch = trimmed[index];
+    if (ch === ")" || ch === "）") depth++;
+    else if (ch === "(" || ch === "（") depth--;
+    if (depth === 0) {
+      const title = trimmed.slice(0, index).trim();
+      const note = trimmed.slice(index + 1, -1).trim();
+      return title && note ? { title, note } : { title: trimmed, note: null };
+    }
+  }
+  return { title: trimmed, note: null };
+}
+
+/** Profiles whose name a role row must show (docs/design/ui-ux-standards.md §11.5): only where
+ * the team uses more than one profile of the same family, so the mark alone cannot tell them apart. */
+export function profilesToName(providerIds: readonly string[], familyOf: (providerId: string) => string): Set<string> {
+  const byFamily = new Map<string, Set<string>>();
+  for (const id of providerIds) {
+    const family = familyOf(id);
+    byFamily.set(family, (byFamily.get(family) ?? new Set()).add(id));
+  }
+  return new Set([...byFamily.values()].filter(ids => ids.size > 1).flatMap(ids => [...ids]));
+}
+
+/** "Concurrent 5 · Total 20 · Depth 3" for the collapsed limits row. */
+export function limitsSummary(limits: Record<"concurrentMembers" | "totalMembers" | "delegationDepth", number | string | null>,
+  words: { concurrent: (n: string) => string; total: (n: string) => string; depth: (n: string) => string; unlimited: string }): string {
+  // The editor holds typed text; blank is unlimited, as it is when saved.
+  const value = (n: number | string | null) => n === null || String(n).trim() === "" ? words.unlimited : String(n).trim();
+  return [words.concurrent(value(limits.concurrentMembers)), words.total(value(limits.totalMembers)), words.depth(value(limits.delegationDepth))].join(" · ");
+}

@@ -6,7 +6,7 @@ import * as selection from "../client/team/ai-selection.ts";
 import * as form from "../client/team/form.ts";
 import * as proposalLogic from "../client/team/proposal-logic.ts";
 import type { AiSelection } from "../shared/team/model.ts";
-import { DEFAULT_TEAM_LIMITS } from "../shared/team/model.ts";
+import { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork } from "../shared/team/model.ts";
 import { createReact, findAll, loadClient } from "./helpers/client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -64,7 +64,7 @@ test("proposal rows show a 'choose a mode' chip and the read-only details say it
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t }) },
       "./ai-selection": selection, "./form": form, "./proposal-logic": proposalLogic,
-      "../../shared/team/model": { DEFAULT_TEAM_LIMITS }, "./ai-select": { TeamAiSelect: "TeamAiSelect" },
+      "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" },
       "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" },
     },
   });

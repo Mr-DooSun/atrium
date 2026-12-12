@@ -21,8 +21,41 @@ export type AiSelection = z.infer<typeof AiSelectionSchema>;
 export const TeamRolePermissionsSchema = z.strictObject({
   canDelegate: z.boolean(),
   canCreateWorktree: z.boolean(),
+  /** The AI app's own subagents (Claude Code's Task tool, Codex subagents) inside the member's
+   * session. Absent means allowed, as before this field existed; only false is ever written, so an
+   * older plugin (whose strict schema has no such key) can still read every role that allows them. */
+  appSubagents: z.boolean().optional(),
 });
 export type TeamRolePermissions = z.infer<typeof TeamRolePermissionsSchema>;
+
+/** How a role may split its own share of the work, from least to most:
+ * "solo" does it alone in its session, "app" may use the AI app's own subagents in that session,
+ * "team" may also request team members (helpers of its own role or other approved roles). */
+export const ROLE_SUBWORK_LEVELS = ["solo", "app", "team"] as const;
+export type RoleSubwork = typeof ROLE_SUBWORK_LEVELS[number];
+
+export function roleSubwork(permissions: TeamRolePermissions): RoleSubwork {
+  if (permissions.canDelegate) return "team";
+  return permissions.appSubagents === false ? "solo" : "app";
+}
+
+/** The permissions for a subwork level; the worktree permission is kept as it was. */
+export function withRoleSubwork(permissions: TeamRolePermissions, level: RoleSubwork): TeamRolePermissions {
+  const { appSubagents: _previous, ...rest } = permissions;
+  return { ...rest, canDelegate: level === "team", ...(level === "solo" ? { appSubagents: false } : {}) };
+}
+
+/** Keep appSubagents only where it means something: false on a role that may not delegate ("solo").
+ * true is the default, and team helpers include the app's own subagents, so files carry the key
+ * only for solo roles. */
+function appSubagentsKeyRedundant(permissions: TeamRolePermissions): boolean {
+  return permissions.appSubagents !== undefined && (permissions.appSubagents || permissions.canDelegate);
+}
+function withoutDefaultAppSubagents(permissions: TeamRolePermissions): TeamRolePermissions {
+  if (!appSubagentsKeyRedundant(permissions)) return permissions;
+  const { appSubagents: _allowed, ...rest } = permissions;
+  return rest;
+}
 
 /** "pool": every request starts a new member (independent or parallel work). "single": the role
  * keeps one live member and follow-up work goes to it by team_message. */
@@ -45,10 +78,13 @@ export function roleStaffing(role: Pick<TeamRole, "staffing">): TeamRoleStaffing
   return role.staffing ?? "pool";
 }
 
-/** Drop the default staffing value before writing, so files only carry the key when it matters. */
+/** Drop the default staffing and app-subagent values before writing, so files only carry the keys when they matter. */
 export function withoutDefaultStaffing<T extends Pick<TeamComposition, "roles">>(composition: T): T {
-  if (!composition.roles.some(role => role.staffing === "pool")) return composition;
-  return { ...composition, roles: composition.roles.map(({ staffing, ...role }) => staffing === "pool" ? role : { ...role, staffing }) };
+  if (!composition.roles.some(role => role.staffing === "pool" || appSubagentsKeyRedundant(role.permissions))) return composition;
+  return { ...composition, roles: composition.roles.map(({ staffing, ...role }) => {
+    const next = { ...role, permissions: withoutDefaultAppSubagents(role.permissions) };
+    return staffing === "pool" || staffing === undefined ? next : { ...next, staffing };
+  }) };
 }
 
 // JSON null is the explicit unlimited value. Infinity cannot survive a JSON round trip.
@@ -456,9 +492,17 @@ export function orphanedReservation(team: RoleHoldingTeam, member: TeamMember): 
   return member.status === "queued" && reservationParentReplaced(team, member);
 }
 
+/** A member another member of the same role requested to take part of its own task. It reports to
+ * that member, so it never holds the role: follow-up work for the role still goes to the holder. */
+export function isRoleHelper(team: Pick<TeamRecord, "members">, member: Pick<TeamMember, "roleId" | "parentMemberId">): boolean {
+  if (member.parentMemberId === null) return false;
+  return team.members.find(candidate => candidate.id === member.parentMemberId)?.roleId === member.roleId;
+}
+
 /** Members of a role that still hold it, oldest first. */
 export function roleHolders(team: RoleHoldingTeam, roleId: string): TeamMember[] {
-  return team.members.filter(member => member.roleId === roleId && ROLE_HOLDING_STATUSES.has(member.status) && !orphanedReservation(team, member));
+  return team.members.filter(member => member.roleId === roleId && ROLE_HOLDING_STATUSES.has(member.status)
+    && !orphanedReservation(team, member) && !isRoleHelper(team, member));
 }
 
 /** The live member of a single-staffed role, if any. Pool roles never have one. If an earlier member
