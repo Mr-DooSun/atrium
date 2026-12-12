@@ -110,21 +110,23 @@ function sidebarClient() {
       "./strings": { teamText: {} },
       "./status": { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS },
       "./sidebar-logic": sidebarLogic,
-      "../look": { TITLE_LINE: 20, ROW: { gap: 2 } },
+      "../look": { TITLE_LINE: 20, ROW: { gap: 2, lineGap: 4 } },
       "../provider-icons": { providerMark: () => null },
     },
   });
 }
 const p = { muted: "#777", danger: "#f00", running: "#00f", warning: "#fa0", pressed: "#333", foreground: "#fff" };
 
-test("a grouped row's meta line is the task's first line; the group heading shows role ×N and counts", () => {
+test("a grouped row's meta line is the task's first line; the group heading shows role ×N, a same-role line and counts", () => {
   const { TeamAnnotation, TeamRoleGroupHeading } = sidebarClient();
   const view = viewOf(node("w4-verify-pr71"))!;
   assert.equal(textOf(TeamAnnotation({ view, rowTitle: "w4-verify-pr71", inOwnTeam: true, inRoleGroup: true, p })), "Verify PR 71 independently");
   assert.equal(TeamAnnotation({ view, rowTitle: "2-E Verifier", inOwnTeam: true, p }), null);
   const heading = TeamRoleGroupHeading({ role: { name: "2-E Verifier" }, count: 3, counts: { running: 1, done: 2 }, open: false, p });
-  assert.match(textOf(heading), /2-E Verifier ×3/);
-  assert.match(textOf(heading), /roleGroupRunning:1 · roleGroupDone:2/);
+  assert.match(textOf(heading), /2-E Verifier×3/);
+  // The count and states have their own line, so a long role name cannot cut them off, and the
+  // line names the group as sessions of one role rather than a parent session.
+  assert.match(textOf(heading), /roleGroupSessions:3 · roleGroupRunning:1 · roleGroupDone:2/);
   const idle = TeamRoleGroupHeading({ role: { name: "2-E Verifier" }, count: 3, counts: { running: 0, done: 3 }, open: true, p });
   assert.doesNotMatch(textOf(idle), /roleGroupRunning/);
   assert.match(textOf(idle), /roleGroupDone:3/);

@@ -152,15 +152,23 @@ export function TeamRoleGroupHeading({ role, count, counts, open, p }: {
 }) {
   const { t } = useTranslation(teamText);
   const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
+  // Role names are long, so the count and states sit on their own line and never get cut off with
+  // the name. "Same role, N sessions" says plainly that this is a group of peers, not a parent session.
   return (
     <>
       <View style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}>
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
       </View>
-      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
-        <Icon name="Users" size={13} color={p.muted} />
-        <Text selectable={false} numberOfLines={1} style={{ fontSize: 14, lineHeight: TITLE_LINE, color: p.foreground, flexShrink: 1 }}>{`${role.name} ×${count}`}</Text>
-        {summary ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: counts.running ? p.running : p.muted, flexShrink: 2 }}>{summary}</Text> : null}
+      <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+          <Icon name="Users" size={13} color={p.muted} />
+          <Text selectable={false} numberOfLines={1} style={{ fontSize: 14, lineHeight: TITLE_LINE, color: p.foreground, flexShrink: 1 }}>{role.name}</Text>
+          <Text selectable={false} numberOfLines={1} style={{ ...TYPE.meta, color: p.muted, flexShrink: 0 }}>{`×${count}`}</Text>
+        </View>
+        <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.muted }}>
+          {t("roleGroupSessions", { n: count })}
+          {summary ? <Text style={{ color: counts.running ? p.running : p.muted }}>{` · ${summary}`}</Text> : null}
+        </Text>
       </View>
     </>
   );
