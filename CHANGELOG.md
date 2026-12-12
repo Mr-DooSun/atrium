@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Tell the team lead to speak to the user in the user's own language (taken from their latest message, or the team goal before they write), even when members write in another language. The lead translates member reports before relaying them and keeps code, paths and identifiers as written. It applies to teams started after the update; members may still report to the lead in any language.
+
 ## [0.25.0] - 2026-12-12
 
 ### Added
