@@ -23,15 +23,14 @@ features or behavior changes go in a minor release (0.2.0).
 - The proposal review has one scroll region: the page title scrolls with the roles, and the button bar stays below. The bar has one filled button, **Start team**; **Request changes** is a secondary button and **View planner conversation** a text link, which stays available while edits are unsaved.
 - The **Start team** confirmation no longer repeats the roles. It says what starting does: the lead starts now on its model (by display name, such as "Opus 5.5"), members are created only when needed, the planner session is archived, the member limits, and how many roles may request team helpers and place them in new worktrees. Its buttons sit on the right, with the confirming button last; the delete-draft and approve-changes confirmations use the same order.
 - Review rows and the start confirmation never show a stored model or reasoning ID: while the catalog loads, or for a model it no longer lists or lists without a name, they say so instead. A profile goes by the name its host gives it (never an account email), with its ID only where two profiles share that name.
+- Group sessions of one role on the team map, as the sidebar does. When the same parent runs two or more sessions of a role, the map draws one flat role card (Role ×N, "Same role, N sessions" and the running and done counts) under that parent with the sessions below it, instead of identical cards side by side. The card is only a picture: the sessions keep their real parent, status counts still count sessions, and pressing the card shows the role.
+- Make a new team role one member by default (`single`), like a person on a team. The lead sends further work for that role, including parallel pieces, to its one member, which splits the pieces itself with its own subagents (or sub-members if it may delegate), so that work appears under it instead of as identical sessions beside it. The planner chooses `pool` only for requests that must be judged independently of one another, and a role it sends back without staffing keeps its current staffing. Roles added on the review screen also start as one member. Existing teams and roles saved without staffing stay `pool`.
+- Ask the team planner to name roles after the work they do (for example "PR review"), not as a person or numbered member such as "Member C". It applies to new proposals and revisions.
+- Rollback caution: because new roles are now `single`, most teams created from this version on cannot be read by Atrium 0.23.0 or earlier, and rolling back to such a version makes the whole team file on that host unreadable.
 
 ### Removed
 
 - The one-time "Moved to Atrium Toolbox" notice at the top of the Atrium sidebar, with its strings in every language and its device setting `toolboxMovedDismissed`. `/mcp`, `/plugins` and the usage limits stay in Atrium Toolbox; OVERVIEW still describes the move. A saved `toolboxMovedDismissed` value is ignored and dropped the next time the sidebar settings are saved; the settings version stays 1.
-
-### Changed
-
-- Group sessions of one role on the team map, as the sidebar does. When the same parent runs two or more sessions of a role, the map draws one flat role card (Role ×N, "Same role, N sessions" and the running and done counts) under that parent with the sessions below it, instead of identical cards side by side. The card is only a picture: the sessions keep their real parent, status counts still count sessions, and pressing the card shows the role.
-- Ask the team planner to name roles after the work they do (for example "PR review"), not as a person or numbered member such as "Member C", because a pool role can run as several sessions at once. It applies to new proposals and revisions.
 
 ### Fixed
 

@@ -13,7 +13,7 @@ export interface RoleForm {
   instructions: string;
   ai: AiSelection | null;
   permissions: TeamRolePermissions;
-  /** Absent means "pool" (a new member per request); a new role starts that way. */
+  /** Absent means "pool" (a new member per request); a new role starts as "single". */
   staffing?: TeamRoleStaffing;
 }
 export interface TeamForm {
@@ -89,7 +89,8 @@ export function newRoleAi(form: Pick<TeamForm, "plannerAi" | "leaderAi" | "leade
 }
 
 export function roleForm(defaultAi: AiSelection | null): RoleForm {
-  return { id: newTeamId(), name: "", instructions: "", ai: defaultAi, permissions: { canDelegate: false, canCreateWorktree: false } };
+  // A new role is one member, like a person on a team; "pool" is chosen deliberately.
+  return { id: newTeamId(), name: "", instructions: "", ai: defaultAi, permissions: { canDelegate: false, canCreateWorktree: false }, staffing: "single" };
 }
 
 const displayLimit = (limit: number | null): string | null => limit === null ? null : String(limit);

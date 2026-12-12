@@ -74,6 +74,8 @@ export const TeamRoleSchema = z.strictObject({
 });
 export type TeamRole = z.infer<typeof TeamRoleSchema>;
 
+/** An absent value is pool: roles saved before "single" became the default for new roles, and pool
+ * roles (never written). New roles are saved with "single" unless pool is chosen. */
 export function roleStaffing(role: Pick<TeamRole, "staffing">): TeamRoleStaffing {
   return role.staffing ?? "pool";
 }

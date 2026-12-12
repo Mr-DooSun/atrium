@@ -29,3 +29,20 @@ test("planner and lead instructions size the team to the work instead of a fixed
   assert.match(lead.prompt!, /Delegate in proportion to the work/);
   assert.match(lead.prompt!, /no required sequence of reviewer, backend, frontend, QA or verification steps/);
 });
+
+test("a new proposed role without staffing is one member; a role sent back without staffing keeps its own", async t => {
+  const f = await plannerFixture(t, composition());
+  const first = saved(await f.operations.propose(f.actor, { leaderInstructions: "Do it.", leaderAi: gpt,
+    roles: [role("fix", pb1), { ...role("check", gpt), staffing: "pool" }] }));
+  const staffing = (team: typeof first) => team.composition.roles.map(({ id, staffing }) => [id, staffing ?? null]);
+  // "pool" is never written, so the stored check role has no key and still reads as pool.
+  assert.deepEqual(staffing(first), [["fix", "single"], ["check", null]]);
+  // A revision that omits staffing changes neither role; a new role in it starts as single.
+  const revised = saved(await f.operations.propose(f.actor, { leaderInstructions: "Do it.",
+    roles: [...first.composition.roles.map(({ staffing: _, ...rest }) => rest), role("docs", pb1)] }));
+  assert.deepEqual(staffing(revised), [["fix", "single"], ["check", null], ["docs", "single"]]);
+  // An explicit choice still wins.
+  const changed = saved(await f.operations.propose(f.actor, { leaderInstructions: "Do it.",
+    roles: revised.composition.roles.map(r => r.id === "fix" ? { ...r, staffing: "pool" as const } : r) }));
+  assert.deepEqual(staffing(changed), [["fix", null], ["check", null], ["docs", "single"]]);
+});
