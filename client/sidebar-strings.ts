@@ -150,9 +150,6 @@ const en = {
   showRecentlyArchivedHint: "Show recent archived sessions and their restore controls.",
   showPanes: "Split-view panes",
   showPanesHint: "Show the sidebar Panes button, session menu shortcut and drag-to-Panes. When off, subagent rows open regular chat. Command Center commands stay available. While off, Paseo's Show menu cannot show the button either.",
-  toolboxMovedTitle: "Moved to Atrium Toolbox",
-  toolboxMovedBody: "/mcp, /plugins and the usage limits are now in Atrium Toolbox, a separate plugin. Install Atrium Toolbox from the Paseo plugin marketplace to keep using them.",
-  toolboxMovedDismiss: "Dismiss",
 };
 
 const zhCN = {
@@ -303,9 +300,6 @@ const zhCN = {
   showRecentlyArchivedHint: "显示最近归档的会话及其恢复按钮。",
   showPanes: "分屏面板",
   showPanesHint: "显示侧边栏的分屏按钮和菜单入口，并允许拖入分屏。关闭后，子代理行会打开普通聊天，命令中心的分屏命令仍可用。关闭期间，Paseo 的显示（Show）菜单也无法让该按钮显示。",
-  toolboxMovedTitle: "已移至 Atrium Toolbox",
-  toolboxMovedBody: "/mcp、/plugins 和用量限额现在位于独立插件 Atrium Toolbox 中。如需继续使用，请从 Paseo 插件市场安装 Atrium Toolbox。",
-  toolboxMovedDismiss: "关闭",
 };
 
 const ptBR = {
@@ -456,9 +450,6 @@ const ptBR = {
   showRecentlyArchivedHint: "Mostra as sessões arquivadas recentemente e os botões para restaurá-las.",
   showPanes: "Painéis de visualização dividida",
   showPanesHint: "Mostra o botão e o atalho de menu na barra lateral e permite arrastar sessões para os painéis. Ao desativar, as linhas de subagentes abrem a conversa normal. Os comandos continuam disponíveis na Central de comandos. Enquanto estiver desativado, o menu Mostrar (Show) do Paseo também não consegue exibir o botão.",
-  toolboxMovedTitle: "Movido para o Atrium Toolbox",
-  toolboxMovedBody: "/mcp, /plugins e os limites de uso agora estão no Atrium Toolbox, um plugin separado. Instale o Atrium Toolbox pelo marketplace de plugins do Paseo para continuar usando esses recursos.",
-  toolboxMovedDismiss: "Fechar",
 };
 
 export const sidebarText = defineTranslations({
@@ -612,9 +603,6 @@ export const sidebarText = defineTranslations({
       showRecentlyArchivedHint: "최근 보관한 세션과 되살리기 버튼을 표시합니다.",
       showPanes: "분할 보기 패널",
       showPanesHint: "사이드바의 패널 버튼과 메뉴 항목, 패널로 끌어다 놓기를 켭니다. 끄면 서브에이전트 줄이 일반 채팅을 열며 명령 센터의 패널 명령은 계속 사용할 수 있습니다. 끈 동안에는 Paseo의 표시(Show) 메뉴에서도 패널 버튼을 보이게 할 수 없습니다.",
-      toolboxMovedTitle: "Atrium Toolbox로 옮겼습니다",
-      toolboxMovedBody: "/mcp, /plugins와 사용량 한도는 이제 별도 플러그인인 Atrium Toolbox에 있습니다. 계속 쓰려면 Paseo 플러그인 마켓플레이스에서 Atrium Toolbox를 설치하세요.",
-      toolboxMovedDismiss: "닫기",
     },
     ja: {
       createChildAgent: "子エージェントを作成",
@@ -764,9 +752,6 @@ export const sidebarText = defineTranslations({
       showRecentlyArchivedHint: "最近アーカイブしたセッションと復元ボタンを表示します。",
       showPanes: "分割表示ペイン",
       showPanesHint: "サイドバーのペインボタンとメニュー項目を表示し、ペインへのドラッグを有効にします。オフにするとサブエージェントの行は通常のチャットを開きます。コマンドセンターのペイン用コマンドは引き続き使えます。オフの間は、Paseo の表示（Show）メニューからもボタンを表示できません。",
-      toolboxMovedTitle: "Atrium Toolbox に移動しました",
-      toolboxMovedBody: "/mcp、/plugins と使用量の上限は、別のプラグインである Atrium Toolbox に移りました。引き続き使うには、Paseo のプラグインマーケットプレイスから Atrium Toolbox をインストールしてください。",
-      toolboxMovedDismiss: "閉じる",
     },
     "zh-CN": zhCN,
     zh: zhCN,
@@ -918,9 +903,6 @@ export const sidebarText = defineTranslations({
       showRecentlyArchivedHint: "Muestra las sesiones archivadas recientemente y los botones para restaurarlas.",
       showPanes: "Paneles de vista dividida",
       showPanesHint: "Muestra el botón y el acceso a paneles en el menú de sesión y permite arrastrar sesiones a los paneles. Al desactivar la opción, las filas de subagentes abren el chat normal. Los comandos siguen disponibles en el Centro de comandos. Mientras esté desactivada, el menú Mostrar (Show) de Paseo tampoco puede mostrar el botón.",
-      toolboxMovedTitle: "Movido a Atrium Toolbox",
-      toolboxMovedBody: "/mcp, /plugins y los límites de uso ahora están en Atrium Toolbox, un plugin aparte. Instala Atrium Toolbox desde el marketplace de plugins de Paseo para seguir usándolos.",
-      toolboxMovedDismiss: "Cerrar",
     },
     fr: {
       createChildAgent: "Créer un agent enfant",
@@ -1070,9 +1052,6 @@ export const sidebarText = defineTranslations({
       showRecentlyArchivedHint: "Affiche les sessions récemment archivées et leurs boutons de restauration.",
       showPanes: "Volets en vue fractionnée",
       showPanesHint: "Affiche le bouton Volets et le raccourci du menu de session, et permet d’y glisser des sessions. Une fois l’option désactivée, les lignes de sous-agents ouvrent le chat habituel. Le centre de commandes reste disponible. Tant que l’option est désactivée, le menu Afficher (Show) de Paseo ne peut pas non plus afficher le bouton.",
-      toolboxMovedTitle: "Déplacé vers Atrium Toolbox",
-      toolboxMovedBody: "/mcp, /plugins et les limites d'usage sont désormais dans Atrium Toolbox, un plugin distinct. Installez Atrium Toolbox depuis la marketplace de plugins de Paseo pour continuer à les utiliser.",
-      toolboxMovedDismiss: "Fermer",
     },
     "pt-BR": ptBR,
     pt: ptBR,
@@ -1224,9 +1203,6 @@ export const sidebarText = defineTranslations({
       showRecentlyArchivedHint: "Показывает недавно архивированные сеансы и кнопки их восстановления.",
       showPanes: "Панели раздельного просмотра",
       showPanesHint: "Показывает кнопку и пункт меню панелей в боковой панели и позволяет перетаскивать туда сеансы. При отключении строки субагентов открывают обычный чат. Команды панелей остаются в Центре команд. Пока параметр отключён, меню «Показать» (Show) в Paseo тоже не может показать кнопку.",
-      toolboxMovedTitle: "Перенесено в Atrium Toolbox",
-      toolboxMovedBody: "/mcp, /plugins и лимиты использования теперь в отдельном плагине Atrium Toolbox. Чтобы и дальше ими пользоваться, установите Atrium Toolbox из маркетплейса плагинов Paseo.",
-      toolboxMovedDismiss: "Закрыть",
     },
     ar: {
       createChildAgent: "إنشاء وكيل فرعي",
@@ -1376,9 +1352,6 @@ export const sidebarText = defineTranslations({
       showRecentlyArchivedHint: "يعرض الجلسات المؤرشفة مؤخرًا وأزرار استعادتها.",
       showPanes: "ألواح العرض المقسّم",
       showPanesHint: "يعرض زر الألواح واختصارها في قائمة الشريط الجانبي ويتيح سحب الجلسات إلى الألواح. عند إيقافه، تفتح صفوف الوكلاء الفرعيين المحادثة العادية. تظل أوامر الألواح متاحة في مركز الأوامر. وأثناء إيقافه، لا تستطيع قائمة «إظهار» (Show) في Paseo إظهار الزر أيضًا.",
-      toolboxMovedTitle: "نُقلت إلى Atrium Toolbox",
-      toolboxMovedBody: "أصبحت /mcp و/plugins وحدود الاستخدام الآن في Atrium Toolbox، وهي إضافة منفصلة. ثبّت Atrium Toolbox من سوق إضافات Paseo لمواصلة استخدامها.",
-      toolboxMovedDismiss: "إغلاق",
     },
   },
 });

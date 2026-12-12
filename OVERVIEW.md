@@ -60,7 +60,7 @@ From a project's + menu, choose Create Team instead of a new chat; the workspace
 
 ## Moved to Atrium Toolbox
 
-The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts moved from Atrium to Atrium Toolbox (`mr-doosun/atrium-toolbox`), a separate plugin you can install from the same plugin registry. Update Atrium first, then install Atrium Toolbox; the usage cards keep their order, hidden state and sidebar pins. Atrium no longer registers `/mcp` or `/plugins`, so Atrium Toolbox's commands are the ones that open. A notice about the move appears once at the top of the Atrium sidebar, new installs included; after you close it, it stays hidden on that device. The notice is temporary and is removed in a later release.
+The `/mcp` and `/plugins` screens and the usage cards for additional Claude and Codex accounts moved from Atrium to Atrium Toolbox (`mr-doosun/atrium-toolbox`), a separate plugin you can install from the same plugin registry. Update Atrium first, then install Atrium Toolbox; the usage cards keep their order, hidden state and sidebar pins. Atrium no longer registers `/mcp` or `/plugins`, so Atrium Toolbox's commands are the ones that open.
 
 ## Setup
 
@@ -114,7 +114,7 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 - `~/.paseo/atrium/project-order.json` (or under `$PASEO_HOME`) stores project and session order, `hiddenProjects`, a list of host and project IDs hidden from the Atrium sidebar, `groups`, each a name you chose with the session IDs in it, `projectNames` (Atrium-only aliases by host and root path), and `projectGroups`, containing each group’s ID, display name, host ID, member project root paths (possibly empty) and optional color choice. Deleting a project removes its entries and group membership for that host. If the file does not exist yet, an earlier version’s `nested-agents/project-order.json` in the same daemon home is copied once.
 - The daemon stores its own open agent references, pane dimensions, tile arrangement and focused pane in `$PASEO_HOME/atrium/pane-layout/<host-hash>.json` (under `~/.paseo` by default). The client reads and saves this through the pane layout RPCs. On first use it can initialize the layout from the existing device state.
-- Web and Electron use local storage for folded sidebar rows and the rows you opened by hand, open panes, pane widths, focus, tile arrangement and named split views. Views spanning multiple hosts are kept on the device. Paseo saves the General preview count, Start parent rows collapsed and whether you closed the Atrium Toolbox move notice in the plugin's device settings.
+- Web and Electron use local storage for folded sidebar rows and the rows you opened by hand, open panes, pane widths, focus, tile arrangement and named split views. Views spanning multiple hosts are kept on the device. Paseo saves the General preview count and Start parent rows collapsed in the plugin's device settings.
 - The `~/.paseo-chat` folder for General chats.
 
 **Safeguards and limits**

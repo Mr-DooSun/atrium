@@ -57,7 +57,7 @@ Claude Code 的 Agent 工具和 Codex 的子代理运行在发起它们的代理
 
 ## 已移至 Atrium Toolbox
 
-`/mcp`、`/plugins` 界面和额外 Claude、Codex 账户的用量卡片已从 Atrium 移到 Atrium Toolbox（`mr-doosun/atrium-toolbox`），这是一个可在同一插件目录中安装的独立插件。请先更新 Atrium，再安装 Atrium Toolbox；用量卡片的顺序、隐藏状态和侧边栏固定都会保留。Atrium 不再注册 `/mcp` 和 `/plugins`，因此打开的是 Atrium Toolbox 的命令。Atrium 侧边栏顶部会显示一次迁移提示，新安装的用户也会看到；关闭后，该设备上不再显示。此提示是临时的，会在之后的版本中移除。
+`/mcp`、`/plugins` 界面和额外 Claude、Codex 账户的用量卡片已从 Atrium 移到 Atrium Toolbox（`mr-doosun/atrium-toolbox`），这是一个可在同一插件目录中安装的独立插件。请先更新 Atrium，再安装 Atrium Toolbox；用量卡片的顺序、隐藏状态和侧边栏固定都会保留。Atrium 不再注册 `/mcp` 和 `/plugins`，因此打开的是 Atrium Toolbox 的命令。
 
 ## 环境要求
 
@@ -111,7 +111,7 @@ Atrium 在守护进程所在主机上以当前用户的权限运行。它不会�
 
 - `~/.paseo/atrium/project-order.json` 或 `$PASEO_HOME` 下对应的文件保存项目和会话顺序、由主机与项目 ID 组成的 `hiddenProjects` 列表（从 Atrium 侧边栏隐藏的项目），`groups`（每个分组包含你起的名称和其中的会话 ID），按主机和根目录保存的 `projectNames`（仅 Atrium 显示的项目名称），以及 `projectGroups`（分组 ID、名称、主机 ID、成员项目的根目录路径（可为空）和可选颜色）。删除项目时会移除该主机下对应的条目和分组成员关系。如果文件尚不存在，会从同一守护进程目录的旧版 `nested-agents/project-order.json` 迁移一次。
 - 守护进程通过布局 RPC 将本主机的会话引用、分屏布局、宽度和当前焦点保存到 `$PASEO_HOME/atrium/pane-layout/<host-hash>.json`。首次使用时可以从旧版布局迁移。
-- 网页端和 Electron 使用本地存储保存侧边栏折叠状态和手动展开的行、跨主机分屏布局及命名组合。 Paseo 将「通用」区的预览数量、「默认折叠上级会话」以及是否已关闭 Atrium Toolbox 迁移提示保存在插件的设备设置中。
+- 网页端和 Electron 使用本地存储保存侧边栏折叠状态和手动展开的行、跨主机分屏布局及命名组合。 Paseo 将「通用」区的预览数量和「默认折叠上级会话」保存在插件的设备设置中。
 - `~/.paseo-chat` 目录用于「通用」聊天。
 
 **保护措施和限制**
