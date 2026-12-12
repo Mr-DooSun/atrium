@@ -14,6 +14,9 @@ test("planner and lead instructions size the team to the work instead of a fixed
   assert.match(planner, /There is no fixed template/);
   assert.match(planner, /a small, focused change may need a single role/);
   assert.match(planner, /Grant canDelegate to a role whose share may be large enough to need separate team members/);
+  // A pool role can run as several sessions, so role names describe the work, not a numbered person.
+  assert.match(planner, /Name each role after the work it does/);
+  assert.match(planner, /not as a person or a numbered member such as "Member C"/);
   assert.match(buildProposalRetryPrompt(), /one is fine for a small change/);
   assert.match(buildRefinementPrompt("Add a role"), /there is no fixed role template/);
 

@@ -28,6 +28,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 - The one-time "Moved to Atrium Toolbox" notice at the top of the Atrium sidebar, with its strings in every language and its device setting `toolboxMovedDismissed`. `/mcp`, `/plugins` and the usage limits stay in Atrium Toolbox; OVERVIEW still describes the move. A saved `toolboxMovedDismissed` value is ignored and dropped the next time the sidebar settings are saved; the settings version stays 1.
 
+### Changed
+
+- Group sessions of one role on the team map, as the sidebar does. When the same parent runs two or more sessions of a role, the map draws one flat role card (Role ×N, "Same role, N sessions" and the running and done counts) under that parent with the sessions below it, instead of identical cards side by side. The card is only a picture: the sessions keep their real parent, status counts still count sessions, and pressing the card shows the role.
+- Ask the team planner to name roles after the work they do (for example "PR review"), not as a person or numbered member such as "Member C", because a pool role can run as several sessions at once. It applies to new proposals and revisions.
+
 ### Fixed
 
 - Keep the count and states of a sidebar role group visible with a long role name. The Role ×N heading had them on one line, so a long name cut off "×N" and the running and done counts and the group read like a single member with sub-sessions under it. The count now stays beside the name and a second line says "Same role, N sessions" with the running and done counts.

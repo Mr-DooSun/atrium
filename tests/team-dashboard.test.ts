@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { graphLayout, teamGraph, type GraphLayout } from "../client/team/dashboard-logic.ts";
+import { graphLayout, teamGraph, type GraphLayout, type GraphNode, type SessionGraphNode } from "../client/team/dashboard-logic.ts";
 import * as graphLogic from "../client/team/dashboard-logic.ts";
 import * as status from "../client/team/status.ts";
+import * as sidebarLogic from "../client/team/sidebar-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord, type TeamSession, type TeamMember } from "../shared/team/model.ts";
 import type { Palette } from "../client/theme.ts";
@@ -33,12 +34,13 @@ const p: Palette = {
 };
 
 const links = (layout: GraphLayout) => [...new Set(layout.strokes.map(edge => edge.parentId + ">" + edge.childId))].sort();
-const ids = (layout: GraphLayout) => layout.placements.map(({ node }) => node.entry.session.id).sort();
+const ids = (layout: GraphLayout) => layout.placements.map(({ node }) => node.id).sort();
+const sessionNodes = (nodes: readonly GraphNode[]) => nodes.filter((node): node is SessionGraphNode => node.kind === "session");
 
 test("map draws only recorded logical delegation, retaining ended ancestry as context", () => {
   const team = record();
   const model = teamGraph(team);
-  assert.deepEqual(model.nodes.map(({ entry, parentId, historical }) => [entry.session.id, parentId, historical]), [
+  assert.deepEqual(sessionNodes(model.nodes).map(({ entry, parentId, historical }) => [entry.session.id, parentId, historical]), [
     ["lead", null, false], ["grandchild", "review-a", false], ["review-b", "lead", false], ["review-a", "lead", true],
   ]);
   assert.deepEqual(model.waiting.map(({ id }) => id), ["design"]);
@@ -74,21 +76,21 @@ test("wide tree and narrow rail preserve every delegation edge with nonintersect
     assertUnclipped(layout);
     assert.deepEqual(ids(layout), ["grandchild", "lead", "review-a", "review-b"]);
     assert.deepEqual(links(layout), ["lead>review-a", "lead>review-b", "review-a>grandchild"]);
-    const parent = layout.placements.find(({ node }) => node.entry.session.id === "review-a")!;
-    const child = layout.placements.find(({ node }) => node.entry.session.id === "grandchild")!;
+    const parent = layout.placements.find(({ node }) => node.id === "review-a")!;
+    const child = layout.placements.find(({ node }) => node.id === "grandchild")!;
     assert.ok(parent.y + parent.height < child.y);
   }
 });
 
 test("sparse wide maps use a compact left-to-right flow with larger readable cards", () => {
   const team = record();
-  team.members = [member("review-a"), member("review-b")];
+  team.members = [member("review-a"), { ...member("review-b"), roleId: "design" }];
   const flow = graphLayout(teamGraph(team).nodes, 1024);
   assert.equal(flow.mode, "flow");
   assertUnclipped(flow);
   assert.deepEqual(links(flow), ["lead>review-a", "lead>review-b"]);
-  const lead = flow.placements.find(({ node }) => node.entry.kind === "leader")!;
-  const children = flow.placements.filter(({ node }) => node.entry.kind === "member");
+  const lead = flow.placements.find(({ node }) => node.kind === "session" && node.entry.kind === "leader")!;
+  const children = flow.placements.filter(({ node }) => node.kind === "session" && node.entry.kind === "member");
   assert.ok(children.every(child => child.x > lead.x + lead.width && child.width >= 220));
   assert.ok(children[0]!.y < lead.y && children[1]!.y > lead.y);
 });
@@ -99,8 +101,9 @@ test("very wide rosters gracefully fall back without horizontal clipping; deep c
   const flat = graphLayout(teamGraph(team).nodes, 720);
   assert.equal(flat.mode, "rail");
   assert.equal(flat.width, 720);
-  assert.equal(flat.placements.length, 21);
-  assert.equal(links(flat).length, 20);
+  // Twenty members of one role: the lead, their role group card and the twenty sessions.
+  assert.equal(flat.placements.length, 22);
+  assert.equal(links(flat).length, 21);
   assertUnclipped(flat);
   team.members = Array.from({ length: 30 }, (_, index) => member(String(index), index === 0 ? null : String(index - 1)));
   const deep = graphLayout(teamGraph(team).nodes, 240);
@@ -109,6 +112,40 @@ test("very wide rosters gracefully fall back without horizontal clipping; deep c
   assert.equal(deep.placements.length, 31);
   assert.equal(links(deep).length, 30);
   assertUnclipped(deep);
+});
+
+test("current sibling members of one role hang under a role group card; ended ancestors and lone members do not", () => {
+  const team = record();
+  team.members = [
+    member("review-1"), member("review-2", null, "idle"), member("review-3", null, "idle"),
+    member("sub", "review-1"), { ...member("design-1"), roleId: "design" },
+    member("review-old", null, "archived"), member("review-old-child", "review-old"),
+  ];
+  const model = teamGraph(team);
+  const group = model.nodes.find(node => node.kind === "role-group")!;
+  assert.equal(model.nodes.filter(node => node.kind === "role-group").length, 1);
+  assert.equal(group.parentId, "lead");
+  assert.equal(group.role.id, "review");
+  assert.deepEqual(group.members.map(({ session }) => session.id), ["review-1", "review-2", "review-3"]);
+  const parents = Object.fromEntries(model.nodes.map(node => [node.id, node.parentId]));
+  assert.equal(parents["review-1"], group.id);
+  assert.equal(parents["review-3"], group.id);
+  // A member's own sub-member stays under that member; the ended ancestor keeps its own edge.
+  assert.equal(parents["sub"], "review-1");
+  assert.equal(parents["review-old"], "lead");
+  assert.equal(parents["design-1"], "lead");
+  // The group only changes the picture: the status counters still count sessions.
+  assert.deepEqual(model.statusEntries.map(({ session }) => session.id).sort(), ["design-1", "lead", "review-1", "review-2", "review-3", "review-old-child", "sub"]);
+  for (const width of [1200, 300]) {
+    const layout = graphLayout(model.nodes, width);
+    assertUnclipped(layout);
+    assert.ok(links(layout).includes("lead>" + group.id));
+    assert.ok(links(layout).includes(group.id + ">review-2"));
+    assert.ok(!links(layout).includes("lead>review-2"));
+    const card = layout.placements.find(({ node }) => node.id === group.id)!;
+    const sessionCard = layout.placements.find(({ node }) => node.id === "review-2")!;
+    assert.ok(card.y + card.height < sessionCard.y);
+  }
 });
 
 test("closed teams show no active or unassigned nodes; corruption never invents edges", () => {
@@ -183,10 +220,39 @@ test("the lead's map card uses its height like a member's: the team goal under i
     },
   });
   const team = record();
-  const lead = teamGraph(team).nodes.find(node => node.entry.kind === "leader")!;
+  const lead = sessionNodes(teamGraph(team).nodes).find(node => node.entry.kind === "leader")!;
   const texts = (compact: boolean) => findAll(mount(NodeCard, { team, entry: lead.entry, p, compact, onPress() {} }).tree(),
     el => el.props.numberOfLines === 2).map(el => el.props.children);
   assert.deepEqual(plain(texts(false)), [team.composition.goal]);
   // One-row compact cards keep to title and status.
   assert.deepEqual(plain(texts(true)), []);
+});
+
+test("the map draws a role group as a flat role card that opens the role, with its sessions under it", () => {
+  const { react, mount } = createReact();
+  const modules = {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }), useAgents: () => [] },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
+    "./dashboard-logic": graphLogic, "./status": status,
+    "../provider-icons": { providerMark: () => null }, "./strings": {}, "./sidebar-logic": sidebarLogic,
+  };
+  const { TeamMap } = loadClient<typeof import("../client/team/dashboard.tsx")>("client/team/dashboard.tsx", [], { react, modules });
+  const team = record();
+  team.members = [member("review-1"), member("review-2", null, "idle"), member("review-3", null, "idle")];
+  const selected: unknown[] = [];
+  const map = mount(TeamMap, { team, model: teamGraph(team), p, onSelect: (value: unknown) => selected.push(plain(value)) });
+  findAll(map.tree(), el => typeName(el) === "View" && !!el.props.onLayout)[0]!.props.onLayout({ nativeEvent: { layout: { width: 1200 } } });
+  const cards = findAll(map.tree(), el => typeName(el) === "RoleGroupCard");
+  assert.equal(cards.length, 1);
+  assert.equal(findAll(map.tree(), el => typeName(el) === "NodeCard").filter(el => el.props.entry.kind === "member").length, 3);
+  cards[0]!.props.onPress();
+  assert.deepEqual(selected, [{ kind: "role", id: "review" }]);
+
+  const { RoleGroupCard } = loadClient<any>("client/team/dashboard.tsx", ["RoleGroupCard"], { react, modules });
+  const group = teamGraph(team).nodes.find(node => node.kind === "role-group")!;
+  const card = mount(RoleGroupCard, { role: group.role, members: group.members, p, onPress() {} });
+  const texts = findAll(card.tree(), el => typeName(el) === "Text").map(el => el.props.children);
+  assert.deepEqual(plain(texts), ["Review", "×3", "roleGroupSessions:3", "roleGroupRunning:1 · roleGroupDone:2"]);
+  const compact = mount(RoleGroupCard, { role: group.role, members: group.members, p, compact: true, onPress() {} });
+  assert.deepEqual(plain(findAll(compact.tree(), el => typeName(el) === "Text").map(el => el.props.children)), ["Review", "×3"]);
 });

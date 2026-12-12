@@ -288,7 +288,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const sessions = teamSessions(team);
   const map = teamGraph(team);
   const selectedSession = selection?.kind === "session" ? sessions.find(entry => entry.session.id === selection.id) : undefined;
-  const selectedRole = selection?.kind === "role" ? map.waiting.find(role => role.id === selection.id) : undefined;
+  // An unassigned role, or the role of a role group card on the map.
+  const selectedRole = selection?.kind === "role" ? team.composition.roles.find(role => role.id === selection.id) : undefined;
+  const selectedRoleWaiting = !!selectedRole && map.waiting.some(role => role.id === selectedRole.id);
   useEffect(() => { if (selection && !selectedSession && !selectedRole) setSelection(null); }, [selection, selectedSession, selectedRole]);
   const completion = team.status === "completion-pending";
   const finishing = completionActivity(team);
@@ -370,7 +372,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         }
       }} />}
     {selectedRole && <>
-      <Note p={p}>{t("waitingRole")}</Note>
+      {selectedRoleWaiting && <Note p={p}>{t("waitingRole")}</Note>}
       <AiSummary ai={selectedRole.ai} p={p} providers={providers} />
       <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
       <Detail label={t("subwork")} value={t(SUBWORK_KEY[roleSubwork(selectedRole.permissions)])} p={p} />

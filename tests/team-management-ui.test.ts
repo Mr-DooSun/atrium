@@ -338,7 +338,7 @@ test("operating overview distinguishes unassigned roles from real sessions and h
   const h = setup(active);
   const first = h.view.tree();
   assert.equal(findAll(first, el => typeName(el) === "SessionCard").length, 0);
-  assert.deepEqual(h.map().model.nodes.map((node: graph.GraphNode) => node.entry.session.id), [active.leader!.id, active.members[0].id]);
+  assert.deepEqual(h.map().model.nodes.map((node: graph.GraphNode) => node.id), [active.leader!.id, active.members[0].id]);
   assert.deepEqual(h.map().model.waiting.map((item: typeof role) => item.id), ["design"]);
   assert.equal(findAll(first, el => typeName(el) === "TeamConfigurationSummary").length, 0);
   h.map().onSelect({ kind: "role", id: "design" });
@@ -346,6 +346,10 @@ test("operating overview distinguishes unassigned roles from real sessions and h
   // The role's staffing is shown with its other approved settings.
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "Detail" && el.props.label === "staffing")[0]?.props.value, "staffingSingle");
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 0);
+  // A role group card opens a role that already has sessions: its settings, without "not started".
+  h.map().onSelect({ kind: "role", id: active.members[0].roleId });
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "Note" && el.props.children === "waitingRole").length, 0);
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "Detail" && el.props.label === "staffing")[0]?.props.value, "staffingPool");
   h.map().onSelect({ kind: "session", id: active.members[0].id });
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard")[0]!.props.entry.session.id, active.members[0].id);
   h.disclosure("teamConfiguration").onPress();
