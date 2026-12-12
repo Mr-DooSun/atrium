@@ -320,3 +320,171 @@ tests/
   2판에서 생긴다.
 - "지금 쓰는 agent team 플러그인"은 Paseo 앱 기능이 아니라 제3자 플러그인 `paseo-agent-team`이다. 팀을
   알아보는 라벨이 이 플러그인의 규칙이라 의존이 생긴다(5b 질문 1).
+
+## 9. 역할 운영 구조: 같은 역할을 여러 번 띄울 때
+
+위 1~8절은 제3자 플러그인 시절의 5a 조사다. 이 절은 그 뒤에 만든 Atrium 내장 팀(`server/team/`,
+`shared/team/`)을 대상으로 한다. 계기는 Nexus 감사 팀(`gmxiz7ra8i63z`)이다. 리드가 `2-E 독립 검증관` 역할로
+에이전트 9개를 띄웠는데 9개 모두 리드 바로 밑에 같은 제목으로 붙었고, 끝난 뒤에도 idle로 남았다. 같은 팀에서
+`code-auditor`·`feature-checker`도 후속 일 때문에 2개씩 떴다.
+
+근거 자료(모두 이 저장소 안):
+
+- 현황 조사: `docs/qa/team-role-structure/01-current-state.md`(코드 `d5afeed` 기준 `file:line`, Nexus 팀 라벨 표)
+- 실험: `docs/qa/team-role-structure/02-experiments.md`와 `evidence-baseline/`, `evidence-a/`~`evidence-d/`
+- 실험 조건: 격리 데몬, 시험 저장소 `atrium-team-smoke-fixture`(`593fa90`), 모든 팀이 Codex `gpt-6.2-sol` low.
+  과제는 모든 안에서 같았다. "독립 검증 3건(①②③) + ① 담당에게 후속 일 1건(④)".
+- 표시: **확인함** = 코드·출력·스크린샷을 직접 읽음. **재현함** = 실험으로 돌려 봄(실험 담당이 돌렸고 이 절의
+  작성자가 증거 파일과 스크린샷을 다시 열어 대조함). **추정** = 근거에서 추론했지만 돌려 보지 않음.
+- **모든 수치는 안마다 1회 실행이고 근사값이다.** 시간은 "리드 생성 ~ `list_agents` 마지막 갱신"이고, 리드가 받은
+  양은 보고 본문의 문자 수다(토큰은 재지 않음). 안마다 역할 구성 지시가 달라 통계적 비교가 아니다
+  (`02-experiments.md` "비교 시 한계" 절).
+
+### 9.1 원인 (확인함)
+
+| 원인 | 근거 |
+|---|---|
+| `team_request_member` 설명이 "Use a new request ID for each unique assignment"라서, 후속 일도 새 ID, 곧 새 에이전트가 된다 | `server/team/tools.ts:111` |
+| 요청 ID는 같은 요청을 재시도할 때 중복을 막는 키일 뿐이다. 같은 ID로 다시 불러도 살아 있는 팀원에게 새 일을 보내지 않고, 일이 다르면 `request-conflict`다 | `server/team/operations.ts:568-586` |
+| 역할 정의에 "몇 명·다시 쓸지" 칸이 없고, 같은 역할 팀원 수를 보는 검사도 없다 | `shared/team/model.ts:27-34, 393-417` |
+| 자기 팀 안에서 팀원 줄 제목은 역할 이름이다. 띄울 때 Paseo 제목도 역할 이름이다. 요청 ID와 맡은 일은 줄에 없다 | `client/team/sidebar-logic.ts:88-93`, `server/team/operations.ts:385` |
+| 리드 프롬프트에 "후속 일은 기존 팀원에게 메시지로"라는 말이 없다 | `server/team/operations.ts:142-146` |
+
+별도 발견(재현함, 3회): `team_message.sessionId`에 에이전트 UUID를 넣으면 `session-unavailable`로 실패한다.
+기준선 리드, A 리드, 실험 담당 자신이 한 번씩 겪었고, 셋 다 팀 세션 ID로 바꿔 재시도해서 성공했다
+(`02-experiments.md` "별도 발견", `evidence-baseline/baseline-leader.json`, `evidence-a/A-leader.json`). 후속 일을
+메시지로 보내게 하려면 이 실패부터 없애야 한다.
+
+### 9.2 선택지 비교
+
+| 항목 | 기준선(main) | A. 사이드바 묶기 | B. 역할당 1명 + 재요청 거절 | C. 반장형 | D. 역할별 형태 칸(시제품) |
+|---|---|---|---|---|---|
+| 에이전트 수(리드 포함) | 4 — 재현함 `evidence-baseline/baseline-latest.json` | 4 — 재현함 `evidence-a/A-final.json` | B-1 2(나머지 2건 거절), B-2 2 — 재현함 `evidence-b/B1-agents.json`, `B2-final.json` | 5(리드·반장·하위 3) — 재현함 `evidence-c/C-final.json` | 5(리드·owner·captain·하위 2) — 재현함 `evidence-d/D-final.json` |
+| 사이드바 트리 | 리드 밑에 같은 제목 3줄 — 확인함 `baseline.png` | 리드 밑 `독립 파일 검증 담당 ×3` 묶음. 펼친 줄은 "역할명 · …"으로 잘려 **요청 ID가 안 보임** — 확인함 `A.png` | 리드 밑 1줄 — 확인함 `B.png` | 리드 → 반장 → `검증 담당` 같은 제목 3줄. **구분 문제가 한 단계 아래로 옮겨갈 뿐** — 확인함 `C.png` | 리드 밑 owner·captain, captain 밑 `×2` 묶음. 펼친 줄은 A처럼 잘림 — 확인함 `D.png` |
+| 리드가 받은 양 | 보고 4건, 1,055자 — 재현함 | 4건, 951자 — 재현함 | B-2 3건, 883자(추가 지시 제외) — 재현함 | 2건, 2,468자(반장이 모아서 보냄) — 재현함 | 3건, 1,521자 — 재현함 |
+| 걸린 시간(근사) | 약 98초 | 약 93초 | B-1 중단. B-1~B-2 약 190초(사람 개입 포함, 비교 불가) | 약 126초 | 약 114초 |
+| 검증 독립성 | 3명이 각자 판정 | 기준선과 같음 | **B-1: 리드가 "독립 3명" 목표와 충돌한다며 ③만 하고 멈춤.** 거절 응답에 기존 세션 ID와 "team_message로 보내라" 안내가 모두 있었다. B-2: 한 담당이 ①②④를 차례로 판정해 독립성 없음 — 재현함 `B1-leader.json`, `B2-leader.json` | 하위 3명이 각자 판정. 반장이 모아 요약하므로 리드는 원문 대신 반장의 요약을 받는다 — 재현함 `C-captain.json` | captain 밑 2명은 독립. owner(①·④)는 같은 세션이라 후속 일에서 맥락이 이어짐(의도한 동작) — 재현함 `D-leader.json` |
+| 실패·재시도 | agent UUID로 후속 전송 실패 → 세션 ID로 재시도 성공 — 재현함 | 같은 실패와 재시도 — 재현함 | 거절이 의도대로 나옴. 리드가 다음 행동을 고르지 못함 — 재현함 | 계획 에이전트가 첫 제안에서 하위 verifier 역할을 빠뜨려 **사람이 보완함**(1회 관찰) — 재현함 `C-planner.json` | 리드 도구 실패 없음. owner 중복 거절은 시험하지 않음 — 재현함 |
+| 동시 실행 한도 | 3명 동시 | 같음 | 직렬이라 1명. idle 담당자에게 보내는 메시지는 한도가 차면 대기 없이 `concurrent-limit` — 확인함(코드) `shared/team/model.ts:420-431`, `operations.ts:633-635` | 반장 + 하위가 자리를 씀. 하위가 idle 반장을 깨울 때도 위와 같은 실패 가능 — 확인함(코드) | owner는 B와 같고 captain은 C와 같음 — 추정 |
+| 끝난 에이전트(idle) | 4명 모두 idle로 남음 — 재현함 | 같음. 묶음으로 접을 수는 있음 — 재현함 | 2명 남음 — 재현함 | 5명 모두 남음. 하위가 남은 반장 줄은 보관하려 하면 UI가 막음 — 재현함(`02` C 표) | 5명 모두 남음 — 재현함 |
+| 구현 범위 | — | 클라이언트만(서버·저장 파일 변경 없음) — 확인함 시제품 `6e42f3b` | 서버 거절 + 오류 응답 칸 + 프롬프트 — 확인함 시제품 `09eb880` | 위임·부모·트리·깊이 한도는 **이미 있음**(`01` 4절). 프롬프트와 보고 대상 안내만 필요 — 확인함 시제품 `300e5aa`(역할 지시서만) | 스키마 칸 + 마이그레이션 + 계획 프롬프트 + 승인 화면. 시제품 `eeaf853`은 owner 제한만 했고 형태 칸·UI·마이그레이션은 없음 — 확인함 |
+| 기존 팀 파일 호환 | — | 영향 없음 | 영향 없음. 다만 기존 팀의 모든 역할이 갑자기 1명으로 묶임 | 영향 없음 | 새 칸이 필요. 저장소 스키마가 strict라 **optional + 기본값이 아니면 저장소 전체가 `storage-corrupt`** — 확인함 `server/team/store.ts:70-76` |
+
+Nexus 팀 실제 기록(확인함, `01` 9절): 팀원 17명 모두 부모가 리드이고 보관 0명이다. `independent-verifier`가 9명,
+`code-auditor`·`feature-checker`는 2명씩이다. 기본 누적 한도(20)라면 17명이 이미 한도를 쓰고 있다(추정, 팀
+설정 파일은 읽지 않음).
+
+### 9.3 결정: A(고친 판) + 역할별 인원 칸(D 축소판) + 메시지 경로 정리
+
+**사이드바 묶기(A)를 기본으로 하고, 역할마다 "여러 명/한 명"을 고르는 칸을 하나 더한다. 기본값은 "여러 명"이라
+지금 동작과 같다. 반장형(C)은 새 형태로 만들지 않고, 이미 있는 위임 허용(`canDelegate`)을 그대로 쓴다.
+후속 일이 메시지로 가도록 도구 설명, 리드 프롬프트, `team_message`의 ID 처리를 고친다.**
+
+1. **A(고친 판): 같은 부모 밑 같은 역할을 한 줄로 묶는다.** 묶음 머리 줄은 `역할명 ×N`과 실행·끝남 수를
+   보인다. 묶음 안의 줄은 **역할명을 빼고** 요청 ID와 맡은 일 첫 줄을 보인다. 실험에서 묶기·펼치기·접기는
+   동작했고(재현함 `A.png`), 문제는 줄이 잘려 ID가 안 보이는 것뿐이었다(확인함 `A.png`, `D.png`). 요청 ID는 이미
+   라벨 `atrium.team-session-id`와 팀 기록에 있어 서버를 고칠 필요가 없다(확인함 `server/team/sessions.ts:551-556`).
+   A는 B·C·D 어느 안에서도 필요했다. C에서는 반장 밑 3줄이 같았고(`C.png`) D에서도 `×2` 묶음이 생겼다(`D.png`).
+2. **인원 칸 `staffing`.** `"pool"`(여러 명, 기본, 일마다 새 에이전트)과 `"single"`(한 명, 후속 일은 메시지)
+   두 값이다. B의 거절 규칙은 `single` 역할에만 건다. D 시제품에서 owner에만 1명 제한을 걸었을 때 리드는 실패
+   없이 ①·④를 같은 owner에게 보냈다(재현함 `D-leader.json`). B처럼 모든 역할에 걸었을 때는 독립 검증 과제에서
+   리드가 멈췄다(재현함 `B1-leader.json`). 그래서 규칙은 역할마다 골라야 한다.
+3. **반장형은 새 값으로 두지 않는다.** 부모 관계·트리·깊이 한도는 위임 허용 역할로 이미 된다(확인함
+   `01` 4절, 재현함 `C-final.json`). 필요한 것은 두 가지뿐이다. 하나는 하위 팀원 과제에 "누구에게 보고할지"를 서버가
+   넣어 주는 것이다. C에서는 이 문장을 사람이 계획 에이전트에게 지시해 넣었다(`02` C 절). 다른 하나는 계획
+   에이전트가 언제 위임 역할을 쓸지에 대한 안내다.
+4. **메시지 경로를 정리한다.** `team_message`가 에이전트 UUID도 받아 같은 팀의 세션으로 바꾼다(3회 재현한 실패
+   제거). `team_request_member` 설명은 "후속 일은 `team_message`"로 바꾼다.
+5. **끝난 에이전트는 자동 보관하지 않는다.** "에이전트에 자동으로 보내거나 보관하지 않는다"(5절)와 "idle은 목표
+   달성이 아니다"(`docs/agent-team-requirements.md:44`)를 유지한다. 대신 묶음 줄이 실행 중이 없으면 접힌 채
+   보이게 해서 화면 부담만 줄인다(추정, 시험하지 않음).
+
+Nexus 팀에 이 규칙을 적용했다면(추정): `independent-verifier`는 독립 판정이 목적이므로 `pool`이라 9명은 그대로지만,
+사이드바에는 `2-E 독립 검증관 ×9` 한 줄이 생기고, 펼치면 `w4-verify-pr71`… 같은 요청 ID가 보인다.
+`code-auditor`·`feature-checker`를 계획 에이전트가 `single`로 골랐다면 후속 일은 기존 세션으로 갔을 것이다.
+
+### 9.4 버린 안과 이유
+
+| 안 | 버린 이유 | 근거 |
+|---|---|---|
+| A 단독 | 묶음은 보기만 고친다. 후속 일이 새 에이전트가 되는 원인(도구 설명·프롬프트)과 UUID 전송 실패가 남는다 | 9.1, `A-leader.json` |
+| B(모든 역할 1명) | 독립성이 필요한 일에서 구조적으로 막힌다. 거절 응답에 기존 세션 ID와 메시지 안내가 모두 있었는데도 리드는 멈췄다. 완화(B-2)하면 같은 담당이 차례로 판정해 독립성이 없어지고 병렬도 없어진다. 기존 팀의 모든 역할도 바로 1명이 된다 | `B1-leader.json`, `B2-leader.json` |
+| C를 기본 구조로 | 에이전트가 1명 늘고(5 대 4), 시간이 가장 길었고(약 126초), 리드가 받은 글이 가장 많았다(2,468자). 계획 에이전트가 하위 역할을 빠뜨려 사람이 보완했다. 반장 밑 줄이 같은 제목이라 A가 따로 필요하다. 하위가 남은 반장은 한 명씩 보관할 수 없다. 위임 허용으로 이미 쓸 수 있으므로 기본으로 강제할 이유가 없다 | `C-final.json`, `C-leader.json`, `C-planner.json`, `C.png`, `server/team/archive.ts:61-74` |
+| D 정식판(담당자형/반장형/일회용 세 값) | "반장형"은 위임 허용과 겹치고 "일회용"은 지금 기본 동작이다. 실제로 새 규칙이 필요한 것은 "한 명" 하나다. 세 값을 두면 계획 에이전트가 고를 것과 승인 화면이 늘어나는데, C에서는 계획 에이전트가 역할 하나 빠뜨리는 것도 관찰됐다 | `D-leader.json`, `C-planner.json` |
+| 끝난 팀원 자동 보관 | 5절 안전 규칙과 요구사항(`agent-team-requirements.md:44`)에 어긋난다. 리드가 보관하는 도구를 새로 주는 것도 같은 결정을 바꾸는 일이라 이번 범위에서 뺀다 | `docs/agent-team-plan.md:224`, `server/team/tools.ts:107-138` |
+
+### 9.5 구현 범위 초안 (`d5afeed` 기준 줄 번호)
+
+**역할 정의 스키마와 기존 팀 파일 호환**
+
+| 대상 | 바꿀 것 | 기본값·호환 |
+|---|---|---|
+| `shared/team/model.ts:27-34` `TeamRoleSchema` | `staffing: z.enum(["pool", "single"]).optional()` 추가 | 없으면 `"pool"`로 읽는다. 지금 동작과 같다. 저장할 때 `"pool"`이면 칸을 쓰지 않아 옛 판과 파일을 공유할 여지를 남긴다 |
+| `shared/team/model.ts:393-417` `evaluateMemberCreation` 또는 새 함수 | `single` 역할에 살아 있는 팀원(`queued·creating·running·blocked·idle`)이 있으면 막음 사유 `role-has-member`와 그 세션 ID | `failed·missing·archived·removed·cancelled`이면 새로 띄울 수 있다(정책, 9.6에서 검증) |
+| `server/team/store.ts:34-46` `migrateRecord` | 변경 없음(optional이라 옛 파일 그대로 통과) | 테스트로 "칸 없는 옛 팀 파일이 `pool`로 읽힌다"를 고정한다 |
+| `shared/team/lifecycle.ts:61-74` 복제 | 변경 없음(`composition`을 그대로 복사) | — |
+| `client/team/form.ts:90` | 새 역할 기본값 `staffing` 없음(= `pool`) | — |
+| `client/team/proposal-overview.tsx:85-100`, `client/team/management-panel.tsx:81-82, 373-374` | 위임·worktree 스위치 옆에 "한 명만(후속은 메시지)" 스위치와 표시. 요구사항 "범위 확대는 사용자 승인"(`agent-team-requirements.md:48`)대로 승인 화면에서 보이고 고칠 수 있어야 한다 | — |
+| `client/team/strings.ts` | 9개 언어 문구(스위치, 묶음 `×N`, "끝남 N") | — |
+
+**`team_request_member`·`team_message` 동작과 설명**
+
+| 대상 | 바꿀 것 |
+|---|---|
+| `server/team/operations.ts:587-593` `requestMember` 새 요청 분기 | `single` 역할 검사. 같은 ID 재시도(:568-586)는 지금 그대로 둔다 |
+| `shared/team/operations-rpc.ts:11-19` | 오류 코드 `role-has-member` 추가 |
+| `server/team/tools.ts:37-42` `answer` | 오류 응답에 `sessionId`(기존 팀원)와 `guidance`를 실을 수 있게 한다. 지금은 `code`만 싣는다. B 시제품 응답 모양을 따른다(`B1-leader.json`) |
+| `server/team/tools.ts:111` 설명 | 아래 문안 |
+| `server/team/tools.ts:125` `team_message` 설명 | "sessionId is the team session ID from team_roster (leader.id or members[].id). An agent ID of a session in this team is also accepted." |
+| `server/team/operations.ts:652-658` `communicate` | 받는 ID가 같은 팀 세션의 `agentId`와 같으면 그 세션 ID로 바꾼다. 팀 안 `agentId`는 겹치지 않는다(`shared/team/model.ts:223-234`) |
+
+`team_request_member` 새 설명(초안):
+
+> Request a new member of an approved role. Each request starts a new agent with fresh context; use it for work that
+> must be judged independently or run in parallel. For follow-up work on something a member already did, send
+> team_message to that member's session ID (members[].id in team_roster) instead. Reuse a request ID only to retry the
+> same request, never for new work. A role whose staffing is "single" keeps one live member; a request for it returns
+> role-has-member with that member's session ID. A request may be queued while the concurrency limit is reached.
+
+**계획 에이전트·리드·팀원 프롬프트**
+
+| 대상 | 바꿀 것 |
+|---|---|
+| `server/team/operations.ts:135` 계획 에이전트 | "역할마다 staffing을 고른다: 앞 일의 맥락을 이어 가야 하는 역할(구현, 설계 담당 등)은 single, 독립 판정이나 병렬이 필요한 역할(독립 검증 등)은 pool. canDelegate는 일 단위로 하위 팀원을 띄워 모아 보고할 역할에만 주고, 그때는 하위 팀원이 쓸 역할도 승인 역할에 넣는다." C에서 하위 역할을 빠뜨린 관찰(`C-planner.json`)에 대응한다 |
+| `server/team/operations.ts:142-146` 리드 | "후속 일은 같은 팀원에게 team_message로 보낸다. 새 팀원은 독립 판정이나 병렬이 필요할 때만 요청한다. 거절 응답의 sessionId로 보낸다." |
+| `server/team/operations.ts:147-151, 385` 팀원 | 과제 끝에 "Report to: <부모 세션 ID> (team lead | 요청한 팀원의 역할명)"을 서버가 넣는다. 부모 세션 ID는 `parentMemberId ?? team.leader.id`다. `single` 역할이면 "같은 세션에서 후속 일을 받는다"는 한 문장을 더한다 |
+
+**사이드바 표시**(A 시제품 `6e42f3b`를 바탕으로)
+
+| 대상 | 바꿀 것 |
+|---|---|
+| `client/team/sidebar-logic.ts:86-110` | 같은 부모 밑 같은 `roleId` 형제를 묶는 표시 전용 노드. `mergedTeamFoldNode`(:107-110)처럼 보관·삭제·끌기에 넘기지 않는다(5절 "입양" 원칙과 같음). 묶음 안의 줄 제목은 요청 ID, 메타는 `task` 첫 줄 |
+| `client/team/sidebar.tsx:80-100` | 묶음 머리 줄(`역할명 ×N`, 실행 n·끝남 m), 묶음 안 줄에서 역할명 빼기 |
+| `client/nested-sidebar.tsx:472-490, 1526-1565, 1786-1815, 2486-2592` | 묶음 노드 그리기, 접기 키, 접혔을 때 급한 상태 올리기(`useUrgentBelow`) |
+| `shared/team/view.ts:70-96` | 필요하면 묶음용 색인. `session.id`와 `task`는 이미 `TeamAgentView`에 있다 |
+| 테스트 `tests/client-team-sidebar.test.ts`, `tests/team-view.test.ts` | 묶음 노드가 보관·삭제 개수와 빈 작업 공간 계산에 들어가지 않는지 |
+
+**테스트(먼저 실패하게 쓴다)**: `tests/team-model.test.ts`(칸 없는 옛 파일 = `pool`), `tests/team-operations.test.ts`
+(`single` 거절과 sessionId, `pool`은 지금처럼, 같은 ID 재시도는 그대로, UUID로 보낸 메시지가 전달됨),
+`tests/team-launch-prompt.test.ts`·`tests/team-flexible-delegation.test.ts`(프롬프트 문장), `tests/team-create-screen.test.ts`(스위치).
+
+**구현하며 정한 정책(PR #105 독립 검증 1차 지적 반영)**
+
+- `single` 역할의 점유자는 역할을 잡고 있는 팀원 중 **가장 최근에 만든 한 명**이다. 점유자가 아닌 같은 역할 팀원(failed가 되어 교체됐거나, missing에서 돌아온 팀원)에게 보내는 메시지는 `role-has-member`로 거절하고 점유자를 안내한다. 그 팀원을 되살려 두 명이 함께 실행되는 일을 막는다. `pool` 역할은 지금처럼 failed 팀원을 메시지로 다시 깨운다.
+- 리드 교체 등으로 부모 세션이 바뀌어 **다시는 시작할 수 없는 queued 예약은 역할을 잡지 않는다.** queued 일이 새 부모를 몰래 이어받지 않는다는 기존 규칙은 그대로다(옛 요청 ID 재시도는 `request-conflict`). 그래서 새 리드는 새 요청 ID로 다시 맡긴다. 남은 예약은 사용자가 취소할 때까지 queued로 남지만 실행되지는 않는다. 시작할 수 없는 것이 확실하므로 **누적 한도(totalMembers)에서도 빼서**, 새 리드의 재배정이 한도에 막히지 않게 한다. 이 예약에 보낸 메시지에는 "다시는 시작하지 않는다. 사용자에게 취소(보관)를 요청하고 새 요청 ID로 맡겨라"라고 안내한다.
+- 부모가 바뀐 **creating·creation-failed 예약은 역할과 누적 한도를 계속 잡는다.** 생성 결과가 확인되지 않아 SDK 쪽에 이미 세션이 있을 수 있으므로, 점유를 그냥 풀면 중복이 생길 수 있다(추정). 같은 요청 ID 재시도(`request-conflict`)와 retry(`parent-unavailable`)로는 풀리지 않는다. 그래서 안내는 "사용자에게 그 예약의 취소(보관)를 요청한 뒤 새 요청 ID로 맡겨라"이다. 보관은 SDK와 먼저 맞춰 본 뒤 취소하므로 중복 없이 풀린다.
+- 살아 있는 팀원이 2명 이상인 역할을 `single`로 바꾸는 구성 변경은 `role-has-member`로 거절한다. 한 명 이하가 될 때까지 사용자가 직접 보관한 뒤 바꾼다(저장하는 동안 팀원을 멈추지 않는다).
+- `role-has-member` 응답은 점유자 상태에 맞춰 안내한다. running·blocked·idle이면 `sessionId`와 함께 "`team_message`로 보내라"고 안내한다. 아직 세션이 없으면 `sessionId` 대신 `pendingRequestId`를 준다. 이때 queued면 "자리가 나면 스스로 시작한다"고, creating·creation-failed면 "같은 요청 ID와 과제로 재시도하라"고 안내한다. 세션이 없는 팀원에게 보낸 `team_message`(`session-unavailable`)에도 같은 안내를 붙인다.
+
+### 9.6 실험하지 않은 것과 남은 위험
+
+| 위험 | 지금 아는 것 | 할 일 |
+|---|---|---|
+| 동시 한도 초과 | idle 팀원에게 보내는 메시지는 한도가 차면 대기 없이 `concurrent-limit`로 실패한다. 새 요청은 대기열에 들어간다. `single`로 후속을 메시지로 돌리면 이 실패가 더 자주 날 수 있다 — 확인함(코드) `shared/team/model.ts:420-431`, `operations.ts:633-635`. 실험 없음 | 구현 후 한도 1로 줄여 재현한다. 오류 응답에 "자리가 나면 같은 messageId로 재시도" 안내를 넣는다(B 시제품 문구) |
+| 반장 실패 | 하위 팀원이 실패한 반장에게 보내면 `failed`는 다시 깨워 전달한다. `missing`이면 `member-unavailable`로 실패한다 — 확인함(코드) `shared/team/model.ts:424-426`, `operations.ts:633-635`. 실험 없음 | 반장을 멈춘 상태에서 하위 보고를 보내 본다. 보고 대상 문장에 "닿지 않으면 리드에게"를 넣을지 정한다 |
+| 리드 세션 초기화(교체) | 새 리드는 다른 세션 ID다. 옛 리드에게 걸린 대기 요청은 새 리드가 다시 맡겨야 한다(`operations.ts:381-382`). 팀원 과제에 박힌 "Report to: <옛 리드>"가 낡는다 — 확인함(코드). 실험 없음 | 보고 대상이 리드일 때는 세션 ID 대신 "현재 리드(team_roster의 leader.id)"로 적는다. 교체 후 `single` 거절이 새 리드에게도 sessionId를 주는지 시험한다 |
+| 보관·삭제 | 묶음 노드는 표시 전용이어야 한다. 하위가 남은 반장은 한 명 보관이 막힌다 — 재현함(UI, `02` C 표), 확인함(코드) `server/team/archive.ts:61-74`. `single` 팀원을 보관하면 새로 띄울 수 있다(설계) | 묶음 줄 메뉴에 보관을 두지 않는다. 묶음을 펼친 상태에서 한 명 보관, 팀 닫기, 최근 보관 표시를 다시 시험한다 |
+| 판 되돌리기 | 새 칸이 든 팀 파일을 옛 판 플러그인이 읽으면 strict 스키마라 저장소 전체가 닫힌다 — 확인함(코드) `server/team/store.ts:70-76` | `pool`은 쓰지 않는다(9.5). 릴리스 노트: "역할 하나라도 `single`을 쓰면, 옛 판으로 되돌렸을 때 그 팀만이 아니라 팀 파일 전체(같은 호스트의 모든 팀)를 읽지 못한다" |
+| 계획 에이전트의 잘못된 선택 | 독립 검증 역할을 `single`로 고르면 B-1처럼 리드가 멈출 수 있다 — 재현함(B-1, 모든 역할 1명일 때). 역할별 선택에서는 시험하지 않음 | 재실험 과제에 그대로 넣어 계획 에이전트가 검증 역할을 `pool`로 고르는지 본다 |
+| 누적 한도 | `pool` 역할은 계속 새로 띄우므로 누적 한도(기본 20)를 쓴다. idle도 센다 — 확인함 `shared/team/model.ts:365-368` | 이번 범위 밖. 한도 도달 시 리드에게 알리는 요구사항(`agent-team-requirements.md:41`)이 아직 구현되지 않았음을 남긴다 |
+| 표본 | 안마다 1회, Codex 한 모델, 작은 과제 | 재실험(목표 5단계)은 같은 과제·같은 모델로 기준선과 나란히 비교한다 |

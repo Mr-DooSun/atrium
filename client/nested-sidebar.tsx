@@ -74,8 +74,8 @@ import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
-import { excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode } from "./team/sidebar-logic";
-import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
+import { excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
+import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamRoleGroupHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import {
   addToGroup,
@@ -187,6 +187,10 @@ interface Ctx {
   agentWorkspace: ReadonlyMap<string, string>;
   collapsed: ReadonlySet<string>;
   toggle(key: string): void;
+  /** Rows the user explicitly opened; a role group with nothing running starts folded otherwise. */
+  expanded: ReadonlySet<string>;
+  /** Folds or opens a team role group, remembering the choice. */
+  foldRoleGroup(key: string, folded: boolean): void;
   /** True while project headers show up/down buttons instead of their rows. */
   reordering: boolean;
   startReorder(): void;
@@ -1033,6 +1037,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     hasPendingPermission,
     collapsed: shown,
     toggle,
+    expanded,
+    foldRoleGroup: (key, folded) => setRowCollapsed(key, folded, { remember: true }),
     reordering,
     startReorder: () => setReordering(true),
     moveProject,
@@ -1767,6 +1773,7 @@ function Node({
   fixed = false,
   mergedLeader = false,
   teamPeers = [],
+  inRoleGroup = false,
 }: {
   node: TreeNode;
   /** The group it is dragged in: its parent's key, or its project's for a top row. */
@@ -1782,6 +1789,8 @@ function Node({
   mergedLeader?: boolean;
   /** Independent team roots shown under the leader, without changing their real parentage. */
   teamPeers?: readonly TreeNode[];
+  /** Drawn under a team role group heading: titled by request ID instead of the role. */
+  inRoleGroup?: boolean;
 }) {
   const foldNode = useMemo(() => mergedTeamFoldNode(node, teamPeers), [node, teamPeers]);
   const open = !ctx.collapsed.has(node.key);
@@ -1796,15 +1805,22 @@ function Node({
   if (ctx.hideTeamRow(node)) return null;
   // Filter only the drawing, not the node passed to destructive actions or traversal.
   const visibleChildren = foldNode.children.filter(child => !ctx.hideTeamRow(child));
+  // Same-role team members fold under one heading. Drawing only: foldNode and archive/delete
+  // counts still see every real row.
+  const childRows = groupTeamRoleRows(node.key, visibleChildren, child => {
+    const key = nodeAgentKey(child);
+    const ref = key ? ctx.agentRefs.get(key) : undefined;
+    return ref ? ctx.teams.byAgent(ref.hostId, ref.id) : undefined;
+  });
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={slotX(depth) - 6} ctx={ctx}>
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} foldNode={foldNode} mergedLeader={mergedLeader} depth={depth} open={open} lane={lane} origin={origin} ctx={ctx} fixed={fixed} />
+            <WorkspaceRow node={node} foldNode={foldNode} mergedLeader={mergedLeader} inRoleGroup={inRoleGroup} depth={depth} open={open} lane={lane} origin={origin} ctx={ctx} fixed={fixed} />
           ) : (
-            <AgentRow node={node} foldNode={foldNode} mergedLeader={mergedLeader} depth={depth} open={open} away={here !== place ? here : null} lane={lane} origin={origin} ctx={ctx} fixed={fixed} />
+            <AgentRow node={node} foldNode={foldNode} mergedLeader={mergedLeader} inRoleGroup={inRoleGroup} depth={depth} open={open} away={here !== place ? here : null} lane={lane} origin={origin} ctx={ctx} fixed={fixed} />
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>
@@ -1830,20 +1846,62 @@ function Node({
         />
       ) : null}
       {open
-        ? visibleChildren.map((child, i) => (
-            <Node
-              key={child.key}
-              node={child}
-              group={teamPeers.includes(child) && teamMembership ? projectTeamRowKey(teamMembership.team) : node.key}
-              depth={depth + 1}
-              place={here}
-              trail={{ continues: childContinues, last: i === visibleChildren.length - 1 }}
-              ctx={ctx}
-              fixed={fixed}
-            />
-          ))
+        ? childRows.map((row, i) => {
+            const trailOf = { continues: childContinues, last: i === childRows.length - 1 };
+            const groupOf = (child: TreeNode) => teamPeers.includes(child) && teamMembership ? projectTeamRowKey(teamMembership.team) : node.key;
+            return row.kind === "role-group" ? (
+              <TeamRoleGroupRows key={row.key} group={row} depth={depth + 1} place={here} trail={trailOf} dragGroup={groupOf} ctx={ctx} fixed={fixed} />
+            ) : (
+              <Node
+                key={row.node.key}
+                node={row.node}
+                group={groupOf(row.node)}
+                depth={depth + 1}
+                place={here}
+                trail={trailOf}
+                ctx={ctx}
+                fixed={fixed}
+              />
+            );
+          })
         : null}
     </DragItem>
+  );
+}
+
+/**
+ * Several members of one team role under the same row: a "Role ×N" heading that folds them. The
+ * heading is display only (no menu, archive or drag); every member keeps its own real row.
+ */
+function TeamRoleGroupRows({ group, depth, place, trail, dragGroup, ctx, fixed }: {
+  group: TeamRoleGroup; depth: number; place: string | null; trail: Trail;
+  dragGroup(child: TreeNode): string; ctx: Ctx; fixed: boolean;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const counts = teamRoleGroupCounts(group.members);
+  const folded = teamRoleGroupFolded(group.key, counts, ctx.collapsed, ctx.expanded);
+  const pseudo: TreeNode = useMemo(() => ({ kind: "agent", key: group.key, ownsWorkspace: false, children: [...group.nodes] }), [group.key, group.nodes]);
+  const urgent = useUrgentBelow(pseudo, folded, ctx);
+  const childContinues = [...trail.continues, !trail.last];
+  const label = `${group.role.name} ×${group.nodes.length}`;
+  return (
+    <View>
+      <TrailContext.Provider value={trail}>
+        <DragTargetContext.Provider value={null}>
+          <Row depth={depth} active={false} label={`${label} · ${t(folded ? "expand" : "collapse")}`}
+            onPress={() => ctx.foldRoleGroup(group.key, !folded)} ctx={ctx}>
+            {() => <>
+              <TeamRoleGroupHeading role={group.role} count={group.nodes.length} counts={counts} open={!folded} p={ctx.p} />
+              {folded && urgent !== "done" ? <StatusMark bucket={urgent} p={ctx.p} /> : null}
+            </>}
+          </Row>
+        </DragTargetContext.Provider>
+      </TrailContext.Provider>
+      {!folded ? group.nodes.map((child, i) => (
+        <Node key={child.key} node={child} group={dragGroup(child)} depth={depth + 1} place={place}
+          trail={{ continues: childContinues, last: i === group.nodes.length - 1 }} ctx={ctx} fixed={fixed} inRoleGroup />
+      )) : null}
+    </View>
   );
 }
 
@@ -2198,6 +2256,7 @@ function WorkspaceRow({
   node,
   foldNode,
   mergedLeader,
+  inRoleGroup,
   depth,
   open,
   lane,
@@ -2208,6 +2267,7 @@ function WorkspaceRow({
   node: Extract<TreeNode, { kind: "workspace" }>;
   foldNode: TreeNode;
   mergedLeader: boolean;
+  inRoleGroup: boolean;
   depth: number;
   open: boolean;
   /** How the checkout color bar meets the surrounding rows. */
@@ -2256,7 +2316,7 @@ function WorkspaceRow({
   const membership = rootAgent ? ctx.teams.byAgent(rootAgent.hostId, rootAgent.id) : undefined;
   const section = useContext(TeamTreeContext);
   const inOwnTeam = !!membership && section === projectTeamRowKey(membership.team);
-  const presentation = useTeamRowPresentation(membership, root?.title, inOwnTeam, mergedLeader);
+  const presentation = useTeamRowPresentation(membership, root?.title, inOwnTeam, mergedLeader, inRoleGroup);
   const workspaceTeams = reference ? ctx.teams.inWorkspace(reference.hostId, reference.id) : [];
   const owned = workspaceTeams.length === 1 && workspaceTeams[0].workspaceOwnership === "dedicated" ? workspaceTeams[0] : undefined;
   const label = presentation ? presentation.title : owned && !rootAgent ? owned.composition.name : ws
@@ -2286,7 +2346,7 @@ function WorkspaceRow({
   const del = useDelete(deleteTarget, ws?.project ?? null, ctx.view.navigation.openProject);
   const rename = useRename(node.sharedWorkspace ? null : reference ?? null, ws?.title ?? null);
   const payload = useSessionPayload(node.key, rootAgent, membership ? root?.title ?? label : label, ctx);
-  const annotation = useTeamAnnotationParts(membership, label, presentation?.customName, inOwnTeam);
+  const annotation = useTeamAnnotationParts(membership, label, presentation?.customName, inOwnTeam, inRoleGroup);
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   const open_ = () =>
     rootAgent
@@ -2411,7 +2471,7 @@ function WorkspaceRow({
                 extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
             ) : (
               <MetaLine items={[
-                membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null
+                membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
                   : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
                 !mergedLeader && running > 0 ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
                 origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
@@ -2431,6 +2491,7 @@ function AgentRow({
   node,
   foldNode,
   mergedLeader,
+  inRoleGroup,
   depth,
   open,
   away,
@@ -2442,6 +2503,7 @@ function AgentRow({
   node: Extract<TreeNode, { kind: "agent" }>;
   foldNode: TreeNode;
   mergedLeader: boolean;
+  inRoleGroup: boolean;
   depth: number;
   open: boolean;
   /** The agent's workspace when it differs from its parent's; shown under the title. */
@@ -2484,10 +2546,10 @@ function AgentRow({
   const membership = reference ? ctx.teams.byAgent(reference.hostId, reference.id) : undefined;
   const section = useContext(TeamTreeContext);
   const inOwnTeam = !!membership && section === projectTeamRowKey(membership.team);
-  const presentation = useTeamRowPresentation(membership, agent?.title, inOwnTeam, mergedLeader);
+  const presentation = useTeamRowPresentation(membership, agent?.title, inOwnTeam, mergedLeader, inRoleGroup);
   const title = presentation?.title ?? agent?.label;
   const payload = useSessionPayload(node.key, reference, agent?.label, ctx);
-  const annotation = useTeamAnnotationParts(membership, title, presentation?.customName, inOwnTeam);
+  const annotation = useTeamAnnotationParts(membership, title, presentation?.customName, inOwnTeam, inRoleGroup);
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   if (!agent || !reference) return null;
   const { p } = ctx;
@@ -2589,7 +2651,7 @@ function AgentRow({
                 extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
             ) : (
               <MetaLine items={[
-                membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} p={p} /> : null,
+                membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null,
                 origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
                 showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
                 branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,

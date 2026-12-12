@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { type AiSelection, type TeamComposition, type TeamRolePermissions } from "../../shared/team/model";
+import { type AiSelection, type TeamComposition, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
@@ -25,13 +25,14 @@ interface RoleEditor {
   onInstructionsChange(instructions: string): void;
   onNameChange?(name: string): void;
   onPermissionsChange?(permissions: TeamRolePermissions): void;
+  onStaffingChange?(staffing: TeamRoleStaffing): void;
   onRemove?(): void;
   removeDisabled?: boolean;
 }
 
 /** A roster row, not a separate dashboard card. The entire row expands for model and role edits. */
-function ProposalRole({ title, ai, instructions, permissions, leader = false, catalog, p, edit, adjusted = [] }: {
-  title: string; ai: AiSelection | null; instructions: string; permissions?: TeamRolePermissions;
+function ProposalRole({ title, ai, instructions, permissions, staffing, leader = false, catalog, p, edit, adjusted = [] }: {
+  title: string; ai: AiSelection | null; instructions: string; permissions?: TeamRolePermissions; staffing?: TeamRoleStaffing;
   leader?: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor; adjusted?: readonly ("model" | "thinking" | "mode")[];
 }) {
   const { t } = useTranslation(teamText);
@@ -86,6 +87,8 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
             onValueChange={(canDelegate) => edit.onPermissionsChange?.({ ...permissions, canDelegate })} />
           <SettingsSwitch label={t("canCreateWorktree")} value={permissions.canCreateWorktree} disabled={edit.disabled}
             onValueChange={(canCreateWorktree) => edit.onPermissionsChange?.({ ...permissions, canCreateWorktree })} />
+          {edit.onStaffingChange && <SettingsSwitch label={t("staffingSingle")} value={staffing === "single"} disabled={edit.disabled}
+            onValueChange={(single) => edit.onStaffingChange?.(single ? "single" : "pool")} />}
         </View>}
         {edit.onRemove && <View style={{ gap: 4 }}>
           <Action label={t("removeRole")} p={p} danger quiet compact disabled={edit.disabled || edit.removeDisabled} onPress={edit.onRemove} />
@@ -98,6 +101,7 @@ function ProposalRole({ title, ai, instructions, permissions, leader = false, ca
         {permissions && <>
           <Note p={p}>{`${t("canDelegate")} · ${t(permissions.canDelegate ? "permissionAllowed" : "permissionDenied")}`}</Note>
           <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
+          <Note p={p}>{`${t("staffing")} · ${t(staffing === "single" ? "staffingSingle" : "staffingPool")}`}</Note>
         </>}
       </>}
     </View>}
@@ -147,10 +151,13 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
       <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, overflow: "hidden" }}>
         <ProposalRole leader title={t("leader")} adjusted={aiAdjustmentFields(composition, null)} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
           edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
-        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} adjusted={aiAdjustmentFields(composition, role.id)} ai={role.ai} instructions={role.instructions} permissions={role.permissions} catalog={catalog} p={p}
+        {shown.roles.map(role => <ProposalRole key={role.id} title={role.name} adjusted={aiAdjustmentFields(composition, role.id)} ai={role.ai} instructions={role.instructions} permissions={role.permissions} staffing={role.staffing} catalog={catalog} p={p}
           edit={editor && { disabled: editor.disabled, onAiChange: ai => editor.onRolePatch(role.id, { ai }),
             onNameChange: name => editor.onRolePatch(role.id, { name }), onInstructionsChange: instructions => editor.onRolePatch(role.id, { instructions }),
-            onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }), onRemove: () => editor.onRemoveRole(role.id),
+            onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }),
+            // "pool" is stored as no value, so switching back matches a role that never had one.
+            onStaffingChange: staffing => editor.onRolePatch(role.id, { staffing: staffing === "single" ? "single" : undefined }),
+            onRemove: () => editor.onRemoveRole(role.id),
             removeDisabled: editor.canRemoveRole ? !editor.canRemoveRole(role.id) : false }} />)}
         {shown.roles.length === 0 && <View style={{ padding: 14 }}><Note p={p}>{t("noRoles")}</Note></View>}
         {editor && !editor.disabled && <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>

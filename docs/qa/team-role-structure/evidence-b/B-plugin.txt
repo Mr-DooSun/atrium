@@ -1,0 +1,2 @@
+PLUGIN                STATUS      ENABLED   SOURCE                                    REVISION          DIRECTORY                                 ERROR                                   
+atrium                running     yes       /private/tmp/atrium-role-proto            -                 /private/tmp/atrium-role-proto                                                    

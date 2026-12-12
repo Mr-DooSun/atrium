@@ -1,0 +1,448 @@
+// docs/agent-team-plan.md 9.3/9.5: per-role staffing ("pool" default, "single"), follow-up work by
+// team_message, agent IDs accepted as message recipients, and the report target in member prompts.
+import "./helpers/isolated-home.ts";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { AgentToolDefinition } from "@getpaseo/plugin/server";
+import { createTeamOperations, type TeamActor } from "../server/team/operations.ts";
+import { createTeamSessionAdapter, plannedAgentId, TeamSdkError, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
+import { createTeamStore } from "../server/team/store.ts";
+import { registerTeamAgentTools } from "../server/team/tools.ts";
+import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
+import {
+  DEFAULT_TEAM_LIMITS, TeamRoleSchema, liveSingleRoleMember, roleStaffing,
+  type TeamComposition, type TeamMember, type TeamRecord, type TeamRole,
+} from "../shared/team/model.ts";
+import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
+import { splitTeamLaunchPrompt } from "../shared/team/launch-prompt.ts";
+
+const hostId = "test-host";
+const projectId = "project";
+const workspaceId = "workspace";
+const teamId = "team";
+const ai = { providerId: "example-profile", modelId: "example-model", thinkingOptionId: null, modeId: "full-access" };
+const permissions = { canDelegate: false, canCreateWorktree: false };
+const verifier: TeamRole = { id: "verifier", name: "Verifier", instructions: "Verify independently.", ai, permissions };
+const owner: TeamRole = { id: "owner", name: "Owner", instructions: "Implement and keep context.", ai, permissions, staffing: "single" };
+const captain: TeamRole = { id: "captain", name: "Captain", instructions: "Split checks.", ai, permissions: { canDelegate: true, canCreateWorktree: false } };
+const composition: TeamComposition = {
+  name: "Role team", goal: "Check the approved feature.", plannerAi: ai, leaderAi: ai,
+  leaderInstructions: "Coordinate.", limits: { ...DEFAULT_TEAM_LIMITS }, roles: [verifier, owner, captain],
+};
+
+function saved(result: TeamOperationResult): TeamRecord {
+  assert.equal(result.status, "saved", JSON.stringify(result));
+  assert.ok(result.status === "saved");
+  return result.team;
+}
+
+async function fixture(t: TestContext, config: TeamComposition = composition) {
+  const folder = await mkdtemp(join(tmpdir(), "atrium-role-structure-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, "teams.json");
+  const store = createTeamStore(file, hostId);
+  await store.create({ id: teamId, projectId, workspaceId: null, composition: config });
+  const agents = new Map<string, TeamSessionObservation>();
+  const launched: TeamSessionCreate[] = [];
+  const dispatched: { target: TeamSessionTarget; message: string; messageId: string }[] = [];
+  let failCreate: string | null = null;
+  const adapter = {
+    async ensureTeamWorkspace(request: { existingWorkspaceId?: string }) { return request.existingWorkspaceId ?? workspaceId; },
+    async createSession(request: TeamSessionCreate) {
+      launched.push(request);
+      if (request.sessionId === failCreate) throw new TeamSdkError("sdk-failed");
+      const observation: TeamSessionObservation = { agentId: plannedAgentId(hostId, request.teamId, request.sessionId), workspaceId: request.workspaceId, status: request.prompt ? "running" : "idle" };
+      agents.set(request.sessionId, observation);
+      return observation;
+    },
+    async reconcileSession(target: TeamSessionTarget) { return agents.get(target.sessionId) ?? null; },
+    async send(target: TeamSessionTarget, message: string, options: { messageId: string }) {
+      dispatched.push({ target, message, messageId: options.messageId });
+      agents.set(target.sessionId, { ...agents.get(target.sessionId)!, status: "running" });
+    },
+    async stop(target: TeamSessionTarget) { const stopped = { ...agents.get(target.sessionId)!, status: "idle" as const }; agents.set(target.sessionId, stopped); return stopped; },
+    async archive(target: TeamSessionTarget) { const archived = { ...agents.get(target.sessionId)!, status: "archived" as const }; agents.set(target.sessionId, archived); return archived; },
+  } as unknown as ReturnType<typeof createTeamSessionAdapter>;
+  let ids = 0;
+  const operations = createTeamOperations({
+    hostId, store, adapter,
+    async readProviderCatalog() {
+      return projectProviderCatalog([{ provider: ai.providerId, enabled: true, status: "ready", models: [{ provider: ai.providerId, id: ai.modelId, label: "Example", isDefault: true }] }]);
+    },
+    async validateScope() {},
+    newId: () => "reservation-" + ++ids,
+  });
+  const read = async () => (await store.get(teamId))!;
+  const team = saved(await operations.approve(teamId, (await read()).revision));
+  const actorOf = (record: TeamRecord, sessionId: string, kind: TeamActor["kind"]): TeamActor =>
+    ({ teamId, sessionId, kind, agentId: plannedAgentId(hostId, teamId, sessionId) });
+  const leader = actorOf(team, team.leader!.id, "leader");
+  const idle = (id: string) => agents.set(id, { ...agents.get(id)!, status: "idle" });
+  // The agent tools exactly as an agent sees them when its session opens.
+  async function tools(actor: TeamActor): Promise<Map<string, (input: unknown) => Promise<{ isError?: boolean; structuredContent?: unknown }>>> {
+    const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
+    const dispose = registerTeamAgentTools({
+      addHook(name: string, handler: (payload: never, context: never) => Promise<unknown>) { hooks.set(name, handler); return () => { hooks.delete(name); }; },
+    } as never, async () => ({ store, operations }));
+    t.after(dispose);
+    const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: actor.sessionId, kind: actor.kind } };
+    const opened = await hooks.get("agent.open.before")!({ request: { agentId: actor.agentId, workspaceId, metadata, purpose: "interactive", tools: [] } } as never, {} as never) as { tools: AgentToolDefinition[] };
+    const context = { agent: { id: actor.agentId, workspaceId, metadata }, signal: new AbortController().signal };
+    return new Map(opened.tools.map(tool => [tool.name, (input: unknown) => tool.execute(input as never, context as never) as Promise<{ isError?: boolean; structuredContent?: unknown }>]));
+  }
+  async function descriptions(actor: TeamActor): Promise<Map<string, string>> {
+    const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
+    const dispose = registerTeamAgentTools({
+      addHook(name: string, handler: (payload: never, context: never) => Promise<unknown>) { hooks.set(name, handler); return () => { hooks.delete(name); }; },
+    } as never, async () => ({ store, operations }));
+    t.after(dispose);
+    const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: actor.sessionId, kind: actor.kind } };
+    const opened = await hooks.get("agent.open.before")!({ request: { agentId: actor.agentId, workspaceId, metadata, purpose: "interactive", tools: [] } } as never, {} as never) as { tools: AgentToolDefinition[] };
+    return new Map(opened.tools.map(tool => [tool.name, tool.description]));
+  }
+  return { file, store, operations, read, team, leader, actorOf, idle, agents, launched, dispatched, tools, descriptions,
+    failCreate: (sessionId: string | null) => { failCreate = sessionId; } };
+}
+
+const request = (requestId: string, roleId: string, task = "Check item " + requestId) => ({ requestId, roleId, task, placement: { kind: "team" as const } });
+const member = (id: string, status: TeamMember["status"], roleId = owner.id): TeamMember => ({
+  id, agentId: status === "queued" || status === "cancelled" ? null : "agent-" + id, workspaceId: "workspace",
+  status, createdAt: "2026-12-12T00:00:00.000Z", ai, roleId, parentMemberId: null, task: "Task " + id,
+});
+
+test("a role without staffing is a pool role; only pool and single are accepted", () => {
+  const legacy = TeamRoleSchema.parse({ id: "r", name: "R", instructions: "", ai, permissions });
+  assert.equal("staffing" in legacy, false);
+  assert.equal(roleStaffing(legacy), "pool");
+  assert.equal(roleStaffing(TeamRoleSchema.parse({ ...legacy, staffing: "single" })), "single");
+  assert.equal(roleStaffing(TeamRoleSchema.parse({ ...legacy, staffing: "pool" })), "pool");
+  assert.equal(TeamRoleSchema.safeParse({ ...legacy, staffing: "captain" }).success, false);
+});
+
+test("a single role is held by a live member; failed, missing and ended members free it", () => {
+  const team = { composition, leader: null, members: [] as TeamMember[] };
+  for (const status of ["queued", "creating", "creation-failed", "running", "blocked", "idle"] as const) {
+    assert.equal(liveSingleRoleMember({ ...team, members: [member("m", status)] }, owner.id)?.id, "m", status);
+  }
+  for (const status of ["failed", "missing", "archived", "removed", "cancelled"] as const) {
+    assert.equal(liveSingleRoleMember({ ...team, members: [member("m", status)] }, owner.id), undefined, status);
+  }
+  // A pool role never has a holder, however many members are running.
+  assert.equal(liveSingleRoleMember({ ...team, members: [member("a", "running", verifier.id), member("b", "idle", verifier.id)] }, verifier.id), undefined);
+  assert.equal(liveSingleRoleMember(team, "unknown"), undefined);
+  // Several holders (a missing member that came back): the newest one is the role's member.
+  assert.equal(liveSingleRoleMember({ ...team, members: [member("old", "idle"), member("new", "running")] }, owner.id)?.id, "new");
+  // A queued reservation from a replaced lead can never start, so it does not hold the role.
+  const lead = { agentId: "agent-new-lead" };
+  const orphan = { ...member("q", "queued"), parentAgentId: "agent-old-lead" };
+  assert.equal(liveSingleRoleMember({ ...team, leader: lead, members: [orphan] }, owner.id), undefined);
+  assert.equal(liveSingleRoleMember({ ...team, leader: lead, members: [{ ...orphan, parentAgentId: lead.agentId }] }, owner.id)?.id, "q");
+  // A creation already under way may have an agent; it keeps holding until reconciled.
+  assert.equal(liveSingleRoleMember({ ...team, leader: lead, members: [{ ...orphan, status: "creating", agentId: null }] }, owner.id)?.id, "q");
+});
+
+test("a team file saved before staffing existed loads unchanged and reads every role as pool", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "atrium-role-legacy-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, "teams.json");
+  const legacyRole = { id: "dev", name: "Dev", instructions: "", ai, permissions };
+  const created = createTeamStore(file, hostId);
+  saved(await created.create({ id: "old", projectId, workspaceId: null, composition: { ...composition, roles: [legacyRole] } }) as TeamOperationResult);
+  // The file as an older plugin wrote it: no staffing anywhere.
+  const raw = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(JSON.stringify(raw).includes("staffing"), false);
+  await writeFile(file, JSON.stringify(raw));
+  const reloaded = createTeamStore(file, hostId);
+  const team = (await reloaded.get("old"))!;
+  assert.equal(roleStaffing(team.composition.roles[0]), "pool");
+  // Saving "pool" writes nothing, so a file stays readable by the previous version.
+  saved(await reloaded.saveDraft("old", team.revision, { ...team.composition, roles: [{ ...legacyRole, staffing: "pool" }] }) as TeamOperationResult);
+  assert.equal((await readFile(file, "utf8")).includes("staffing"), false);
+  const next = (await reloaded.get("old"))!;
+  saved(await reloaded.saveDraft("old", next.revision, { ...next.composition, roles: [{ ...legacyRole, staffing: "single" }] }) as TeamOperationResult);
+  assert.match(await readFile(file, "utf8"), /"staffing":"single"/);
+  assert.equal(roleStaffing((await reloaded.get("old"))!.composition.roles[0]), "single");
+});
+
+test("a second request for a live single role is refused with that member's session ID; the same request ID still retries", async t => {
+  const f = await fixture(t);
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.equal(f.launched.filter(entry => entry.kind === "member").length, 1);
+  // Retrying the same request is idempotent and never a refusal.
+  team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.equal(team.members.length, 1);
+  assert.deepEqual(await f.operations.requestMember(f.leader, request("owner-2", owner.id)), { status: "error", code: "role-has-member" });
+  assert.equal((await f.read()).members.length, 1);
+  // The agent tool tells the caller where to send the work instead.
+  const tool = (await f.tools(f.leader)).get("team_request_member")!;
+  const refused = await tool(request("owner-3", owner.id));
+  assert.equal(refused.isError, true);
+  const content = refused.structuredContent as { status: string; code: string; sessionId: string; guidance: string };
+  assert.equal(content.code, "role-has-member");
+  assert.equal(content.sessionId, "owner-1");
+  assert.match(content.guidance, /team_message/);
+  // A pool role keeps today's behaviour: every request starts a new member.
+  saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
+  team = saved(await f.operations.requestMember(f.leader, request("check-2", verifier.id)));
+  assert.equal(team.members.filter(entry => entry.roleId === verifier.id).length, 2);
+});
+
+test("an ended single member frees its role for a new member", async t => {
+  const f = await fixture(t);
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  f.idle("owner-1");
+  team = saved(await f.operations.sessionCommand(teamId, "owner-1", "archive"));
+  assert.equal(team.members[0].status, "archived");
+  team = saved(await f.operations.requestMember(f.leader, request("owner-2", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "owner-2")?.status, "running");
+});
+
+test("team_message accepts a member's agent ID and delivers to its team session", async t => {
+  const f = await fixture(t);
+  const team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  f.idle("owner-1");
+  const agentId = team.members[0].agentId!;
+  saved(await f.operations.communicate(f.leader, agentId, "Follow-up work", "follow-up-1"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "owner-1");
+  assert.equal(f.dispatched.at(-1)?.message, "Follow-up work");
+  // The same through the agent tool, and a member may reach the lead by its agent ID.
+  f.idle("owner-1");
+  const message = (await f.tools(f.leader)).get("team_message")!;
+  assert.equal((await message({ sessionId: agentId, message: "Second follow-up", messageId: "follow-up-2" })).isError, undefined);
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "owner-1");
+  const ownerActor = f.actorOf(team, "owner-1", "member");
+  saved(await f.operations.communicate(ownerActor, team.leader!.agentId!, "Report", "report-1"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, team.leader!.id);
+  // Unknown IDs and the sender's own agent ID are still refused.
+  assert.deepEqual(await f.operations.communicate(f.leader, "00000000-0000-4000-8000-000000000000", "x", "x-1"), { status: "error", code: "session-unavailable" });
+  assert.deepEqual(await f.operations.communicate(f.leader, f.leader.agentId, "x", "x-2"), { status: "error", code: "invalid-state" });
+});
+
+test("tool descriptions route follow-up work to team_message and the roster shows each role's staffing", async t => {
+  const f = await fixture(t);
+  const described = await f.descriptions(f.leader);
+  const requestMember = described.get("team_request_member")!;
+  assert.doesNotMatch(requestMember, /Use a new request ID for each unique assignment/);
+  assert.match(requestMember, /follow-up work .* send team_message to that member's session ID/i);
+  assert.match(requestMember, /Reuse a request ID only to retry the same request/);
+  assert.match(requestMember, /staffing is "single".*role-has-member/);
+  assert.match(described.get("team_message")!, /An agent ID of a session in this team is also accepted/);
+  const roster = await (await f.tools(f.leader)).get("team_roster")!({});
+  const roles = (roster.structuredContent as { result: { roles: { id: string; staffing: string }[] } }).result.roles;
+  assert.deepEqual(roles.map(role => [role.id, role.staffing]), [["verifier", "pool"], ["owner", "single"], ["captain", "pool"]]);
+});
+
+test("planner, lead and member prompts carry the staffing, follow-up and report-to rules", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "atrium-role-planner-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const f = await fixture(t);
+  // Planner prompt (reserved when the planner starts on a draft).
+  const draftStore = createTeamStore(join(folder, "teams.json"), hostId);
+  await draftStore.create({ id: teamId, projectId, workspaceId: null, composition });
+  const planning = createTeamOperations({
+    hostId, store: draftStore, adapter: { async ensureTeamWorkspace() { return workspaceId; }, async createSession(r: TeamSessionCreate) { return { agentId: plannedAgentId(hostId, r.teamId, r.sessionId), workspaceId, status: "running" }; }, async reconcileSession() { return null; } } as unknown as ReturnType<typeof createTeamSessionAdapter>,
+    async readProviderCatalog() { return []; }, async validateScope() {},
+  });
+  const planner = saved(await planning.startPlanner(teamId, 0)).planner!.launchPrompt!;
+  assert.match(planner, /staffing/);
+  assert.match(planner, /"single".*follow-up work goes to the same member/);
+  assert.match(planner, /"pool".*judged independently or run in parallel/);
+  assert.match(planner, /include the roles those sub-members will use/);
+
+  const lead = f.launched.find(entry => entry.kind === "leader")!.prompt!;
+  assert.match(lead, /Send follow-up work .* with team_message/);
+  assert.match(lead, /Request a new member only when the work must be judged independently or run in parallel/);
+  assert.match(lead, /role-has-member/);
+
+  // A member requested by the lead reports to the current lead, not a session ID that a lead replacement would make stale.
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  const ownerPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "owner-1")!.prompt!)!;
+  assert.match(ownerPrompt.common, /Report to: the current team lead \(leader\.id in team_roster\)/);
+  assert.match(ownerPrompt.common, /follow-up work .* arrives in this same session/);
+  assert.equal(ownerPrompt.assignment, `Role: ${owner.name}\n\nRole instructions: ${owner.instructions}\n\nTask: Check item owner-1`);
+  saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
+  const poolPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "check-1")!.prompt!)!;
+  assert.match(poolPrompt.common, /Report to: the current team lead/);
+  assert.doesNotMatch(poolPrompt.common, /arrives in this same session/);
+  // A sub-member requested by a delegating member reports to that member's session.
+  team = saved(await f.operations.requestMember(f.leader, request("captain-1", captain.id)));
+  const captainActor = f.actorOf(team, "captain-1", "member");
+  saved(await f.operations.requestMember(captainActor, request("sub-1", verifier.id)));
+  const subPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "sub-1")!.prompt!)!;
+  assert.match(subPrompt.common, /Report to: captain-1 \(Captain\), the team member that requested this task/);
+});
+
+type ToolContent = { status: string; code: string; sessionId?: string; pendingRequestId?: string; guidance?: string };
+const fail = (f: Awaited<ReturnType<typeof fixture>>, id: string) => f.agents.set(id, { ...f.agents.get(id)!, status: "failed" });
+
+test("verifier (1): a message cannot revive a failed single member while another member holds the role", async t => {
+  const f = await fixture(t);
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  const firstAgent = team.members[0].agentId!;
+  fail(f, "owner-1");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[0].status, "failed");
+  team = saved(await f.operations.requestMember(f.leader, request("owner-2", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "owner-2")?.status, "running");
+  f.idle("owner-2");
+  const sent = f.dispatched.length;
+  assert.deepEqual(await f.operations.communicate(f.leader, "owner-1", "More work", "more-1"), { status: "error", code: "role-has-member" });
+  assert.deepEqual(await f.operations.communicate(f.leader, firstAgent, "More work", "more-2"), { status: "error", code: "role-has-member" });
+  assert.equal(f.dispatched.length, sent);
+  assert.equal((await f.read()).members[0].status, "failed");
+  // The tool answer names the member that holds the role now.
+  const refused = await (await f.tools(f.leader)).get("team_message")!({ sessionId: "owner-1", message: "More work", messageId: "more-3" });
+  assert.equal(refused.isError, true);
+  const content = refused.structuredContent as ToolContent;
+  assert.equal(content.code, "role-has-member");
+  assert.equal(content.sessionId, "owner-2");
+  assert.match(content.guidance!, /team_message/);
+  // A failed member that comes back (missing, then observed again) is still not the role's member.
+  f.idle("owner-1");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members[0].status, "idle");
+  assert.equal(liveSingleRoleMember(team, owner.id)?.id, "owner-2");
+  assert.deepEqual(await f.operations.communicate(f.leader, "owner-1", "More work", "more-4"), { status: "error", code: "role-has-member" });
+  saved(await f.operations.communicate(f.leader, "owner-2", "More work", "more-5"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "owner-2");
+  // With no other holder, a failed single member is still resumed by a message (it becomes the holder again).
+  // Pool roles are unaffected: a failed pool member is resumed by a message as before.
+  saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
+  fail(f, "check-1");
+  saved(await f.operations.refreshTeam(teamId));
+  saved(await f.operations.communicate(f.leader, "check-1", "Retry the check", "check-retry"));
+  assert.equal(f.dispatched.at(-1)?.target.sessionId, "check-1");
+});
+
+test("verifier (2): an unstarted single reservation says to wait; freed capacity starts it", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "owner-1")?.status, "queued");
+  const refused = await (await f.tools(f.leader)).get("team_request_member")!(request("owner-2", owner.id));
+  const content = refused.structuredContent as ToolContent;
+  assert.equal(content.code, "role-has-member");
+  // No session can receive a message yet, so none is offered as a target.
+  assert.equal(content.sessionId, undefined);
+  assert.equal(content.pendingRequestId, "owner-1");
+  assert.match(content.guidance!, /has not started/);
+  assert.match(content.guidance!, /same requestId and task/);
+  // The pending reservation can be retried with its own request ID.
+  team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "owner-1")?.status, "queued");
+  f.idle("check-1");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members.find(entry => entry.id === "owner-1")?.status, "running");
+  const started = await (await f.tools(f.leader)).get("team_request_member")!(request("owner-2", owner.id));
+  assert.equal((started.structuredContent as ToolContent).sessionId, "owner-1");
+});
+
+test("verifier (2): a single reservation queued by a replaced lead frees the role for the new lead", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
+  saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
+  let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  const replacement = f.actorOf(team, team.leader!.id, "leader");
+  f.idle("check-1");
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  // Queued work never silently takes the new lead as its parent (existing rule), so it stays queued
+  // and its old request ID stays the old lead's.
+  assert.equal(team.members.find(entry => entry.id === "owner-1")?.status, "queued");
+  assert.deepEqual(await f.operations.requestMember(replacement, request("owner-1", owner.id)), { status: "error", code: "request-conflict" });
+  // It can never start, so it no longer holds the role: the new lead can assign the work again.
+  assert.equal(liveSingleRoleMember(team, owner.id), undefined);
+  team = saved(await f.operations.requestMember(replacement, request("owner-2", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "owner-2")?.status, "running");
+  assert.equal(team.members.find(entry => entry.id === "owner-2")?.parentAgentId, replacement.agentId);
+  assert.equal(liveSingleRoleMember(team, owner.id)?.id, "owner-2");
+  // The orphaned reservation still cannot start, so the role keeps one running member.
+  f.idle("owner-2");
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.equal(team.members.find(entry => entry.id === "owner-1")?.status, "queued");
+});
+
+test("verifier (3): a role with two live members cannot be switched to single; with one it can", async t => {
+  const f = await fixture(t);
+  saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
+  let team = saved(await f.operations.requestMember(f.leader, request("check-2", verifier.id)));
+  const toSingle = (roleId: string) => ({ ...composition, roles: composition.roles.map(role => role.id === roleId ? { ...role, staffing: "single" as const } : role) });
+  assert.deepEqual(await f.operations.updateComposition(teamId, team.revision, toSingle(verifier.id)), { status: "error", code: "role-has-member" });
+  assert.equal(roleStaffing((await f.read()).composition.roles[0]), "pool");
+  // Once only one member is live the switch is allowed, and that member holds the role.
+  f.idle("check-2");
+  team = saved(await f.operations.sessionCommand(teamId, "check-2", "archive"));
+  team = saved(await f.operations.updateComposition(teamId, team.revision, toSingle(verifier.id)));
+  assert.equal(roleStaffing(team.composition.roles[0]), "single");
+  assert.equal(liveSingleRoleMember(team, verifier.id)?.id, "check-1");
+});
+
+test("verifier (4): a creation-failed holder is retried by its own request ID; messages to it explain why", async t => {
+  const f = await fixture(t);
+  f.failCreate("owner-1");
+  await f.operations.requestMember(f.leader, request("owner-1", owner.id));
+  assert.equal((await f.read()).members[0].status, "creation-failed");
+  const tools = await f.tools(f.leader);
+  const refused = (await tools.get("team_request_member")!(request("owner-2", owner.id))).structuredContent as ToolContent;
+  assert.equal(refused.code, "role-has-member");
+  assert.equal(refused.sessionId, undefined);
+  assert.equal(refused.pendingRequestId, "owner-1");
+  assert.match(refused.guidance!, /creation failed or is still in progress/);
+  assert.match(refused.guidance!, /same requestId and task/);
+  // A message cannot reach it yet; the answer says the same thing instead of a bare refusal.
+  const message = (await tools.get("team_message")!({ sessionId: "owner-1", message: "next", messageId: "m-1" })).structuredContent as ToolContent;
+  assert.equal(message.code, "session-unavailable");
+  assert.equal(message.pendingRequestId, "owner-1");
+  assert.match(message.guidance!, /same requestId and task/);
+  f.failCreate(null);
+  const team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.equal(team.members[0].status, "running");
+});
+
+test("re-verify ①: a reservation orphaned by a lead replacement takes no total-limit slot and says it will never start", async t => {
+  const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1, totalMembers: 2 } });
+  saved(await f.operations.requestMember(f.leader, request("busy", verifier.id)));
+  let team = saved(await f.operations.requestMember(f.leader, request("old", owner.id)));
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  f.idle("busy");
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  const lead = f.actorOf(team, team.leader!.id, "leader");
+  const message = (await (await f.tools(lead)).get("team_message")!({ sessionId: "old", message: "next", messageId: "m" })).structuredContent as ToolContent;
+  assert.equal(message.code, "session-unavailable");
+  assert.equal(message.pendingRequestId, "old");
+  assert.doesNotMatch(message.guidance!, /starts on its own/);
+  assert.match(message.guidance!, /will never start/);
+  assert.match(message.guidance!, /ask the user to cancel \(archive\) it/i);
+  assert.match(message.guidance!, /new requestId/);
+  // The new lead can reassign at once: the orphan holds neither the role nor the last lifetime slot.
+  team = saved(await f.operations.requestMember(lead, request("new", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "new")?.status, "running");
+  assert.equal(team.members.find(entry => entry.id === "old")?.status, "queued");
+});
+
+test("re-verify ②: a creation-failed reservation from a replaced lead keeps the role and names the recovery that works", async t => {
+  const f = await fixture(t);
+  f.failCreate("old");
+  await f.operations.requestMember(f.leader, request("old", owner.id));
+  let team = await f.read();
+  assert.equal(team.members[0].status, "creation-failed");
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  const lead = f.actorOf(team, team.leader!.id, "leader");
+  const tools = await f.tools(lead);
+  // The creation may have produced an agent the SDK has not reported, so the role stays held.
+  const refused = (await tools.get("team_request_member")!(request("new", owner.id))).structuredContent as ToolContent;
+  assert.equal(refused.code, "role-has-member");
+  assert.equal(refused.pendingRequestId, "old");
+  assert.doesNotMatch(refused.guidance!, /Retry team_request_member with the same requestId/);
+  assert.match(refused.guidance!, /requester was replaced/);
+  assert.match(refused.guidance!, /ask the user to cancel \(archive\) it/i);
+  const message = (await tools.get("team_message")!({ sessionId: "old", message: "next", messageId: "m" })).structuredContent as ToolContent;
+  assert.match(message.guidance!, /ask the user to cancel \(archive\) it/i);
+  // Following that guidance works: archiving reconciles the reservation, then a new ID runs.
+  saved(await f.operations.sessionCommand(teamId, "old", "archive"));
+  team = saved(await f.operations.requestMember(lead, request("new", owner.id)));
+  assert.equal(team.members.find(entry => entry.id === "new")?.status, "running");
+});

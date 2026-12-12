@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import * as proposalLogic from "../client/team/proposal-logic.ts";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
-import { DEFAULT_TEAM_LIMITS, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
+import { DEFAULT_TEAM_LIMITS, roleStaffing, teamMemberCounts, type TeamRecord, type TeamMember, type TeamSession } from "../shared/team/model.ts";
 import * as operations from "../shared/team/operations-rpc.ts";
 import * as rpc from "../shared/team/rpc.ts";
 import * as logic from "../client/team/management-logic.ts";
@@ -159,7 +159,7 @@ function setup(teamData = team()) {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsCard: "SettingsCard", SettingsSection: "SettingsSection", ScrollView: "ScrollView" },
       "../../shared/team/operations-rpc": operations,
-      "../../shared/team/model": { teamMemberCounts },
+      "../../shared/team/model": { roleStaffing, teamMemberCounts },
       "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
       "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus" }, "./proposal-logic": proposalLogic,
@@ -334,7 +334,7 @@ test("closing progress reads scoped diagnostics and only retries transient failu
 
 test("operating overview distinguishes unassigned roles from real sessions and hides technical configuration initially", () => {
   const active = team();
-  active.composition.roles.push({ ...role, id: "design", name: "UX designer" });
+  active.composition.roles.push({ ...role, id: "design", name: "UX designer", staffing: "single" });
   const h = setup(active);
   const first = h.view.tree();
   assert.equal(findAll(first, el => typeName(el) === "SessionCard").length, 0);
@@ -343,6 +343,8 @@ test("operating overview distinguishes unassigned roles from real sessions and h
   assert.equal(findAll(first, el => typeName(el) === "TeamConfigurationSummary").length, 0);
   h.map().onSelect({ kind: "role", id: "design" });
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "Note" && el.props.children === "waitingRole").length, 1);
+  // The role's staffing is shown with its other approved settings.
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "Detail" && el.props.label === "staffing")[0]?.props.value, "staffingSingle");
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard").length, 0);
   h.map().onSelect({ kind: "session", id: active.members[0].id });
   assert.equal(findAll(h.view.tree(), el => typeName(el) === "SessionCard")[0]!.props.entry.session.id, active.members[0].id);

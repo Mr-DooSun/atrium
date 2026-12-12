@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Pressable, Text, View } from "react-native";
 import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import type { TeamRecord } from "../../shared/team/model";
+import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
 import { teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
 import { ROW, TITLE_LINE, type Palette } from "../look";
 import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
 import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "./status";
-import { teamSessionPresentation } from "./sidebar-logic";
+import { taskSummary, teamSessionPresentation } from "./sidebar-logic";
 import { SPACE, TYPE } from "../tokens";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
@@ -82,25 +82,27 @@ function roleTitle(view: TeamAgentView, t: (key: "leader" | "previousLeader" | "
     : view.kind === "planner" ? t("planner") : view.role?.name ?? t("role");
 }
 
-export function useTeamRowPresentation(view: TeamAgentView | undefined, title: string | null | undefined, inOwnTeam: boolean, mergedLeader = false) {
+export function useTeamRowPresentation(view: TeamAgentView | undefined, title: string | null | undefined, inOwnTeam: boolean, mergedLeader = false, inRoleGroup = false) {
   const { t } = useTranslation(teamText);
-  return view ? teamSessionPresentation(title, view, roleTitle(view, t), inOwnTeam, mergedLeader) : undefined;
+  return view ? teamSessionPresentation(title, view, roleTitle(view, t), inOwnTeam, mergedLeader, inRoleGroup) : undefined;
 }
 
-/** The words a team row adds under its title; empty when the title and status mark already say it. */
-export function useTeamAnnotationParts(view: TeamAgentView | undefined, rowTitle?: string, customName?: string, inOwnTeam = false): string[] {
+/** The words a team row adds under its title; empty when the title and status mark already say it.
+ * A row inside a role group is titled by its request ID, so it says what that request was for. */
+export function useTeamAnnotationParts(view: TeamAgentView | undefined, rowTitle?: string, customName?: string, inOwnTeam = false, inRoleGroup = false): string[] {
   const { t } = useTranslation(teamText);
   if (!view) return [];
   const role = roleTitle(view, t);
   const state = view.session.status;
-  const parts = (inOwnTeam ? [customName ?? ""] : [view.team.composition.name, role]).filter((part, i, all) => !!part && part !== rowTitle && all.indexOf(part) === i);
+  const task = inRoleGroup && inOwnTeam && "task" in view.session ? taskSummary(view.session.task) : "";
+  const parts = (inOwnTeam ? [task, customName ?? ""] : [view.team.composition.name, role]).filter((part, i, all) => !!part && part !== rowTitle && all.indexOf(part) === i);
   // Idle and running already show in the row's status orb; only states that need attention get words.
   if (!QUIET_SESSION_STATES.has(state)) parts.push(t(TEAM_SESSION_STATUS[state]));
   return parts;
 }
 
-export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, p }: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; p: Palette }) {
-  const parts = useTeamAnnotationParts(view, rowTitle, customName, inOwnTeam);
+export function TeamAnnotation({ view, rowTitle, customName, inOwnTeam = false, inRoleGroup = false, p }: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; inRoleGroup?: boolean; p: Palette }) {
+  const parts = useTeamAnnotationParts(view, rowTitle, customName, inOwnTeam, inRoleGroup);
   const state = view.session.status;
   const color = ["failed", "creation-failed", "missing"].includes(state) ? p.danger : state === "running" || state === "creating" ? p.running : state === "blocked" ? p.warning : p.muted;
   // The row title already names the team or role when Paseo displays that same name.
@@ -140,6 +142,27 @@ export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
       {customName ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.muted, flexShrink: 3 }}>{customName}</Text> : null}
       {extra ? <View style={{ minWidth: 0, flexShrink: 3, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{extra}</View> : null}
     </View>
+  );
+}
+
+/** The heading of a role group: "Role ×N" and how many of them are running or done. It only folds
+ * the group; it has no menu, archive or drag of its own (the rows under it keep theirs). */
+export function TeamRoleGroupHeading({ role, count, counts, open, p }: {
+  role: Pick<TeamRole, "name">; count: number; counts: { running: number; done: number }; open: boolean; p: Palette;
+}) {
+  const { t } = useTranslation(teamText);
+  const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
+  return (
+    <>
+      <View style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+        <Icon name="Users" size={13} color={p.muted} />
+        <Text selectable={false} numberOfLines={1} style={{ fontSize: 14, lineHeight: TITLE_LINE, color: p.foreground, flexShrink: 1 }}>{`${role.name} ×${count}`}</Text>
+        {summary ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: counts.running ? p.running : p.muted, flexShrink: 2 }}>{summary}</Text> : null}
+      </View>
+    </>
   );
 }
 

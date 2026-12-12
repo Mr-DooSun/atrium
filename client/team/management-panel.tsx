@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { useRpc, useTranslation, useWorkspace, useWorkspaces, type PluginAgentPanelProps, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamClosureIssue, type TeamOperationResult } from "../../shared/team/operations-rpc";
-import { teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
+import { roleStaffing, teamMemberCounts, type AiSelection, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { Action, Field, Note } from "./controls";
 import { ActionMenu, TeamCompactContext } from "./menu";
@@ -80,6 +80,7 @@ function TeamConfigurationSummary({ team, p, providers }: { team: TeamRecord; p:
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
           <Detail label={t("canDelegate")} value={t(role.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
           <Detail label={t("canCreateWorktree")} value={t(role.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
+          <Detail label={t("staffing")} value={t(roleStaffing(role) === "single" ? "staffingSingle" : "staffingPool")} p={p} />
         </View>
       </View>)}
       {team.composition.roles.length === 0 && <Note p={p}>{t("noRoles")}</Note>}
@@ -372,6 +373,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
       <Detail label={t("canDelegate")} value={t(selectedRole.permissions.canDelegate ? "permissionAllowed" : "permissionDenied")} p={p} />
       <Detail label={t("canCreateWorktree")} value={t(selectedRole.permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")} p={p} />
+      <Detail label={t("staffing")} value={t(roleStaffing(selectedRole) === "single" ? "staffingSingle" : "staffingPool")} p={p} />
     </>}
   </>;
   return <View onLayout={event => { const next = Math.floor(event.nativeEvent.layout.width); if (next > 0 && next !== width) setWidth(next); }} style={{ gap: SPACE.xl }}>

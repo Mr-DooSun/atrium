@@ -8,6 +8,18 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Choose a staffing mode for each agent team role: `pool` (default, each request starts a new member, as before) or `single` (one member keeps the role and receives follow-up work by message). The planner suggests `single` for roles that carry context such as implementation, and `pool` for independent verification; the review screen has a "one member only" switch. Existing team files keep working unchanged.
+- Group members of the same role under one parent into a single sidebar row, `Role ×N` with running and done counts. Inside the group each member shows its request ID and the first line of its task; groups with nothing running start collapsed.
+
+### Changed
+
+- Tell team leads to send follow-up work on something a member already did to that member with `team_message`, and to request new members only for independent or parallel work. Members are told whom to report to.
+- `team_message` now also accepts a team member's agent ID, not only its team session ID, so follow-ups no longer fail with `session-unavailable`.
+- A request for a `single` role that already has a member is refused with `role-has-member` and that member's session ID, or with the pending request and what to do while it has not started. Reservations left by a replaced lead no longer block reassignment or hold a lifetime member slot when they can never start.
+- Rollback caution: if any role uses `single`, rolling back to Atrium 0.23.0 or earlier cannot read the team file at all (every team on that host), because older versions validate the file strictly. Teams that only use the default `pool` are unaffected.
+
 ## [0.23.0] - 2026-12-12
 
 ### Added

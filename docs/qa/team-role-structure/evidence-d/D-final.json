@@ -1,0 +1,130 @@
+[
+  {
+    "id": "c15a220d-0a49-4aff-a4dd-b0cabce52579",
+    "shortId": "c15a220",
+    "name": "개별 파일 검증 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-84635237177280c9",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T16:46:28.573Z",
+    "updatedAt": "2026-12-11T16:46:48.738Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj7tm0r7l6r",
+      "atrium.team-session-id": "d-verifier-3",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "verifier",
+      "paseo.parent-agent-id": "5621ddff-574f-4da5-b667-025806fdcf77"
+    },
+    "workspaceId": "wks_84635237177280c9"
+  },
+  {
+    "id": "720e9a4e-e17f-481e-b794-08e8c5159aa3",
+    "shortId": "720e9a4",
+    "name": "개별 파일 검증 담당",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-84635237177280c9",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T16:46:23.850Z",
+    "updatedAt": "2026-12-11T16:46:42.323Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj7tm0r7l6r",
+      "atrium.team-session-id": "d-verifier-2",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "verifier",
+      "paseo.parent-agent-id": "5621ddff-574f-4da5-b667-025806fdcf77"
+    },
+    "workspaceId": "wks_84635237177280c9"
+  },
+  {
+    "id": "5621ddff-574f-4da5-b667-025806fdcf77",
+    "shortId": "5621ddf",
+    "name": "반장형 검증 위임·집계",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-84635237177280c9",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T16:46:13.024Z",
+    "updatedAt": "2026-12-11T16:47:01.384Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj7tm0r7l6r",
+      "atrium.team-session-id": "d-captain-1",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "captain",
+      "paseo.parent-agent-id": "282eb7b5-c26c-4276-a118-e9958c3cd8de"
+    },
+    "workspaceId": "wks_84635237177280c9"
+  },
+  {
+    "id": "48c337f5-6745-40f6-82dc-12b23e9b1251",
+    "shortId": "48c337f",
+    "name": "담당자형 README 검증",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-84635237177280c9",
+    "created": "1 minutes ago",
+    "createdAt": "2026-12-11T16:46:07.194Z",
+    "updatedAt": "2026-12-11T16:47:13.465Z",
+    "lastUserMessageAt": null,
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj7tm0r7l6r",
+      "atrium.team-session-id": "d-owner-1",
+      "atrium.team-kind": "member",
+      "atrium.team-role-id": "owner",
+      "paseo.parent-agent-id": "282eb7b5-c26c-4276-a118-e9958c3cd8de"
+    },
+    "workspaceId": "wks_84635237177280c9"
+  },
+  {
+    "id": "282eb7b5-c26c-4276-a118-e9958c3cd8de",
+    "shortId": "282eb7b",
+    "name": "D 혼합 검증 시험",
+    "provider": "codex/gpt-6.2-sol",
+    "thinking": "low",
+    "status": "idle",
+    "cwd": "/private/tmp/atrium-role-experiment-baseline/worktrees/16v166qo/wks-84635237177280c9",
+    "created": "2 minutes ago",
+    "createdAt": "2026-12-11T16:45:49.301Z",
+    "updatedAt": "2026-12-11T16:47:43.677Z",
+    "lastUserMessageAt": "2026-12-11T16:45:49.724Z",
+    "archivedAt": null,
+    "backgroundWork": {
+      "count": 0
+    },
+    "background": false,
+    "labels": {
+      "atrium.team-id": "gmxj7tm0r7l6r",
+      "atrium.team-session-id": "0d18ac6b-6d29-4ecc-9429-b1d03e542515",
+      "atrium.team-kind": "leader"
+    },
+    "workspaceId": "wks_84635237177280c9"
+  }
+]

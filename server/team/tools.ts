@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, reservationParentReplaced, roleStaffing, type TeamMember, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -34,12 +34,32 @@ function scopedActor(teams: readonly TeamRecord[], agentId: string, workspaceId:
   return actor && actor.sessionId === data.sessionId && actor.kind === data.kind ? actor : null;
 }
 
-function answer(result: TeamOperationResult, project: (team: TeamRecord) => unknown = team => ({ teamId: team.id })): AgentToolResult {
+/** Extra fields on an error tell the agent what to do next (for example which session to message). */
+type ErrorDetails = { sessionId?: string; pendingRequestId?: string; guidance?: string };
+
+function answer(result: TeamOperationResult, project: (team: TeamRecord) => unknown = team => ({ teamId: team.id }), details: ErrorDetails = {}): AgentToolResult {
   if (result.status === "saved") {
     return { structuredContent: { status: "saved", result: project(result.team) } };
   }
-  return { isError: true, structuredContent: { status: result.status, ...(result.status === "error" ? { code: result.code } : {}) } };
+  return { isError: true, structuredContent: { status: result.status, ...(result.status === "error" ? { code: result.code, ...details } : {}) } };
 }
+
+const ROLE_HAS_MEMBER_GUIDANCE = "This role keeps one member. Send the work to sessionId with team_message instead of requesting a new member.";
+
+/** What an agent can actually do about a member: message it once it has a session, otherwise
+ * wait for the queue or retry its own request. A pending member is never offered as a sessionId. */
+function memberGuidance(team: TeamRecord, member: TeamMember, single: boolean): ErrorDetails {
+  const prefix = single ? "This role keeps one member. " : "";
+  if (member.agentId && ["running", "blocked", "idle"].includes(member.status)) return { sessionId: member.id, guidance: ROLE_HAS_MEMBER_GUIDANCE };
+  // Its requester was replaced: the launch is never retried under a new parent, so neither the
+  // same requestId nor waiting helps. Only cancelling it (which reconciles any created agent) does.
+  if (reservationParentReplaced(team, member)) return { pendingRequestId: member.id, guidance: member.status === "queued"
+    ? `${prefix}Request ${member.id} was queued by a requester that has since been replaced, so it will never start. Ask the user to cancel (archive) it in the team screen if it is still listed, and request the work again with a new requestId.`
+    : `${prefix}Request ${member.id} has not started and its requester was replaced before its creation was confirmed, so it cannot be retried from here. Ask the user to cancel (archive) it in the team screen, then request the work again with a new requestId.` };
+  if (member.status === "queued") return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: it is queued until a concurrency slot frees and then starts on its own. After it starts, send work to session ${member.id} with team_message. Retrying team_request_member with the same requestId and task only re-checks the queue.` };
+  return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: its creation failed or is still in progress. Retry team_request_member with the same requestId and task to start it, then send work to session ${member.id} with team_message.` };
+}
+const CONCURRENT_LIMIT_GUIDANCE = "The approved concurrency limit is reached. Retry with the same messageId after a running member finishes.";
 
 function roster(team: TeamRecord) {
   return {
@@ -49,7 +69,7 @@ function roster(team: TeamRecord) {
     // An unchosen lead is the planner's selection copied into the slot, so it is omitted as well.
     leaderAi: isLeaderUnchosen(team.composition) ? null : team.composition.leaderAi, leaderAiSource: leaderAiSource(team.composition),
     leaderInstructions: team.composition.leaderInstructions,
-    roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions })),
+    roles: team.composition.roles.map(role => ({ id: role.id, name: role.name, instructions: role.instructions, ai: role.ai, permissions: role.permissions, staffing: roleStaffing(role) })),
     leader: team.leader ? { id: team.leader.id, status: team.leader.status, workspaceId: team.leader.workspaceId } : null,
     members: team.members.map(member => ({
       id: member.id, roleId: member.roleId, parentMemberId: member.parentMemberId, status: member.status,
@@ -63,6 +83,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
     context: AgentToolContext,
     operation: (operations: OperationContext["operations"], actor: TeamActor) => Promise<TeamOperationResult>,
     project?: (team: TeamRecord, operations: OperationContext["operations"]) => unknown | Promise<unknown>,
+    explain?: (code: string, store: TeamStore, actor: TeamActor) => Promise<ErrorDetails>,
   ): Promise<AgentToolResult> {
     if (context.signal.aborted || context.agent.id !== expected.agentId)
       return answer({ status: "error", code: "session-unavailable" });
@@ -77,6 +98,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
         const projected = await project(result.team, operations);
         return answer(result, () => projected);
       }
+      if (result.status === "error" && explain) return answer(result, undefined, await explain(result.code, store, actor));
       return answer(result);
     } catch (error) { return answer(operationFailure(error)); }
   }
@@ -108,7 +130,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
     readRoster,
     defineAgentTool({
       name: "team_request_member",
-      description: "Request an approved role for a task within the authorized software project. Use a new request ID for each unique assignment, and reuse it for retries. A request may be queued while the approved concurrency limit is reached.",
+      description: "Request a new member of an approved role for a task within the authorized software project. Each request starts a new agent with fresh context; use it for work that must be judged independently or run in parallel. For follow-up work on something a member already did, send team_message to that member's session ID (members[].id in team_roster) instead. Reuse a request ID only to retry the same request, never for new work. A role whose staffing is \"single\" keeps one live member; a request for it returns role-has-member with that member's session ID, or with pendingRequestId and guidance while that member has not started. A request may be queued while the approved concurrency limit is reached.",
       input: z.strictObject({
         requestId: TeamIdSchema, roleId: TeamIdSchema, task: message,
         placement: placement.default({ kind: "inherit" }),
@@ -118,13 +140,34 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
         team => {
           const member = team.members.find(candidate => candidate.id === input.requestId)!;
           return { id: member.id, status: member.status };
+        },
+        async (code, store, actor) => {
+          if (code !== "role-has-member") return {};
+          const team = await store.get(actor.teamId);
+          const holder = team && liveSingleRoleMember(team, input.roleId);
+          return holder ? memberGuidance(team, holder, true) : { guidance: ROLE_HAS_MEMBER_GUIDANCE };
         }),
     }),
     defineAgentTool({
       name: "team_message",
-      description: "Send a collaboration message to a session in this same team. Use a unique message ID for each message and the same ID for its retry.",
+      description: "Send a collaboration message to a session in this same team. sessionId is the team session ID from team_roster (leader.id or members[].id). An agent ID of a session in this team is also accepted. Use a unique message ID for each message and the same ID for its retry.",
       input: z.strictObject({ sessionId: TeamIdSchema, message, messageId: TeamIdSchema }),
-      execute: (input, context) => call(context, (operations, actor) => operations.communicate(actor, input.sessionId, input.message, input.messageId)),
+      execute: (input, context) => call(context, (operations, actor) => operations.communicate(actor, input.sessionId, input.message, input.messageId),
+        undefined, async (code, store, actor) => {
+          if (code === "concurrent-limit") return { guidance: CONCURRENT_LIMIT_GUIDANCE };
+          if (code !== "role-has-member" && code !== "session-unavailable") return {};
+          const team = await store.get(actor.teamId);
+          const recipient = team?.members.find(member => member.id === input.sessionId || (member.agentId !== null && member.agentId === input.sessionId));
+          if (!team || !recipient) return {};
+          // A replaced or returned member of a one-member role: point at the member that holds it now.
+          if (code === "role-has-member") {
+            const holder = liveSingleRoleMember(team, recipient.roleId);
+            return holder ? memberGuidance(team, holder, true) : {};
+          }
+          // A member without a session yet cannot receive messages; say what will make it reachable.
+          return !recipient.agentId && ["queued", "creating", "creation-failed"].includes(recipient.status)
+            ? memberGuidance(team, recipient, roleStaffing(team.composition.roles.find(role => role.id === recipient.roleId) ?? {}) === "single") : {};
+        }),
     }),
   ];
   if (expected.kind === "leader") {

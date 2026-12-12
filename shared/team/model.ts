@@ -24,14 +24,32 @@ export const TeamRolePermissionsSchema = z.strictObject({
 });
 export type TeamRolePermissions = z.infer<typeof TeamRolePermissionsSchema>;
 
+/** "pool": every request starts a new member (independent or parallel work). "single": the role
+ * keeps one live member and follow-up work goes to it by team_message. */
+export const TeamRoleStaffingSchema = z.enum(["pool", "single"]);
+export type TeamRoleStaffing = z.infer<typeof TeamRoleStaffingSchema>;
+
 export const TeamRoleSchema = z.strictObject({
   id: TeamIdSchema,
   name: nameSchema,
   instructions: z.string(),
   ai: AiSelectionSchema,
   permissions: TeamRolePermissionsSchema,
+  /** Absent on roles saved before this field existed, and never written for "pool" so an older
+   * plugin (whose strict schema has no such key) can still read the file. */
+  staffing: TeamRoleStaffingSchema.optional(),
 });
 export type TeamRole = z.infer<typeof TeamRoleSchema>;
+
+export function roleStaffing(role: Pick<TeamRole, "staffing">): TeamRoleStaffing {
+  return role.staffing ?? "pool";
+}
+
+/** Drop the default staffing value before writing, so files only carry the key when it matters. */
+export function withoutDefaultStaffing<T extends Pick<TeamComposition, "roles">>(composition: T): T {
+  if (!composition.roles.some(role => role.staffing === "pool")) return composition;
+  return { ...composition, roles: composition.roles.map(({ staffing, ...role }) => staffing === "pool" ? role : { ...role, staffing }) };
+}
 
 // JSON null is the explicit unlimited value. Infinity cannot survive a JSON round trip.
 const limitSchema = z.union([z.number().int().nonnegative(), z.null()]);
@@ -414,6 +432,41 @@ export function evaluateMemberCreation(
   if (!withinLimit(counts.total + 1, limits.totalMembers)) return { allowed: false, reason: "total-limit" };
   if (!withinLimit(counts.concurrent + 1, limits.concurrentMembers)) return { allowed: false, reason: "concurrent-limit" };
   return { allowed: true, depth };
+}
+
+/** A member that still holds its single-staffed role: queued, being created (including a failed
+ * creation that is retried under the same reservation), running, blocked or idle. A failed, missing
+ * or ended member frees the role so a replacement can be requested. */
+const ROLE_HOLDING_STATUSES: ReadonlySet<TeamMember["status"]> = new Set(["queued", "creating", "creation-failed", "running", "blocked", "idle"]);
+
+type RoleHoldingTeam = Pick<TeamRecord, "members"> & { leader: Pick<TeamSession, "agentId"> | null };
+
+/** A reservation without an agent whose requesting session was replaced or ended. Its launch is
+ * never retried under a new parent (operations.spawnMember), so only the user can resolve it. */
+export function reservationParentReplaced(team: RoleHoldingTeam, member: TeamMember): boolean {
+  if (member.agentId || !member.parentAgentId || !["queued", "creating", "creation-failed"].includes(member.status)) return false;
+  const parent = member.parentMemberId === null ? team.leader : team.members.find(candidate => candidate.id === member.parentMemberId);
+  if (!parent || ("status" in parent && ["archived", "removed", "cancelled"].includes(parent.status as string))) return true;
+  return parent.agentId !== member.parentAgentId;
+}
+
+/** A queued orphan certainly never started, so it holds no role and no lifetime slot. A creation
+ * attempt from a replaced requester might have produced an agent: it keeps both until archived. */
+export function orphanedReservation(team: RoleHoldingTeam, member: TeamMember): boolean {
+  return member.status === "queued" && reservationParentReplaced(team, member);
+}
+
+/** Members of a role that still hold it, oldest first. */
+export function roleHolders(team: RoleHoldingTeam, roleId: string): TeamMember[] {
+  return team.members.filter(member => member.roleId === roleId && ROLE_HOLDING_STATUSES.has(member.status) && !orphanedReservation(team, member));
+}
+
+/** The live member of a single-staffed role, if any. Pool roles never have one. If an earlier member
+ * came back after a replacement was requested (missing, then observed again), the newest one is it. */
+export function liveSingleRoleMember(team: RoleHoldingTeam & Pick<TeamRecord, "composition">, roleId: string): TeamMember | undefined {
+  const role = team.composition.roles.find(candidate => candidate.id === roleId);
+  if (!role || roleStaffing(role) !== "single") return undefined;
+  return roleHolders(team, roleId).at(-1);
 }
 
 /** Resuming an existing idle/failed agent consumes concurrency but never increases lifetime creations. */
