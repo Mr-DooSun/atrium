@@ -409,9 +409,11 @@ test("a user switch of a team session's provider account or model keeps its team
   const f = fake();
   const leaderId = (await f.adapter.createSession(leader)).agentId;
   const memberId = (await f.adapter.createSession(member)).agentId;
-  const switched = { provider: "codex-work", model: "gpt/model" };
-  f.agents.set(leaderId, { ...f.agents.get(leaderId)!, ...switched });
-  f.agents.set(memberId, { ...f.agents.get(memberId)!, ...switched });
+  // Each session moves to an AI different from the one it was created with.
+  assert.notEqual(f.agents.get(leaderId)!.provider, "codex-work");
+  assert.notEqual(f.agents.get(memberId)!.provider, "claude-work");
+  f.agents.set(leaderId, { ...f.agents.get(leaderId)!, provider: "codex-work", model: "gpt/model" });
+  f.agents.set(memberId, { ...f.agents.get(memberId)!, provider: "claude-work", model: "sonnet" });
   assert.equal((await f.adapter.reconcileSession(leader))?.agentId, leaderId);
   assert.equal((await f.adapter.reconcileSession(member))?.agentId, memberId);
   await f.adapter.send(member, "after switch", { messageId: "after-switch" });
