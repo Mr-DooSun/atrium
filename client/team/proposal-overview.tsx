@@ -159,7 +159,8 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
               {subwork === "team" && <Chip label={subworkLabel.team} icon="GitFork" tone="accent" p={p} />}
               {subwork === "solo" && <Chip label={subworkLabel.solo} p={p} />}
               {permissions?.canCreateWorktree && <Chip label={t("worktreeChip")} icon="GitBranch" p={p} />}
-              {staffing === "single" && <Chip label={t("staffingSingleChip")} p={p} />}
+              {/* New roles are single; pool (stored as no value) is the choice worth a chip. */}
+              {staffing !== "single" && <Chip label={t("staffingPoolChip")} p={p} />}
               {chip && <Chip tone={chip.kind === "choose" ? "danger" : "muted"} p={p}
                 label={chip.kind === "choose" ? t("chooseMode") : chip.modeId === null ? t("providerDefault") : provider?.modes.find(entry => entry.id === chip.modeId)?.label ?? chip.modeId} />}
             </View>

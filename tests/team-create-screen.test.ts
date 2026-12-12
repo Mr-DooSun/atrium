@@ -1180,3 +1180,17 @@ test("the page title scrolls with the editor content: one scroll region, the foo
   assert.equal((content.props.children as unknown[])[0], "PageHeader");
   assert.equal(findAll(content, el => el.props.testID === "team-creation-footer").length, 0);
 });
+
+test("a role card marks pool staffing with a chip; single, the default for new roles, has none", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], {
+    react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
+  });
+  const role = composition.roles[0];
+  const chips = (staffing?: "single" | "pool") => findAll(mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions,
+    permissions: role.permissions, staffing, catalog: availableCatalog, p: palette }).tree(), el => typeName(el) === "Chip").map(el => el.props.label);
+  assert.deepEqual(chips("single"), []);
+  // "pool" is stored as no value; both read as pool.
+  assert.deepEqual(chips(), ["staffingPoolChip"]);
+  assert.deepEqual(chips("pool"), ["staffingPoolChip"]);
+});

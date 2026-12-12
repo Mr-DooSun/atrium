@@ -248,21 +248,25 @@ test("planner, lead and member prompts carry the staffing, follow-up and report-
   });
   const planner = saved(await planning.startPlanner(teamId, 0)).planner!.launchPrompt!;
   assert.match(planner, /staffing/);
-  assert.match(planner, /"single".*follow-up work goes to the same member/);
-  assert.match(planner, /"pool".*judged independently or run in parallel/);
+  assert.match(planner, /"single" is the default \(a new role without staffing is saved as single\)/);
+  assert.match(planner, /splits them itself as its subwork allows/);
+  assert.match(planner, /Choose "pool" only when separate requests must be judged independently of one another/);
   assert.match(planner, /may request helpers of its own role, so do not add roles only to serve as its sub-members/);
   assert.match(planner, /permissions\.appSubagents \(default true; omit it\)/);
 
   const lead = f.launched.find(entry => entry.kind === "leader")!.prompt!;
   assert.match(lead, /Send follow-up work .* with team_message/);
-  assert.match(lead, /Request a new member only when the work must be judged independently or run in parallel/);
+  assert.match(lead, /For a role whose staffing is "single", send every further piece of that role's work, including several parallel pieces, to its one member/);
+  assert.match(lead, /Request a new member only for a pool role, or for a role that has no live member yet/);
   assert.match(lead, /role-has-member/);
 
   // A member requested by the lead reports to the current lead, not a session ID that a lead replacement would make stale.
   let team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
   const ownerPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "owner-1")!.prompt!)!;
   assert.match(ownerPrompt.common, /Report to: the current team lead \(leader\.id in team_roster\)/);
-  assert.match(ownerPrompt.common, /follow-up work .* arrives in this same session/);
+  assert.match(ownerPrompt.common, /follow-up and additional work for this role arrives in this same session/);
+  // A single member splits several pieces itself, within its subwork level, so the work shows under it.
+  assert.match(ownerPrompt.common, /When several independent pieces arrive, split them only in the ways allowed above/);
   assert.equal(ownerPrompt.assignment, `Role: ${owner.name}\n\nRole instructions: ${owner.instructions}\n\nTask: Check item owner-1`);
   saved(await f.operations.requestMember(f.leader, request("check-1", verifier.id)));
   const poolPrompt = splitTeamLaunchPrompt(f.launched.find(entry => entry.sessionId === "check-1")!.prompt!)!;

@@ -8,6 +8,13 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Group sessions of one role on the team map, as the sidebar does. When the same parent runs two or more sessions of a role, the map draws one flat role card (Role ×N, "Same role, N sessions" and the running and done counts) under that parent with the sessions below it, instead of identical cards side by side. The card is only a picture: the sessions keep their real parent, status counts still count sessions, and pressing the card shows the role.
+- Make a new team role one member by default (`single`), like a person on a team. The lead sends further work for that role, including parallel pieces, to its one member, which splits the pieces itself with its AI app's subagents (or helpers of its own role if it may delegate), so that work appears under it instead of as identical sessions beside it. The planner chooses `pool` only for requests that must be judged independently of one another, and a role it sends back without staffing keeps its current staffing. Roles added on the review screen also start as one member, and the review row now marks pool roles with a "Several" chip instead of marking single ones. A single member splits several pieces only as its subwork step allows. Existing teams and roles saved without staffing stay `pool`.
+- Ask the team planner to name roles after the work they do (for example "PR review"), not as a person or numbered member such as "Member C". It applies to new proposals and revisions.
+- Rollback caution: because new roles are now `single`, most teams created from this version on cannot be read by Atrium 0.23.0 or earlier, and rolling back to such a version makes the whole team file on that host unreadable.
+
 ## [0.26.0] - 2026-12-12
 
 ### Added

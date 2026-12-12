@@ -168,9 +168,9 @@ test("the approval card shows each role's staffing and lets the user switch a ro
   assert.deepEqual(plain(changes), ["single", "pool"]);
 });
 
-test("a new role has no staffing (pool) and a chosen single staffing survives the saved composition", () => {
+test("a new role starts as one member (single) and a chosen staffing survives the saved composition", () => {
   const role = form.roleForm(ai);
-  assert.equal("staffing" in role, false);
+  assert.equal(role.staffing, "single");
   const base = form.blankTeamForm({ plannerAi: ai });
   const built = form.buildTeamComposition({ ...base, goal: "Audit", leaderAi: ai, leaderAiSource: "user", roles: [{ ...role, name: "Auditor", staffing: "single" }] })!;
   assert.equal(built.roles[0].staffing, "single");

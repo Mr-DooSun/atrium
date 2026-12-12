@@ -1,4 +1,4 @@
-import type { TeamRecord } from "../../shared/team/model";
+import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamSessions, type TeamSessionEntry } from "./management-logic";
 import type { Palette } from "../theme";
 
@@ -6,12 +6,60 @@ import type { Palette } from "../theme";
 export const historicalSession = (entry: TeamSessionEntry) =>
   ["archived", "removed", "cancelled"].includes(entry.session.status);
 
-export type GraphNode = {
+/** A real team session on the map. */
+export type SessionGraphNode = {
+  kind: "session";
+  /** The session ID. */
+  id: string;
   entry: TeamSessionEntry;
   /** An ended ancestor is visible only to explain a live descendant's true lineage. */
   historical: boolean;
   parentId: string | null;
 };
+
+/** Several current members of one role requested by the same parent, drawn as one heading card with
+ * the members under it. Display only: it is not a session, and its members keep their real parent
+ * (shown by the edge from that parent to this card). Matches the sidebar's role group. */
+export type RoleGroupGraphNode = {
+  kind: "role-group";
+  id: string;
+  role: TeamRole;
+  members: readonly TeamSessionEntry[];
+  historical: false;
+  parentId: string | null;
+};
+
+export type GraphNode = SessionGraphNode | RoleGroupGraphNode;
+
+const roleGroupId = (parentId: string | null, roleId: string) => "role-group:" + JSON.stringify([parentId, roleId]);
+
+/** Puts sibling members of one role (two or more, ended ancestors excluded) under a role-group node
+ * that takes the place of the first of them. */
+function groupRoleSiblings(team: TeamRecord, nodes: readonly SessionGraphNode[]): GraphNode[] {
+  const roles = new Map(team.composition.roles.map(role => [role.id, role]));
+  const roleOf = (node: SessionGraphNode) => node.entry.kind === "member" && !node.historical ? roles.get(node.entry.session.roleId) : undefined;
+  const sizes = new Map<string, number>();
+  for (const node of nodes) {
+    const role = roleOf(node);
+    if (role) sizes.set(roleGroupId(node.parentId, role.id), (sizes.get(roleGroupId(node.parentId, role.id)) ?? 0) + 1);
+  }
+  const groups = new Map<string, RoleGroupGraphNode & { members: TeamSessionEntry[] }>();
+  const result: GraphNode[] = [];
+  for (const node of nodes) {
+    const role = roleOf(node);
+    const key = role ? roleGroupId(node.parentId, role.id) : "";
+    if (!role || (sizes.get(key) ?? 0) < 2) { result.push(node); continue; }
+    let group = groups.get(key);
+    if (!group) {
+      group = { kind: "role-group", id: key, role, members: [], historical: false, parentId: node.parentId };
+      groups.set(key, group);
+      result.push(group);
+    }
+    group.members.push(node.entry);
+    result.push({ ...node, parentId: key });
+  }
+  return result;
+}
 
 export function teamGraph(team: TeamRecord) {
   const sessions = teamSessions(team);
@@ -34,9 +82,10 @@ export function teamGraph(team: TeamRecord) {
       cursor = byId.get(parentId);
     }
   }
-  const nodes = delegated.filter(entry => visible.has(entry.session.id)).map(entry => ({
-    entry, historical: historicalSession(entry), parentId: parent(entry),
+  const sessionNodes = delegated.filter(entry => visible.has(entry.session.id)).map((entry): SessionGraphNode => ({
+    kind: "session", id: entry.session.id, entry, historical: historicalSession(entry), parentId: parent(entry),
   }));
+  const nodes = groupRoleSiblings(team, sessionNodes);
   const waiting = ["starting", "active", "paused"].includes(team.status)
     ? team.composition.roles.filter(role => !team.members.some(member => member.roleId === role.id && member.status !== "cancelled"))
     : [];
@@ -74,11 +123,11 @@ export const sessionTone = (status: string, p: Palette) =>
 export function graphLayout(nodes: readonly GraphNode[], availableWidth: number, nodeHeight: number = NODE_HEIGHT): GraphLayout {
   const NODE_H = nodeHeight;
   const width = Math.max(1, Math.floor(availableWidth));
-  const byId = new Map(nodes.map(node => [node.entry.session.id, node]));
+  const byId = new Map(nodes.map(node => [node.id, node]));
   const children = new Map<string, GraphNode[]>();
   const roots: GraphNode[] = [];
   for (const node of nodes) {
-    if (node.parentId && node.parentId !== node.entry.session.id && byId.has(node.parentId)) {
+    if (node.parentId && node.parentId !== node.id && byId.has(node.parentId)) {
       const siblings = children.get(node.parentId) ?? [];
       siblings.push(node);
       children.set(node.parentId, siblings);
@@ -89,7 +138,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   let maxDepth = 0;
   // Post-order without relying on the member array's storage order.
   const count = (node: GraphNode, depth = 0): number => {
-    const id = node.entry.session.id;
+    const id = node.id;
     if (seen.has(id)) return 0;
     seen.add(id);
     maxDepth = Math.max(maxDepth, depth);
@@ -99,7 +148,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   };
   let leaves = roots.reduce((sum, root) => sum + count(root), 0);
   // The model rejects cycles, but corrupt input must not hide all nodes or hang rendering.
-  for (const node of nodes) if (!seen.has(node.entry.session.id)) {
+  for (const node of nodes) if (!seen.has(node.id)) {
     roots.push(node);
     leaves += count(node);
   }
@@ -119,7 +168,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
     const pitch = NODE_H + WIDE_GAP;
     const start = Math.round((width - (ranks * cardWidth + (ranks - 1) * rankGap)) / 2);
     function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
-      const id = node.entry.session.id;
+      const id = node.id;
       if (placed.has(id)) return;
       placed.add(id);
       const n = leafCounts.get(id) ?? 1;
@@ -128,7 +177,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       const p = { node, x, y, width: cardWidth, height: NODE_H };
       placements.push(p);
       if (parentPlacement) {
-        const parentId = parentPlacement.node.entry.session.id;
+        const parentId = parentPlacement.node.id;
         const px = parentPlacement.x + cardWidth;
         const py = Math.round(parentPlacement.y + NODE_H / 2);
         const cy = Math.round(y + NODE_H / 2);
@@ -139,15 +188,15 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       }
       let next = leaf;
       for (const child of children.get(id) ?? []) {
-        if (placed.has(child.entry.session.id)) continue;
+        if (placed.has(child.id)) continue;
         place(child, next, depth + 1, p);
-        next += leafCounts.get(child.entry.session.id) ?? 1;
+        next += leafCounts.get(child.id) ?? 1;
       }
     }
     let leaf = 0;
     for (const root of roots) {
       place(root, leaf, 0);
-      leaf += leafCounts.get(root.entry.session.id) ?? 1;
+      leaf += leafCounts.get(root.id) ?? 1;
     }
     return { width, mode: "flow", height: placements.reduce((max, p) => Math.max(max, p.y + p.height), 0), placements, strokes };
   }
@@ -157,7 +206,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
     const slot = cardWidth + WIDE_GAP;
     const start = (width - (leaves * slot - WIDE_GAP)) / 2;
     function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
-      const id = node.entry.session.id;
+      const id = node.id;
       if (placed.has(id)) return;
       placed.add(id);
       const n = leafCounts.get(id) ?? 1;
@@ -165,7 +214,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       const p = { node, x, y: depth * (NODE_H + RANK_GAP), width: cardWidth, height: NODE_H };
       placements.push(p);
       if (parentPlacement) {
-        const parentId = parentPlacement.node.entry.session.id;
+        const parentId = parentPlacement.node.id;
         const px = Math.round(parentPlacement.x + cardWidth / 2);
         const cx = Math.round(x + cardWidth / 2);
         const py = parentPlacement.y + NODE_H;
@@ -176,15 +225,15 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       }
       let next = leaf;
       for (const child of children.get(id) ?? []) {
-        if (placed.has(child.entry.session.id)) continue;
+        if (placed.has(child.id)) continue;
         place(child, next, depth + 1, p);
-        next += leafCounts.get(child.entry.session.id) ?? 1;
+        next += leafCounts.get(child.id) ?? 1;
       }
     }
     let leaf = 0;
     for (const root of roots) {
       place(root, leaf, 0);
-      leaf += leafCounts.get(root.entry.session.id) ?? 1;
+      leaf += leafCounts.get(root.id) ?? 1;
     }
     return { width, mode: "branch", height: placements.reduce((max, p) => Math.max(max, p.y + p.height), 0), placements, strokes };
   }
@@ -192,7 +241,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   // Depth-first visual order retains the actual hierarchy even at narrow panel widths.
   const ordered: { node: GraphNode; depth: number; parentIndex?: number }[] = [];
   function order(node: GraphNode, depth: number, parentIndex?: number) {
-    const id = node.entry.session.id;
+    const id = node.id;
     if (placed.has(id)) return;
     placed.add(id);
     const index = ordered.length;
@@ -207,8 +256,8 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
     placements.push(p);
     if (parentIndex !== undefined) {
       const parentPlacement = placements[parentIndex]!;
-      const parentId = parentPlacement.node.entry.session.id;
-      const id = node.entry.session.id;
+      const parentId = parentPlacement.node.id;
+      const id = node.id;
       const rail = parentPlacement.x + 10;
       const y = p.y + NODE_H / 2;
       segment(rail, parentPlacement.y + NODE_H, rail, y, parentId, id);

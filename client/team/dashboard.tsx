@@ -10,6 +10,7 @@ import { RADIUS, SPACE, TYPE } from "../tokens";
 import type { TeamSessionEntry } from "./management-logic";
 import { TEAM_SESSION_STATUS } from "./status";
 import { teamText } from "./strings";
+import { teamRoleGroupCounts } from "./sidebar-logic";
 import { actualAiDiffers, actualAiGroupKey, aiIdName, parseActualAiGroupKey, switchedAiShort, type ActualAi } from "./actual-ai";
 import { aiSummaryParts } from "./proposal-logic";
 import type { TeamProvider } from "./ai-selection";
@@ -109,6 +110,34 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
   </Pressable>;
 }
 
+/** The heading card of a role group: the role, how many sessions it runs and their states. It is
+ * drawn flat (no fill) so it never reads as a session; pressing it shows the role. */
+function RoleGroupCard({ role, members, p, compact = false, onPress }: {
+  role: TeamRole; members: readonly TeamSessionEntry[]; p: Palette; compact?: boolean; onPress(): void;
+}) {
+  const { t } = useTranslation(teamText);
+  const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const counts = teamRoleGroupCounts(members.map(({ session }) => session));
+  const sessions = t("roleGroupSessions", { n: members.length });
+  const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
+  return <Pressable accessibilityRole="button" accessibilityLabel={[role.name, sessions, summary].filter(Boolean).join(" · ")}
+    onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
+    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: focused ? 2 : 1,
+      borderColor: focused || hovered ? p.running : p.guide, backgroundColor: pressed ? p.pressed : p.background,
+      paddingHorizontal: focused ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : focused ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
+      justifyContent: "center", overflow: "hidden" })}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+      <Icon name="Users" color={p.muted} size={15} />
+      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{role.name}</Text>
+      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flexShrink: 0, color: p.muted, ...TYPE.meta }}>{"×" + members.length}</Text>
+    </View>
+    {!compact && <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: p.muted, ...TYPE.meta }}>{sessions}</Text>}
+    {!compact && !!summary && <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: counts.running ? p.running : p.muted, ...TYPE.meta }}>{summary}</Text>}
+  </Pressable>;
+}
+
 function WaitingRole({ role, p, onPress }: { role: TeamRole; p: Palette; onPress(): void }) {
   const { t } = useTranslation(teamText);
   const [focused, setFocused] = useState(false);
@@ -139,7 +168,9 @@ export function TeamMap({ team, model, p, onSelect }: {
     const next = Math.floor(event.nativeEvent.layout.width);
     if (next > 0 && next !== width) setWidth(next);
   };
-  const runningIds = new Set(model.nodes.filter(node => node.entry.session.status === "running").map(node => node.entry.session.id));
+  // A role group's edge is lit while any of its members runs.
+  const runningIds = new Set(model.nodes.filter(node => node.kind === "session"
+    ? node.entry.session.status === "running" : node.members.some(({ session }) => session.status === "running")).map(node => node.id));
   // Draw neutral edges first so shared stems cannot obscure a real running connection.
   const strokes = [...layout.strokes].sort((a, b) => Number(runningIds.has(a.childId)) - Number(runningIds.has(b.childId)));
   const graph = <View testID="atrium-team-delegation-graph" style={{ width: layout.width, height: layout.height + 36, position: "relative", backgroundColor: p.background, marginHorizontal: 12 }}>
@@ -159,16 +190,18 @@ export function TeamMap({ team, model, p, onSelect }: {
         width: edge.width === 1 ? running ? 3 : 2 : edge.width, height: edge.height === 1 ? running ? 3 : 2 : edge.height,
         backgroundColor: running ? p.running : p.muted, opacity: running ? 0.9 : 0.46 }} />;
     })}
-    {layout.placements.filter(({ node }) => node.parentId && layout.strokes.some(edge => edge.childId === node.entry.session.id)).map(({ node, x, y, width, height }) => {
+    {layout.placements.filter(({ node }) => node.parentId && layout.strokes.some(edge => edge.childId === node.id)).map(({ node, x, y, width, height }) => {
       const branch = layout.mode === "branch";
-      const running = runningIds.has(node.entry.session.id);
-      return <View key={"port:" + node.entry.session.id} pointerEvents="none" style={{ position: "absolute",
+      const running = runningIds.has(node.id);
+      return <View key={"port:" + node.id} pointerEvents="none" style={{ position: "absolute",
         left: branch ? x + width / 2 - 4 : x - 4, top: 18 + (branch ? y - 4 : y + height / 2 - 4), width: 8, height: 8,
         borderRadius: 4, borderWidth: 2, borderColor: running ? p.running : p.muted, backgroundColor: p.background }} />;
     })}
-    {layout.placements.map(({ node, x, y, width, height }) => <View key={node.entry.session.id}
+    {layout.placements.map(({ node, x, y, width, height }) => <View key={node.id}
       style={{ position: "absolute", left: x, top: y + 18, width, height }}>
-      <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
+      {node.kind === "session"
+        ? <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
+        : <RoleGroupCard role={node.role} members={node.members} p={p} compact={compact} onPress={() => onSelect({ kind: "role", id: node.role.id })} />}
     </View>)}
   </View>;
   // No card around the map (standards §2.2: no card in a card); a heading and the map itself.
