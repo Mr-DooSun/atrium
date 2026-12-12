@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-12
+
 ### Changed
 
 - Group sessions of one role on the team map, as the sidebar does. When the same parent runs two or more sessions of a role, the map draws one flat role card (Role ×N, "Same role, N sessions" and the running and done counts) under that parent with the sessions below it, instead of identical cards side by side. The card is only a picture: the sessions keep their real parent, status counts still count sessions, and pressing the card shows the role.
@@ -458,7 +460,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.27.0
 [0.26.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.26.0
 [0.25.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.25.1
 [0.25.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.25.0
