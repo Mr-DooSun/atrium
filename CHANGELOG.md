@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-12
+
 ### Added
 
 - Show the AI a team session actually runs on when you have switched it to another provider account or model in Paseo. The team map card shows the actual and approved accounts on one line (for example "Actual claude-pb10 · approved claude-pb11", with models only when they differ; compact cards show a switch icon), the session details show both in full, and `team_roster` gives the lead and each member an `actualAi` (null for an archived session). It is read from the live session and never saved; the approved AI is unchanged.
@@ -414,7 +416,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.25.0
 [0.24.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.24.0
 [0.23.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.23.0
 [0.22.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.22.0
