@@ -10,7 +10,7 @@ import { RADIUS, SPACE, TYPE } from "../tokens";
 import type { TeamSessionEntry } from "./management-logic";
 import { TEAM_SESSION_STATUS } from "./status";
 import { teamText } from "./strings";
-import { actualAiDiffers, actualAiGroupKey, aiIdName, parseActualAiGroupKey, type ActualAi } from "./actual-ai";
+import { actualAiDiffers, actualAiGroupKey, aiIdName, parseActualAiGroupKey, switchedAiShort, type ActualAi } from "./actual-ai";
 import { aiSummaryParts } from "./proposal-logic";
 import type { TeamProvider } from "./ai-selection";
 
@@ -37,12 +37,15 @@ export function useActualAi(team: TeamRecord, session: TeamSession | TeamMember)
   return groups.length === 1 ? parseActualAiGroupKey(String(groups[0].key)) : null;
 }
 
-/** "Actual: X (approved: Y)" when the user switched the session's account or model; else null. */
-function useSwitchedAiWords(team: TeamRecord, session: TeamSession | TeamMember): { actual: ActualAi; words: string } | null {
+/** When the user switched the session's account or model: the full "Actual: X (approved: Y)" for
+ * accessibility labels, and the card's short parts (accounts, models only if they differ). */
+function useSwitchedAiWords(team: TeamRecord, session: TeamSession | TeamMember): { actual: ActualAi; words: string; short: { actual: string; approved: string } } | null {
   const { t } = useTranslation(teamText);
   const actual = useActualAi(team, session);
   if (!actualAiDiffers(session.ai, actual)) return null;
-  return { actual, words: `${t("actualAi", { ai: aiIdName(actual) })} (${t("approvedAi", { ai: aiIdName(session.ai) })})` };
+  const short = switchedAiShort(session.ai, actual);
+  return { actual, words: `${t("actualAi", { ai: aiIdName(actual) })} (${t("approvedAi", { ai: aiIdName(session.ai) })})`,
+    short: { actual: t("actualAiShort", { ai: short.actual }), approved: t("approvedAiShort", { ai: short.approved }) } };
 }
 
 /** Session details: the approved AI, or the actual AI first with the approved one beside it. */
@@ -92,10 +95,15 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
       {compact ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} /> : null}
       {logo}
       <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{title}</Text>
+      {compact && switched ? <View testID="team-map-switched-badge" accessible accessibilityLabel={switched.words}><Icon name="ArrowUpDown" color={p.warning} size={13} /></View> : null}
       <Icon name="ChevronRight" color={hovered ? p.running : p.muted} size={14} />
     </View>
     {!compact && <SessionStatus status={session.status} p={p} />}
-    {!compact && switched && <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.warning, ...TYPE.meta }}>{switched.words}</Text>}
+    {/* One line: only the actual part may shrink, so the approved account always stays readable. */}
+    {!compact && switched && <View testID="team-map-switched-ai" style={{ flexDirection: "row", minWidth: 0 }}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.warning, ...TYPE.meta, flexShrink: 1, minWidth: 0 }}>{switched.short.actual}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta, flexShrink: 0 }}>{" · " + switched.short.approved}</Text>
+    </View>}
     {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: compact ? 8 : 12, bottom: compact ? 8 : 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
     {!compact && !!task && <Text numberOfLines={switched ? 1 : 2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{task}</Text>}
   </Pressable>;

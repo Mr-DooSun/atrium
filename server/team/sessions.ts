@@ -534,8 +534,10 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
   /** The provider profile and model a verified team session runs on right now. The user may switch
    * them while it runs (they are not identity), so this is read live for display and never stored. */
   async function readSessionAi(target: TeamSessionTarget): Promise<{ providerId: string; modelId: string | null } | null> {
-    const snapshot = (await readSession(target))?.snapshot;
-    return snapshot ? { providerId: snapshot.provider, modelId: snapshot.model ?? null } : null;
+    const found = await readSession(target);
+    // An archived session runs on nothing, although its snapshot keeps the last provider and model.
+    if (!found || found.observation.status === "archived") return null;
+    return { providerId: found.snapshot.provider, modelId: found.snapshot.model ?? null };
   }
 
   async function createSession(target: TeamSessionCreate): Promise<TeamSessionObservation> {

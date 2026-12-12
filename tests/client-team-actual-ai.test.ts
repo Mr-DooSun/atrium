@@ -11,7 +11,7 @@ import * as proposalLogic from "../client/team/proposal-logic.ts";
 import * as aiSelection from "../client/team/ai-selection.ts";
 import { createReact, findAll, loadClient, textOf } from "./helpers/client-sandbox.ts";
 
-const { actualAiDiffers, actualAiGroupKey, parseActualAiGroupKey } = actualAi;
+const { actualAiDiffers, actualAiGroupKey, parseActualAiGroupKey, switchedAiShort } = actualAi;
 const approved = { providerId: "claude-pb11", modelId: "claude-opus-5-5", thinkingOptionId: "high", modeId: "bypassPermissions" };
 const time = "2026-12-12T00:00:00.000Z";
 const p = { foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", pressed: "#333", selected: "#444", running: "#0af", warning: "#fa0", danger: "#f00", success: "#0f0", worktrees: [], projects: [] };
@@ -54,7 +54,7 @@ function liveAgents(snapshots: { id: string; provider: string; model: string | n
   };
 }
 
-function nodeCard(client: ReturnType<typeof liveAgents>) {
+function nodeCard(client: ReturnType<typeof liveAgents>, compact = false) {
   const { react, mount } = createReact();
   const { NodeCard } = loadClient<any>("client/team/dashboard.tsx", ["NodeCard"], {
     react,
@@ -66,17 +66,44 @@ function nodeCard(client: ReturnType<typeof liveAgents>) {
   });
   const record = team();
   const entry = { kind: "member" as const, session: record.members[0] };
-  return mount(NodeCard, { team: record, entry, p, onPress() {} });
+  return mount(NodeCard, { team: record, entry, p, compact, onPress() {} });
 }
 const cardLabel = (card: { tree(): unknown }) => findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props.accessibilityLabel as string;
 const logo = (card: { tree(): unknown }) => findAll(card.tree(), el => !!el.props.icon)[0]?.props.icon.svg as string;
 
 test("a switched session's map card shows and announces the actual AI next to the approved one", () => {
   const card = nodeCard(liveAgents([{ id: "agent-m1", provider: "claude-pb10", model: "claude-opus-5-5" }]));
+  // The accessibility label keeps the full values.
   assert.match(cardLabel(card), /actualAi<claude-pb10 · claude-opus-5-5> \(approvedAi<claude-pb11 · claude-opus-5-5>\)/);
   assert.doesNotMatch(cardLabel(card), /· claude-pb11 · claude-opus-5-5 ·/);
   assert.match(logo(card), /claude-pb10/);
-  assert.match(textOf(card.tree()), /actualAi<claude-pb10 · claude-opus-5-5> \(approvedAi<claude-pb11 · claude-opus-5-5>\)/);
+});
+
+test("the card line names accounts only, adds models only when they differ, and never cuts the approved part", () => {
+  assert.deepEqual(switchedAiShort(approved, { providerId: "claude-pb10", modelId: "claude-opus-5-5" }), { actual: "claude-pb10", approved: "claude-pb11" });
+  assert.deepEqual(switchedAiShort(approved, { providerId: "claude-pb11", modelId: "claude-sonnet-5-5" }),
+    { actual: "claude-pb11 · claude-sonnet-5-5", approved: "claude-pb11 · claude-opus-5-5" });
+  assert.deepEqual(switchedAiShort({ ...approved, modelId: null }, { providerId: "claude-pb10", modelId: "claude-opus-5-5" }), { actual: "claude-pb10", approved: "claude-pb11" });
+  const card = nodeCard(liveAgents([{ id: "agent-m1", provider: "claude-pb10", model: "claude-opus-5-5" }]));
+  const line = findAll(card.tree(), el => el.props.testID === "team-map-switched-ai")[0]!;
+  const [actualText, approvedText] = findAll(line, el => el.props.numberOfLines === 1);
+  assert.equal(textOf(actualText), "actualAiShort<claude-pb10>");
+  assert.equal(textOf(approvedText), " · approvedAiShort<claude-pb11>");
+  // Same models: the line is about as long as two account IDs, not two full selections.
+  assert.ok(textOf(line).length <= "actualAiShort<claude-pb10> · approvedAiShort<claude-pb11>".length);
+  // Only the actual part may shrink; the approved part keeps its full width.
+  assert.equal(actualText.props.style.flexShrink, 1);
+  assert.equal(approvedText.props.style.flexShrink, 0);
+  assert.doesNotMatch(textOf(card.tree()), /claude-opus-5-5/);
+});
+
+test("a compact map card marks a switched session with a labelled icon", () => {
+  const compact = nodeCard(liveAgents([{ id: "agent-m1", provider: "claude-pb10", model: "claude-opus-5-5" }]), true);
+  const badge = findAll(compact.tree(), el => el.props.testID === "team-map-switched-badge")[0]!;
+  assert.match(badge.props.accessibilityLabel, /actualAi<claude-pb10 · claude-opus-5-5> \(approvedAi<claude-pb11 · claude-opus-5-5>\)/);
+  assert.equal(findAll(compact.tree(), el => el.props.testID === "team-map-switched-ai").length, 0);
+  const same = nodeCard(liveAgents([{ id: "agent-m1", provider: "claude-pb11", model: "claude-opus-5-5" }]), true);
+  assert.equal(findAll(same.tree(), el => el.props.testID === "team-map-switched-badge").length, 0);
 });
 
 test("a session on its approved AI, or with no readable snapshot, keeps today's card", () => {

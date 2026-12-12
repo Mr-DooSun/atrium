@@ -10,7 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
-- Show the AI a team session actually runs on when you have switched it to another provider account or model in Paseo. The team map card and the session details name the actual account and model next to the approved one (for example "Actual: claude-pb10 · claude-opus-5-5 (approved: claude-pb11 · claude-opus-5-5)"), and `team_roster` gives the lead and each member an `actualAi`. It is read from the live session and never saved; the approved AI is unchanged.
+- Show the AI a team session actually runs on when you have switched it to another provider account or model in Paseo. The team map card shows the actual and approved accounts on one line (for example "Actual claude-pb10 · approved claude-pb11", with models only when they differ; compact cards show a switch icon), the session details show both in full, and `team_roster` gives the lead and each member an `actualAi` (null for an archived session). It is read from the live session and never saved; the approved AI is unchanged.
 
 ### Fixed
 

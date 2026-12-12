@@ -28,6 +28,12 @@ export function parseActualAiGroupKey(key: string): ActualAi | null {
   } catch { return null; }
 }
 
+/** The card's short form: account IDs only, plus the models when they differ, so both parts fit. */
+export function switchedAiShort(approved: Pick<AiSelection, "providerId" | "modelId">, actual: ActualAi): { actual: string; approved: string } {
+  const modelDiffers = approved.modelId !== null && actual.modelId !== null && actual.modelId !== approved.modelId;
+  return modelDiffers ? { actual: aiIdName(actual), approved: aiIdName(approved) } : { actual: actual.providerId, approved: approved.providerId };
+}
+
 /** "provider · model" by ID, for places without the provider catalog (the map, accessibility labels). */
 export function aiIdName(ai: Pick<AiSelection, "providerId" | "modelId">): string {
   return [ai.providerId, ai.modelId].filter(Boolean).join(" · ");

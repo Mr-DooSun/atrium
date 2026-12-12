@@ -438,6 +438,11 @@ test("the AI a team session actually runs on is read from its verified live snap
   assert.deepEqual(await f.adapter.readSessionAi(member), { providerId: "claude-work", modelId: "sonnet" });
   // The observation used for the stored record does not carry it.
   assert.deepEqual(Object.keys((await f.adapter.reconcileSession(member))!).sort(), ["agentId", "status", "workspaceId"]);
+  // A session already archived in Paseo runs on nothing any more, even though its snapshot keeps the last AI.
+  f.agents.set(memberId, { ...created, provider: "claude-work", model: "sonnet", archivedAt: "2026-12-12T00:00:00.000Z" });
+  assert.equal((await f.adapter.reconcileSession(member))?.status, "archived");
+  assert.equal(await f.adapter.readSessionAi(member), null);
+  f.agents.set(memberId, created);
   // No session yet: nothing to read. A session that is not this team's is refused, as for any read.
   assert.equal(await f.adapter.readSessionAi({ ...member, sessionId: "never-created" }), null);
   f.agents.set(memberId, { ...created, metadata: {} });
