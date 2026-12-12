@@ -795,6 +795,11 @@ test("the subwork picker is a radio group with one checked step; choosing a step
   const card = mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions, permissions: { canDelegate: false, canCreateWorktree: true },
     catalog: availableCatalog, p: palette, edit: { disabled: false, onAiChange() {}, onInstructionsChange() {}, onPermissionsChange: (next: unknown) => changes.push(next) } });
   findAll(card.tree(), el => el.props.accessibilityRole === "button")[0]!.props.onPress();
+  // The editor sits below the row at the card's full width, not in the tree's indented text column:
+  // the host's settings rows need that width to show the selected profile and model in full.
+  const [row, editor] = (card.tree().props.children as unknown[]).filter(Boolean) as ReturnType<typeof card.tree>[];
+  assert.equal(findAll(row, el => typeName(el) === "TeamAiSelect").length, 0);
+  assert.equal(findAll(editor, el => typeName(el) === "TeamAiSelect").length, 1);
   const picker = findAll(card.tree(), el => typeName(el) === "SubworkPicker")[0]!;
   assert.equal(picker.props.value, "app");
   picker.props.onChange("solo");

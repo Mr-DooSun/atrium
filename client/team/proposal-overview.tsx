@@ -110,7 +110,29 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
   const subwork = permissions ? roleSubwork(permissions) : null;
   const subworkLabel = { solo: t("subworkSolo"), app: t("subworkApp"), team: t("subworkTeam") };
   const accessibleAi = ai ? `${profileName(catalog, ai.providerId)} · ${summary.join(" · ")}` : summary.join(" · ");
-  return <View style={{ minWidth: 0, flexDirection: "row" }}>
+  // The editor takes the card's full width, as before the tree: the host's settings rows give their
+  // label a 160px basis, so the indented column left the selected profile and model cut short.
+  const editor = expanded && edit ? <View style={{ marginHorizontal: SPACE.xs, marginBottom: SPACE.sm, padding: SPACE.md, gap: SPACE.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>
+    {edit.onNameChange && <Field label={t("roleName")} p={p} value={title} onChange={edit.onNameChange} disabled={edit.disabled} requiredMessage={t("invalidForm")} />}
+    <Field label={t("instructions")} p={p} value={instructions} onChange={edit.onInstructionsChange} multiline disabled={edit.disabled} />
+    <TeamAiSelect catalog={catalog} value={ai} onChange={edit.onAiChange} disabled={edit.disabled} />
+    {permissions && edit.onPermissionsChange && <View style={{ gap: SPACE.md, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: SPACE.md }}>
+      <SubworkPicker value={roleSubwork(permissions)} disabled={edit.disabled} p={p}
+        onChange={level => edit.onPermissionsChange?.(withRoleSubwork(permissions, level))} />
+      <View style={{ gap: SPACE.xs }}>
+        <SettingsSwitch label={t("canCreateWorktree")} value={permissions.canCreateWorktree} disabled={edit.disabled}
+          onValueChange={(canCreateWorktree) => edit.onPermissionsChange?.({ ...permissions, canCreateWorktree })} />
+        {edit.onStaffingChange && <SettingsSwitch label={t("staffingSingle")} value={staffing === "single"} disabled={edit.disabled}
+          onValueChange={(single) => edit.onStaffingChange?.(single ? "single" : "pool")} />}
+      </View>
+    </View>}
+    {edit.onRemove && <View style={{ gap: SPACE.xs }}>
+      <Action label={t("removeRole")} p={p} danger quiet compact disabled={edit.disabled || edit.removeDisabled} onPress={edit.onRemove} />
+      {edit.removeDisabled && <Note p={p}>{t("roleInUse")}</Note>}
+    </View>}
+  </View> : null;
+  return <View style={{ minWidth: 0 }}>
+  <View style={{ minWidth: 0, flexDirection: "row" }}>
     {/* The guide line: down from the lead's avatar, through every member; the last one ends at its elbow. */}
     {!leader && <View style={{ width: TREE_X + AVATAR / 2 - SPACE.xs, alignSelf: "stretch" }}>
       <View style={{ position: "absolute", left: TREE_X, top: 0, width: 1, backgroundColor: p.guide, ...(last ? { height: SPACE.md + AVATAR / 2 } : { bottom: 0 }) }} />
@@ -144,38 +166,21 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
           <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
         </View>
       </Pressable>
-      {expanded && <View style={{ paddingLeft: (leader ? SPACE.md : SPACE.xs) + TEXT_X, paddingRight: SPACE.md, paddingBottom: SPACE.lg, gap: SPACE.lg }}>
-        {edit ? <>
-          {edit.onNameChange && <Field label={t("roleName")} p={p} value={title} onChange={edit.onNameChange} disabled={edit.disabled} requiredMessage={t("invalidForm")} />}
-          <Field label={t("instructions")} p={p} value={instructions} onChange={edit.onInstructionsChange} multiline disabled={edit.disabled} />
-          <TeamAiSelect catalog={catalog} value={ai} onChange={edit.onAiChange} disabled={edit.disabled} />
-          {permissions && edit.onPermissionsChange && <View style={{ gap: SPACE.md, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: SPACE.md }}>
-            <SubworkPicker value={roleSubwork(permissions)} disabled={edit.disabled} p={p}
-              onChange={level => edit.onPermissionsChange?.(withRoleSubwork(permissions, level))} />
-            <View style={{ gap: SPACE.xs }}>
-              <SettingsSwitch label={t("canCreateWorktree")} value={permissions.canCreateWorktree} disabled={edit.disabled}
-                onValueChange={(canCreateWorktree) => edit.onPermissionsChange?.({ ...permissions, canCreateWorktree })} />
-              {edit.onStaffingChange && <SettingsSwitch label={t("staffingSingle")} value={staffing === "single"} disabled={edit.disabled}
-                onValueChange={(single) => edit.onStaffingChange?.(single ? "single" : "pool")} />}
-            </View>
-          </View>}
-          {edit.onRemove && <View style={{ gap: SPACE.xs }}>
-            <Action label={t("removeRole")} p={p} danger quiet compact disabled={edit.disabled || edit.removeDisabled} onPress={edit.onRemove} />
-            {edit.removeDisabled && <Note p={p}>{t("roleInUse")}</Note>}
-          </View>}
-        </> : <>
-          {!!instructions.trim() && <Text selectable style={{ color: p.foreground, ...TYPE.body }}>{instructions}</Text>}
-          {ai && <Note p={p}>{profileName(catalog, ai.providerId)}</Note>}
-          <Note p={p}>{`${t("reasoning")} · ${reasoning ?? t("providerDefault")}`}</Note>
-          <Note p={p}>{`${t("mode")} · ${mode ?? t("providerDefault")}`}</Note>
-          {permissions && <>
-            <Note p={p}>{`${t("subwork")} · ${subworkLabel[roleSubwork(permissions)]}`}</Note>
-            <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
-            <Note p={p}>{`${t("staffing")} · ${t(staffing === "single" ? "staffingSingle" : "staffingPool")}`}</Note>
-          </>}
+      {/* Read-only details line up with the text column, inside the tree. */}
+      {expanded && !edit && <View style={{ paddingLeft: (leader ? SPACE.md : SPACE.xs) + TEXT_X, paddingRight: SPACE.md, paddingBottom: SPACE.lg, gap: SPACE.lg }}>
+        {!!instructions.trim() && <Text selectable style={{ color: p.foreground, ...TYPE.body }}>{instructions}</Text>}
+        {ai && <Note p={p}>{profileName(catalog, ai.providerId)}</Note>}
+        <Note p={p}>{`${t("reasoning")} · ${reasoning ?? t("providerDefault")}`}</Note>
+        <Note p={p}>{`${t("mode")} · ${mode ?? t("providerDefault")}`}</Note>
+        {permissions && <>
+          <Note p={p}>{`${t("subwork")} · ${subworkLabel[roleSubwork(permissions)]}`}</Note>
+          <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
+          <Note p={p}>{`${t("staffing")} · ${t(staffing === "single" ? "staffingSingle" : "staffingPool")}`}</Note>
         </>}
       </View>}
     </View>
+  </View>
+  {editor}
   </View>;
 }
 
