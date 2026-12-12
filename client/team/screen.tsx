@@ -7,7 +7,7 @@ import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTea
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
-import { ActionMenu, TeamCompactContext } from "./menu";
+import { ActionMenu, TeamCompactContext, useTeamTouch } from "./menu";
 import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
@@ -430,6 +430,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       t("launchHelperRoles", { n: String(facts.helperRoles), total }),
     ];
   })() : null;
+  const sheet = useTeamTouch();
   const openAgent = (agentId: string) => navigation?.openAgent({ agentId, serverId: scope.hostId });
   const send = () => {
     if (!record || !planner || !canRequestRefinement({ record, disabled: locked, dirty: dirty || changedRemotely || conflict, revising: proposalInProgress, message })) return;
@@ -661,10 +662,11 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </View>
     </View>}
     {confirm !== null && <Modal title={confirmationTitle} open onOpenChange={(open) => { if (!open) setConfirm(null); }}>
-      {/* Only the text scrolls; the buttons stay at the bottom of the dialog or sheet, so the
-          confirming action is visible as soon as it opens, at any width or language. */}
-      <Modal.Content scrollable={false}>
-        <ScrollView testID="team-confirm-body" style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: SPACE.md }}>
+      {/* In a sheet (touch, compact) only the text scrolls and the buttons stay at its bottom, so
+          the confirming action shows as soon as it opens in any language. A desktop dialog keeps
+          its own height and scroll. */}
+      <Modal.Content scrollable={!sheet}>
+        <ConfirmBody sheet={sheet}>
         {/* Starting says what happens next, not the roles again: they were just reviewed. */}
         {launchLines ? <View testID="team-launch-summary" style={{ gap: SPACE.md, minWidth: 0 }}>
           <Text style={{ color: p.foreground, ...TYPE.heading }}>{record!.composition.name}</Text>
@@ -678,7 +680,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           <Note p={p}>{t("launchReversible")}</Note>
         </View> : <Note p={p}>{confirmationHint}</Note>}
         {confirm !== null && !confirmationCurrent && <Note p={p} error>{t("conflict")}</Note>}
-        </ScrollView>
+        </ConfirmBody>
         {/* Buttons sit on the right; the confirming action is the last one, at the far end. */}
         <View testID="team-confirm-actions" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACE.sm, paddingTop: SPACE.md, flexShrink: 0 }}>
           <Action label={t("keepEditing")} p={p} quiet onPress={() => setConfirm(null)} />
@@ -691,6 +693,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   </View>;
 }
 
+
+/** The confirmation text: its own scroll in a sheet, plain in a desktop dialog that scrolls itself. */
+function ConfirmBody({ sheet, children }: { sheet: boolean; children: ReactNode }) {
+  return sheet
+    ? <ScrollView testID="team-confirm-body" style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: SPACE.md }}>{children}</ScrollView>
+    : <View testID="team-confirm-body" style={{ gap: SPACE.md }}>{children}</View>;
+}
 
 function CreationRail({ phase, p }: { phase: TeamCreationPhase; p: Palette }) {
   const { t } = useTranslation(teamText);

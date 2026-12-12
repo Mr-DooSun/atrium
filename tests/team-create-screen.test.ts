@@ -127,7 +127,7 @@ const palette: Palette = {
 type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (props: unknown) => unknown };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const refinement = loadClient<typeof import("../client/team/refinement.tsx")>("client/team/refinement.tsx");
-function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown } = {}) {
+function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown; touch?: boolean } = {}) {
   const { react, mount } = createReact({ runEffects });
   const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
   const saved: TeamRecord[] = [];
@@ -149,6 +149,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
       "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {}, "./refinement": refinement,
       "./management-logic": managementLogic, "./management-panel": { TeamManagementView: () => null }, "./panel-bus": panelBus,
       "./proposal-logic": proposalLogic,
+      ...(options.touch === undefined ? {} : { "./menu": { useTeamTouch: () => options.touch, ActionMenu: () => null } }),
     },
   });
   const props = {
@@ -1093,7 +1094,7 @@ test("the start confirmation says what starting does, from the reviewed values, 
   ];
   const plan = planned({ ...draft(), composition: { ...composition, leaderAi: ai, roles, limits: { concurrentMembers: 4, totalMembers: null, delegationDepth: 2 } } });
   const t = (key: string, params?: Record<string, string>) => params ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(",")})` : key;
-  const h = setup(plan, false, { t });
+  const h = setup(plan, false, { t, touch: false });
   h.action("startTeam").onPress();
   const summary = findAll(h.component.tree(), el => el.props.testID === "team-launch-summary")[0]!;
   const text = textOf(summary);
@@ -1111,11 +1112,13 @@ test("the start confirmation says what starting does, from the reviewed values, 
   // Buttons on the right; keep editing is quiet, Start team is the one filled button, at the far end.
   const row = findAll(h.component.tree(), el => el.props.testID === "team-confirm-actions")[0]!;
   assert.equal(row.props.style.justifyContent, "flex-end");
-  // Only the text scrolls; the buttons stay below it, visible as soon as the sheet opens.
-  const body = findAll(h.component.tree(), el => el.props.testID === "team-confirm-body")[0]!;
+  // The text and the buttons are apart: the buttons never sit inside the text's scroll.
+  const body = findAll(h.component.tree(), el => typeName(el) === "ConfirmBody")[0]!;
   assert.equal(findAll(body, el => el.props.testID === "team-confirm-actions").length, 0);
   assert.equal(findAll(body, el => el.props.testID === "team-launch-summary").length, 1);
-  assert.equal(findAll(h.component.tree(), el => el.props.scrollable === false && findAll(el, inner => inner === row).length === 1).length, 1);
+  // A desktop dialog sizes and scrolls itself.
+  assert.equal(body.props.sheet, false);
+  assert.equal(findAll(h.component.tree(), el => el.props.scrollable === true).length, 1);
   const buttons = findAll(row, el => typeName(el) === "Action").map(el => el.props);
   assert.deepEqual(buttons.map(button => button.label), ["keepEditing", "startTeam"]);
   assert.deepEqual(buttons.map(button => !!button.primary), [false, true]);
@@ -1123,6 +1126,18 @@ test("the start confirmation says what starting does, from the reviewed values, 
   h.confirm("startTeam");
   await flush();
   assert.equal(h.calls.at(-1)?.name, "team.approve");
+});
+
+test("in a sheet the confirmation text scrolls on its own and the buttons stay at the bottom", () => {
+  const h = setup(planned(), false, { touch: true });
+  h.action("startTeam").onPress();
+  const body = findAll(h.component.tree(), el => typeName(el) === "ConfirmBody")[0]!;
+  assert.equal(body.props.sheet, true);
+  const content = findAll(h.component.tree(), el => el.props.scrollable === false)[0]!;
+  const children = (content.props.children as { props?: Record<string, unknown> }[]).filter(Boolean);
+  // The body (its own scroll) first, then the buttons, both direct children of a bounded sheet body.
+  assert.equal(typeName(children[0] as never), "ConfirmBody");
+  assert.equal(children.at(-1)?.props?.testID, "team-confirm-actions");
 });
 
 test("the review footer has one filled button; changes are secondary and the planner conversation is a link", () => {
