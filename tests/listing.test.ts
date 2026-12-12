@@ -75,8 +75,17 @@ test("translations: canonical non-en tags, only non-empty name/description", () 
 // Atrium intentionally uses the English listing description in every marketplace locale.
 if (process.env.ATRIUM_PLUGIN !== "atrium-toolbox") {
   test("Atrium marketplace description uses the English base text in all locales", () => {
-    assert.match(manifest.description ?? "", /^AI agent teams and a multi-agent sidebar for Paseo\./);
+    assert.match(manifest.description ?? "", /^Agent tree sidebar for Paseo:/);
     assert.ok(Object.values(manifest.translations ?? {}).every((entry) => !("description" in entry)));
+  });
+
+  // The registry search indexes name and description, so the words people search for stay in the sentence.
+  test("Atrium marketplace description is one sentence with the search terms", () => {
+    const description = manifest.description ?? "";
+    assert.equal((description.match(/[.!?](?:\s|$)/g) ?? []).length, 1, "one sentence");
+    for (const term of ["sidebar", "tree", "subagent", "sub-agent", "worktree", "Claude Code", "Codex", "split-view", "panes"]) {
+      assert.ok(description.toLowerCase().includes(term.toLowerCase()), `description contains ${term}`);
+    }
   });
 }
 

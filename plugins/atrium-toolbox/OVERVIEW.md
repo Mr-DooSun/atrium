@@ -69,3 +69,5 @@ Atrium Toolbox runs on the daemon host with your user's permissions. It sends no
 - Claude limits come from Anthropic's usage endpoint; accounts that use an API key, a custom base URL, Bedrock, Vertex or Foundry show no limits, and an expired login shows Paseo's re-login prompt.
 - Codex limits come from the newest snapshot in local session logs, shown with the time it was recorded; they can be out of date, and a window past its reset time shows 0%.
 - Codex MCP servers are user scope only. The toolbox shows sign-in steps for MCP servers that require authentication in the CLI. Antigravity plugins are browsed in Antigravity itself.
+
+The agent tree sidebar, subagent rows and split-view Panes stay in Atrium (`mr-doosun/atrium`), a separate plugin.
