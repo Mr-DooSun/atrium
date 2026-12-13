@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-14
+
 ### Changed
 
 - Set the sidebar apart from Paseo's own items above it: the tree sits in a panel with its own surface, a border and a rounded top edge, like General below. Each host after the first starts under a full-width line, and host names are brighter.
@@ -484,7 +486,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.30.0
 [0.29.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.29.0
 [0.28.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.28.0
 [0.27.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.27.0
