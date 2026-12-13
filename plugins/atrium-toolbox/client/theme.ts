@@ -19,6 +19,8 @@ export interface Palette {
   idle: string;
   guide: string;
   hover: string;
+  /** A docked panel's surface, halfway between the base and hover, so hover still shows on it. */
+  panel: string;
   pressed: string;
   selected: string;
   running: string;
@@ -58,6 +60,7 @@ export function palette(c: Colors): Palette {
     idle: c.foregroundMuted,
     guide: c.border,
     hover: c.surface1,
+    panel: mix(c.surface0, c.surface1, 0.5),
     pressed: c.surface2,
     selected: c.surface2,
     running: dot.running,
@@ -67,6 +70,14 @@ export function palette(c: Colors): Palette {
     worktrees: dark ? WORKTREE.dark : WORKTREE.light,
     projects: dark ? PROJECT_COLORS.dark : PROJECT_COLORS.light,
   };
+}
+
+/** `a` moved `t` of the way to `b`, as #rrggbb; `a` unchanged when either color is unreadable. */
+function mix(a: string, b: string, t: number): string {
+  const from = parseRgb(a);
+  const to = parseRgb(b);
+  if (!from || !to) return a;
+  return "#" + from.map((v, i) => Math.round(v + (to[i] - v) * t).toString(16).padStart(2, "0")).join("");
 }
 
 /** Reads rgb, rgba, rrggbb or rrggbbaa hex (the # is optional) and rgb()/rgba() (comma, space or slash separated); alpha is ignored. */

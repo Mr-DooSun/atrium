@@ -27,6 +27,7 @@ export const COMMON_FILES = [
   "server/core/cwd.ts",
   "client/provider-icons.ts",
   "client/theme.ts",
+  "client/keyboard.tsx",
 ] as const;
 
 /** First line of every common file, original and copy alike; how a leftover copy is found. */

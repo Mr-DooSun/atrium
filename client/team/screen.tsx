@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { KeyboardScrollView } from "../keyboard";
 import { cloneTeam, createTeam, previewTeamOrigin, saveTeamDraft } from "../../shared/team/rpc";
 import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTeam, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
@@ -187,11 +188,11 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 760, alignSelf: "center" }}>
       {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
-        <ScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}>
+        <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}>
           {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
           <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
             onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} />
-        </ScrollView>
+        </KeyboardScrollView>
       </View>}
       {selectedId !== null && selected === null
         ? <View style={{ padding: inset }}><Note p={p} error={records.status !== "loading"}>{t(records.status === "ready" ? "teamMissing" : records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note></View>
@@ -519,7 +520,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-    <ScrollView testID="team-creation-content" style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled"
+    <KeyboardScrollView testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
       contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 20 }}>
     {header}
     {draft && <CreationRail p={p} phase={phase} />}
@@ -613,7 +614,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {record.status === "completion-pending" && <Note p={p}>{t("resumeBeforeEdit")}</Note>}
       {!configurable && dirty && <Note p={p}>{t("unsavedChangesHeld")}</Note>}
     </>}
-    </ScrollView>
+    </KeyboardScrollView>
     {/* This action bar is outside the roster scroll, so approval and save stay accessible even
         with many role rows or expanded instructions. There is exactly one primary transition. */}
     {showFooter && <View testID="team-creation-footer" style={{ gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: p.background, paddingHorizontal: inset, paddingVertical: 12 }}>

@@ -93,3 +93,17 @@ test("projectInitial skips punctuation and retains Unicode letters and digits", 
     assert.equal(projectInitial(name), initial);
   }
 });
+
+describe("panel surface", () => {
+  const colors = (surface0: string, surface1: string) =>
+    ({ ...theme(surface0), surface1 }) as Parameters<typeof palette>[0];
+
+  test("sits halfway between the base and the hover surface, so hover still shows on it", () => {
+    assert.equal(palette(colors("#101010", "#202020")).panel, "#181818");
+    assert.equal(palette(colors("rgb(240, 240, 240)", "#ffffff")).panel, "#f8f8f8");
+  });
+
+  test("falls back to the base surface when a color cannot be read", () => {
+    assert.equal(palette(colors("#101010", "var(--surface1)")).panel, "#101010");
+  });
+});

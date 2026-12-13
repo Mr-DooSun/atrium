@@ -15,6 +15,7 @@ import { findManagementTeam } from "./management-logic";
 import { TeamManagementPanel } from "./management-panel";
 import { TeamScreen, TeamWorkspacePanel } from "./screen";
 import { teamText } from "./strings";
+import { avoidKeyboard } from "../keyboard";
 
 export const TEAM_SCREEN = "team-create";
 export const TEAM_DIRECTORY_SCREEN = "team-directory";
@@ -43,9 +44,9 @@ export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, them
 }
 
 export function registerTeam(client: PluginClientContext): () => void {
-  const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: TeamDirectoryScreen });
+  const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: avoidKeyboard(TeamDirectoryScreen) });
   const removeDirectoryItem = client.addSidebarHeaderItem({ id: "agent-team", title: teamText.message("agentTeam"), Component: TeamDirectorySidebarItem });
-  const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: teamText.message("agentTeam"), Component: TeamScreen });
+  const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: teamText.message("agentTeam"), Component: avoidKeyboard(TeamScreen) });
   const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId, clone }) => {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
       hostId, projectId,
@@ -56,8 +57,8 @@ export function registerTeam(client: PluginClientContext): () => void {
       ...(clone ? { clone: "true" } : {}),
     } });
   });
-  const removeWorkspacePanel = client.addWorkspacePanel({ id: TEAM_WORKSPACE_PANEL, title: teamText.message("agentTeam"), icon: "Users", locations: ["workspace"], Component: TeamWorkspacePanel });
-  const removePanel = client.addAgentPanel({ id: TEAM_PANEL, title: teamText.message("manageTeam"), icon: "Users", Component: TeamManagementPanel });
+  const removeWorkspacePanel = client.addWorkspacePanel({ id: TEAM_WORKSPACE_PANEL, title: teamText.message("agentTeam"), icon: "Users", locations: ["workspace"], Component: avoidKeyboard(TeamWorkspacePanel) });
+  const removePanel = client.addAgentPanel({ id: TEAM_PANEL, title: teamText.message("manageTeam"), icon: "Users", Component: avoidKeyboard(TeamManagementPanel) });
   let alive = true;
   let generation = 0;
   const removeOpenPanel = onOpenTeamPanel(({ hostId, workspaceId, agentId, fallback }) => {

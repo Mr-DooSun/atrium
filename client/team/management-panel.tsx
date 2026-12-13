@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useRpc, useTranslation, useWorkspace, useWorkspaces, type PluginAgentPanelProps, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { KeyboardScrollView } from "../keyboard";
 import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamClosureIssue, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { roleStaffing, roleSubwork, teamMemberCounts, type AiSelection, type RoleSubwork, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
@@ -520,7 +521,7 @@ function TeamPanelBody({ props }: { props: PluginAgentPanelProps }) {
   const hostId = props.host.id;
   const records = useTeamRecords(hostId);
   const team = findManagementTeam(records.records, hostId, props.workspaceId, props.params.agentId);
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ gap: 16, padding: 16, maxWidth: 980, width: "100%", alignSelf: "center" }}>
+  return <KeyboardScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ gap: 16, padding: 16, maxWidth: 980, width: "100%", alignSelf: "center" }}>
     {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
     {records.status === "error" && <>
       <Note p={p} error>{t("teamsLoadFailed")}</Note>
@@ -531,5 +532,5 @@ function TeamPanelBody({ props }: { props: PluginAgentPanelProps }) {
     {team && <TeamManagementView key={team.id} team={team} p={p} navigation={props.navigation}
       disabled={records.status !== "ready"} onRecord={records.applyRecord}
       onEdit={() => openTeamScreen(hostId, team.projectId, team.workspaceId, team.id, "configuration")} />}
-  </ScrollView>;
+  </KeyboardScrollView>;
 }

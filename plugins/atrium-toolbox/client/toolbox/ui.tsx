@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View, type ViewStyle } from "react-native";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { KeyboardScrollView } from "../keyboard";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { MCP_SCOPES, type AuthState, type Ecosystem, type McpServer, type Profile, type ProviderKind } from "../../shared/toolbox/types";
 import { ROW, type Palette } from "../theme";
@@ -60,7 +61,7 @@ export function ScreenBody({ children }: { children: ReactNode }) {
   );
   return (
     <EndReachedContext.Provider value={registry}>
-    <ScrollView
+    <KeyboardScrollView
       onScroll={onScroll}
       scrollEventThrottle={200}
       style={{ flex: 1, backgroundColor: p.background }}
@@ -74,7 +75,7 @@ export function ScreenBody({ children }: { children: ReactNode }) {
       keyboardShouldPersistTaps="handled"
     >
       {children}
-    </ScrollView>
+    </KeyboardScrollView>
     </EndReachedContext.Provider>
   );
 }

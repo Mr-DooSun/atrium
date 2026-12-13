@@ -29,7 +29,7 @@ const record = (): TeamRecord => ({
     member("review-a", null, "archived"), { ...member("done", null, "archived"), roleId: "finished" }],
 });
 const p: Palette = {
-  foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", pressed: "#333",
+  foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", panel: "#1a1a1a", pressed: "#333",
   selected: "#444", running: "#0af", warning: "#fa0", danger: "#f00", success: "#0f0", worktrees: [], projects: [],
 };
 
