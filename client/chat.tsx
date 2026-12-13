@@ -27,6 +27,7 @@ import { useOwnHost } from "./own-host";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
+import { RADIUS, SPACE, floatingClearance } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
@@ -198,7 +199,25 @@ export function ChatSection({
   };
 
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 8 }}>
+    // A docked panel, not one more row of the tree: its own surface and a rounded top edge tell the
+    // chats apart from the workspaces above. In the compact native app it keeps room below for
+    // Paseo's floating buttons, which would otherwise cover the header when folded and the last chats
+    // when open. The compact web client docks its buttons in a bar under the sidebar instead.
+    <View
+      style={{
+        marginHorizontal: SPACE.sm,
+        marginTop: SPACE.xs,
+        borderWidth: 1,
+        borderBottomWidth: 0,
+        borderColor: p.guide,
+        borderTopLeftRadius: RADIUS.lg,
+        borderTopRightRadius: RADIUS.lg,
+        backgroundColor: p.hover,
+        paddingHorizontal: SPACE.xs,
+        paddingTop: SPACE.xs,
+        paddingBottom: floatingClearance(view.layout),
+      }}
+    >
       <View style={{ flexDirection: "row", alignItems: "center", minHeight: ROW.minHeight }}>
         <Pressable
           accessibilityRole="button"
@@ -222,8 +241,8 @@ export function ChatSection({
         >
           <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
           {/* The icon carries the meaning on its own, whatever the language. */}
-          <Icon name="MessagesSquare" size={14} color={p.muted} />
-          <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 14, textAlign: "left" }}>
+          <Icon name="MessagesSquare" size={14} color={p.foreground} />
+          <Text numberOfLines={1} style={{ flex: 1, color: p.foreground, fontSize: 14, fontWeight: "600", textAlign: "left" }}>
             {t("title")}
             {count > 0 ? ` ${count}` : ""}
           </Text>
@@ -524,7 +543,8 @@ function ChatRow({
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
-          backgroundColor: active ? p.selected : pressed ? p.pressed : hovered ? p.hover : "transparent",
+          // The panel itself is p.hover, so a hovered row steps up to p.pressed to show.
+          backgroundColor: active ? p.selected : pressed || hovered ? p.pressed : "transparent",
         })}
       >
         {foldable && !view.layout.compact && (hovered || folded) ? (
