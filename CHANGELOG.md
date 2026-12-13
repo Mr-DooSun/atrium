@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-13
+
 ### Changed
 
 - Show only running built-in subagents in the sidebar. A subagent's row disappears when it finishes or fails, and its history stays in the parent's chat; the "Subagents done" line and failed rows are gone. A folded agent or workspace row now also counts the running subagents it hides, its own and those of the sessions below it.
@@ -464,7 +466,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.28.0
 [0.27.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.27.0
 [0.26.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.26.0
 [0.25.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.25.1
