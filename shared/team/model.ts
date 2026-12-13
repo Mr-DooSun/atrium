@@ -171,6 +171,10 @@ const sessionFields = {
   deferLaunchPrompt: z.boolean().optional(),
   // A sent message may not appear in the daemon's active-turn snapshot immediately.
   pendingMessage: z.strictObject({ id: TeamIdSchema, digest: z.string().regex(/^[0-9a-f]{64}$/), acknowledged: z.boolean() }).nullable().optional(),
+  // Compaction re-brief keys: the last one sent (committed before the send, so never sent twice)
+  // and one detected but deferred until the session can take a message.
+  compactionNotified: z.string().min(1).max(512).optional(),
+  compactionPending: z.string().min(1).max(512).optional(),
 };
 
 export const TeamSessionSchema = z.strictObject(sessionFields).superRefine((session, ctx) => {
@@ -240,6 +244,44 @@ export const TeamOriginSchema = z.strictObject({
 });
 export type TeamOrigin = z.infer<typeof TeamOriginSchema>;
 
+/** Ledger bounds: the team record and the lead's re-brief must not grow without limit. */
+export const MAX_TEAM_TASKS = 300;
+export const MAX_TASK_NOTES = 100;
+export const MAX_TASK_ARTIFACTS = 50;
+
+export const TeamTaskStatusSchema = z.enum(["todo", "in_progress", "blocked", "review", "done", "dropped"]);
+
+export const TeamTaskSchema = z.strictObject({
+  id: TeamIdSchema,
+  title: nameSchema,
+  assigneeId: TeamIdSchema.nullable(),
+  createdBy: TeamIdSchema,
+  status: TeamTaskStatusSchema,
+  doneCriteria: z.string().max(4000),
+  notes: z.array(z.strictObject({
+    at: timestampSchema,
+    by: TeamIdSchema,
+    text: z.string().min(1).max(4000),
+  })).max(MAX_TASK_NOTES),
+  artifacts: z.array(z.string().min(1).max(1000)).max(MAX_TASK_ARTIFACTS),
+  dropReason: z.string().max(2000).optional(),
+  createdAt: timestampSchema,
+  updatedAt: timestampSchema,
+}).superRefine((task, ctx) => {
+  if (task.status === "dropped" && !task.dropReason?.trim()) {
+    ctx.addIssue({ code: "custom", path: ["dropReason"], message: "drop-reason-required" });
+  }
+});
+export type TeamTask = z.infer<typeof TeamTaskSchema>;
+/** A task as a refused completion report lists it: enough to act on, without notes or artifacts. */
+export const TeamTaskSummarySchema = z.strictObject({
+  id: TeamIdSchema,
+  title: nameSchema,
+  status: TeamTaskStatusSchema,
+  assigneeId: TeamIdSchema.nullable(),
+});
+export type TeamTaskSummary = z.infer<typeof TeamTaskSummarySchema>;
+
 export const TeamRecordSchema = z.strictObject({
   id: TeamIdSchema,
   hostId: hostIdSchema,
@@ -257,6 +299,7 @@ export const TeamRecordSchema = z.strictObject({
   previousLeaders: z.array(TeamSessionSchema),
   members: z.array(TeamMemberSchema),
   worktrees: z.array(TeamWorktreeSchema),
+  tasks: z.array(TeamTaskSchema).max(MAX_TEAM_TASKS),
   completionReport: z.string().nullable(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
@@ -350,7 +393,7 @@ export type TeamRecord = z.infer<typeof TeamRecordSchema>;
 
 /** A versioned, isolated store for one daemon host. Invalid records must not be silently dropped. */
 export const TeamCollectionSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   hostId: hostIdSchema,
   teams: z.array(TeamRecordSchema),
 }).superRefine((collection, ctx) => {

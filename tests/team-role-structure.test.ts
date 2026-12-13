@@ -11,6 +11,7 @@ import { createTeamOperations, type TeamActor } from "../server/team/operations.
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
 import { createTeamStore } from "../server/team/store.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
+import { summarizeTaskLedger } from "../server/team/ledger.ts";
 import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
 import {
   DEFAULT_TEAM_LIMITS, TeamRoleSchema, liveSingleRoleMember, roleStaffing, teamMemberCounts,
@@ -113,6 +114,80 @@ const member = (id: string, status: TeamMember["status"], roleId = owner.id): Te
   status, createdAt: "2026-12-12T00:00:00.000Z", ai, roleId, parentMemberId: null, task: "Task " + id,
 });
 
+test("task edits are allowed for the assignee, creator and lead", async t => {
+  const f = await fixture(t);
+  let team = saved(await f.operations.requestMember(f.leader, request("builder", owner.id)));
+  team = saved(await f.operations.requestMember(f.leader, request("checker", verifier.id)));
+  const leadTools = await f.tools(f.leader);
+  const builderTools = await f.tools(f.actorOf(team, "builder", "member"));
+  const checkerTools = await f.tools(f.actorOf(team, "checker", "member"));
+
+  const add = await leadTools.get("team_task_add")!({ title: "Build it", assigneeId: "builder", doneCriteria: "Publishes output" });
+  assert.equal(add.isError, undefined);
+  assert.deepEqual(await checkerTools.get("team_task_update")!({ taskId: "task-1", assigneeId: "checker", status: "done" }), {
+    isError: true, structuredContent: { status: "error", code: "task-edit-denied" },
+  });
+  assert.equal((await builderTools.get("team_task_update")!({ taskId: "task-1", status: "in_progress", note: "Design agreed" })).isError, undefined);
+  assert.equal((await checkerTools.get("team_task_add")!({ title: "Check it", assigneeId: "builder" })).isError, undefined);
+  assert.equal((await checkerTools.get("team_task_update")!({ taskId: "task-2", status: "review", note: "Review started" })).isError, undefined);
+  assert.equal((await leadTools.get("team_task_update")!({ taskId: "task-2", status: "done", artifacts: ["branch/checks"] })).isError, undefined);
+
+  const { tasks } = await f.read();
+  assert.deepEqual(tasks.map(task => [task.id, task.createdBy, task.status]), [
+    ["task-1", f.leader.sessionId, "in_progress"], ["task-2", "checker", "done"],
+  ]);
+  assert.deepEqual(tasks[0]!.notes.map(note => [note.by, note.text]), [["builder", "Design agreed"]]);
+  assert.deepEqual(tasks[1]!.notes.map(note => [note.by, note.text]), [["checker", "Review started"]]);
+  assert.deepEqual(tasks[1]!.artifacts, ["branch/checks"]);
+  assert.deepEqual((await checkerTools.get("team_tasks")!({ assigneeId: "builder" })).structuredContent, {
+    status: "saved", result: { tasks },
+  });
+  assert.deepEqual((await checkerTools.get("team_tasks")!({ assigneeId: null })).structuredContent, {
+    status: "saved", result: { tasks: [] },
+  });
+  assert.equal(checkerTools.has("team_report_completion"), false);
+});
+
+test("completion returns outstanding tasks and dropping a task requires a reason", async t => {
+  const f = await fixture(t);
+  const tools = await f.tools(f.leader);
+  const addTask = tools.get("team_task_add")!;
+  const updateTask = tools.get("team_task_update")!;
+  const complete = tools.get("team_report_completion")!;
+  const results = await Promise.all([
+    addTask({ title: "Verify behavior" }), addTask({ title: "Optional follow-up" }), addTask({ title: "Blocked work" }),
+  ]);
+  assert.ok(results.every(result => !result.isError));
+  const tasks = (await f.read()).tasks;
+  assert.deepEqual(tasks.map(task => task.id), ["task-1", "task-2", "task-3"]);
+  const first = tasks.find(task => task.title === "Verify behavior")!;
+  const second = tasks.find(task => task.title === "Optional follow-up")!;
+  const third = tasks.find(task => task.title === "Blocked work")!;
+  assert.equal((await updateTask({ taskId: first.id, status: "done" })).isError, undefined);
+  assert.equal((await updateTask({ taskId: third.id, status: "blocked" })).isError, undefined);
+  for (const reason of [{}, { dropReason: "  " }]) {
+    assert.deepEqual(await updateTask({ taskId: second.id, status: "dropped", ...reason }), {
+      isError: true, structuredContent: { status: "error", code: "drop-reason-required" },
+    });
+  }
+  const pending = await f.read();
+  assert.deepEqual(await complete({ report: "Verified" }), {
+    isError: true, structuredContent: { status: "error", code: "tasks-remaining", remainingTasks: pending.tasks.filter(task => task.id !== first.id)
+      .map(({ id, title, status, assigneeId }) => ({ id, title, status, assigneeId })) },
+  });
+  assert.equal((await f.read()).status, "active");
+  assert.equal((await f.read()).completionReport, null);
+
+  assert.equal((await updateTask({ taskId: second.id, status: "dropped", dropReason: "Out of scope", note: "Agreed with lead" })).isError, undefined);
+  assert.equal((await updateTask({ taskId: third.id, status: "done" })).isError, undefined);
+  assert.equal((await complete({ report: "Verified" })).isError, undefined);
+  const completed = await f.read();
+  assert.equal(completed.status, "completion-pending");
+  assert.equal(completed.completionReport, "Verified");
+  assert.equal(summarizeTaskLedger(completed, { assigneeId: f.leader.sessionId }), "No tasks in the ledger.");
+  assert.ok(summarizeTaskLedger(completed).includes(`- [dropped] ${second.id} "Optional follow-up" — assignee: unassigned — drop reason: Out of scope — last note: Agreed with lead`));
+});
+
 test("a role without staffing is a pool role; only pool and single are accepted", () => {
   const legacy = TeamRoleSchema.parse({ id: "r", name: "R", instructions: "", ai, permissions });
   assert.equal("staffing" in legacy, false);
@@ -176,11 +251,17 @@ test("a second request for a live single role is refused with that member's sess
   assert.equal(team.members.length, 1);
   assert.deepEqual(await f.operations.requestMember(f.leader, request("owner-2", owner.id)), { status: "error", code: "role-has-member" });
   assert.equal((await f.read()).members.length, 1);
-  // The agent tool tells the caller where to send the work instead.
+  // The agent tool adds routing guidance and exposes only the allowed error fields.
+  const operation = t.mock.method(f.operations, "requestMember", async () => ({
+    status: "error" as const, code: "role-has-member" as const, remainingTasks: [], internalDiagnostics: "test-only detail",
+  }));
   const tool = (await f.tools(f.leader)).get("team_request_member")!;
   const refused = await tool(request("owner-3", owner.id));
+  operation.mock.restore();
   assert.equal(refused.isError, true);
   const content = refused.structuredContent as { status: string; code: string; sessionId: string; guidance: string };
+  assert.deepEqual(Object.keys(content).sort(), ["code", "guidance", "sessionId", "status"]);
+  assert.equal(content.status, "error");
   assert.equal(content.code, "role-has-member");
   assert.equal(content.sessionId, "owner-1");
   assert.match(content.guidance, /team_message/);

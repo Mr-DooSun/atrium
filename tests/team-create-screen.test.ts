@@ -396,20 +396,20 @@ test("the live record hook refuses foreign snapshots and never exposes old-host 
     },
   });
   const view = mount<string>(mod.useTeamRecords, "host-1");
-  callback({ status: "ready", collection: { version: 1, hostId: "host-1", teams: [draft()] } });
+  callback({ status: "ready", collection: { version: 2, hostId: "host-1", teams: [draft()] } });
   assert.equal(view.tree().records.length, 1);
-  callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
+  callback({ status: "ready", collection: { version: 2, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
   assert.equal(view.tree().status, "error");
   assert.equal(view.tree().records[0].hostId, "host-1");
   const oldCallback = callback;
   view.update("host-2");
   assert.equal(view.tree().records.length, 0);
-  oldCallback({ status: "ready", collection: { version: 1, hostId: "host-1", teams: [draft()] } });
+  oldCallback({ status: "ready", collection: { version: 2, hostId: "host-1", teams: [draft()] } });
   assert.equal(view.tree().records.length, 0);
-  callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
+  callback({ status: "ready", collection: { version: 2, hostId: "host-2", teams: [draft("team-x", "host-2")] } });
   assert.equal(view.tree().records.length, 1);
   assert.equal(view.tree().records[0].hostId, "host-2");
-  callback({ status: "ready", collection: { version: 1, hostId: "host-2", teams: [] } });
+  callback({ status: "ready", collection: { version: 2, hostId: "host-2", teams: [] } });
   assert.equal(view.tree().records.length, 0);
 });
 

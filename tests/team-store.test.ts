@@ -22,7 +22,7 @@ async function inTemp(run: (file: string) => Promise<void>) {
 
 test("host-scoped atomic storage survives reload, preserves multiple teams and avoids duplicate creations", async () => inTemp(async file => {
   const store = createTeamStore(file, "host-a", now);
-  assert.deepEqual(await store.list(), { version: 1, hostId: "host-a", teams: [] });
+  assert.deepEqual(await store.list(), { version: 2, hostId: "host-a", teams: [] });
   assert.equal(await store.get("missing"), null);
   const [first, duplicate, second] = await Promise.all([
     store.create(input), createTeamStore(file, "host-a", now).create(input), store.create({ ...input, id: "team-b" }),
@@ -92,13 +92,35 @@ test("mutations preserve immutable identity, lifecycle and cross-team ownership 
 }));
 
 test("malformed and unsupported data fail closed and cannot be overwritten", async () => inTemp(async file => {
-  for (const broken of ["{broken", JSON.stringify({ version: 2, hostId: "host-a", teams: [] }), JSON.stringify({ version: 1, hostId: "host-b", teams: [] })]) {
+  for (const broken of ["{broken", JSON.stringify({ version: 3, hostId: "host-a", teams: [] }), JSON.stringify({ version: 1, hostId: "host-b", teams: [] })]) {
     await writeFile(file, broken);
     const store = createTeamStore(file, "host-a", now);
     await assert.rejects(store.list(), /storage-corrupt/);
     await assert.rejects(store.create(input), /storage-corrupt/);
     await assert.rejects(store.saveDraft(input.id, 0, composition), /storage-corrupt/);
     assert.equal(await readFile(file, "utf8"), broken);
+  }
+}));
+
+test("version 1 records without tasks are migrated and the next write persists version 2", async () => inTemp(async file => {
+  const store = createTeamStore(file, "host-a", now);
+  const saved = await store.create(input);
+  assert.equal(saved.status, "saved");
+  const { tasks, ...legacy } = saved.team;
+  assert.deepEqual(tasks, []);
+  await writeFile(file, JSON.stringify({ version: 1, hostId: "host-a", teams: [legacy, { ...legacy, id: "team-b" }] }));
+
+  const migrated = await store.list();
+  assert.equal(migrated.version, 2);
+  assert.deepEqual(migrated.teams, [saved.team, { ...saved.team, id: "team-b" }]);
+  await store.saveDraft(input.id, 0, composition);
+  const written = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(written.version, 2);
+  assert.deepEqual(written.teams.map((team: { tasks: unknown }) => team.tasks), [[], []]);
+
+  for (const [version, invalid] of [[1, { ...legacy, tasks: null }], [2, legacy]] as const) {
+    await writeFile(file, JSON.stringify({ version, hostId: "host-a", teams: [saved.team, { ...invalid, id: "broken" }] }));
+    await assert.rejects(store.list(), /storage-corrupt/);
   }
 }));
 

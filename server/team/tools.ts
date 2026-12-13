@@ -5,7 +5,9 @@ import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, lead
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
+import { TaskAddInputSchema, TaskUpdateInputSchema } from "./ledger";
 import { plannedAgentId } from "./sessions";
+import { rebriefAfterCompaction } from "./compaction";
 
 type OperationContext = { store: TeamStore; operations: ReturnType<typeof createTeamOperations> };
 type ResolveOperations = (context: PluginHandlerContext) => Promise<OperationContext>;
@@ -41,7 +43,21 @@ function answer(result: TeamOperationResult, project: (team: TeamRecord) => unkn
   if (result.status === "saved") {
     return { structuredContent: { status: "saved", result: project(result.team) } };
   }
-  return { isError: true, structuredContent: { status: result.status, ...(result.status === "error" ? { code: result.code, ...details } : {}) } };
+  if (result.status !== "error") return { isError: true, structuredContent: { status: result.status } };
+
+  const { status, code, remainingTasks } = result;
+  const { sessionId, pendingRequestId, guidance } = details;
+  return {
+    isError: true,
+    structuredContent: {
+      status,
+      code,
+      ...(code === "tasks-remaining" && remainingTasks !== undefined ? { remainingTasks } : {}),
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      ...(pendingRequestId !== undefined ? { pendingRequestId } : {}),
+      ...(guidance !== undefined ? { guidance } : {}),
+    },
+  };
 }
 
 const ROLE_HAS_MEMBER_GUIDANCE = "This role keeps one member. Send the work to sessionId with team_message instead of requesting a new member.";
@@ -134,6 +150,27 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
   const tools: AgentToolDefinition[] = [
     readRoster,
     defineAgentTool({
+      name: "team_task_add",
+      description: "Record a new task in the team ledger. It starts in todo and the server assigns its task ID. assigneeId is a team session ID from team_roster, or null for unassigned.",
+      input: TaskAddInputSchema,
+      execute: (input, context) => call(context, (operations, actor) => operations.addTask(actor, input),
+        team => ({ task: team.tasks.at(-1) })),
+    }),
+    defineAgentTool({
+      name: "team_task_update",
+      description: "Update a task by its taskId. Members may edit tasks assigned to them or created by them. The lead may edit every task. Supply note to append a decision or memo, artifacts to replace the artifact list, and a non-empty dropReason when dropping a task. Use null to clear the assignee.",
+      input: TaskUpdateInputSchema,
+      execute: (input, context) => call(context, (operations, actor) => operations.updateTask(actor, input),
+        team => ({ task: team.tasks.find(task => task.id === input.taskId) })),
+    }),
+    defineAgentTool({
+      name: "team_tasks",
+      description: "Read the team task ledger. Omit assigneeId to see all tasks, give a team session ID to see its tasks, or give null to see unassigned tasks.",
+      input: z.strictObject({ assigneeId: TeamIdSchema.nullable().optional() }),
+      execute: (input, context) => call(context, (operations, actor) => operations.readTasks(actor),
+        team => ({ tasks: input.assigneeId === undefined ? team.tasks : team.tasks.filter(task => task.assigneeId === input.assigneeId) })),
+    }),
+    defineAgentTool({
       name: "team_request_member",
       description: "Request a new member of an approved role for a task within the authorized software project. Each request starts a new agent with fresh context; use it for work that must be judged independently or run in parallel. For follow-up work on something a member already did, send team_message to that member's session ID (members[].id in team_roster) instead. Reuse a request ID only to retry the same request, never for new work. A role whose staffing is \"single\" keeps one live member; a request for it returns role-has-member with that member's session ID, or with pendingRequestId and guidance while that member has not started. A member allowed to delegate may request its own role for a helper that reports back to it; that request is not refused as role-has-member. A request may be queued while the approved concurrency limit is reached.",
       input: z.strictObject({
@@ -178,7 +215,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
   if (expected.kind === "leader") {
     tools.push(defineAgentTool({
       name: "team_report_completion",
-      description: "Report the final result to the user for completion confirmation. Submit after verification and temporary-work cleanup, then finish your turn. This does not close sessions or delete files.",
+      description: "Report the final result to the user for completion confirmation. Submit after verification and temporary-work cleanup, then finish your turn. All tasks must be done or dropped with a reason. If tasks remain, the tool returns them for follow-up. This does not close sessions or delete files.",
       input: z.strictObject({ report: message }),
       execute: (input, context) => call(context, (operations, actor) => operations.completion(actor, input.report)),
     }));
@@ -216,6 +253,7 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
       if (!session || session.workspaceId !== agent.workspaceId || (session.agentId !== null && session.agentId !== agent.id)) return;
       // A stale observation never admits queued work when identity cannot be independently verified.
       if (plannedAgentId(team.hostId, team.id, session.id) !== agent.id) return;
+      await rebriefAfterCompaction(context.paseo, operations, team, session.id, completedTurnId ?? null);
       await operations.refreshTeam(team.id, true, completedTurnId ? { sessionId: session.id, turnId: completedTurnId } : undefined);
     } catch { /* Lifecycle notifications are best-effort; explicit refresh is always available. */ }
   }

@@ -52,6 +52,7 @@ export function createTeamDraft(input: {
     previousLeaders: [],
     members: [],
     worktrees: [],
+    tasks: [],
     completionReport: null,
     updatedAt: input.createdAt,
     revision: 0,

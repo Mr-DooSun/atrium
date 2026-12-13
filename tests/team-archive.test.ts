@@ -17,7 +17,7 @@ function team(id: string, hostId = "local", workspaceId = "shared", dedicated = 
   const member: TeamMember = {...session("member"), roleId: "role", task: "Task", parentMemberId: null};
   return {id, hostId, projectId: "project", workspaceId, ...(dedicated ? {workspaceOwnership: "dedicated" as const} : {}), status: "active", revision: 3,
     createdAt: stamp, updatedAt: stamp, composition: {name: id, goal: "Goal", leaderInstructions: "", plannerAi: ai, leaderAi: ai, limits: DEFAULT_TEAM_LIMITS, roles: []},
-    planner: null, leader: session("leader"), previousLeaders: [], members: [member], worktrees: [], completionReport: null};
+    planner: null, leader: session("leader"), previousLeaders: [], members: [member], worktrees: [], tasks: [], completionReport: null};
 }
 function agent(id: string, workspaceId = "shared", patch: Partial<Agent> = {}): Agent {
   return {id, workspaceId, status: "idle", labels: {}, metadata: {}, pendingPermissions: [], ...patch} as Agent;

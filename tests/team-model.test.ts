@@ -52,10 +52,10 @@ test("IDs isolate same-name teams in the same workspace; names and cross-host ID
   const otherHost = draft("team-a", "host-b");
   assert.deepEqual(teamsInWorkspace([a, b, otherHost], "host-a", "original-workspace"), [a, b]);
   assert.notEqual(teamKey(a.hostId, a.id), teamKey(otherHost.hostId, otherHost.id));
-  assert.equal(TeamCollectionSchema.safeParse({ version: 1, hostId: "host-a", teams: [a, b] }).success, true);
-  assert.equal(TeamCollectionSchema.safeParse({ version: 1, hostId: "host-a", teams: [a, a] }).success, false);
-  assert.equal(TeamCollectionSchema.safeParse({ version: 1, hostId: "host-a", teams: [otherHost] }).success, false);
-  assert.equal(TeamCollectionSchema.safeParse({ version: 2, hostId: "host-a", teams: [] }).success, false);
+  assert.equal(TeamCollectionSchema.safeParse({ version: 2, hostId: "host-a", teams: [a, b] }).success, true);
+  assert.equal(TeamCollectionSchema.safeParse({ version: 2, hostId: "host-a", teams: [a, a] }).success, false);
+  assert.equal(TeamCollectionSchema.safeParse({ version: 2, hostId: "host-a", teams: [otherHost] }).success, false);
+  assert.equal(TeamCollectionSchema.safeParse({ version: 3, hostId: "host-a", teams: [] }).success, false);
 });
 
 test("role instances may repeat while role IDs, member IDs, and actual agent IDs must be unique", () => {
@@ -68,7 +68,7 @@ test("role instances may repeat while role IDs, member IDs, and actual agent IDs
   }).success, false);
   const other = active("team-b");
   other.members = [member("one")];
-  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 1, teams: [team, other] }).success, false);
+  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 2, teams: [team, other] }).success, false);
   assert.equal(TeamCompositionSchema.safeParse({
     ...team.composition, roles: [...team.composition.roles, team.composition.roles[0]],
   }).success, false);
@@ -191,11 +191,11 @@ test("worktree ownership records are single-team and existing workspace sharing 
   assert.equal(TeamWorktreeSchema.safeParse({ ...worktree, path: null }).success, false);
   const otherTeam = active("team-b");
   otherTeam.members = [member("three")]; // using another team's real workspace does not transfer ownership
-  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 1, teams: [team, otherTeam] }).success, true);
+  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 2, teams: [team, otherTeam] }).success, true);
   otherTeam.worktrees = [{ ...worktree, id: "other-worktree-id" }];
-  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 1, teams: [team, otherTeam] }).success, false);
+  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 2, teams: [team, otherTeam] }).success, false);
   otherTeam.worktrees = [{ ...worktree, id: "other-worktree-id", workspaceId: "another-workspace" }];
-  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 1, teams: [team, otherTeam] }).success, false);
+  assert.equal(TeamCollectionSchema.safeParse({ hostId: "host-a", version: 2, teams: [team, otherTeam] }).success, false);
 });
 
 test("team transitions are explicit; approval starts a leader, idle doesn't complete and completion requires a report", () => {
