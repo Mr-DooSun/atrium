@@ -23,7 +23,7 @@ import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
-import { SPACE, TYPE } from "./tokens";
+import { RADIUS, SPACE, TYPE } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir } from "./chat";
@@ -1098,6 +1098,23 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
     {showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
+    {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
+        the tree apart from Paseo's own items (plugins, teams) above. The surface is lighter than the
+        chats panel's, so rows still show hover on it and the chats stay the docked layer. */}
+    <View
+      style={{
+        flex: 1,
+        marginHorizontal: SPACE.sm,
+        marginTop: SPACE.sm,
+        borderWidth: 1,
+        borderBottomWidth: 0,
+        borderColor: p.guide,
+        borderTopLeftRadius: RADIUS.lg,
+        borderTopRightRadius: RADIUS.lg,
+        backgroundColor: p.panel,
+        overflow: "hidden",
+      }}
+    >
     {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
     {devLabel && reordering ? (
       <Text
@@ -1114,7 +1131,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       // No text selection: a drag that starts on selected text becomes the browser's own drag of
       // that text, and the pointer events this list needs stop coming.
       // userSelect is a web style React Native's types leave out of ViewStyle.
-      contentContainerStyle={{ paddingHorizontal: 8, paddingTop: 4, paddingBottom: 12, userSelect: "none" } as ViewStyle}
+      contentContainerStyle={{ paddingHorizontal: SPACE.xs, paddingTop: SPACE.xs, paddingBottom: 12, userSelect: "none" } as ViewStyle}
       scrollEventThrottle={16}
       onScroll={(e) => {
         scroll.current.y = e.nativeEvent.contentOffset.y;
@@ -1174,6 +1191,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       })}
       {showRecentlyArchived && !reordering ? <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} /> : null}
     </ScrollView>
+    </View>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} showPanes={showPanes} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
@@ -1354,13 +1372,17 @@ function HostHeader({ hostId, first, ctx }: { hostId: string; first: boolean; ct
         gap: 6,
         paddingLeft: 8,
         paddingRight: 8,
-        marginTop: first ? 6 : PROJECT.blockGap,
-        marginBottom: 4,
+        // Every host after the first opens with a full-width rule, so each host's projects read as one block.
+        marginTop: first ? 6 : SPACE.sm,
+        paddingTop: first ? 0 : SPACE.md,
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: p.guide,
+        marginBottom: SPACE.xs,
         opacity: status === "online" ? 1 : 0.6,
       }}
     >
-      <Icon name="Server" size={12} color={p.muted} />
-      <Text numberOfLines={1} selectable={false} style={{ flex: 1, color: p.muted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>
+      <Icon name="Server" size={13} color={p.foreground} />
+      <Text numberOfLines={1} selectable={false} style={{ flex: 1, color: p.foreground, fontSize: 12, fontWeight: "600", letterSpacing: 0.4 }}>
         {label}
       </Text>
     </View>
@@ -1947,7 +1969,7 @@ function DragItem({
               zIndex: 10,
               opacity: dragged.intoGroup ? 0.35 : 0.85,
               borderRadius: 8,
-              backgroundColor: ctx.p.background,
+              backgroundColor: ctx.p.panel,
             }
           : null),
       }}

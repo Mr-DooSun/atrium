@@ -88,6 +88,7 @@ test("screen registration passes correct scope and optional source session ID to
       "./management-panel": { TeamManagementPanel: () => null },
       "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
       "./strings": { teamText: { message: (key: string) => key } },
+      "../keyboard": { avoidKeyboard: (component: unknown) => component },
     },
   });
   const cleanup = registerTeam({
@@ -120,7 +121,7 @@ const availableCatalog = {
   refresh() {},
 };
 const palette: Palette = {
-  foreground: "#ffffff", background: "#111111", muted: "#888888", idle: "#777777", guide: "#555555", hover: "#222222",
+  foreground: "#ffffff", background: "#111111", muted: "#888888", idle: "#777777", guide: "#555555", hover: "#222222", panel: "#1a1a1a",
   pressed: "#333333", selected: "#444444", running: "#00aaff", warning: "#ffaa00", danger: "#ff0000", success: "#00ff00", worktrees: [], projects: [],
 };
 

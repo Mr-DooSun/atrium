@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- In the Paseo iOS and Android apps, keep the field being typed in on the MCP and Plugins screens above the on-screen keyboard.
+
 ## [0.1.1] - 2026-12-13
 
 ### Changed

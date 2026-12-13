@@ -32,7 +32,7 @@ function team(id = "team-a", hostId = "host-a"): TeamRecord {
 }
 const queued = (): TeamMember => ({ ...member("queued"), status: "queued", agentId: null, workspaceId: null });
 const p: Palette = {
-  foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", pressed: "#333",
+  foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", panel: "#1a1a1a", pressed: "#333",
   selected: "#444", running: "#0af", warning: "#fa0", danger: "#f00", success: "#0f0", worktrees: [], projects: [],
 };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -89,6 +89,7 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
       "./directory": { TeamDirectoryScreen: () => null },
       "./management-panel": { TeamManagementPanel: () => null },
       "./strings": { teamText: { message: (key: string) => key } },
+      "../keyboard": { avoidKeyboard: (component: unknown) => component },
       "../../shared/team/rpc": rpc, "./management-logic": logic,
     },
   });

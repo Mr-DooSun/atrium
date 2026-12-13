@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Set the sidebar apart from Paseo's own items above it: the tree sits in a panel with its own surface, a border and a rounded top edge, like General below. Each host after the first starts under a full-width line, and host names are brighter.
+
+### Fixed
+
+- In the Paseo iOS and Android apps, keep the field being typed in above the on-screen keyboard on Agent team screens (goal, team name, role instructions, change requests, session messages) and in Panes (the message box). The screen now shrinks above the keyboard, so the bottom action bar stays visible, and scrolls the focused field into view.
+
 ## [0.29.0] - 2026-12-13
 
 ### Changed

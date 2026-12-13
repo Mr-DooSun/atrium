@@ -9,6 +9,7 @@ import { onOpenInPanes, openInPanes } from "./drop-bus";
 import { addPane } from "./layout";
 import { PanesScreen } from "./screen";
 import { setPanes, setFocusedKey, noteOpen, usePanes, watchOtherWindows } from "./store";
+import { avoidKeyboard } from "../keyboard";
 
 export const PANES_SCREEN = "panes";
 
@@ -41,7 +42,7 @@ export function registerPanes(client: PluginClientContext): () => void {
       setFocusedKey(ref.key);
       client.openScreen({ screenId: PANES_SCREEN });
     }),
-    client.addScreen({ id: PANES_SCREEN, title: panesText.message("title"), Component: PanesScreen }),
+    client.addScreen({ id: PANES_SCREEN, title: panesText.message("title"), Component: avoidKeyboard(PanesScreen) }),
     // Named like its row ("Panes"), so the Show menu and the sidebar agree.
     client.addSidebarHeaderItem({ id: "panes", title: panesText.message("title"), Component: PanesSidebarItem }),
     client.addCommandCenterItem({

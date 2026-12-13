@@ -4,6 +4,7 @@ import type { PluginAgentCommandContext, PluginClientContext, PluginScreenParams
 import { McpScreen } from "./mcp-screen";
 import { PluginsScreen } from "./plugins-screen";
 import { toolboxText } from "./strings";
+import { avoidKeyboard } from "../keyboard";
 
 export const TOOLBOX_SCREENS = { mcp: "mcp", plugins: "plugins" } as const;
 
@@ -33,8 +34,8 @@ function openPlugins(ctx: PluginAgentCommandContext, args: string) {
 
 export function registerToolbox(client: PluginClientContext): () => void {
   const cleanups = [
-    client.addScreen({ id: TOOLBOX_SCREENS.mcp, title: toolboxText.message("screen.mcp"), Component: McpScreen }),
-    client.addScreen({ id: TOOLBOX_SCREENS.plugins, title: toolboxText.message("screen.plugins"), Component: PluginsScreen }),
+    client.addScreen({ id: TOOLBOX_SCREENS.mcp, title: toolboxText.message("screen.mcp"), Component: avoidKeyboard(McpScreen) }),
+    client.addScreen({ id: TOOLBOX_SCREENS.plugins, title: toolboxText.message("screen.plugins"), Component: avoidKeyboard(PluginsScreen) }),
 
     client.addSlashCommand({
       name: "mcp",
