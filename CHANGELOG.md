@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Show General as its own docked panel at the bottom of the sidebar: its own surface, a rounded top edge and a bolder header set the chats apart from the workspaces above.
+
+### Fixed
+
+- In the Paseo iOS and Android apps, keep General clear of Paseo's floating buttons. Folded, its header was hidden under them; open, they covered the last chats and "Show more".
+
 ## [0.28.0] - 2026-12-13
 
 ### Changed
