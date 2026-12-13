@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { z } from "zod";
 import { completionActivity } from "../../shared/team/view";
 import { formatTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import {
   evaluateMemberCreation, evaluateMemberRun, isRoleHelper, liveSingleRoleMember, orphanedReservation, roleHolders, roleStaffing, roleSubwork, teamMemberCounts,
-  type TeamComposition, type TeamMember, type TeamRecord, type TeamRole, type TeamSession, type TeamWorktree,
-  leaderAiSource, isLeaderUnchosen, TEAM_NAME_MAX,
+  type TeamComposition, type TeamMember, type TeamRecord, type TeamRole, type TeamSession, type TeamTask, type TeamWorktree,
+  leaderAiSource, isLeaderUnchosen, TEAM_NAME_MAX, MAX_TEAM_TASKS, MAX_TASK_NOTES,
 } from "../../shared/team/model";
 import type { TeamOperationErrorCode, TeamOperationResult } from "../../shared/team/operations-rpc";
 import { type TeamStore, TeamStoreError } from "./store";
 import { TeamClosureError } from "./cleanup";
+import { nextTaskId, remainingTaskSummary, type TaskAddInputSchema, type TaskUpdateInputSchema } from "./ledger";
+import { REBRIEF_MESSAGE_PREFIX, REBRIEF_STATUSES } from "./compaction";
 import { isModeUnselected } from "../../shared/team/ai-compat";
 import {
   createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
@@ -25,9 +28,13 @@ type OperationResult = Promise<TeamOperationResult>;
 export class TeamOperationError extends Error {
   constructor(readonly code: TeamOperationErrorCode) { super(code); }
 }
+class TasksRemainingError extends TeamOperationError {
+  constructor(readonly remainingTasks: ReturnType<typeof remainingTaskSummary>) { super("tasks-remaining"); }
+}
 function refuse(code: TeamOperationErrorCode): never { throw new TeamOperationError(code); }
 
 export function operationFailure(error: unknown): TeamOperationResult {
+  if (error instanceof TasksRemainingError) return { status: "error", code: error.code, remainingTasks: error.remainingTasks };
   return { status: "error", code: error instanceof TeamOperationError || error instanceof TeamStoreError || error instanceof TeamSdkError || error instanceof TeamClosureError
     ? error.code : "invalid-team" };
 }
@@ -139,11 +146,15 @@ const plannerPrompt = (composition: TeamComposition) => [
   leadAiNote(composition),
   "Goal: " + composition.goal,
 ].join("\n\n");
+const taskLedgerPrompt = "Use team_tasks to read the task ledger. It is the source of truth for work and decisions, including after context compaction. Record assigned work with team_task_add and include its task ID in the assignment, including the task text for team_request_member. Assign it to the recipient's team session ID as soon as that ID is in the roster. Use team_task_update as soon as a status changes or a decision is made, and record deliverables as artifacts.";
+
 const leaderPrompt = (composition: TeamComposition) => formatTeamLaunchPrompt([
   "You are the coordinator of an approved software project team. Use the team roster and messaging tools to collaborate with approved roles. Respect the user's scope, repository rules, and execution limits. Request user approval for changes in scope. Report completion to the user for confirmation.",
   "Language: speak to the user in the user's own language, for every message addressed to them — progress updates, questions, approval requests and the final report. Identify it from the user's most recent message that has an identifiable language (ignore messages that are only emoji, code, paths or commands); if there is none, use the language of the Goal below, which is the user's own words; use the Leader instructions only if the Goal's language is unclear; if the user switches language, follow the switch. Messages to and from team members may be in any language and never decide the language you use with the user: when you relay a member's report, translate and summarize it in the user's language. Keep code, file paths, commands, identifiers and quoted error text exactly as written.",
   "Delegate in proportion to the work. Approved roles are available, not mandatory: handle a small task with one member (or none if no role is needed), and split work across several members only where the pieces are independent and large enough to benefit. There is no required sequence of reviewer, backend, frontend, QA or verification steps; check the result in whatever way fits the change. A member allowed to delegate may split its own task further when it turns out to be large.",
   "Send follow-up work on something a member already did to that same member with team_message; its session ID is members[].id in team_roster. For a role whose staffing is \"single\", send every further piece of that role's work, including several parallel pieces, to its one member: it splits them itself with its own subagents or sub-members, so do not try to start more members of that role. Request a new member only for a pool role, or for a role that has no live member yet. A role whose staffing is \"single\" keeps one member: if team_request_member returns role-has-member, send the work with team_message to the sessionId in that response (if it gives pendingRequestId instead, that member has not started yet: follow its guidance).",
+  taskLedgerPrompt,
+  "When assigning or receiving work, check the ledger for an existing entry before adding a task with its done criteria. Every task must be done or dropped with a reason before reporting completion.",
   "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report.",
 ], ["Goal: " + composition.goal, "Leader instructions: " + composition.leaderInstructions]);
 /** Who a member reports to. The lead is named by role, not session ID: a lead replacement would
@@ -164,6 +175,8 @@ function memberSubworkNote(role: TeamRole): string {
 }
 const memberPrompt = (team: TeamRecord, task: string, role: TeamRole, parentMemberId: string | null) => formatTeamLaunchPrompt([
   "You are a participant in an approved software project team. Follow the user's authorized scope and project rules, and communicate results to your team using its messaging tools.",
+  taskLedgerPrompt,
+  "When you receive an assignment, find its task in team_tasks and use the existing ID. If there is no entry for that work, add one assigned to your own team session ID. If the requester created the task and has yet to assign it, ask them to set its assignee.",
   "Before returning results, stop temporary background commands you started for this task if they are no longer needed; keep user-approved services running and report any intentionally retained service to the lead.",
   memberSubworkNote(role),
   // A helper of its own role does not hold a single role; the member that requested it does.
@@ -676,8 +689,10 @@ export function createTeamOperations(deps: {
   }
 
   /** sender: the team session that sent the message (team_message); absent for the user's own send
-   * and for the lead's launch prompt. */
-  async function deliver(team: TeamRecord, sessionId: string, message: string, messageId: string, sender?: TeamActor): Promise<TeamRecord> {
+   * and for the lead's launch prompt. stamp: extra fields committed in the same save as the running
+   * reservation, immediately before the SDK send (the compaction re-brief's sent key). */
+  async function deliver(team: TeamRecord, sessionId: string, message: string, messageId: string, sender?: TeamActor,
+    stamp?: (session: Session) => Session): Promise<TeamRecord> {
     const sourceAgentId = sender?.agentId;
     const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
     if (!entry || (entry.kind === "leader" && team.leader?.id !== sessionId) || !entry.session.agentId)
@@ -704,7 +719,7 @@ export function createTeamOperations(deps: {
     if (session.pendingMessage && (session.pendingMessage.id !== messageId || session.pendingMessage.digest !== digest))
       return refuse("request-conflict");
     // Reserve a running slot before calling the SDK; a later observation reconciles an uncertain send.
-    team = await save(team, current => setSession(current, { ...session, status: "running", pendingMessage: { id: messageId, digest, acknowledged: false } }));
+    team = await save(team, current => setSession(current, { ...(stamp ? stamp(session) : session), status: "running", pendingMessage: { id: messageId, digest, acknowledged: false } }));
     await adapter.send(target(team, entry.kind, session), message, { messageId, ...(sourceAgentId ? { sourceAgentId } : {}) });
     const reserved = sessionEntries(team).find(candidate => candidate.session.id === sessionId)!.session;
     team = await save(team, current => setSession(current, { ...reserved, pendingMessage: { id: messageId, digest, acknowledged: true } }));
@@ -712,7 +727,81 @@ export function createTeamOperations(deps: {
   }
 
   function send(id: string, sessionId: string, message: string, messageId: string, expectedRevision?: number): OperationResult {
-    return operation(id, expectedRevision ?? null, team => deliver(team, sessionId, message, messageId));
+    return operation(id, expectedRevision ?? null, team => {
+      if (messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) return refuse("reserved-message-id");
+      return deliver(team, sessionId, message, messageId);
+    });
+  }
+
+  /**
+   * Compaction re-briefs. Keys are comparable high-water marks (isNewer): a session's
+   * compactionNotified is the newest compaction a re-brief was attempted for, compactionPending a
+   * newer one still waiting. A detected compaction is recorded as pending only when it is newer
+   * than both, so older or repeated compactions (out-of-order or replayed hooks) are ignored and
+   * several blocked ones coalesce into one brief built from the current ledger. A pending brief
+   * is delivered now or on a later lifecycle event of any session in the team, once the session
+   * can take a message. The sent key is committed in the same save as the send reservation, right
+   * before the SDK send, so a re-brief is attempted at most once per mark and only when the send
+   * is actually attempted. compose returns null for sessions that get no re-brief (planner,
+   * former leads, ended sessions), which drops the pending brief.
+   */
+  function rebriefCompactions(id: string, completed: { sessionId: string; turnId: string } | null, detected: { sessionId: string; key: string } | null,
+    isNewer: (key: string, than: string | undefined) => boolean,
+    compose: (team: TeamRecord, sessionId: string, key: string) => { message: string; messageId: string } | null): OperationResult {
+    return operation(id, null, async team => {
+      if (team.status !== "active") return team;
+      // Observe the sessions first (settling a completed turn, an archived or closed session),
+      // without admitting queued members, so the drain decides on current slots and messages.
+      team = await refresh(team, false, completed ?? undefined);
+      if (team.status !== "active") return team;
+      if (detected) {
+        const found = sessionEntries(team).find(candidate => candidate.session.id === detected.sessionId)?.session;
+        if (found && isNewer(detected.key, found.compactionNotified) && isNewer(detected.key, found.compactionPending) && compose(team, found.id, detected.key))
+          team = await save(team, current => setSession(current, { ...found, compactionPending: detected.key }));
+      }
+      for (const sessionId of sessionEntries(team).filter(entry => entry.session.compactionPending).map(entry => entry.session.id)) {
+        try { team = await deliverDeferredBrief(team, sessionId, isNewer, compose); }
+        catch { team = (await store.get(id)) ?? team; /* One session's failure never blocks the others. */ }
+      }
+      return team;
+    });
+  }
+
+  async function deliverDeferredBrief(team: TeamRecord, sessionId: string, isNewer: (key: string, than: string | undefined) => boolean,
+    compose: (team: TeamRecord, sessionId: string, key: string) => { message: string; messageId: string } | null): Promise<TeamRecord> {
+    const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
+    const key = entry?.session.compactionPending;
+    if (!entry || !key) return team;
+    const withoutPending = (session: Session): Session => { const { compactionPending: _, ...rest } = session; return rest as Session; };
+    const brief = isNewer(key, entry.session.compactionNotified) ? compose(team, sessionId, key) : null;
+    if (!brief) return save(team, current => setSession(current, withoutPending(entry.session)));
+    // Transient: an unsettled message, or no free slot for a member. Keep it pending.
+    if (entry.session.pendingMessage || (entry.kind === "member" && !evaluateMemberRun(team, sessionId).allowed)) return team;
+    // The status deliver saw right before its reservation; the release reverts only what it set.
+    let reservedFrom: Session["status"] | undefined;
+    try {
+      return await deliver(team, sessionId, brief.message, brief.messageId, undefined, session => {
+        // The session may have failed or ended since the brief was composed. Refusing here, before
+        // the reservation, keeps the brief pending; the next event drops it (compose returns null).
+        if (!REBRIEF_STATUSES.includes(session.status)) refuse("session-unavailable");
+        reservedFrom = session.status;
+        return { ...withoutPending(session), compactionNotified: key };
+      });
+    } catch (error) {
+      // Refused before the reservation (for example deliver saw a competing run take the slot):
+      // nothing was committed and the brief stays pending for a later event.
+      if (reservedFrom === undefined) return (await store.get(team.id)) ?? team;
+      // A rejected internal send must not keep its reservation: nobody retries this exact message, so
+      // the running slot and pending message would otherwise block later team messages and the queue.
+      const current = (await store.get(team.id)) ?? team;
+      const reserved = sessionEntries(current).find(candidate => candidate.session.id === sessionId);
+      if (reserved?.session.pendingMessage?.id === brief.messageId && !reserved.session.pendingMessage.acknowledged) {
+        const released = await save(current, latest => setSession(latest, { ...reserved.session, status: reservedFrom!, pendingMessage: null } as typeof reserved.session));
+        const after = sessionEntries(released).find(candidate => candidate.session.id === sessionId)!;
+        try { await reconcileOne(released, after.kind, after.session); } catch { /* the release alone is enough */ }
+      }
+      throw error;
+    }
   }
 
   function communicate(actor: TeamActor, recipient: string, message: string, messageId: string): OperationResult {
@@ -722,8 +811,66 @@ export function createTeamOperations(deps: {
       const recipientId = sessionEntries(team).some(entry => entry.session.id === recipient) ? recipient
         : sessionEntries(team).find(entry => entry.session.agentId === recipient)?.session.id ?? recipient;
       if (actor.kind === "planner" || team.status !== "active" || recipientId === actor.sessionId) return refuse("invalid-state");
+      // Re-brief message IDs mark turns that must not re-brief again; a team message cannot borrow one.
+      if (messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) return refuse("reserved-message-id");
       team = (await authenticate(team, actor)).team;
       return deliver(team, recipientId, message, messageId, actor);
+    });
+  }
+
+  function verifyTaskAssignee(team: TeamRecord, assigneeId: TeamTask["assigneeId"] | undefined): void {
+    if (assigneeId != null && assigneeId !== team.leader?.id && !team.members.some(member => member.id === assigneeId)) {
+      refuse("invalid-assignee");
+    }
+  }
+
+  function addTask(actor: TeamActor, input: z.infer<typeof TaskAddInputSchema>): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (actor.kind === "planner" || team.status !== "active") return refuse("invalid-state");
+      team = (await authenticate(team, actor)).team;
+      verifyTaskAssignee(team, input.assigneeId);
+      if (team.tasks.length >= MAX_TEAM_TASKS) return refuse("task-limit");
+      const createdAt = now();
+      const task: TeamTask = {
+        id: nextTaskId(team.tasks), title: input.title, assigneeId: input.assigneeId ?? null,
+        createdBy: actor.sessionId, status: "todo", doneCriteria: input.doneCriteria ?? "",
+        notes: [], artifacts: [], createdAt, updatedAt: createdAt,
+      };
+      return save(team, current => ({ ...current, tasks: [...current.tasks, task] }));
+    });
+  }
+
+  function updateTask(actor: TeamActor, input: z.infer<typeof TaskUpdateInputSchema>): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (actor.kind === "planner" || team.status !== "active") return refuse("invalid-state");
+      team = (await authenticate(team, actor)).team;
+      const task = team.tasks.find(existing => existing.id === input.taskId);
+      if (!task) return refuse("task-not-found");
+      if (actor.kind !== "leader" && task.assigneeId !== actor.sessionId && task.createdBy !== actor.sessionId) {
+        return refuse("task-edit-denied");
+      }
+
+      const { taskId, note, ...changes } = input;
+      verifyTaskAssignee(team, changes.assigneeId);
+      const nextStatus = changes.status ?? task.status;
+      const reason = changes.dropReason ?? (task.status === "dropped" ? task.dropReason : undefined);
+      if (nextStatus === "dropped" && !reason?.trim()) return refuse("drop-reason-required");
+      if (note !== undefined && task.notes.length >= MAX_TASK_NOTES) return refuse("task-limit");
+      const updatedAt = now();
+      const updated: TeamTask = {
+        ...task, ...changes, status: nextStatus,
+        dropReason: nextStatus === "dropped" ? reason : undefined,
+        notes: note === undefined ? task.notes : [...task.notes, { at: updatedAt, by: actor.sessionId, text: note }],
+        updatedAt,
+      };
+      return save(team, current => ({ ...current, tasks: current.tasks.map(existing => existing.id === taskId ? updated : existing) }));
+    });
+  }
+
+  function readTasks(actor: TeamActor): OperationResult {
+    return operation(actor.teamId, null, async team => {
+      if (actor.kind === "planner" || !["active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
+      return (await authenticate(team, actor)).team;
     });
   }
 
@@ -732,6 +879,8 @@ export function createTeamOperations(deps: {
       if (actor.kind !== "leader" || team.leader?.id !== actor.sessionId) return refuse("not-current-leader");
       if (team.status !== "active" || !report.trim()) return refuse("invalid-state");
       team = (await authenticate(team, actor)).team;
+      const remainingTasks = team.tasks.filter(task => task.status !== "done" && task.status !== "dropped");
+      if (remainingTasks.length) throw new TasksRemainingError(remainingTaskSummary(remainingTasks));
       return save(team, current => ({ ...current, status: "completion-pending", completionReport: report.trim() }));
     });
   }
@@ -839,5 +988,5 @@ export function createTeamOperations(deps: {
     });
   }
 
-  return { startPlanner, approve, updateComposition, command, sessionCommand, send, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, completion };
+  return { startPlanner, approve, updateComposition, command, sessionCommand, send, rebriefCompactions, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, addTask, updateTask, readTasks, completion };
 }

@@ -105,7 +105,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: 
   let foreignTeam: TeamRecord | null = null;
   const store = {
     get: async () => structuredClone(team),
-    list: async () => ({ version: 1 as const, hostId, teams: [structuredClone(team), ...(foreignTeam ? [foreignTeam] : [])] }),
+    list: async () => ({ version: 2 as const, hostId, teams: [structuredClone(team), ...(foreignTeam ? [foreignTeam] : [])] }),
     mutate: async (_id: string, revision: number | null, change: (team: TeamRecord) => TeamRecord) => {
       if (revision !== team.revision) return { status: "conflict" as const, team: structuredClone(team) };
       team = TeamRecordSchema.parse({ ...change(structuredClone(team)), revision: team.revision + 1 });

@@ -105,7 +105,7 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
     openPanel: (id: string, options: unknown) => calls.push([id, plain(options)]),
     openScreen: (value: unknown) => calls.push({ screen: plain(value) }),
   } as unknown as Parameters<typeof registerTeam>[0]);
-  const ready = (hostId = "host-a") => ({ status: "ready" as const, collection: { version: 1 as const, hostId, teams: [team("team-a", hostId)] } });
+  const ready = (hostId = "host-a") => ({ status: "ready" as const, collection: { version: 2 as const, hostId, teams: [team("team-a", hostId)] } });
   panelBus.openTeamPanel("host-a", "workspace-a", "agent-lead-team-a");
   pending[0].resolve(ready("host-b"));
   await flush();

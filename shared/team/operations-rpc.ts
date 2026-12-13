@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { TeamCompositionSchema, TeamIdSchema, TeamRecordSchema } from "./model";
+import { TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, TeamTaskSummarySchema } from "./model";
 import { TeamRpcErrorCodeSchema } from "./rpc";
 
 const hostId = z.string().min(1).max(256).regex(/^\S+$/);
@@ -15,13 +15,15 @@ export const TeamOperationErrorCodeSchema = z.enum([
   "invalid-state", "session-unavailable", "team-not-active", "unknown-role", "parent-unavailable",
   "delegation-denied", "worktree-denied", "invalid-hierarchy", "depth-limit", "concurrent-limit",
   "total-limit", "member-unavailable", "role-has-member", "request-conflict", "not-current-leader", "role-in-use",
+  "invalid-assignee", "task-not-found", "task-edit-denied", "drop-reason-required", "tasks-remaining",
+  "task-limit", "reserved-message-id",
 ]);
 export type TeamOperationErrorCode = z.infer<typeof TeamOperationErrorCodeSchema>;
 export const TeamOperationResultSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("saved"), team: TeamRecordSchema }),
   z.strictObject({ status: z.literal("conflict"), team: TeamRecordSchema }),
   z.strictObject({ status: z.literal("not-found") }),
-  z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema, remainingTasks: z.array(TeamTaskSummarySchema).optional() }),
 ]);
 export type TeamOperationResult = z.infer<typeof TeamOperationResultSchema>;
 

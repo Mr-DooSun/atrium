@@ -47,8 +47,17 @@ function migrateRecord(entry: unknown): unknown {
 
 function migrateCollection(data: unknown): unknown {
   if (!data || typeof data !== "object" || !Array.isArray((data as { teams?: unknown }).teams)) return data;
-  const collection = data as { teams: unknown[] };
-  return { ...collection, teams: collection.teams.map(migrateRecord) };
+  const collection = data as { version?: unknown; teams: unknown[] };
+  const teams = collection.teams.map(migrateRecord);
+  if (collection.version !== 1) return { ...collection, teams };
+  return {
+    ...collection,
+    version: 2,
+    teams: teams.map(team => {
+      if (!team || typeof team !== "object" || Array.isArray(team) || "tasks" in team) return team;
+      return { ...team, tasks: [] };
+    }),
+  };
 }
 
 export function teamStorePath(home: string, hostId: string): string {
@@ -58,7 +67,7 @@ export function teamStorePath(home: string, hostId: string): string {
 
 export function createTeamStore(path: string, hostId: string, now: () => string = () => new Date().toISOString()) {
   const file = resolve(path);
-  const empty = TeamCollectionSchema.parse({ version: 1, hostId, teams: [] });
+  const empty = TeamCollectionSchema.parse({ version: 2, hostId, teams: [] });
 
   async function list(): Promise<TeamCollection> {
     let text: string;
