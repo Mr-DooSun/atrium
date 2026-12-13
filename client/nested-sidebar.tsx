@@ -8,7 +8,6 @@ import {
   useProjects,
   useRpc,
   useSettings,
-  useSubscription,
   useTranslation,
   useWorkspace,
   useWorkspaces,
@@ -100,7 +99,8 @@ import { sidebarSettings } from "../shared/sidebar/settings";
 import { sidebarFeatures } from "../shared/sidebar/settings-logic";
 import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
-import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
+import { type SubagentSummary } from "../shared/subagents/rpc";
+import { SubagentFeed } from "./subagent-feed";
 import { SubagentRows } from "./subagent-rows";
 import {
   applySubagentEvent,
@@ -1215,35 +1215,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     />
     </View>
   );
-}
-
-const NO_INPUT = {};
-/** How long the sidebar waits before subscribing again after the subagent stream ended. */
-const SUBAGENT_RETRY_MS = 10_000;
-
-/**
- * The `sidebar.subagents` stream. It reaches the plugin's own daemon only, so it is mounted only
- * once that host is known. When it ends (plugin reload, daemon restart) the rows go away rather
- * than show a "running" that no longer updates, and it subscribes again a little later.
- */
-function SubagentFeed({ onEvent, onLost }: { onEvent(event: SubagentEvent): void; onLost(): void }) {
-  const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return <SubagentStream key={attempt} onEvent={onEvent} onLost={onLost} retry={retry} />;
-}
-
-function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEvent): void; onLost(): void; retry(): void }) {
-  const live = useSubscription(sidebarSubagents, NO_INPUT, onEvent);
-  const lost = live.status === "error" || live.status === "closed";
-  const error = live.status === "error" ? live.error : null;
-  useEffect(() => {
-    if (!lost) return;
-    if (error) console.warn("[atrium] sidebar subagents: live updates stopped", error);
-    onLost();
-    const timer = setTimeout(retry, SUBAGENT_RETRY_MS);
-    return () => clearTimeout(timer);
-  }, [lost, error, onLost, retry]);
-  return null;
 }
 
 /**

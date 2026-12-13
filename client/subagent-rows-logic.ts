@@ -52,6 +52,18 @@ export function hasSubagentRows(summary: SubagentSummary | null | undefined): bo
   return hasRunningSubagents(summary);
 }
 
+/** One drawn subagent line and the gap after it: SUBAGENT_ROW.minHeight (24) plus ROW.gap (2). */
+export const SUBAGENT_LINE_PITCH = 26;
+/** Space between a team map card and the subagent lines under it. */
+export const SUBAGENT_LINES_TOP = 4;
+
+/** Room under a team map card for its subagent lines (running ones, then "외 N개"); 0 when none. */
+export function subagentLinesHeight(summary: SubagentSummary | null | undefined): number {
+  if (!summary || !hasSubagentRows(summary)) return 0;
+  const lines = summary.running.length + (moreRunning(summary) > 0 ? 1 : 0);
+  return SUBAGENT_LINES_TOP + lines * SUBAGENT_LINE_PITCH;
+}
+
 /** Longest row text drawn, as the server clips it. */
 export const SUBAGENT_TEXT_MAX = 120;
 

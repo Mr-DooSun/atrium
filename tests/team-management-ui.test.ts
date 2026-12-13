@@ -164,7 +164,7 @@ function setup(teamData = team()) {
       "../../shared/team/view": teamView,
       "../theme": { palette: () => p }, "./form": form, "./management-logic": logic, "./status": status,
       "./dashboard-logic": graph, "./dashboard": { TeamMap: "TeamMap", SessionStatus: "SessionStatus", SessionAi: "SessionAi" }, "./proposal-logic": proposalLogic,
-      "./open-bus": openBus, "./strings": {}, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
+      "./open-bus": openBus, "./strings": {}, "./use-team-subagents": { useTeamSubagents: () => ({ feed: null, subagents: () => null }) }, "./use-team-records": { useTeamRecords: () => ({ status: "ready", records: [teamData], stream: "live", applyRecord() {}, refresh() {} }) },
     },
   });
   const props = { team: teamData, p, navigation: { openAgent: (value: unknown) => opened.push(plain(value)), openWorkspace() {} }, onRecord: (value: TeamRecord) => saved.push(value) };
