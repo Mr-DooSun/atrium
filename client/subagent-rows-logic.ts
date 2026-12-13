@@ -47,17 +47,9 @@ export function moreRunning(summary: SubagentSummary): number {
   return Math.max(0, summary.runningTotal - summary.running.length);
 }
 
-/** The folded "done" line's counts, or null when there is nothing to count. */
-export function doneLine(summary: SubagentSummary): { completed: number; failed: number } | null {
-  const done = summary.done;
-  if (!done || done.completed + done.failed === 0) return null;
-  return { completed: done.completed, failed: done.failed };
-}
-
-/** Whether the summary draws anything under its parent row. */
+/** Only currently running subagents draw rows or make their parent foldable. */
 export function hasSubagentRows(summary: SubagentSummary | null | undefined): boolean {
-  if (!summary) return false;
-  return summary.running.length > 0 || summary.failed.length > 0 || moreRunning(summary) > 0 || doneLine(summary) !== null;
+  return hasRunningSubagents(summary);
 }
 
 /** Longest row text drawn, as the server clips it. */
@@ -103,6 +95,23 @@ export function descendantAgents(node: TreeNode, out = new Set<string>()): Set<s
     descendantAgents(child, out);
   }
   return out;
+}
+
+/** Count the running subagents hidden by a parent fold, including nested sessions. */
+export function countSubagentsUnder(
+  node: TreeNode,
+  summaryFor: (agentKey: string) => SubagentSummary | null,
+): number {
+  const keys = descendantAgents(node);
+  const own = nodeAgentKey(node);
+  if (own) keys.add(own);
+  let count = 0;
+  for (const key of keys) {
+    const summary = summaryFor(key);
+    if (!summary) continue;
+    count += Math.max(summary.runningTotal, summary.running.length);
+  }
+  return count;
 }
 
 /**

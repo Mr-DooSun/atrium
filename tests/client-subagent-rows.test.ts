@@ -2,8 +2,8 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   applySubagentEvent,
+  countSubagentsUnder,
   descendantAgents,
-  doneLine,
   hasRunningSubagents,
   hasSubagentRows,
   moreRunning,
@@ -48,7 +48,7 @@ test("a subagent row opens regular chat when given onOpenParent, with the matchi
             sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_match, name: string) => args[name]),
         }),
       },
-      "./subagent-rows-logic": { doneLine, moreRunning, subagentChatRowId, subagentRowText },
+      "./subagent-rows-logic": { moreRunning, subagentChatRowId, subagentRowText },
       "./panes/drop-bus": { openInPanes: (payload: unknown) => panes.push(payload) },
     },
   });
@@ -104,7 +104,7 @@ test("a row's summary is looked up by agent id, on the plugin's own host only", 
   assert.equal(summaryForAgent(map, { id: "agent-2", hostId: "h1" }, "h1"), null);
 });
 
-test("running, more-running and done-line counts", () => {
+test("running and more-running counts", () => {
   const six = Array.from({ length: 6 }, (_, i) => running(`t${i}`));
   const busy = summary("p", { running: six, runningTotal: 9 });
   assert.equal(hasRunningSubagents(busy), true);
@@ -116,10 +116,6 @@ test("running, more-running and done-line counts", () => {
   assert.equal(hasRunningSubagents(summary("p", { failed: [failed("f")] })), false);
   // runningTotal alone counts (every running one past the drawn rows).
   assert.equal(hasRunningSubagents(summary("p", { runningTotal: 1 })), true);
-
-  assert.equal(doneLine(summary("p")), null);
-  assert.equal(doneLine(summary("p", { done: { completed: 0, failed: 0, lastAt: "x" } })), null);
-  assert.deepEqual(doneLine(summary("p", { done: { completed: 3, failed: 1, lastAt: "x" } })), { completed: 3, failed: 1 });
 });
 
 test("whether a summary draws anything", () => {
@@ -127,9 +123,9 @@ test("whether a summary draws anything", () => {
   assert.equal(hasSubagentRows(summary("p")), false);
   assert.equal(hasSubagentRows(summary("p", { done: { completed: 0, failed: 0, lastAt: "x" } })), false);
   assert.equal(hasSubagentRows(summary("p", { running: [running("t")], runningTotal: 1 })), true);
-  assert.equal(hasSubagentRows(summary("p", { failed: [failed("f")] })), true);
+  assert.equal(hasSubagentRows(summary("p", { failed: [failed("f")] })), false);
   assert.equal(hasSubagentRows(summary("p", { runningTotal: 2 })), true, "only a more-running line");
-  assert.equal(hasSubagentRows(summary("p", { done: { completed: 1, failed: 0, lastAt: "x" } })), true);
+  assert.equal(hasSubagentRows(summary("p", { done: { completed: 1, failed: 0, lastAt: "x" } })), false);
 });
 
 test("row text: the server's label as is, never prefixed again, never over 120 (R2-S4)", () => {
@@ -160,6 +156,23 @@ test("the agent a row stands for, and the agents under it", () => {
   const tree = workspace("w", "root", [agent("c1", [workspace("w2", "c2", [agent("c3")])]), workspace("w3", null, [agent("c4")])]);
   assert.deepEqual([...descendantAgents(tree)].sort(), ["c1", "c2", "c3", "c4"]);
   assert.deepEqual([...descendantAgents(agent("lone"))], []);
+});
+
+test("folded parent counts only running subagents, including nested and overflow ones", () => {
+  const tree = workspace("w", "root", [agent("child"), workspace("empty", null)]);
+  const summaries = new Map([
+    ["root", summary("root", { runningTotal: 3, running: [running("a"), running("b"), running("c")] })],
+    ["child", summary("child", { runningTotal: 8, running: [running("d")], failed: [failed("e")], done: { completed: 2, failed: 1, lastAt: "x" } })],
+    ["unrelated", summary("unrelated", { runningTotal: 99 })],
+  ]);
+  const get = (key: string) => summaries.get(key) ?? null;
+  assert.equal(countSubagentsUnder(workspace("w", "root"), get), 3);
+  assert.equal(countSubagentsUnder(agent("root"), get), 3);
+  assert.equal(countSubagentsUnder(tree, get), 11);
+  summaries.set("root", summary("root", { done: { completed: 3, failed: 0, lastAt: "x" } }));
+  assert.equal(countSubagentsUnder(workspace("w", "root"), get), 0);
+  assert.equal(countSubagentsUnder(tree, get), 8);
+  assert.equal(countSubagentsUnder(workspace("empty", null), get), 0);
 });
 
 test("a folded row shows running when it hides running subagents, its own or below", () => {

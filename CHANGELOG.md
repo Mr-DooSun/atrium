@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Show only running built-in subagents in the sidebar. A subagent's row disappears when it finishes or fails, and its history stays in the parent's chat; the "Subagents done" line and failed rows are gone. A folded agent or workspace row now also counts the running subagents it hides, its own and those of the sessions below it.
+
 ## [0.27.0] - 2026-12-12
 
 ### Changed

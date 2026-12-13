@@ -104,6 +104,7 @@ import { sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc"
 import { SubagentRows } from "./subagent-rows";
 import {
   applySubagentEvent,
+  countSubagentsUnder,
   descendantAgents,
   hasRunningSubagents,
   hasSubagentRows,
@@ -2361,7 +2362,7 @@ function WorkspaceRow({
   const { p } = ctx;
   const canOpenTeam = ctx.teamHost === reference.hostId;
   const manageTeam = membership && canOpenTeam ? () => openManagedTeam(membership.team) : undefined;
-  const hiddenSessions = open ? 0 : mergedLeader ? countDescendants(foldNode) : childAgents.size;
+  const hiddenSessions = open ? 0 : (mergedLeader ? countDescendants(foldNode) : childAgents.size) + countSubagentsUnder(foldNode, ctx.subagents);
   const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
   const canArchive = !!target && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
@@ -2561,7 +2562,7 @@ function AgentRow({
   const manageTeam = membership && ctx.teamHost === reference.hostId
     ? () => openManagedTeam(membership.team)
     : undefined;
-  const hidden = open ? 0 : countDescendants(foldNode);
+  const hidden = open ? 0 : countDescendants(foldNode) + countSubagentsUnder(foldNode, ctx.subagents);
   const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
@@ -2613,7 +2614,10 @@ function AgentRow({
     <Row
       depth={depth}
       active={active}
-      label={t("openAgentRow", { name: presentation?.customName ? title + " · " + presentation.customName : title ?? agent.label })}
+      label={(() => {
+        const base = t("openAgentRow", { name: presentation?.customName ? title + " · " + presentation.customName : title ?? agent.label });
+        return hidden > 0 ? `${base} · ${t("collapsedBelow", { n: hidden })}` : base;
+      })()}
       onPress={() => ctx.view.navigation.openAgent(reference)}
       onLongPress={(event) => setMenu(menuAnchor(event))}
       ctx={ctx}

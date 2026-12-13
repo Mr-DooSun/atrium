@@ -1,6 +1,6 @@
 // Subagent lines under an agent row: in the project tree and under General chats. They are light
 // rows hanging off their parent, not sessions: no menu, drag, fold or chevron of their own. Each
-// opens the parent; in panes a running or failed one also asks to show its tool call.
+// opens the parent; in panes a running one also asks to show its tool call.
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
@@ -10,7 +10,7 @@ import { ROW, type Palette } from "./look";
 import { StatusMark } from "./marks";
 import { openInPanes } from "./panes/drop-bus";
 import { sidebarText } from "./sidebar-strings";
-import { doneLine, moreRunning, subagentChatRowId, subagentRowText } from "./subagent-rows-logic";
+import { moreRunning, subagentChatRowId, subagentRowText } from "./subagent-rows-logic";
 
 /** Shorter than a session row, small and faded, so a line reads as part of its parent. */
 export const SUBAGENT_ROW = { minHeight: 24, paddingVertical: 4, line: 16, fontSize: 12, opacity: 0.6 } as const;
@@ -48,14 +48,6 @@ export function SubagentRows({
     guard(onOpenParent ?? (() => openInPanes({ kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}) })));
   const action = t(onOpenParent ? "subagentOpenParent" : "subagentOpenParentInPanes", { name });
   const more = moreRunning(summary);
-  const done = doneLine(summary);
-  const doneText = done
-    ? done.completed > 0
-      ? done.failed > 0
-        ? `${t("subagentDone", { n: done.completed })} · ${t("subagentDoneFailed", { n: done.failed })}`
-        : t("subagentDone", { n: done.completed })
-      : t("subagentFailedOnly", { n: done.failed })
-    : null;
   const line = { placement, p };
   return (
     <View>
@@ -81,22 +73,6 @@ export function SubagentRows({
           {...line}
         />
       ) : null}
-      {summary.failed.map((row) => {
-        const text = subagentRowText(row);
-        return (
-          <SubagentLine
-            key={`failed:${row.id}`}
-            kind="failed"
-            text={text}
-            label={t("subagentFailedRow", { label: text, action })}
-            onPress={open(subagentChatRowId(row.id))}
-            {...line}
-          />
-        );
-      })}
-      {doneText ? (
-        <SubagentLine kind="done" text={doneText} label={`${doneText} · ${action}`} onPress={open()} {...line} />
-      ) : null}
     </View>
   );
 }
@@ -109,7 +85,7 @@ function SubagentLine({
   placement,
   p,
 }: {
-  kind: "running" | "failed" | "more" | "done";
+  kind: "running" | "more";
   text: string;
   label: string;
   onPress(): void;
@@ -117,7 +93,6 @@ function SubagentLine({
   p: Palette;
 }) {
   const [hovered, setHovered] = useState(false);
-  const failed = kind === "failed";
   return (
     <Pressable
       accessibilityRole="button"
@@ -155,20 +130,14 @@ function SubagentLine({
       <View style={{ width: 16, height: SUBAGENT_ROW.line, alignItems: "center", justifyContent: "center" }}>
         {kind === "running" ? (
           <StatusMark bucket="running" p={p} />
-        ) : failed ? (
-          <StatusMark bucket="failed" p={p} />
-        ) : kind === "done" ? (
-          <View style={{ opacity: SUBAGENT_ROW.opacity }}>
-            <Icon name="Check" size={12} color={p.muted} />
-          </View>
         ) : null}
       </View>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, opacity: hovered ? 0.85 : SUBAGENT_ROW.opacity }}>
-        <Icon name="Bot" size={12} color={failed ? p.danger : p.muted} />
+        <Icon name="Bot" size={12} color={p.muted} />
         <Text
           numberOfLines={1}
           selectable={false}
-          style={{ flex: 1, minWidth: 0, fontSize: SUBAGENT_ROW.fontSize, lineHeight: SUBAGENT_ROW.line, color: failed ? p.danger : p.foreground, textAlign: "left" }}
+          style={{ flex: 1, minWidth: 0, fontSize: SUBAGENT_ROW.fontSize, lineHeight: SUBAGENT_ROW.line, color: p.foreground, textAlign: "left" }}
         >
           {text}
         </Text>
