@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
 ### Changed
 
 - OVERVIEW.md and OVERVIEW.zh-CN.md end the "Moving from Atrium" section with a line that says what Atrium (`mr-doosun/atrium`) is.
@@ -18,5 +20,6 @@ features or behavior changes go in a minor release (0.2.0).
 - `/mcp`, `/plugins` (and `/plugin`), their Command Center items, MCP and plugin manager screens, and usage limits for extra Claude Code and Codex profiles move here from Atrium.
 - Usage source IDs and account keys stay the same, so saved card order, hidden cards and sidebar pins carry over. Update Atrium first, then install Atrium Toolbox: older Atrium versions register the same usage sources and cannot run alongside it.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/atrium-toolbox-v0.1.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/atrium-toolbox-v0.1.1...HEAD
+[0.1.1]: https://github.com/Mr-DooSun/atrium/releases/tag/atrium-toolbox-v0.1.1
 [0.1.0]: https://github.com/Mr-DooSun/atrium/releases/tag/atrium-toolbox-v0.1.0
