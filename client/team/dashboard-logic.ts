@@ -97,7 +97,8 @@ export function teamGraph(team: TeamRecord) {
   };
 }
 
-export type GraphPlacement = { node: GraphNode; x: number; y: number; width: number; height: number };
+/** `height` is the card's; `below` is the room under it for the session's subagent lines (0 when none). */
+export type GraphPlacement = { node: GraphNode; x: number; y: number; width: number; height: number; below: number };
 export type GraphStroke = { x: number; y: number; width: number; height: number; parentId: string; childId: string };
 export type GraphLayout = { width: number; height: number; mode: "flow" | "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
 
@@ -109,7 +110,8 @@ export const COMPACT_NODE_HEIGHT = 44;
 export const COMPACT_MAP_WIDTH = 520;
 const WIDE_GAP = 24;
 const RANK_GAP = 44;
-const RAIL_INDENT = 24;
+/** How far a rail-mode child card sits right of its parent; subagent lines sit as far in, right of the rail. */
+export const RAIL_INDENT = 24;
 const RAIL_GAP = 12;
 const MIN_CARD = 158;
 
@@ -119,9 +121,13 @@ export const sessionTone = (status: string, p: Palette) =>
       status === "running" || status === "creating" ? p.running : p.muted;
 
 /** Branch diagram when the whole tree fits; an indented rail diagram otherwise. No card collisions,
- * artificial edges or truncated descendants. Extremely deep trees may scroll horizontally. */
-export function graphLayout(nodes: readonly GraphNode[], availableWidth: number, nodeHeight: number = NODE_HEIGHT): GraphLayout {
+ * artificial edges or truncated descendants. Extremely deep trees may scroll horizontally.
+ * `below` reserves room under a card (its subagent lines); edges leave a parent under that room. */
+export function graphLayout(nodes: readonly GraphNode[], availableWidth: number, nodeHeight: number = NODE_HEIGHT,
+  below: (id: string) => number = () => 0): GraphLayout {
   const NODE_H = nodeHeight;
+  const room = new Map(nodes.map(node => [node.id, Math.max(0, Math.round(below(node.id)))]));
+  const roomOf = (id: string) => room.get(id) ?? 0;
   const width = Math.max(1, Math.floor(availableWidth));
   const byId = new Map(nodes.map(node => [node.id, node]));
   const children = new Map<string, GraphNode[]>();
@@ -165,7 +171,8 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   if (width >= 620 && leaves <= 2 && ranks >= 2 && ranks * 220 + (ranks - 1) * 64 + 32 <= width) {
     const cardWidth = Math.min(300, Math.floor((width - (ranks - 1) * 64 - 32) / ranks));
     const rankGap = Math.min(132, Math.floor((width - ranks * cardWidth - 32) / (ranks - 1)));
-    const pitch = NODE_H + WIDE_GAP;
+    // Every leaf slot is as tall as the tallest card plus its lines, so lines never meet the next card.
+    const pitch = NODE_H + Math.max(0, ...room.values()) + WIDE_GAP;
     const start = Math.round((width - (ranks * cardWidth + (ranks - 1) * rankGap)) / 2);
     function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
       const id = node.id;
@@ -174,7 +181,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       const n = leafCounts.get(id) ?? 1;
       const x = start + depth * (cardWidth + rankGap);
       const y = Math.round(leaf * pitch + (n - 1) * pitch / 2);
-      const p = { node, x, y, width: cardWidth, height: NODE_H };
+      const p = { node, x, y, width: cardWidth, height: NODE_H, below: roomOf(id) };
       placements.push(p);
       if (parentPlacement) {
         const parentId = parentPlacement.node.id;
@@ -198,10 +205,22 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       place(root, leaf, 0);
       leaf += leafCounts.get(root.id) ?? 1;
     }
-    return { width, mode: "flow", height: placements.reduce((max, p) => Math.max(max, p.y + p.height), 0), placements, strokes };
+    return { width, mode: "flow", height: placements.reduce((max, p) => Math.max(max, p.y + p.height + p.below), 0), placements, strokes };
   }
 
   if (useBranch) {
+    // A rank is as tall as its tallest card plus that card's lines.
+    const depthOf = new Map<string, number>();
+    const walk = (node: GraphNode, depth: number) => {
+      if (depthOf.has(node.id)) return;
+      depthOf.set(node.id, depth);
+      for (const child of children.get(node.id) ?? []) walk(child, depth + 1);
+    };
+    for (const root of roots) walk(root, 0);
+    const rankRoom: number[] = [];
+    for (const [id, depth] of depthOf) rankRoom[depth] = Math.max(rankRoom[depth] ?? 0, roomOf(id));
+    const rankTop: number[] = [0];
+    for (let depth = 1; depth <= maxDepth + 1; depth++) rankTop[depth] = rankTop[depth - 1]! + NODE_H + (rankRoom[depth - 1] ?? 0) + RANK_GAP;
     const cardWidth = Math.min(282, Math.floor((width - (leaves - 1) * WIDE_GAP) / Math.max(1, leaves)));
     const slot = cardWidth + WIDE_GAP;
     const start = (width - (leaves * slot - WIDE_GAP)) / 2;
@@ -211,14 +230,15 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       placed.add(id);
       const n = leafCounts.get(id) ?? 1;
       const x = Math.round(start + leaf * slot + (n - 1) * slot / 2);
-      const p = { node, x, y: depth * (NODE_H + RANK_GAP), width: cardWidth, height: NODE_H };
+      const p = { node, x, y: rankTop[depth] ?? depth * (NODE_H + RANK_GAP), width: cardWidth, height: NODE_H, below: roomOf(id) };
       placements.push(p);
       if (parentPlacement) {
         const parentId = parentPlacement.node.id;
         const px = Math.round(parentPlacement.x + cardWidth / 2);
         const cx = Math.round(x + cardWidth / 2);
-        const py = parentPlacement.y + NODE_H;
-        const mid = py + RANK_GAP / 2;
+        // Leave the parent under its own lines, and turn halfway through the gap above this rank.
+        const py = parentPlacement.y + NODE_H + parentPlacement.below;
+        const mid = p.y - RANK_GAP / 2;
         segment(px, py, px, mid, parentId, id);
         segment(px, mid, cx, mid, parentId, id);
         segment(cx, mid, cx, p.y, parentId, id);
@@ -235,7 +255,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       place(root, leaf, 0);
       leaf += leafCounts.get(root.id) ?? 1;
     }
-    return { width, mode: "branch", height: placements.reduce((max, p) => Math.max(max, p.y + p.height), 0), placements, strokes };
+    return { width, mode: "branch", height: placements.reduce((max, p) => Math.max(max, p.y + p.height + p.below), 0), placements, strokes };
   }
 
   // Depth-first visual order retains the actual hierarchy even at narrow panel widths.
@@ -250,9 +270,11 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   }
   for (const root of roots) order(root, 0);
   const contentWidth = Math.max(width, ...ordered.map(({ depth }) => depth * RAIL_INDENT + MIN_CARD));
-  ordered.forEach(({ node, depth, parentIndex }, index) => {
+  let top = 0;
+  ordered.forEach(({ node, depth, parentIndex }) => {
     const x = depth * RAIL_INDENT;
-    const p = { node, x, y: index * (NODE_H + RAIL_GAP), width: contentWidth - x, height: NODE_H };
+    const p = { node, x, y: top, width: contentWidth - x, height: NODE_H, below: roomOf(node.id) };
+    top += NODE_H + p.below + RAIL_GAP;
     placements.push(p);
     if (parentIndex !== undefined) {
       const parentPlacement = placements[parentIndex]!;
@@ -264,5 +286,5 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
       segment(rail, y, p.x, y, parentId, id);
     }
   });
-  return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_H : 0, placements, strokes };
+  return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_H + placements.at(-1)!.below : 0, placements, strokes };
 }

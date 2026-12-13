@@ -629,3 +629,13 @@ test("a folded General header follows the host filter, like its count (R3-S1)", 
   section.update({ view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
   assert.deepEqual(marks(), ["running"]);
 });
+
+test("room under a team map card: running lines plus the overflow line, none when nothing runs", async () => {
+  const { subagentLinesHeight, SUBAGENT_LINE_PITCH, SUBAGENT_LINES_TOP } = await import("../client/subagent-rows-logic.ts");
+  const row = (id: string) => ({ id, label: id, status: "running" as const });
+  const base = { parentId: "p", failed: [], done: null };
+  assert.equal(subagentLinesHeight(null), 0);
+  assert.equal(subagentLinesHeight({ ...base, running: [], runningTotal: 0 }), 0);
+  assert.equal(subagentLinesHeight({ ...base, running: [row("a")], runningTotal: 1 }), SUBAGENT_LINES_TOP + SUBAGENT_LINE_PITCH);
+  assert.equal(subagentLinesHeight({ ...base, running: [row("a"), row("b")], runningTotal: 9 }), SUBAGENT_LINES_TOP + 3 * SUBAGENT_LINE_PITCH);
+});

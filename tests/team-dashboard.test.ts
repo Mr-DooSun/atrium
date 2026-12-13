@@ -4,6 +4,7 @@ import { graphLayout, teamGraph, type GraphLayout, type GraphNode, type SessionG
 import * as graphLogic from "../client/team/dashboard-logic.ts";
 import * as status from "../client/team/status.ts";
 import * as sidebarLogic from "../client/team/sidebar-logic.ts";
+import * as subagentLogic from "../client/subagent-rows-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord, type TeamSession, type TeamMember } from "../shared/team/model.ts";
 import type { Palette } from "../client/theme.ts";
@@ -255,4 +256,77 @@ test("the map draws a role group as a flat role card that opens the role, with i
   assert.deepEqual(plain(texts), ["Review", "×3", "roleGroupSessions:3", "roleGroupRunning:1 · roleGroupDone:2"]);
   const compact = mount(RoleGroupCard, { role: group.role, members: group.members, p, compact: true, onPress() {} });
   assert.deepEqual(plain(findAll(compact.tree(), el => typeName(el) === "Text").map(el => el.props.children)), ["Review", "×3"]);
+});
+
+/** A card's subagent block: the room under it, from the card's left edge (or one rail step in). */
+const roomOf = (layout: GraphLayout, pos: GraphLayout["placements"][number]) => {
+  const inset = layout.mode === "rail" ? graphLogic.RAIL_INDENT : 0;
+  return { x: pos.x + inset, y: pos.y + pos.height, width: pos.width - inset, height: pos.below };
+};
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test("room for subagent lines under a card pushes later cards down; no card, block or edge crosses a block", () => {
+  const team = record();
+  team.members = [member("a"), { ...member("b"), roleId: "design" }, member("c", "a"), { ...member("d", "a"), roleId: "design" }];
+  const nodes = teamGraph(team).nodes;
+  const room = (id: string) => id === "a" ? 82 : id === "lead" ? 30 : 0;
+  const sparse = record();
+  sparse.members = [member("a"), { ...member("b"), roleId: "design" }];
+  const layouts = [
+    graphLayout(nodes, 1200, graphLogic.NODE_HEIGHT, room),
+    graphLayout(nodes, 300, graphLogic.NODE_HEIGHT, room),
+    graphLayout(nodes, 300, graphLogic.COMPACT_NODE_HEIGHT, room),
+    graphLayout(teamGraph(sparse).nodes, 1024, graphLogic.NODE_HEIGHT, room),
+  ];
+  assert.deepEqual(layouts.map(layout => layout.mode), ["branch", "rail", "rail", "flow"]);
+  for (const layout of layouts) {
+    assertUnclipped(layout);
+    const lead = layout.placements.find(({ node }) => node.id === "lead")!;
+    assert.equal(lead.below, 30);
+    for (const pos of layout.placements.filter(pos => pos.below > 0)) {
+      const block = roomOf(layout, pos);
+      assert.ok(block.y + block.height <= layout.height, "block fits");
+      for (const other of layout.placements.filter(other => other !== pos)) {
+        assert.ok(!overlaps(block, other), `${pos.node.id}'s lines clear ${other.node.id}'s card`);
+        if (other.below > 0) assert.ok(!overlaps(block, roomOf(layout, other)), "blocks never overlap");
+      }
+      for (const stroke of layout.strokes) assert.ok(!overlaps(block, stroke), `edge ${stroke.parentId}>${stroke.childId} clears ${pos.node.id}'s lines`);
+    }
+  }
+  // Without room the layout is as before.
+  assert.deepEqual(graphLayout(nodes, 300), { ...graphLayout(nodes, 300, graphLogic.NODE_HEIGHT, () => 0) });
+  assert.ok(layouts[1]!.height > graphLayout(nodes, 300).height + 100);
+});
+
+test("the map hangs a live session's running subagents under its card, opening its conversation; none for others", () => {
+  const { react, mount } = createReact();
+  const modules = {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
+    "./dashboard-logic": graphLogic, "./status": status,
+    "../provider-icons": { providerMark: () => null }, "./strings": {}, "./sidebar-logic": sidebarLogic,
+    "../subagent-rows": { SubagentRows: "SubagentRows" }, "../subagent-rows-logic": subagentLogic,
+  };
+  const { TeamMap } = loadClient<typeof import("../client/team/dashboard.tsx")>("client/team/dashboard.tsx", [], { react, modules });
+  const team = record();
+  team.members = [member("a"), { ...member("b"), roleId: "design" }];
+  const row = (id: string) => ({ id, label: "general-purpose · " + id, status: "running" as const });
+  const summary = { parentId: "agent-a", running: [row("1"), row("2")], runningTotal: 3, failed: [], done: null };
+  const opened: string[] = [];
+  const map = mount(TeamMap, {
+    team, model: teamGraph(team), p, onSelect() {}, onOpenAgent: (id: string) => opened.push(id),
+    subagents: (s: TeamSession | TeamMember) => s.agentId === "agent-a" ? summary : s.agentId === "agent-b" ? { ...summary, running: [], runningTotal: 0 } : null,
+  });
+  findAll(map.tree(), el => typeName(el) === "View" && !!el.props.onLayout)[0]!.props.onLayout({ nativeEvent: { layout: { width: 360 } } });
+  const rows = findAll(map.tree(), el => typeName(el) === "SubagentRows");
+  // Only "a" runs subagents; "b"'s summary has nothing running and draws nothing.
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.props.summary, summary);
+  assert.deepEqual(plain(rows[0]!.props.parent), { kind: "agent", hostId: "host", id: "agent-a", key: JSON.stringify(["host", "agent-a"]) });
+  rows[0]!.props.onOpenParent();
+  assert.deepEqual(opened, ["agent-a"]);
+  // Two running lines and "외 1개": the block is exactly as tall as the room the layout made.
+  const block = findAll(map.tree(), el => el.props.testID === "team-map-subagents")[0]!;
+  assert.equal(block.props.style.height, 3 * 26);
 });

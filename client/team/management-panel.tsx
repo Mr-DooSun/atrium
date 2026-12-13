@@ -23,6 +23,7 @@ import { TeamBackgroundWork } from "./background-work";
 import { useTeamRecords } from "./use-team-records";
 import { sessionTone, teamGraph } from "./dashboard-logic";
 import { SessionAi, SessionStatus, TeamMap, type MapSelection } from "./dashboard";
+import { useTeamSubagents } from "./use-team-subagents";
 
 type Navigation = PluginScreenProps["navigation"];
 type TeamCommand = "pause" | "resume" | "replace-leader" | "close";
@@ -288,6 +289,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const counts = teamMemberCounts(team);
   const sessions = teamSessions(team);
   const map = teamGraph(team);
+  const teamSubagents = useTeamSubagents(team);
   const selectedSession = selection?.kind === "session" ? sessions.find(entry => entry.session.id === selection.id) : undefined;
   // An unassigned role, or the role of a role group card on the map.
   const selectedRole = selection?.kind === "role" ? team.composition.roles.find(role => role.id === selection.id) : undefined;
@@ -428,7 +430,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     <View style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: SPACE.xl }}>
     <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0, gap: SPACE.xl }}>
     <TeamBackgroundWork team={team} p={p} disabled={locked} />
-    <TeamMap team={team} model={map} p={p} onSelect={select} />
+    {teamSubagents.feed}
+    <TeamMap team={team} model={map} p={p} onSelect={select} subagents={teamSubagents.subagents}
+      onOpenAgent={navigation ? agentId => navigation.openAgent({ agentId, serverId: team.hostId }) : undefined} />
     <View>
       {map.history.length > 0 && <Disclosure label={t("sessionHistory") + " (" + map.history.length + ")"} icon="History" p={p}
         expanded={historyExpanded} onPress={() => setHistoryExpanded(value => !value)}>

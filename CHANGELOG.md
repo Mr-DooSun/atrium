@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Show the AI app's own subagents (Claude Code and Codex) under each session on the Agent team map, as the sidebar does: the running ones as light lines under the session's card, more as "N more running". A line opens that session's conversation. They are not team members, so they get no card or edge of their own and stay out of the team's counts. The sidebar's Subagent rows setting turns them off here too.
+
 ## [0.30.0] - 2026-12-14
 
 ### Changed

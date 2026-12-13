@@ -5,7 +5,10 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { providerMark } from "../provider-icons";
-import { graphLayout, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT, NODE_HEIGHT } from "./dashboard-logic";
+import { graphLayout, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT, NODE_HEIGHT, RAIL_INDENT } from "./dashboard-logic";
+import type { SubagentSummary } from "../../shared/subagents/rpc";
+import { SubagentRows } from "../subagent-rows";
+import { hasSubagentRows, subagentLinesHeight, SUBAGENT_LINES_TOP } from "../subagent-rows-logic";
 import { RADIUS, SPACE, TYPE } from "../tokens";
 import type { TeamSessionEntry } from "./management-logic";
 import { TEAM_SESSION_STATUS } from "./status";
@@ -156,14 +159,29 @@ function WaitingRole({ role, p, onPress }: { role: TeamRole; p: Palette; onPress
 
 /** Responsive delegation map, based only on persisted logical parents. Planner and old leaders
  * are kept separate; role reservations are visibly distinct from real session nodes. */
-export function TeamMap({ team, model, p, onSelect }: {
+export function TeamMap({ team, model, p, onSelect, subagents, onOpenAgent }: {
   team: TeamRecord; model: TeamMapModel; p: Palette; onSelect(selection: MapSelection): void;
+  /** The AI app's own subagents running in a live session, drawn as light lines under its card like
+   * in the sidebar. They are not team members: no card, edge or count of their own. */
+  subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null;
+  /** Opens a session's conversation, from one of its subagent lines. */
+  onOpenAgent?: (agentId: string) => void;
 }) {
   const { t } = useTranslation(teamText);
   const [width, setWidth] = useState(0);
   // Narrow maps use one-row cards so the relationships stay visible on a phone (QA-1-02).
   const compact = width > 0 && width < COMPACT_MAP_WIDTH;
-  const layout = useMemo(() => graphLayout(model.nodes, Math.max(1, (width || 220) - 24), compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT), [model.nodes, width, compact]);
+  const summaries = new Map<string, SubagentSummary>();
+  if (subagents) for (const node of model.nodes) {
+    if (node.kind !== "session" || node.historical) continue;
+    const summary = subagents(node.entry.session);
+    if (summary && hasSubagentRows(summary)) summaries.set(node.id, summary);
+  }
+  const room = new Map([...summaries].map(([id, summary]) => [id, subagentLinesHeight(summary)] as const));
+  // Only the room each card needs changes the layout, not every update of a line's text.
+  const roomKey = [...room].map(([id, height]) => id + ":" + height).join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `room` is what `roomKey` spells out.
+  const layout = useMemo(() => graphLayout(model.nodes, Math.max(1, (width || 220) - 24), compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT, id => room.get(id) ?? 0), [model.nodes, width, compact, roomKey]);
   const onLayout = (event: LayoutChangeEvent) => {
     const next = Math.floor(event.nativeEvent.layout.width);
     if (next > 0 && next !== width) setWidth(next);
@@ -203,6 +221,20 @@ export function TeamMap({ team, model, p, onSelect }: {
         ? <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
         : <RoleGroupCard role={node.role} members={node.members} p={p} compact={compact} onPress={() => onSelect({ kind: "role", id: node.role.id })} />}
     </View>)}
+    {layout.placements.map(({ node, x, y, width, height, below }) => {
+      const summary = summaries.get(node.id);
+      const agentId = node.kind === "session" ? node.entry.session.agentId : null;
+      if (!summary || !agentId || below <= 0) return null;
+      // Rail mode: in by one level, right of the rail that runs down to this card's children.
+      const inset = layout.mode === "rail" ? RAIL_INDENT : 0;
+      return <View key={"subagents:" + node.id} testID="team-map-subagents"
+        style={{ position: "absolute", left: x + inset, top: y + 18 + height + SUBAGENT_LINES_TOP, width: width - inset, height: below - SUBAGENT_LINES_TOP, overflow: "hidden" }}>
+        <SubagentRows summary={summary} p={p}
+          parent={{ kind: "agent", hostId: team.hostId, id: agentId, key: JSON.stringify([team.hostId, agentId]) }}
+          onOpenParent={onOpenAgent ? () => onOpenAgent(agentId) : undefined}
+          placement={{ indent: 0, guides: [], laneColor: null }} />
+      </View>;
+    })}
   </View>;
   // No card around the map (standards §2.2: no card in a card); a heading and the map itself.
   return <View style={{ gap: SPACE.md }}>
