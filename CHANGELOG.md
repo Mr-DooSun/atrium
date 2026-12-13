@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-13
+
 ### Changed
 
 - Show General as its own docked panel at the bottom of the sidebar: its own surface, a rounded top edge and a bolder header set the chats apart from the workspaces above.
@@ -474,7 +476,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.29.0
 [0.28.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.28.0
 [0.27.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.27.0
 [0.26.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.26.0
