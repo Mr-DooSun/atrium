@@ -15,7 +15,7 @@ A Paseo plugin with an agent tree sidebar and split-view panes for working with 
 ## Features
 
 - **Agent tree sidebar.** Workspaces and agents as a tree built from Paseo's parent agent records; within one project, agents in their own worktrees show under the agent that started them. Drag projects and sessions to reorder them (long-press menu on mobile), rename workspaces, archive sessions, remove projects from the sidebar and add them again without unregistering them, and keep project-less chats in a pinned General section.
-- **Built-in subagents.** Claude Code Agent-tool and Codex subagents appear as small rows under the agent that started them, with their type, task and running or failed state; finished ones fold into one "Subagents done: N" line. See [OVERVIEW.md](OVERVIEW.md#built-in-subagents).
+- **Built-in subagents.** Claude Code Agent-tool and Codex subagents appear as small rows under the agent that started them, with their type and task while they run; finished and failed ones leave the sidebar, and their history stays in the parent's chat. See [OVERVIEW.md](OVERVIEW.md#built-in-subagents).
 - **Panes.** A split view that puts the chats of many agents next to each other, across projects. Drag a session out of the sidebar to add it, split or maximize panes, and save a split view by name. See [OVERVIEW.md](OVERVIEW.md#panes).
 - **Collapse all.** One press folds every row that has sub-sessions or built-in subagents, and a device setting starts such rows collapsed, so a long orchestration tree stays short. Rows you open by hand stay open, and opening a session under a folded row opens the rows above it.
 - **Project aliases.** Rename a project from its ⋯ menu; the actual folder name remains visible below.
