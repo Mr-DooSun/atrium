@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { Platform, Pressable, Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { useAgents, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "../../shared/team/model";
 import { supersededMemberFailures } from "../../shared/team/view";
 import type { Palette } from "../theme";
 import { providerMark } from "../provider-icons";
-import { compactBucket, compactRows, compactRowSelected, compactRowTarget, nodeSelected, type MapSelection, graphLayout, pickAnimated, resolveMapView, statusDots, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT,
-  MOTION_BUDGET, NODE_HEIGHT, RAIL_INDENT, type CompactBucket, type CompactRow, type MapView } from "./dashboard-logic";
-import { LiveDot, useReducedMotion } from "./activity-indicator";
+import { compactBucket, compactRows, compactRowSelected, compactRowTarget, mapMotion, motionChanges, nodeSelected, type GraphStroke, type MapSelection, graphLayout, pickAnimated, resolveMapView, statusDots, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT,
+  MOTION_BUDGET, MOTION_MS, NODE_HEIGHT, RAIL_INDENT, type CompactBucket, type CompactRow, type MapView } from "./dashboard-logic";
+import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
 import { teamMapSettings } from "./settings";
 import type { SubagentSummary } from "../../shared/subagents/rpc";
 import { SubagentRows } from "../subagent-rows";
@@ -28,6 +28,11 @@ export type TeamMapModel = ReturnType<typeof teamGraph>;
 /** The web reads a card's selection from aria-current (react-native-web drops accessibilityState's
  * `selected` on a button); native reads accessibilityState. */
 const currentItem = (selected: boolean) => (selected ? { "aria-current": "true" } : {}) as object;
+
+/** Web only: a card's colors change over MOTION_MS.transition instead of at once (none with reduce motion). */
+const CARD_TRANSITION = Platform.OS === "web"
+  ? { transitionProperty: "border-color, background-color", transitionDuration: MOTION_MS.transition + "ms", transitionTimingFunction: "ease-out" } as unknown as ViewStyle
+  : null;
 
 export function SessionStatus({ status, p }: { status: TeamSessionEntry["session"]["status"]; p: Palette }) {
   const { t } = useTranslation(teamText);
@@ -75,10 +80,16 @@ export function SessionAi({ team, session, providers, p }: { team: TeamRecord; s
   </View>;
 }
 
-function NodeCard({ entry, team, p, historical, compact = false, selected = false, onPress }: {
+function NodeCard({ entry, team, p, historical, compact = false, selected = false, pulse = false, flash = false, transition = false, onPress }: {
   entry: TeamSessionEntry; team: TeamRecord; p: Palette; historical?: boolean; compact?: boolean;
   /** Shown in the details panel or sheet. */
-  selected?: boolean; onPress(): void;
+  selected?: boolean;
+  /** Its running mark breathes (within the map's motion budget). */
+  pulse?: boolean;
+  /** It just arrived in a state that needs attention: the mark brightens twice. */
+  flash?: boolean;
+  /** Its colors change smoothly (web, without reduce motion). */
+  transition?: boolean; onPress(): void;
 }) {
   const { t } = useTranslation(teamText);
   const { kind, session } = entry;
@@ -107,7 +118,7 @@ function NodeCard({ entry, team, p, historical, compact = false, selected = fals
       borderColor: selected ? p.foreground : focused || hovered ? p.running : historical ? p.muted : attention ? color : p.guide,
       borderStyle: historical && !selected ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : hovered || selected ? p.selected : p.hover,
       paddingHorizontal: strong ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : strong ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
-      justifyContent: "center", overflow: "hidden" })}>
+      justifyContent: "center", overflow: "hidden", ...(transition ? CARD_TRANSITION : null) })}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
       {compact ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} /> : null}
       {logo}
@@ -121,7 +132,9 @@ function NodeCard({ entry, team, p, historical, compact = false, selected = fals
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.warning, ...TYPE.meta, flexShrink: 1, minWidth: 0 }}>{switched.short.actual}</Text>
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta, flexShrink: 0 }}>{" · " + switched.short.approved}</Text>
     </View>}
-    {attention && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: compact ? 8 : 12, bottom: compact ? 8 : 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
+    {/* The attention bar: breathes while running (budget allowing), brightens when trouble arrives. */}
+    {attention && <LivePulse animate={pulse && session.status === "running"} flash={flash} flashKey={session.status}
+      style={{ position: "absolute", left: 0, top: compact ? 8 : 12, bottom: compact ? 8 : 12, width: 3, backgroundColor: color, borderRadius: 3 }} />}
     {!compact && !!task && <Text numberOfLines={switched ? 1 : 2} maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.meta }}>{task}</Text>}
   </Pressable>;
 }
@@ -170,6 +183,22 @@ function WaitingRole({ role, p, selected = false, onPress }: { role: TeamRole; p
     </View>
     <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{t("waitingRole")}</Text>
   </Pressable>;
+}
+
+/** How deep each node sits under the map's roots (the lead is 0). */
+function nodeDepths(nodes: TeamMapModel["nodes"]): Map<string, number> {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const depths = new Map<string, number>();
+  const depthOf = (id: string, seen: Set<string>): number => {
+    const known = depths.get(id);
+    if (known !== undefined) return known;
+    const parent = byId.get(id)?.parentId;
+    const value = parent && byId.has(parent) && !seen.has(parent) ? depthOf(parent, seen.add(id)) + 1 : 0;
+    depths.set(id, value);
+    return value;
+  };
+  for (const node of nodes) depthOf(node.id, new Set());
+  return depths;
 }
 
 /** One session state that stands for a compact row's bucket, for its color and label. */
@@ -241,12 +270,12 @@ function CompactMap({ team, model, p, wide, subagents, selected, onSelect }: {
   team: TeamRecord; model: TeamMapModel; p: Palette; wide: boolean;
   subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null; selected?: MapSelection | null; onSelect(selection: MapSelection): void;
 }) {
-  const reduced = useReducedMotion();
+  const allowed = useMotionAllowed();
   // A failed session another took over is left out, as the team's partial failure count leaves it out.
   const rows = compactRows(team, model, supersededMemberFailures(team));
   const animatedRef = useRef<Set<string>>(new Set());
   const animated = pickAnimated(rows.map(row => ({ id: row.key, running: row.top === "running", depth: row.kind === "leader" ? 0 : 1 })),
-    { budget: MOTION_BUDGET.map, keep: animatedRef.current, reduced });
+    { budget: MOTION_BUDGET.map, keep: animatedRef.current, reduced: !allowed });
   useEffect(() => { animatedRef.current = animated; });
   return <View testID="team-map-compact" style={{ borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background, overflow: "hidden" }}>
     {rows.map((row, index) => {
@@ -305,8 +334,28 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
   // A role group's edge is lit while any of its members runs.
   const runningIds = new Set(model.nodes.filter(node => node.kind === "session"
     ? node.entry.session.status === "running" : node.members.some(({ session }) => session.status === "running")).map(node => node.id));
-  // Draw neutral edges first so shared stems cannot obscure a real running connection.
-  const strokes = [...layout.strokes].sort((a, b) => Number(runningIds.has(a.childId)) - Number(runningIds.has(b.childId)));
+  // Motion (docs/design/team-live-view.md §5): within the map's budget, none with reduce motion or
+  // while the screen is hidden. The rest of the running cards and edges look the same, standing still.
+  const allowed = useMotionAllowed();
+  const reduced = useReducedMotion();
+  const depth = nodeDepths(model.nodes);
+  const runningSince = useRef(new Map<string, number>());
+  for (const id of [...runningSince.current.keys()]) if (!runningIds.has(id)) runningSince.current.delete(id);
+  for (const id of runningIds) if (!runningSince.current.has(id)) runningSince.current.set(id, Date.now());
+  const kept = useRef<{ flows: Set<string>; pulses: Set<string> }>({ flows: new Set(), pulses: new Set() });
+  const motion = mapMotion(model.nodes.map(node => ({ id: node.id, running: runningIds.has(node.id), depth: depth.get(node.id) ?? 0,
+    changedAt: runningSince.current.get(node.id), card: node.kind === "session" && !node.historical })),
+  { reduced: !allowed, selected: selected?.kind === "session" ? selected.id : null, keep: kept.current });
+  useEffect(() => { kept.current = motion; });
+  // Cards that joined, and cards that just ran into trouble, since the map last drew.
+  const statuses = new Map(model.nodes.map(node => [node.id, node.kind === "session" ? node.entry.session.status : "group"] as const));
+  const previous = useRef<ReadonlyMap<string, string> | null>(null);
+  const changes = reduced ? { appear: new Set<string>(), flash: new Set<string>() } : motionChanges(previous.current, statuses);
+  useEffect(() => { previous.current = statuses; });
+  // One connection per child: its segments, drawn neutral first so a shared stem never hides a running one.
+  const edges = new Map<string, GraphStroke[]>();
+  for (const stroke of layout.strokes) edges.set(stroke.childId, [...edges.get(stroke.childId) ?? [], stroke]);
+  const edgeList = [...edges].sort(([a], [b]) => Number(runningIds.has(a)) - Number(runningIds.has(b)));
   const graph = <View testID="atrium-team-delegation-graph" style={{ width: layout.width, height: layout.height + 36, position: "relative", backgroundColor: p.background, marginHorizontal: 12 }}>
     {/* Subtle native grid, bounded in complexity even for large/deep teams. */}
     {Array.from({ length: Math.min(64, Math.ceil(layout.width / 28)) }, (_, index) => {
@@ -317,12 +366,13 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
       const y = index * Math.max(28, Math.ceil((layout.height + 36) / 80));
       return <View key={"y:" + index} pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: y, height: 1, backgroundColor: p.muted, opacity: 0.075 }} />;
     })}
-    {strokes.map((edge, index) => {
-      const running = runningIds.has(edge.childId);
+    {edgeList.map(([childId, segments]) => {
+      const running = runningIds.has(childId);
       // Every connector is a persisted delegation link; accent only if its actual child is running.
-      return <View key={index} pointerEvents="none" style={{ position: "absolute", left: edge.x, top: edge.y + 18,
-        width: edge.width === 1 ? running ? 3 : 2 : edge.width, height: edge.height === 1 ? running ? 3 : 2 : edge.height,
-        backgroundColor: running ? p.running : p.muted, opacity: running ? 0.9 : 0.46 }} />;
+      return <Appear key={"edge:" + childId} fresh={changes.appear.has(childId)} rise={false} passThrough style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
+        <LiveEdge segments={segments.map(({ x, y, width, height }) => ({ x, y: y + 18, width, height }))}
+          color={running ? p.running : p.muted} running={running} animate={motion.flows.has(childId)} />
+      </Appear>;
     })}
     {layout.placements.filter(({ node }) => node.parentId && layout.strokes.some(edge => edge.childId === node.id)).map(({ node, x, y, width, height }) => {
       const branch = layout.mode === "branch";
@@ -331,14 +381,15 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
         left: branch ? x + width / 2 - 4 : x - 4, top: 18 + (branch ? y - 4 : y + height / 2 - 4), width: 8, height: 8,
         borderRadius: 4, borderWidth: 2, borderColor: running ? p.running : p.muted, backgroundColor: p.background }} />;
     })}
-    {layout.placements.map(({ node, x, y, width, height }) => <View key={node.id}
+    {layout.placements.map(({ node, x, y, width, height }) => <Appear key={node.id} fresh={changes.appear.has(node.id)}
       style={{ position: "absolute", left: x, top: y + 18, width, height }}>
       {node.kind === "session"
         ? <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} selected={nodeSelected(node, selected)}
+          pulse={motion.pulses.has(node.id)} flash={changes.flash.has(node.id)} transition={!reduced}
           onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
         : <RoleGroupCard role={node.role} members={node.members} p={p} compact={compact} selected={nodeSelected(node, selected)}
           onPress={() => onSelect({ kind: "role", id: node.role.id })} />}
-    </View>)}
+    </Appear>)}
     {layout.placements.map(({ node, x, y, width, height, below }) => {
       const summary = summaries.get(node.id);
       const agentId = node.kind === "session" ? node.entry.session.agentId : null;

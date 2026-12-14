@@ -1,8 +1,8 @@
 // Live activity marks shared by the team map, the team list and the sidebar's mini map
 // (docs/design/team-live-view.md §6). Callers pick colors and which items may move
 // (`pickAnimated` with their screen's `MOTION_BUDGET`); these only draw.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, View } from "react-native";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from "react-native";
 import { edgePath, MOTION_MS, pathStops, type EdgeSegment } from "./dashboard-logic";
 
 /** Native and web spinner, drawn in the small space of a status marker. */
@@ -12,30 +12,8 @@ export function TeamGeneratingIndicator({ color }: { color: string }) {
   </View>;
 }
 
-type MotionQuery = { matches: boolean; addEventListener?(type: "change", listener: (event: { matches: boolean }) => void): void;
-  removeEventListener?(type: "change", listener: (event: { matches: boolean }) => void): void };
-
-/** The system's "reduce motion" setting, kept current: the browser's prefers-reduced-motion on the
- * web, the accessibility setting on iOS and Android. False until it is known. */
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    if (Platform.OS === "web") {
-      const matchMedia = (globalThis as { matchMedia?: (query: string) => MotionQuery }).matchMedia;
-      const query = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-      if (!query) return;
-      setReduced(query.matches);
-      const change = (event: { matches: boolean }) => setReduced(event.matches);
-      query.addEventListener?.("change", change);
-      return () => query.removeEventListener?.("change", change);
-    }
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled().then(value => { if (alive) setReduced(value); }, () => {});
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", value => setReduced(!!value));
-    return () => { alive = false; subscription?.remove(); };
-  }, []);
-  return reduced;
-}
+/** Motion preferences live beside the sidebar's marks; re-exported here with the team's live marks. */
+export { useMotionAllowed, useReducedMotion, useScreenVisible } from "../reduced-motion";
 
 const nativeDriver = Platform.OS !== "web";
 
@@ -99,4 +77,57 @@ export function LiveEdge({ segments, color, running, animate }: { segments: read
         { translateY: travel.interpolate({ inputRange: stops, outputRange: path.map(point => point.y + offset) }) },
       ] }} />}
   </>;
+}
+
+/** A running mark that breathes (opacity 1 ↔ 0.45, one breath per MOTION_MS.pulse) while `animate`,
+ * and stands still otherwise. When `flashKey` changes after it first drew and `flash` is set at that
+ * moment, it brightens twice (MOTION_MS.emphasis): a state that needs attention has just arrived. */
+export function LivePulse({ animate, flash = false, flashKey, style, children }: {
+  animate: boolean; flash?: boolean; flashKey?: string; style?: StyleProp<ViewStyle>; children?: ReactNode;
+}) {
+  const opacity = useRef(new Animated.Value(1)).current;
+  const flashRef = useRef(flash);
+  flashRef.current = flash;
+  const lastKey = useRef(flashKey);
+  const flashing = useRef<Animated.CompositeAnimation | null>(null);
+  useEffect(() => {
+    if (lastKey.current === flashKey) return;
+    lastKey.current = flashKey;
+    if (!flashRef.current) return;
+    const half = MOTION_MS.emphasis / 4;
+    const step = (toValue: number) => Animated.timing(opacity, { toValue, duration: half, useNativeDriver: nativeDriver });
+    flashing.current?.stop();
+    flashing.current = Animated.sequence([step(0.25), step(1), step(0.25), step(1)]);
+    flashing.current.start(() => { flashing.current = null; });
+  }, [flashKey, opacity]);
+  useEffect(() => {
+    if (!animate) {
+      if (!flashing.current) opacity.setValue(1);
+      return;
+    }
+    const half = MOTION_MS.pulse / 2;
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 0.45, duration: half, easing: Easing.inOut(Easing.sin), useNativeDriver: nativeDriver }),
+      Animated.timing(opacity, { toValue: 1, duration: half, easing: Easing.inOut(Easing.sin), useNativeDriver: nativeDriver }),
+    ]));
+    loop.start();
+    return () => { loop.stop(); opacity.setValue(1); };
+  }, [animate, opacity]);
+  return <Animated.View testID={animate ? "live-pulse" : undefined} pointerEvents="none" style={[style, { opacity }]}>{children}</Animated.View>;
+}
+
+/** Something that just joined fades in and, unless `rise` is false, rises 8px (MOTION_MS.appear).
+ * Only the first render decides, so it plays once. */
+export function Appear({ fresh, rise = true, passThrough = false, style, children }: {
+  fresh: boolean; rise?: boolean;
+  /** Presses go through to what is under it (a layer that only draws). */
+  passThrough?: boolean; style?: StyleProp<ViewStyle>; children?: ReactNode;
+}) {
+  const appear = useRef(new Animated.Value(fresh ? 0 : 1)).current;
+  useEffect(() => {
+    if (fresh) Animated.timing(appear, { toValue: 1, duration: MOTION_MS.appear, easing: Easing.out(Easing.quad), useNativeDriver: nativeDriver }).start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first render decides.
+  }, []);
+  return <Animated.View testID={fresh ? "appear-fresh" : undefined} pointerEvents={passThrough ? "none" : "auto"} style={[style, { opacity: appear,
+    ...(rise ? { transform: [{ translateY: appear.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] } : {}) }]}>{children}</Animated.View>;
 }

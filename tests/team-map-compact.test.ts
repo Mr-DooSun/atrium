@@ -168,7 +168,7 @@ function mapModules(settings: Record<string, unknown>, saved: unknown[] = []) {
       useSettings: () => ({ ...settings, save: async (values: unknown) => { saved.push(plain(values)); return true; } }),
     },
     "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
-    "./dashboard-logic": graphLogic, "./status": status, "../../shared/team/view": teamView, "./activity-indicator": { LiveDot: "LiveDot", useReducedMotion: () => false },
+    "./dashboard-logic": graphLogic, "./status": status, "../../shared/team/view": teamView, "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear", useReducedMotion: () => false, useMotionAllowed: () => true },
     "../provider-icons": { providerMark: () => null }, "./strings": {},
   };
 }
