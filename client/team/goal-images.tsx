@@ -74,7 +74,7 @@ function encode(canvas: DomCanvas, type: string, quality: number): Promise<DomBl
 /** Scales a large image down in the page (WebP, or JPEG where the browser cannot write WebP) until
  * it fits the per-image cap. An image that cannot be decoded or still does not fit comes back as
  * read, so addGoalImages reports it as before. An animated GIF keeps only its first frame. */
-async function shrinkImage(globals: DomGlobals, file: DomFile): Promise<TeamGoalImage & { resized?: boolean }> {
+async function shrinkImage(globals: DomGlobals, file: DomFile): Promise<TeamGoalImage & { resizedFrom?: string }> {
   let bitmap: DomBitmap | null = null;
   try {
     bitmap = await globals.createImageBitmap!(file);
@@ -96,7 +96,7 @@ async function shrinkImage(globals: DomGlobals, file: DomFile): Promise<TeamGoal
       }
       if (!blob || !isTeamGoalImageMimeType(blob.type) || blob.size > TEAM_GOAL_IMAGE_MAX_BYTES) continue;
       const data = await readBase64(globals, blob);
-      if (data) return { name: shrunkGoalImageName(file.name, blob.type), mimeType: blob.type, data, resized: true };
+      if (data) return { name: shrunkGoalImageName(file.name, blob.type), mimeType: blob.type, data, resizedFrom: file.name };
     }
   } catch {
     // Not decodable here: fall through to the original, which is checked as usual.

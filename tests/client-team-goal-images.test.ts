@@ -75,11 +75,11 @@ test("scaled-down copies keep the aspect ratio, never grow, and take the new for
 
 test("a scaled-down image is added with an informational notice; one that still does not fit is refused", () => {
   const state = form.addGoalImages(form.blankGoalImages(), [
-    { name: "retina.webp", mimeType: "image/webp", data: base64Of(3 * 400_000), resized: true },
+    { name: "retina.webp", mimeType: "image/webp", data: base64Of(3 * 400_000), resizedFrom: "retina.png" },
     { name: "still-big.png", mimeType: "image/png", data: base64Of(TEAM_GOAL_IMAGE_MAX_BYTES + 3) },
   ]);
   assert.deepEqual(state.images.map(image => image.name), ["retina.webp"]);
-  assert.deepEqual(state.notices, [{ problem: "resized", name: "retina.webp" }, { problem: "too-large", name: "still-big.png" }]);
+  assert.deepEqual(state.notices, [{ problem: "resized", name: "retina.png" }, { problem: "too-large", name: "still-big.png" }]);
   assert.equal(form.goalImageNoticeKey("resized"), "goalImageResized");
   assert.equal(attachments.checkTeamGoalImages(form.goalImagesForRpc(state)!), null);
 });

@@ -265,7 +265,7 @@ export function base64FromDataUrl(dataUrl: string): string | null {
 /** Adds read images, checking them as the server will. Earlier notices (from planning) are kept;
  * the newest batch's notices replace older ones. Applies to the latest state, so batches read in
  * parallel still stop at the limit. */
-export function addGoalImages(state: GoalImagesState, read: readonly (TeamGoalImage & { resized?: boolean })[], planned: readonly GoalImageNotice[] = []): GoalImagesState {
+export function addGoalImages(state: GoalImagesState, read: readonly (TeamGoalImage & { resizedFrom?: string })[], planned: readonly GoalImageNotice[] = []): GoalImagesState {
   const images = [...state.images];
   const notices: GoalImageNotice[] = planned.filter(notice => notice.problem !== "too-many");
   let overflow = planned.some(notice => notice.problem === "too-many");
@@ -280,7 +280,7 @@ export function addGoalImages(state: GoalImagesState, read: readonly (TeamGoalIm
     if (total + bytes > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) { notices.push({ problem: "total-too-large", name }); continue; }
     total += bytes;
     images.push({ id: newTeamId(), name, mimeType: image.mimeType, data: image.data, bytes });
-    if (image.resized) notices.push({ problem: "resized", name });
+    if (image.resizedFrom !== undefined) notices.push({ problem: "resized", name: image.resizedFrom || name });
   }
   if (overflow) notices.push({ problem: "too-many" });
   return { images, notices };
