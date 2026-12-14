@@ -62,3 +62,25 @@ test("a role's details list its current sessions only", () => {
   assert.deepEqual(roleSessionEntries(team, "a").map(({ session }) => session.id), ["a1", "a2"]);
   assert.deepEqual(roleSessionEntries(team, "e"), []);
 });
+
+test("a selected card is marked in the foreground color, apart from a running card, and says so on the web", async () => {
+  const { createReact, findAll, loadClient } = await import("./helpers/client-sandbox.ts");
+  const graphLogic = await import("../client/team/dashboard-logic.ts");
+  const status = await import("../client/team/status.ts");
+  const p = { foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", panel: "#1a1a1a", pressed: "#333",
+    selected: "#444", running: "#0af", warning: "#fa0", danger: "#f00", success: "#0f0", worktrees: [], projects: [] };
+  const { react, mount } = createReact();
+  const { NodeCard } = loadClient<any>("client/team/dashboard.tsx", ["NodeCard"], { react, modules: {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
+    "./dashboard-logic": graphLogic, "./status": status, "../provider-icons": { providerMark: () => null }, "./strings": {},
+  } });
+  const team = record([member("a1", "a")]);
+  const entry = { kind: "member" as const, session: team.members[0]! };
+  const card = (selected: boolean) => {
+    const pressable = findAll(mount(NodeCard, { team, entry, p, selected, onPress() {} }).tree(), el => el.props.accessibilityRole === "button")[0]!;
+    return { border: pressable.props.style({ pressed: false }).borderColor, current: pressable.props["aria-current"], state: JSON.parse(JSON.stringify(pressable.props.accessibilityState)) };
+  };
+  assert.deepEqual(card(false), { border: p.running, current: undefined, state: { selected: false } });
+  assert.deepEqual(card(true), { border: p.foreground, current: "true", state: { selected: true } });
+});

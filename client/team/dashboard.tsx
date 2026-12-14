@@ -25,6 +25,10 @@ import type { TeamProvider } from "./ai-selection";
 export type { MapSelection } from "./dashboard-logic";
 export type TeamMapModel = ReturnType<typeof teamGraph>;
 
+/** The web reads a card's selection from aria-current (react-native-web drops accessibilityState's
+ * `selected` on a button); native reads accessibilityState. */
+const currentItem = (selected: boolean) => (selected ? { "aria-current": "true" } : {}) as object;
+
 export function SessionStatus({ status, p }: { status: TeamSessionEntry["session"]["status"]; p: Palette }) {
   const { t } = useTranslation(teamText);
   const color = sessionTone(status, p);
@@ -94,11 +98,13 @@ function NodeCard({ entry, team, p, historical, compact = false, selected = fals
   const logo = kind === "leader" ? <Icon name="Network" color={p.foreground} size={15} />
     : mark ? <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} /> : <Icon name="Bot" color={p.foreground} size={15} />;
   const strong = focused || selected;
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), ...(switched ? [switched.words] : [session.ai.providerId, session.ai.modelId]), task].filter(Boolean).join(" · ")}
+  // Selected reads in the foreground color, never the running color, so a running card that is
+  // selected still differs from one that is not.
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), ...(switched ? [switched.words] : [session.ai.providerId, session.ai.modelId]), task].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: strong ? 2 : 1,
-      borderColor: strong || hovered ? p.running : historical ? p.muted : attention ? color : p.guide,
+      borderColor: selected ? p.foreground : focused || hovered ? p.running : historical ? p.muted : attention ? color : p.guide,
       borderStyle: historical && !selected ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : hovered || selected ? p.selected : p.hover,
       paddingHorizontal: strong ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : strong ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
       justifyContent: "center", overflow: "hidden" })}>
@@ -132,11 +138,11 @@ function RoleGroupCard({ role, members, p, compact = false, selected = false, on
   const sessions = t("roleGroupSessions", { n: members.length });
   const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
   const strong = focused || selected;
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={[role.name, sessions, summary].filter(Boolean).join(" · ")}
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={[role.name, sessions, summary].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: strong ? 2 : 1,
-      borderColor: strong || hovered ? p.running : p.guide, backgroundColor: pressed ? p.pressed : selected ? p.selected : p.background,
+      borderColor: selected ? p.foreground : focused || hovered ? p.running : p.guide, backgroundColor: pressed ? p.pressed : selected ? p.selected : p.background,
       paddingHorizontal: strong ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : strong ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
       justifyContent: "center", overflow: "hidden" })}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
@@ -152,10 +158,10 @@ function RoleGroupCard({ role, members, p, compact = false, selected = false, on
 function WaitingRole({ role, p, selected = false, onPress }: { role: TeamRole; p: Palette; selected?: boolean; onPress(): void }) {
   const { t } = useTranslation(teamText);
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={role.name + " · " + t("waitingRole")}
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={role.name + " · " + t("waitingRole")}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress}
     style={({ pressed }) => ({ flexBasis: 158, flexGrow: 1, maxWidth: "100%", minWidth: 0, padding: selected ? 11 : 12, borderRadius: 12,
-      borderColor: focused || selected ? p.running : p.guide, borderWidth: selected ? 2 : 1, borderStyle: selected ? "solid" : "dashed",
+      borderColor: selected ? p.foreground : focused ? p.running : p.guide, borderWidth: selected ? 2 : 1, borderStyle: selected ? "solid" : "dashed",
       backgroundColor: pressed ? p.pressed : selected ? p.selected : p.background, gap: 5 })}>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <Icon name="CircleDashed" size={16} color={p.muted} />
@@ -206,12 +212,12 @@ function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, select
   const dots = statusDots(row.sessions);
   const label = [name, row.sessions.length > 1 ? t("roleGroupSessions", { n: row.sessions.length }) : "",
     ...(row.kind === "waiting" ? [t("waitingRole")] : counts.map(({ text }) => text)), subagents].filter(Boolean).join(" · ");
-  return <Pressable testID="team-map-compact-row" accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={label} onPress={onPress}
+  return <Pressable testID="team-map-compact-row" accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={label} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minHeight: TOUCH_TARGET, minWidth: 0,
       paddingHorizontal: SPACE.md, borderTopWidth: first ? 0 : 1, borderColor: p.guide,
       backgroundColor: pressed ? p.pressed : selected ? p.selected : hovered ? p.hover : "transparent",
-      ...(focused || selected ? { outlineColor: p.running, outlineWidth: 2, outlineStyle: "solid", outlineOffset: -2 } : {}) })}>
+      ...(focused || selected ? { outlineColor: selected ? p.foreground : p.running, outlineWidth: 2, outlineStyle: "solid", outlineOffset: -2 } : {}) })}>
     {row.kind === "waiting"
       ? <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}><Icon name="CircleDashed" size={13} color={p.muted} /></View>
       : <LiveDot color={row.top ? tone(row.top) : p.muted} running={row.top === "running"} animate={animate} />}
