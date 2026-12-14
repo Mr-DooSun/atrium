@@ -300,6 +300,28 @@ const luminance = (hex: string) => {
 const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x! + 0.05) / (y! + 0.05); };
 const theme = (surface0: string) => ({ surface0, surface1: surface0, surface2: surface0, foreground: "#888888", foregroundMuted: "#888888", border: "#888888" }) as Parameters<typeof palette>[0];
 
+// OKLab distance (Björn Ottosson's matrices); about 0.02 is a just-noticeable difference.
+const oklab = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map(at => toLinear(parseInt(hex.slice(at, at + 2), 16))) as [number, number, number];
+  const [l, m, s] = [0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+    0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b].map(Math.cbrt) as [number, number, number];
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+};
+const distance = (a: string, b: string) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]!));
+
+test("role colors: every pair and every status color stay far apart in both themes", () => {
+  for (const background of ["#1a1a1a", "#ffffff"]) {
+    const p = palette(theme(background));
+    const colors = roleColors(p);
+    for (const [i, a] of colors.entries()) {
+      assert.ok(contrast(a, background) >= 5.5, `${a} on ${background}`);
+      for (const status of [p.running, p.danger, p.warning, p.success]) assert.ok(distance(a, status) >= 0.11, `${a} vs status ${status}`);
+      for (const b of colors.slice(i + 1)) assert.ok(distance(a, b) >= 0.1, `${a} vs ${b} on ${background}`);
+    }
+  }
+});
+
 test("role colors: six distinct hues per theme, readable as lines on both backgrounds, none a status color", () => {
   for (const background of ["#101010", "#ffffff"]) {
     const p = palette(theme(background));

@@ -296,7 +296,7 @@ test("LiveDot turns its ring only when running and allowed to move; LiveEdge flo
   assert.deepEqual(thickness(true), [3, 30]);
   assert.deepEqual(thickness(false), [2, 30]);
   // A role color on the branch into the child only; the runs siblings share keep the neutral color.
-  const colors = findAll(mount(LiveEdge, { segments, color: "#888", endColor: "#6bbea4", running: false, animate: false }).tree(), el => typeName(el) === "View")
+  const colors = findAll(mount(LiveEdge, { segments, color: "#888", endColor: "#83b8a9", running: false, animate: false }).tree(), el => typeName(el) === "View")
     .map(el => [el.props.style.backgroundColor, el.props.style.opacity]);
-  assert.deepEqual(colors, [["#888", 0.46], ["#6bbea4", 0.9]]);
+  assert.deepEqual(colors, [["#888", 0.46], ["#83b8a9", 0.9]]);
 });

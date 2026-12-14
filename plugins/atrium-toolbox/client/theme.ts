@@ -50,12 +50,14 @@ const PROJECT_COLORS = {
   light: ["#764450", "#8d6046", "#645323", "#5e7448", "#336144", "#377588", "#42547c", "#7e5f85"],
 } as const;
 
-/** Team role colors: six dusty hues kept apart from the status colors (blue, red, amber, green,
- * grey) and from each other, at least 5:1 against white and 7:1 against near-black. Used only for
- * role edges and bars on the team map; the lead is drawn neutral. Adjacent slots differ most. */
+/** Team role colors: six dusty hues outside the status hues (blue, red, amber, green) and away from
+ * grey. Hues alone sit close in the gaps the status colors leave, so neighbouring hues also differ
+ * in lightness: every pair is at least 0.10 apart in OKLab, every color at least 0.11 from a status
+ * color, and at least 5.5:1 against white and near-black. Used only for role edges and bars on the
+ * team map; the lead is drawn neutral. Slot `i` keeps its hue in both themes. */
 const ROLE_COLORS = {
-  dark: ["#6bbea4", "#c698cd", "#b3ae6a", "#a8a2e1", "#5fbacc", "#da93aa"],
-  light: ["#207963", "#815788", "#716c26", "#67609a", "#037687", "#925269"],
+  dark: ["#83b8a9", "#bf92c6", "#c9c98c", "#bfbcfc", "#76dbf3", "#faa9c4"],
+  light: ["#026e5b", "#5a2d61", "#525001", "#595493", "#114a56", "#89435d"],
 } as const;
 
 /** The team map's role colors for this palette's theme; slot `i` keeps its hue in both themes. */
