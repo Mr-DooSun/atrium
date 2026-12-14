@@ -3,7 +3,7 @@ import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import type { TreeNode } from "../shared/tree";
 import { type TeamComposition, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexSidebarTeamViews, indexTeamViews, teamListCategory, teamClosedAt, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, teamMemberFailures, waitingRoles } from "../shared/team/view";
+import { applyTeamSidebarSnapshot, indexSidebarTeamViews, indexTeamViews, teamListCategory, teamClosedAt, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, teamMemberFailures, countedMemberFailures, supersededMemberFailures, waitingRoles } from "../shared/team/view";
 
 const ai = { providerId: "claude", modelId: null, thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
@@ -101,6 +101,25 @@ test("only a newer live single-role holder replaces a failure, never a same-role
   for (const status of ["queued", "archived", "removed", "cancelled"] as const) {
     assert.equal(count(old, { ...next, status }), 1);
   }
+});
+
+test("countedMemberFailures lists the failures teamMemberFailures counts; supersededMemberFailures the ones taken over", () => {
+  const base = { ...team("one"), composition: { ...composition, roles: composition.roles.map(role => ({ ...role, staffing: "single" as const })) } };
+  const old = member("old", "failed");
+  const next = { ...member("next"), createdAt: "2026-12-09T00:01:00.000Z" };
+  const other = { ...member("other", "missing"), roleId: "reviewer" };
+  const replaced = { ...base, members: [old, next, other] };
+  assert.deepEqual(countedMemberFailures(replaced).map(member => member.id), ["other"]);
+  assert.equal(teamMemberFailures(replaced), 1);
+  assert.deepEqual([...supersededMemberFailures(replaced)], ["old"]);
+  // A helper's failure is never taken over; nor is one with no later live holder.
+  assert.deepEqual([...supersededMemberFailures({ ...base, members: [old, { ...next, parentMemberId: old.id }] })], []);
+  assert.deepEqual([...supersededMemberFailures({ ...base, members: [old] })], []);
+  // A team that failed as a whole, or is not running, counts no partial failures, but a taken-over
+  // failure is still taken over.
+  const paused = { ...replaced, status: "paused" as const };
+  assert.deepEqual(countedMemberFailures(paused), []);
+  assert.deepEqual([...supersededMemberFailures(paused)], ["old"]);
 });
 
 test("closed teams and archived sessions do not tag ordinary sidebar rows", () => {

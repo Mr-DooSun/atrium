@@ -17,3 +17,13 @@ export const teamAiSettings = defineSettings({
     }).nullable().default(null),
   }),
 });
+
+/** The team map's view on this device: "auto" (compact for big teams) until the user picks one. */
+export const teamMapSettings = defineSettings({
+  id: "team-map-preferences",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    view: z.enum(["auto", "compact", "detailed"]).default("auto"),
+  }),
+});

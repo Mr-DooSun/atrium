@@ -288,3 +288,167 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   });
   return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_H + placements.at(-1)!.below : 0, placements, strokes };
 }
+
+// ── Compact map: one row per role ────────────────────────────────────
+
+/** The map's view setting; "auto" until the user picks one on this device. */
+export type MapViewSetting = "auto" | "compact" | "detailed";
+export type MapView = "compact" | "detailed";
+/** With no choice saved, a team with this many live lead and member sessions opens compact. */
+export const COMPACT_VIEW_THRESHOLD = 8;
+
+export function resolveMapView(setting: MapViewSetting | null | undefined, liveSessions: number): MapView {
+  if (setting === "compact" || setting === "detailed") return setting;
+  return liveSessions >= COMPACT_VIEW_THRESHOLD ? "compact" : "detailed";
+}
+
+/** Session states reduced for one compact row, in the standards' order (§5.2): failure first. */
+export const COMPACT_BUCKETS = ["failed", "blocked", "running", "queued", "idle"] as const;
+export type CompactBucket = (typeof COMPACT_BUCKETS)[number];
+
+export function compactBucket(status: string): CompactBucket {
+  if (status === "failed" || status === "creation-failed" || status === "missing") return "failed";
+  if (status === "blocked") return "blocked";
+  if (status === "running" || status === "creating") return "running";
+  if (status === "queued") return "queued";
+  return "idle";
+}
+
+export type CompactRow = {
+  /** "leader", "role:<id>" or "waiting:<id>". */
+  key: string;
+  kind: "leader" | "role" | "waiting";
+  roleId: string | null;
+  role: TeamRole | null;
+  sessions: readonly TeamSessionEntry[];
+  /** Only states that have sessions, failure first. */
+  counts: readonly { bucket: CompactBucket; count: number }[];
+  top: CompactBucket | null;
+};
+
+function countBuckets(entries: readonly TeamSessionEntry[]) {
+  const counts = COMPACT_BUCKETS.map(bucket => ({ bucket, count: entries.filter(({ session }) => compactBucket(session.status) === bucket).length }))
+    .filter(({ count }) => count > 0);
+  return { counts, top: counts[0]?.bucket ?? null };
+}
+
+/** The compact map: the lead, then one row per role in the map's depth-first order (a role under
+ * several parents is still one row), then roles nobody holds yet. Ended sessions are left out, and
+ * so are failed sessions in `superseded` (a later session took over the role), as the team's
+ * partial failure count leaves them out. */
+export function compactRows(team: TeamRecord, model: Pick<ReturnType<typeof teamGraph>, "nodes" | "waiting">,
+  superseded: ReadonlySet<string> = new Set()): CompactRow[] {
+  const byId = new Map(model.nodes.map(node => [node.id, node]));
+  const children = new Map<string | null, GraphNode[]>();
+  for (const node of model.nodes) {
+    const parent = node.parentId && node.parentId !== node.id && byId.has(node.parentId) ? node.parentId : null;
+    children.set(parent, [...children.get(parent) ?? [], node]);
+  }
+  const ordered: SessionGraphNode[] = [];
+  const seen = new Set<string>();
+  const visit = (node: GraphNode) => {
+    if (seen.has(node.id)) return;
+    seen.add(node.id);
+    if (node.kind === "session") ordered.push(node);
+    for (const child of children.get(node.id) ?? []) visit(child);
+  };
+  for (const root of children.get(null) ?? []) visit(root);
+  for (const node of model.nodes) visit(node);
+  const roles = new Map(team.composition.roles.map(role => [role.id, role]));
+  const rows = new Map<string, { kind: "leader" | "role"; roleId: string | null; sessions: TeamSessionEntry[] }>();
+  for (const { entry, historical } of ordered) {
+    if (historical || superseded.has(entry.session.id)) continue;
+    const key = entry.kind === "leader" ? "leader" : entry.kind === "member" ? "role:" + entry.session.roleId : null;
+    if (!key) continue;
+    const row = rows.get(key) ?? { kind: entry.kind === "leader" ? "leader" as const : "role" as const, roleId: entry.kind === "member" ? entry.session.roleId : null, sessions: [] };
+    row.sessions.push(entry);
+    rows.set(key, row);
+  }
+  const result: CompactRow[] = [...rows].map(([key, row]) => ({ key, ...row, role: row.roleId ? roles.get(row.roleId) ?? null : null, ...countBuckets(row.sessions) }));
+  result.sort((a, b) => Number(b.kind === "leader") - Number(a.kind === "leader"));
+  for (const role of model.waiting) {
+    if (!rows.has("role:" + role.id)) result.push({ key: "waiting:" + role.id, kind: "waiting", roleId: role.id, role, sessions: [], counts: [], top: null });
+  }
+  return result;
+}
+
+/** What pressing a compact row shows: its only session, or the role. */
+export function compactRowTarget(row: CompactRow): { kind: "session" | "role"; id: string } | null {
+  if (row.sessions.length === 1) return { kind: "session", id: row.sessions[0]!.session.id };
+  return row.roleId ? { kind: "role", id: row.roleId } : row.sessions[0] ? { kind: "session", id: row.sessions[0].session.id } : null;
+}
+
+/** At most `max` status dots, the rest as "+N". */
+export function statusDots<T>(items: readonly T[], max = 5): { shown: T[]; more: number } {
+  const limit = Math.max(0, Math.floor(max));
+  return items.length <= limit ? { shown: [...items], more: 0 } : { shown: items.slice(0, Math.max(0, limit - 1)), more: items.length - Math.max(0, limit - 1) };
+}
+
+// ── Motion: shared by the team map, the team list and the sidebar ────
+
+/** How many looping animations (pulse, flow, running ring) each screen may run at once. */
+export const MOTION_BUDGET = { map: 8, mapFlows: 4, directory: 6, sidebar: 3, transient: 4 } as const;
+/** Motion timings in ms. */
+export const MOTION_MS = { spin: 900, pulse: 1600, flow: 1800, flowRest: 600, transition: 200, emphasis: 600, appear: 220 } as const;
+
+export type MotionCandidate = { id: string; running: boolean; changedAt?: number; depth?: number };
+
+/** Which running items may animate: none with reduce motion; otherwise up to `budget`, keeping the
+ * ones already animating (so nothing flickers as lists change), then `prefer` (the selected item),
+ * then the most recently started, then the shallowest, then input order. The rest show the same
+ * state without motion. */
+export function pickAnimated(candidates: readonly MotionCandidate[], options: {
+  budget: number; keep?: ReadonlySet<string>; prefer?: ReadonlySet<string>; reduced?: boolean;
+}): Set<string> {
+  const budget = Math.max(0, Math.floor(options.budget));
+  if (options.reduced || budget === 0) return new Set();
+  const rank = (set: ReadonlySet<string> | undefined, id: string) => set?.has(id) ? 0 : 1;
+  const running = candidates.map((candidate, index) => ({ candidate, index })).filter(({ candidate }) => candidate.running);
+  running.sort((a, b) => rank(options.keep, a.candidate.id) - rank(options.keep, b.candidate.id)
+    || rank(options.prefer, a.candidate.id) - rank(options.prefer, b.candidate.id)
+    || (b.candidate.changedAt ?? -Infinity) - (a.candidate.changedAt ?? -Infinity)
+    || (a.candidate.depth ?? Infinity) - (b.candidate.depth ?? Infinity)
+    || a.index - b.index);
+  const picked = new Set<string>();
+  for (const { candidate } of running) {
+    if (picked.size >= budget) break;
+    picked.add(candidate.id);
+  }
+  return picked;
+}
+
+export type EdgeSegment = { x: number; y: number; width: number; height: number };
+export type EdgePoint = { x: number; y: number };
+
+/** The path through an edge's segments (parent end first), for a flow dot to follow. Each segment is
+ * a thin box: wider than tall runs across, otherwise down. Its direction comes from where the next
+ * segment joins it. */
+export function edgePath(segments: readonly EdgeSegment[]): EdgePoint[] {
+  const ends = segments.map(({ x, y, width, height }): [EdgePoint, EdgePoint] => width >= height
+    ? [{ x, y }, { x: x + width, y }] : [{ x, y }, { x, y: y + height }]);
+  if (!ends.length) return [];
+  const distance = (a: EdgePoint, b: EdgePoint) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  const near = (point: EdgePoint, pair: readonly [EdgePoint, EdgePoint]) => Math.min(distance(point, pair[0]), distance(point, pair[1]));
+  const [a, b] = ends[0]!;
+  let current = ends[1] && near(a, ends[1]) < near(b, ends[1]) ? b : a;
+  const points = [current];
+  for (const pair of ends) {
+    const start = distance(current, pair[0]) <= distance(current, pair[1]) ? pair[0] : pair[1];
+    const end = start === pair[0] ? pair[1] : pair[0];
+    if (distance(current, start) > 0) points.push(start);
+    if (distance(start, end) > 0) points.push(end);
+    current = end;
+  }
+  return points;
+}
+
+/** Fractions along the path at each point (0 … 1), for interpolating a moving dot. */
+export function pathStops(points: readonly EdgePoint[]): number[] {
+  const lengths = points.map((point, index) => index === 0 ? 0 : Math.abs(point.x - points[index - 1]!.x) + Math.abs(point.y - points[index - 1]!.y));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  let run = 0;
+  return lengths.map(length => {
+    run += length;
+    return total > 0 ? run / total : 0;
+  });
+}
