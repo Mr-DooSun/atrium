@@ -11,6 +11,7 @@ import * as dashboardLogic from "../client/team/dashboard-logic";
 import * as status from "../client/team/status";
 import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
+import * as autoLogic from "../client/team/auto-team-logic";
 import * as directoryLogic from "../client/team/directory-logic";
 
 const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
@@ -21,7 +22,7 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
 }
 let motionAllowed = true;
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-function setup(locale?: string) {
+function setup(locale?: string, agents: any[] = []) {
   const { react, mount } = createReact();
   let listStatus: "ready" | "loading" | "error" = "ready";
   let stream: "live" | "closed" | "error" = "live";
@@ -34,6 +35,7 @@ function setup(locale?: string) {
     react, modules: {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ locale, t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
+        useAgents: ({ where, groupBy }: any) => agents.filter(where).flatMap(agent => [groupBy(agent)].flat().map(key => ({ key, items: [agent.ref] }))),
         useProjects: ({ groupBy }: any) => projectSnapshots.map(project => ({ key: groupBy(project), items: [{ id: project.id }] })),
         useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
         useRpc: (contract: { name: string }) => async (input: unknown) => {
@@ -44,11 +46,12 @@ function setup(locale?: string) {
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView", TextInput: "TextInput", Icon: "Icon" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
       "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
+      "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map() },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
   });
-  const screen = mount(mod.Directory, { host: { id: "host" }, theme: { colors: {} }, params: { projectId: "p2" } });
+  const screen = mount(mod.Directory, { navigation: { openAgent: (input: unknown) => calls.push(plain(input)) }, host: { id: "host" }, theme: { colors: {} }, params: { projectId: "p2" } });
   const elements = (name: string) => findAll(screen.tree(), el => typeName(el) === name);
   const action = (label: string) => elements("Action").filter(el => el.props.label === label);
   const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
@@ -339,4 +342,28 @@ test("relative time follows the app's language, not the system's (QA-2-03)", () 
   // The fixture teams were made on 2026-12-09: Korean says "…전" (ago), English "… ago".
   assert.match(meta("ko"), /전/);
   assert.match(meta("en"), /ago/);
+});
+
+test("auto cards share search, current count and dots, with no team controls, history or internal ids", () => {
+  const root = { id: "internal-agent", hostId: "host", workspaceId: "internal-workspace", title: "Design system", labels: {}, metadata: {},
+    parentAgent: null, updatedAt: now, status: "idle", backgroundWork: { count: 0 } };
+  const child = { ...root, id: "private-child", parentAgent: root, status: "running" };
+  const h = setup("en", [root, child, { ...root, hostId: "other", backgroundWork: { count: 1 } }]);
+  assert.deepEqual(h.titles(), ["alpha", "beta", "Design system"]);
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel === "directoryCurrent (3)"));
+  h.setWorkspaces([{ ref: { hostId: "host", id: root.workspaceId }, projectId: "p1" }]);
+  h.search("One");
+  assert.deepEqual(h.titles(), ["alpha", "Design system"]);
+  h.search("design");
+  assert.deepEqual(h.titles(), ["Design system"]);
+  assert.equal(h.elements("ActionMenu").length, 0);
+  assert.equal(h.elements("LiveDot").length, 1);
+  assert.ok(h.elements("Text").some(el => el.props.children === "directoryAuto"));
+  assert.ok(h.elements("Text").some(el => String(el.props.children).includes('directoryMembers:{"n":2}')));
+  const open = h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("Design system"))!;
+  assert.doesNotMatch(JSON.stringify(open.props), /internal-|private-child|directoryTasksProgress/);
+  open.props.onPress();
+  assert.deepEqual(h.calls, [{ serverId: "host", agentId: root.id }]);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
+  assert.deepEqual(h.titles(), []);
 });

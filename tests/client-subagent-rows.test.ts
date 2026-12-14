@@ -714,3 +714,26 @@ test("a background-only activity line opens its parent without a provider call o
   assert.equal(opened, 1);
   assert.equal(lines([]).length, 0);
 });
+
+test("the directory reads existing summaries only for their source host and drops lost or disabled feeds", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const feed = loadClient("client/subagent-feed.tsx", [], {
+    react, modules: { "./subagent-rows-logic": { applySubagentEvent },
+      "@getpaseo/plugin/client": { useSubscription: () => assert.fail("directory must not open a stream") } },
+  });
+  const h = mount((host: string | null) => feed.useSubagentMap(host).feed, "host" as string | null);
+  const event = { type: "snapshot", summaries: [summary("one", { runningTotal: 1 })] };
+  h.tree().props.onEvent(event);
+  assert.equal(feed.useExistingSubagents("host").size, 1);
+  assert.equal(feed.useExistingSubagents("other").size, 0);
+  h.update("other");
+  assert.equal(feed.useExistingSubagents("other").size, 0);
+  assert.equal(feed.useExistingSubagents("host").size, 0);
+  h.tree().props.onEvent(event);
+  h.tree().props.onLost();
+  assert.equal(feed.useExistingSubagents("other").size, 0);
+  h.tree().props.onEvent(event);
+  h.update(null);
+  assert.equal(h.tree(), null);
+  assert.equal(feed.useExistingSubagents("other").size, 0);
+});

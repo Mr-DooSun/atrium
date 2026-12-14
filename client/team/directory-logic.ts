@@ -1,5 +1,6 @@
 // Pure helpers for the team list rows (docs/design/ui-ux-standards.md §2.2): a title, one status,
 // and one meta line of at most three items, the zero counts left out.
+import type { AutoTeam } from "./auto-team-logic";
 import type { TeamActivity } from "./status";
 import type { TeamRecord } from "../../shared/team/model";
 
@@ -90,18 +91,7 @@ const oneLine = (text: string, max = 120) => {
 export function summarizeTeamCard(team: TeamRecord): TeamCardSummary {
   const live = [team.leader, ...team.members].flatMap(session => session ? [session] : [])
     .filter(session => !GONE.includes(session.status));
-  const counts: Record<CardDot, number> = { error: 0, blocked: 0, running: 0, idle: 0 };
-  const states: CardDot[] = [];
-  for (const session of live) {
-    const dot = dotOf(session.status);
-    if (dot) { counts[dot]++; states.push(dot); }
-  }
-  // Stable sort: equal states keep the roster order.
-  const sorted = states.map((state, index) => ({ state, index }))
-    .sort((a, b) => DOT_ORDER.indexOf(a.state) - DOT_ORDER.indexOf(b.state) || a.index - b.index).map(entry => entry.state);
-  const overflow = sorted.length > DIRECTORY_DOT_CAP;
-  // With an overflow the last slot carries "+N", so DOT_CAP - 1 dots stay visible.
-  const shown = overflow ? sorted.slice(0, DIRECTORY_DOT_CAP - 1) : sorted;
+  const summary = summarizeSessions(live);
   const sessionRole = (sessionId: string | null) => {
     const member = sessionId ? team.members.find(entry => entry.id === sessionId) : undefined;
     return member ? team.composition.roles.find(role => role.id === member.roleId)?.name ?? null : null;
@@ -124,8 +114,32 @@ export function summarizeTeamCard(team: TeamRecord): TeamCardSummary {
   }
   const counted = tasks.filter(task => task.status !== "dropped");
   return {
-    dots: shown, hidden: sorted.length - shown.length, counts,
-    memberCount: sorted.length, runningCount: counts.running, recent,
+    ...summary, recent,
     progress: counted.length ? { done: counted.filter(task => task.status === "done").length, total: counted.length } : null,
   };
+}
+
+function summarizeSessions(live: readonly { status: string }[]) {
+  const counts: Record<CardDot, number> = { error: 0, blocked: 0, running: 0, idle: 0 };
+  const states: CardDot[] = [];
+  for (const session of live) {
+    const dot = dotOf(session.status);
+    if (dot) { counts[dot]++; states.push(dot); }
+  }
+  // Stable sort: equal states keep the roster order.
+  const sorted = states.map((state, index) => ({ state, index }))
+    .sort((a, b) => DOT_ORDER.indexOf(a.state) - DOT_ORDER.indexOf(b.state) || a.index - b.index).map(entry => entry.state);
+  const overflow = sorted.length > DIRECTORY_DOT_CAP;
+  // With an overflow the last slot carries "+N", so DOT_CAP - 1 dots stay visible.
+  const shown = overflow ? sorted.slice(0, DIRECTORY_DOT_CAP - 1) : sorted;
+  return { dots: shown, hidden: sorted.length - shown.length, counts, memberCount: sorted.length, runningCount: counts.running };
+}
+
+export function summarizeAutoCard(team: AutoTeam): { card: TeamCardSummary; activity: TeamActivity; failures: number } {
+  const sessions = [team.leader, ...team.members];
+  const summary = summarizeSessions(sessions);
+  const working = summary.runningCount > 0 || sessions.some(s => s.backgroundCount || s.subagentCount);
+  const activity = team.leader.status === "failed" ? "error" : summary.counts.blocked ? "reply" : working ? "working" : "idle";
+  return { card: { ...summary, recent: null, progress: null }, activity,
+    failures: team.members.filter(s => s.status === "failed").length };
 }

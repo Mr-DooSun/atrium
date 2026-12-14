@@ -114,3 +114,25 @@ test("generation indicator uses an animated native spinner rather than a static 
   const tree = TeamGeneratingIndicator({ color: "blue" });
   assert.equal(findAll(tree, el => typeName(el) === "ActivityIndicator")[0]?.props.color, "blue");
 });
+
+test("sidebar badge and member failures read only persisted records, even when auto teams are active", () => {
+  const { react, mount } = createReact();
+  const records = [active("running")];
+  const { TeamDirectorySidebarItem } = loadClient<{ TeamDirectorySidebarItem(props: unknown): any }>("client/team/index.tsx", [], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useAgents: () => assert.fail("the sidebar badge must not project automatic teams"),
+      },
+      "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow" },
+      "./use-team-records": { useTeamRecords: () => ({ status: "ready", stream: "live", records }) },
+      "./sidebar-logic": { sidebarMemberFailures }, "./status": status, "../theme": { palette: () => ({}) },
+    },
+  });
+  const props = { host: { id: "host" }, theme: { colors: {} } };
+  const h = mount(TeamDirectorySidebarItem, props);
+  assert.equal(h.tree().props.trailing.props.accessibilityLabel, "statusWorking 1");
+  records.pop();
+  h.update(props);
+  assert.equal(h.tree().props.trailing, undefined);
+});

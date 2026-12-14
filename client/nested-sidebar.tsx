@@ -100,10 +100,9 @@ import { sidebarFeatures } from "../shared/sidebar/settings-logic";
 import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
-import { SubagentFeed } from "./subagent-feed";
+import { useSubagentMap } from "./subagent-feed";
 import { SubagentRows } from "./subagent-rows";
 import {
-  applySubagentEvent,
   soloActivityByParent,
   soloActivityGroups,
   type SoloNode,
@@ -115,8 +114,6 @@ import {
   subagentGuideColumns,
   subagentsRunningUnder,
   summaryForAgent,
-  type SubagentEvent,
-  type SubagentMap,
 } from "./subagent-rows-logic";
 
 const ROOT = "__root__";
@@ -913,12 +910,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   );
 
   // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
-  const [subagentMap, setSubagentMap] = useState<SubagentMap>(() => new Map());
-  const onSubagentEvent = useCallback((event: SubagentEvent) => setSubagentMap((prev) => applySubagentEvent(prev, event)), []);
-  const clearSubagents = useCallback(() => setSubagentMap(new Map()), []);
-  useEffect(() => {
-    if (!showSubagents) clearSubagents();
-  }, [showSubagents, clearSubagents]);
+  const { map: subagentMap, feed: subagentFeed } = useSubagentMap(showSubagents ? ownHost : null);
   const subagentsOf = useCallback(
     (agentKey: string) => showSubagents ? summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost) : null,
     [showSubagents, subagentMap, agentRefs, ownHost],
@@ -1108,7 +1100,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   return (
     <View style={{ flex: 1 }}>
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
-    {showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
+    {subagentFeed}
     {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
         the tree apart from Paseo's own items (plugins, teams) above. The surface is lighter than the
         chats panel's, so rows still show hover on it and the chats stay the docked layer. */}
