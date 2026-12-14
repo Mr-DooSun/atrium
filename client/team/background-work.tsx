@@ -240,7 +240,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
     {targets.map(session => <BackgroundSubscription key={session.key}
       attempt={attempts.get(session.key) ?? 0} session={session} update={updateSnapshot} />)}
     {(summaryLabel || loading || failed || resultLine) && <View style={{ gap: SPACE.sm, minWidth: 0 }}>
-      {summaryLabel && <Pressable accessibilityRole="button" accessibilityLabel={summaryLabel} accessibilityState={{ expanded }}
+      {summaryLabel && <Pressable accessibilityRole="button" accessibilityLabel={summaryLabel} accessibilityState={{ expanded }} aria-expanded={expanded}
         onPress={() => setExpanded(open => !open)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         style={({ pressed }) => ({
           minHeight: TOUCH_TARGET, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE.sm,

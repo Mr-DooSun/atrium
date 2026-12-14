@@ -105,10 +105,12 @@ test("list filters and paginates fixtures, confirms across sessions, and leaves 
 
   assert.equal(disclosure()?.props.accessibilityLabel, "backgroundWorkSummary:12:1");
   assert.equal(disclosure()?.props.accessibilityState.expanded, false);
+  assert.equal(disclosure()?.props["aria-expanded"], false);
   assert.equal(rows().length, 0);
   assert.equal(filter("backgroundAll"), undefined);
   disclosure()!.props.onPress();
   assert.equal(disclosure()?.props.accessibilityState.expanded, true);
+  assert.equal(disclosure()?.props["aria-expanded"], true);
   assert.equal(rows().length, 10);
   disclosure()!.props.onPress();
   assert.equal(rows().length, 0);
