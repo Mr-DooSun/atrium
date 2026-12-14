@@ -274,7 +274,9 @@ test("a partial warning keeps the running ring and names the failed member count
   ] }]);
   h.search(" ");
   assert.equal(h.elements("StatusRing").length, 1);
-  assert.ok(h.elements("Text").some(el => el.props.children === 'memberFailures:{"n":1} · '));
+  // A current team shows the warning on its own card line, not inside the meta line.
+  assert.equal(h.elements("View").filter(el => el.props.testID === "team-card-warning").length, 1);
+  assert.ok(h.elements("Text").some(el => el.props.children === 'memberFailures:{"n":1}'));
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes('statusWorking · memberFailures:{"n":1}')));
 });
 
