@@ -26,6 +26,7 @@ import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
 import type { ChatItem } from "../shared/chat/rpc.ts";
 import type { TreeNode } from "../shared/tree.ts";
+import { MOTION_BUDGET, pickAnimated } from "../client/team/dashboard-logic.ts";
 import { sidebarText } from "../client/sidebar-strings.ts";
 
 const summary = (parentId: string, over: Partial<SubagentSummary> = {}): SubagentSummary => ({
@@ -415,7 +416,7 @@ test("alignOffset: the scroll that centres the call, in the inverted chat list",
 
 // ── General section, folded (R2-S5) ──
 
-function loadGeneral(options: { indicators: string[]; collapsed: boolean; running: boolean }) {
+function loadGeneral(options: { indicators: string[]; collapsed: boolean; running: boolean; work?: boolean }) {
   const { react, mount } = createReact();
   const URGENT = ["needs_input", "failed", "running", "attention"];
   const chats = [{ hostId: "h", id: "c1", key: "h:c1" }];
@@ -450,7 +451,8 @@ function loadGeneral(options: { indicators: string[]; collapsed: boolean; runnin
     },
   });
   const summary = options.running ? { parentId: "c1", running: [], runningTotal: 1, failed: [], done: null } : null;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents: () => summary };
+  const solo = options.work ? new Map([["h:c1", [{ kind: "soloBackground", count: 2 }]]]) : undefined;
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents: () => summary, solo };
   const header = mount(ChatSection, props).tree();
   return findAll(header, (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
 }
@@ -460,6 +462,8 @@ test("a folded General header shows its chats' most urgent state, subagents incl
   assert.deepEqual(loadGeneral({ indicators: ["running", "failed"], collapsed: true, running: false }), ["failed"]);
   assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: true }), ["running"], "an idle chat whose subagents run");
   assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: false }), [], "nothing urgent: no mark");
+  assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: false, work: true }), ["running"]);
+  assert.deepEqual(loadGeneral({ indicators: ["failed"], collapsed: true, running: false, work: true }), ["failed"]);
   // Open, the header has no mark of its own (each chat row shows its state).
   assert.deepEqual(
     loadGeneral({ indicators: ["running"], collapsed: false, running: true }).length,
@@ -688,4 +692,78 @@ test("idle solo parent tracks count changes on the same ref and loses its last n
   for (const count of [0, undefined, -1, NaN]) assert.equal(read(count), undefined);
   assert.deepEqual(soloActivityGroups({ background: false, parentAgent: parent }, false), []);
   assert.deepEqual(soloActivityGroups({ background: true, parentAgent: parent, backgroundWork: { count: 1 } }, true), []);
+});
+
+test("a background-only mini map opens its parent without a provider call or team", () => {
+  let opened = 0;
+  const { SubagentRows } = loadClient("client/subagent-rows.tsx", [], {
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgent: () => "Parent",
+        useTranslation: () => ({
+          t: (key: keyof typeof sidebarText.resources.en, args: Record<string, string>) =>
+            sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => args[name]),
+        }),
+      },
+    },
+  });
+  const props = { parent: soloRef("local", "p"), summary: null, onOpenParent: () => ++opened };
+  const lines = (solo: unknown[]) => findAll(SubagentRows({ ...props, solo }), el => typeName(el) === "SubagentLine");
+  const [row] = lines([{ kind: "soloBackground", count: 12 }]);
+  assert.equal(row.props.label, "Background tasks 12 · Open Parent");
+  assert.equal(typeName(row.props.map), "SoloMap");
+  row.props.onPress();
+  assert.equal(opened, 1);
+  assert.equal(lines([]).length, 0);
+});
+
+test("sidebar animation slots follow folding, visibility and reduced motion", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  let visibilityChanged!: () => void;
+  let preferenceChanged!: (event: { matches: boolean }) => void;
+  const document = {
+    visibilityState: "visible",
+    addEventListener(event: string, listener: () => void) {
+      assert.equal(event, "visibilitychange");
+      visibilityChanged = listener;
+    },
+  };
+  const reducedMotion = loadClient("client/reduced-motion.ts", [], {
+    react,
+    modules: { "react-native": { Platform: { OS: "web" } } },
+    globals: {
+      document,
+      matchMedia: () => ({
+        matches: false,
+        addEventListener(event: string, listener: typeof preferenceChanged) {
+          assert.equal(event, "change");
+          preferenceChanged = listener;
+        },
+      }),
+    },
+  });
+  const { SidebarMotion } = loadClient("client/subagent-rows.tsx", [], {
+    react,
+    modules: {
+      "./reduced-motion": reducedMotion,
+      "./team/dashboard-logic": { MOTION_BUDGET, pickAnimated },
+    },
+  });
+  const view = mount(SidebarMotion, {});
+  const motion = () => view.tree().props.value;
+  const fold = motion().register("tree", 3);
+  motion().register("chat", 1);
+  assert.equal(motion().animated.size, 3);
+  fold();
+  assert.deepEqual([...motion().animated], ["chat/0", "chat/1"]);
+  document.visibilityState = "hidden";
+  visibilityChanged();
+  assert.equal(motion().animated.size, 0);
+  document.visibilityState = "visible";
+  visibilityChanged();
+  assert.equal(motion().animated.size, 2);
+  preferenceChanged({ matches: true });
+  assert.equal(motion().animated.size, 0);
+  preferenceChanged({ matches: false });
+  assert.equal(motion().animated.size, 2);
 });

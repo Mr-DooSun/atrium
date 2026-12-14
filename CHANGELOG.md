@@ -12,6 +12,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Group live background work by team session, with short command previews, elapsed time, filters, and confirmed bulk stopping.
 - Turn the Agent team list into team cards: a row of member status dots (failures and waiting first, at most 8 with "+N"), the latest task-ledger activity as one line, and "Tasks done/total" progress.
+- Show a compact activity map under regular sidebar sessions with running child sessions, provider subagents or background tasks. Animations pause when the screen is hidden or reduced motion is enabled.
 - Show the AI app's own subagents (Claude Code and Codex) under each session on the Agent team map, as the sidebar does: the running ones as light lines under the session's card, more as "N more running". A line opens that session's conversation. They are not team members, so they get no card or edge of their own and stay out of the team's counts. The sidebar's Subagent rows setting turns them off here too.
 - Give each agent team a task ledger. The lead and members record tasks with an owner, a status, done criteria, decisions and outputs (`team_task_add`, `team_task_update`, `team_tasks`). A member can change only tasks it owns or created; the lead can change any. The lead can report the team complete only after every task is done, or dropped with a reason.
 - When a lead's or member's context is compacted, send that session one brief so it can pick up where it was: its role, the team goal, who it reports to and its tasks, and for the lead the whole ledger.
