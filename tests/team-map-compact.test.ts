@@ -130,7 +130,7 @@ test("pickAnimated keeps within the budget: kept first, then preferred, newest, 
   // However many members run, the map never animates more than its budget.
   const many = Array.from({ length: 40 }, (_, index) => ({ id: String(index), running: true }));
   assert.equal(pickAnimated(many, { budget: MOTION_BUDGET.map }).size, 8);
-  assert.deepEqual(MOTION_BUDGET, { map: 8, mapFlows: 4, directory: 6, sidebar: 3, transient: 4 });
+  assert.deepEqual(MOTION_BUDGET, { map: 8, mapFlows: 4, directory: 6, transient: 4 });
 });
 
 test("edgePath follows a map edge from the parent end, whichever way its segments were stored", () => {

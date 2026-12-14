@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- Drop the dot-and-line activity map in front of the sidebar's "Child sessions", "Subagents" and "Background tasks" line; the line now starts with the running mark like other subagent lines, since its text already says what is running.
 - Show the team map immediately after the team summary, align wide session details with the map, and collapse background work into a count row below it.
 - Draw the detailed team map as a node graph that fits the whole team on one screen (left to right, top to bottom on phones), with same-role groups that open in place, zoom and drag only when nodes would get too small, and a muted color per role shared with the compact rows.
 

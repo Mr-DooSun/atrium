@@ -101,7 +101,7 @@ import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet,
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentFeed } from "./subagent-feed";
-import { SidebarMotion, SubagentRows } from "./subagent-rows";
+import { SubagentRows } from "./subagent-rows";
 import {
   applySubagentEvent,
   soloActivityByParent,
@@ -1107,7 +1107,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   return (
     <View style={{ flex: 1 }}>
-    <SidebarMotion>
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
     {showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
     {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
@@ -1206,7 +1205,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </View>
     </View>
     <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
-    </SidebarMotion>
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}

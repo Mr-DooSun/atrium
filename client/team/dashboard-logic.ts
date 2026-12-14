@@ -207,10 +207,10 @@ export function statusDots<T>(items: readonly T[], max = 5): { shown: T[]; more:
   return items.length <= limit ? { shown: [...items], more: 0 } : { shown: items.slice(0, Math.max(0, limit - 1)), more: items.length - Math.max(0, limit - 1) };
 }
 
-// ── Motion: shared by the team map, the team list and the sidebar ────
+// ── Motion: shared by the team map and the team list ────
 
 /** How many looping animations (pulse, flow, running ring) each screen may run at once. */
-export const MOTION_BUDGET = { map: 8, mapFlows: 4, directory: 6, sidebar: 3, transient: 4 } as const;
+export const MOTION_BUDGET = { map: 8, mapFlows: 4, directory: 6, transient: 4 } as const;
 /** Motion timings in ms. */
 export const MOTION_MS = { spin: 900, pulse: 1600, flow: 1800, flowRest: 600, transition: 200, emphasis: 600, appear: 220 } as const;
 
