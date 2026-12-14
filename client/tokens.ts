@@ -32,13 +32,11 @@ export const DISABLED_OPACITY = 0.5;
 /** Touch and compact targets are at least this tall and wide. */
 export const TOUCH_TARGET = 44;
 
-/** In the compact native app (iOS, Android) Paseo floats its own buttons (search, settings, ⋯ and +) over the bottom of
- * the sidebar, about 100pt tall with their margin. Whatever sits at the sidebar's bottom keeps this
- * much room below it so the buttons never cover it. The SDK reports no inset, so it is measured. */
-export const COMPACT_FLOATING_CLEARANCE = 108;
+const FLOATING_CONTROL_HEIGHT = 48;
+const LEGACY_FLOATING_CLEARANCE = 108;
 
-/** Room under whatever sits at the sidebar's bottom: Paseo's floating buttons cover it only in the
- * compact native app; the web client docks its buttons in a bar below the sidebar. */
-export function floatingClearance(layout: { compact: boolean; platform: "ios" | "android" | "web" }): number {
-  return layout.compact && layout.platform !== "web" ? COMPACT_FLOATING_CLEARANCE : SPACE.sm;
+/** Paseo 0.21.2+ reserves the floating bar's height below the plugin view. Older compact
+ * native hosts can extend the view under the bar, so reserve clearance when it reaches that zone. */
+export function floatingClearance(spaceBelowSidebar: number): number {
+  return spaceBelowSidebar >= FLOATING_CONTROL_HEIGHT ? 0 : LEGACY_FLOATING_CLEARANCE;
 }

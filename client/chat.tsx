@@ -27,7 +27,7 @@ import { useOwnHost } from "./own-host";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
-import { RADIUS, SPACE, floatingClearance } from "./tokens";
+import { RADIUS, SPACE } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
@@ -79,7 +79,9 @@ export function ChatSection({
   // Folded state kept across reloads with the tree's (web, Electron).
   const [collapsed, toggleCollapsed] = useCollapsed();
   const open = !collapsed.has(GENERAL_KEY);
+  const { compact } = view.layout;
   const [expanded, setExpanded] = useState(false);
+  const [expandedHosts, setExpandedHosts] = useState<ReadonlySet<string>>(() => new Set());
   const [limitOpen, setLimitOpen] = useState(false);
   const settings = useSettings(chatSettings);
   const limit = settings.status === "ready" ? settings.values.visibleChats : DEFAULT_CHAT_LIMIT;
@@ -182,7 +184,7 @@ export function ChatSection({
   const visibleHosts = hosts.filter((host) => filterHost === null || host.serverId === filterHost);
   const visibleHostIds = new Set(visibleHosts.map((host) => host.serverId));
   const filteredChats = chats.filter((chat) => visibleHostIds.has(chat.hostId));
-  const shownChats = expanded ? filteredChats : filteredChats.slice(0, limit);
+  const shownChats = compact || expanded ? filteredChats : filteredChats.slice(0, limit);
   const hostsWithChats = new Set(filteredChats.map((chat) => chat.hostId));
   const count = filteredChats.length;
   // Subagents run while their chat sits idle, so they count on their own, as in the tree.
@@ -191,22 +193,54 @@ export function ChatSection({
     !open && filteredChats.some((chat) => solo?.has(chat.key) || hasRunningSubagents(subagents?.(chat))) ? "running" : null,
   );
 
+  const resetExpansion = () => {
+    setExpanded(false);
+    setExpandedHosts(new Set());
+  };
+
+  const toggleHost = (hostId: string) => {
+    setExpandedHosts((current) => {
+      const next = new Set(current);
+      if (next.has(hostId)) next.delete(hostId);
+      else next.add(hostId);
+      return next;
+    });
+  };
+
   const selectLimit = async (visibleChats: number) => {
     if (settings.status !== "ready" || settings.saving) return;
     if (visibleChats !== limit) {
       if (!(await settings.save({ visibleChats }, settings.revision))) return;
-      setExpanded(false);
+      resetExpansion();
     }
     setLimitOpen(false);
   };
 
+  const moreButton = (remaining: number, isExpanded: boolean, onPress: () => void, host?: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: isExpanded }}
+      accessibilityHint={host}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        paddingLeft: 30,
+        paddingVertical: compact ? ROW.paddingVertical : 6,
+        minHeight: compact ? ROW.minHeight : undefined,
+        justifyContent: "center",
+        borderRadius: RADIUS.md,
+        backgroundColor: pressed ? p.pressed : "transparent",
+      })}
+    >
+      <Text style={{ color: p.muted, fontSize: 12 }}>
+        {isExpanded ? t("showLess") : t("showMore", { n: remaining })}
+      </Text>
+    </Pressable>
+  );
+
   return (
-    // A docked panel, not one more row of the tree: its own surface and a rounded top edge tell the
-    // chats apart from the workspaces above. In the compact native app it keeps room below for
-    // Paseo's floating buttons, which would otherwise cover the header when folded and the last chats
-    // when open. The compact web client docks its buttons in a bar under the sidebar instead.
     <View
       style={{
+        flexShrink: 1,
         marginHorizontal: SPACE.sm,
         marginTop: SPACE.xs,
         borderWidth: 1,
@@ -217,7 +251,7 @@ export function ChatSection({
         backgroundColor: p.hover,
         paddingHorizontal: SPACE.xs,
         paddingTop: SPACE.xs,
-        paddingBottom: floatingClearance(view.layout),
+        paddingBottom: SPACE.sm,
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", minHeight: ROW.minHeight }}>
@@ -226,7 +260,7 @@ export function ChatSection({
           accessibilityState={{ expanded: open }}
           accessibilityLabel={t("title")}
           onPress={() => {
-            setExpanded(false);
+            resetExpansion();
             setLimitOpen(false);
             toggleCollapsed(GENERAL_KEY);
           }}
@@ -347,17 +381,29 @@ export function ChatSection({
       ) : null}
       {open ? (
         <>
-          <ScrollView style={{ maxHeight: ROW.minHeight * (view.layout.compact ? 6 : 8) }}>
+          <ScrollView style={{ flexGrow: 0, maxHeight: ROW.minHeight * (compact ? 6 : 8) }}>
             {visibleHosts.map(({ serverId: hostId }) => {
-              const shown = shownChats.filter((chat) => chat.hostId === hostId);
-              if (shown.length === 0 && hostsWithChats.has(hostId)) return null;
+              const hostChats = shownChats.filter((chat) => chat.hostId === hostId);
+              if (hostChats.length === 0 && hostsWithChats.has(hostId)) return null;
+              const hostExpanded = expandedHosts.has(hostId);
+              const shown = compact && !hostExpanded ? hostChats.slice(0, limit) : hostChats;
+              const remaining = hostChats.length - limit;
+              const label = hostLabel(hostId);
               return (
-                <View key={hostId}>
+                <View key={hostId} style={compact ? { marginBottom: ROW.gap } : undefined}>
                   {multipleHosts ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 16, paddingRight: 12, paddingVertical: 4 }}>
+                    <View style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      paddingLeft: 16,
+                      paddingRight: 12,
+                      minHeight: compact ? ROW.minHeight : undefined,
+                      paddingVertical: compact ? ROW.paddingVertical : 4,
+                    }}>
                       <Icon name="Server" size={12} color={p.muted} />
                       <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 11, fontWeight: "600" }}>
-                        {hostLabel(hostId)}
+                        {label}
                       </Text>
                     </View>
                   ) : null}
@@ -386,22 +432,12 @@ export function ChatSection({
                       <Text style={{ color: p.muted, fontSize: 12 }}>{tSidebar("startChat")}</Text>
                     </Pressable>
                   ) : null}
+                  {compact && remaining > 0 ? moreButton(remaining, hostExpanded, () => toggleHost(hostId), multipleHosts ? label : undefined) : null}
                 </View>
               );
             })}
           </ScrollView>
-          {count > limit ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              onPress={() => setExpanded((current) => !current)}
-              style={{ paddingLeft: 30, paddingVertical: 6 }}
-            >
-              <Text style={{ color: p.muted, fontSize: 12 }}>
-                {expanded ? t("showLess") : t("showMore", { n: count - limit })}
-              </Text>
-            </Pressable>
-          ) : null}
+          {!compact && count > limit ? moreButton(count - limit, expanded, () => setExpanded((current) => !current)) : null}
         </>
       ) : null}
       <Modal title={t("filterByHost")} open={filterOpen && multipleHosts} onOpenChange={setFilterOpen}>
@@ -412,7 +448,7 @@ export function ChatSection({
               accessibilityRole="radio"
               accessibilityState={{ checked: id === filterHost }}
               onPress={() => {
-                if (id !== filterHost) setExpanded(false);
+                if (id !== filterHost) resetExpansion();
                 setSelectedHost(id);
                 setFilterOpen(false);
               }}

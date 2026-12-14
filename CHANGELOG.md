@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- On mobile, show the configured number of General chats per host and let each host expand independently in one scrollable list.
+
+### Fixed
+
+- Remove the extra space below General chats on mobile when Paseo already clears the floating buttons, leaving more room for the project list.
+
 ## [0.33.0] - 2026-12-15
 
 ### Added
