@@ -13,7 +13,7 @@ const p: Palette = {
   foreground: "#fff", background: "#111", muted: "#888", idle: "#777", guide: "#555", hover: "#222", panel: "#1a1a1a", pressed: "#333",
   selected: "#444", running: "#0af", warning: "#fa0", danger: "#f00", success: "#0f0", worktrees: [], projects: [],
 };
-const ROLE = "#6bbea4";
+const ROLE = "#83b8a9";
 const item = (id: string, parentId: string | null, groupKey: string | null, extra: Partial<NodeGraphItem> = {}): NodeGraphItem =>
   ({ id, parentId, groupKey, status: "running", label: groupKey ?? "Lead", statusLabel: "Running", roleColor: groupKey ? ROLE : null, ...extra });
 const team = (n: number, role?: string) => [item("lead", null, null), ...Array.from({ length: n }, (_, i) => item("m" + i, "lead", role ?? "r" + i))];
