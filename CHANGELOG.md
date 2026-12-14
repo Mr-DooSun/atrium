@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-14
+
 ### Added
 
 - Group live background work by team session, with short command previews, elapsed time, filters, and confirmed bulk stopping.
@@ -508,7 +510,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.31.0
 [0.30.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.30.0
 [0.29.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.29.0
 [0.28.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.28.0
