@@ -14,6 +14,10 @@ features or behavior changes go in a minor release (0.2.0).
 - Give each agent team a task ledger. The lead and members record tasks with an owner, a status, done criteria, decisions and outputs (`team_task_add`, `team_task_update`, `team_tasks`). A member can change only tasks it owns or created; the lead can change any. The lead can report the team complete only after every task is done, or dropped with a reason.
 - When a lead's or member's context is compacted, send that session one brief so it can pick up where it was: its role, the team goal, who it reports to and its tasks, and for the lead the whole ledger.
 
+### Changed
+
+- On wide screens, open a role's details beside the team roster instead of under its row, in a pane as tall as the roster. Choosing a role shows its full instructions, profile, reasoning, mode and permissions, or its editor while the team can be changed. Choosing another role replaces the pane; choosing the role again, its close button or Escape closes it. Narrower screens still expand the row in place. Team creation and configuration screens grow from 760px to 920px wide to make room.
+
 ## [0.30.0] - 2026-12-14
 
 ### Changed
