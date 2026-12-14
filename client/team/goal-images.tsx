@@ -27,9 +27,12 @@ interface DomFile extends GoalImageFileInfo { readonly __file?: never }
 interface DomTransfer { readonly files?: ArrayLike<DomFile>; readonly types?: ArrayLike<string> }
 interface DomEvent { readonly clipboardData?: DomTransfer | null; readonly dataTransfer?: DomTransfer | null; readonly relatedTarget?: unknown; preventDefault(): void; stopPropagation(): void }
 interface DomNode { addEventListener(type: string, listener: (event: DomEvent) => void): void; removeEventListener(type: string, listener: (event: DomEvent) => void): void; contains(node: unknown): boolean }
-interface DomInput { type: string; accept: string; multiple: boolean; files: ArrayLike<DomFile> | null; onchange: (() => void) | null; click(): void }
+interface DomInput {
+  type: string; accept: string; multiple: boolean; value: string; tabIndex: number; files: ArrayLike<DomFile> | null; onchange: (() => void) | null;
+  style?: Record<string, string>; setAttribute?(name: string, value: string): void; remove?(): void; click(): void;
+}
 interface DomReader { result: unknown; onload: (() => void) | null; onerror: (() => void) | null; readAsDataURL(file: DomFile): void }
-interface DomGlobals { document?: { createElement(tag: "input"): DomInput }; FileReader?: new () => DomReader }
+interface DomGlobals { document?: { createElement(tag: "input"): DomInput; body?: { appendChild(node: DomInput): unknown } }; FileReader?: new () => DomReader }
 
 const dom = (): DomGlobals | null => {
   if (Platform.OS !== "web") return null;
@@ -125,14 +128,36 @@ export function GoalImagePicker({ p, state, onUpdate, disabled, children }: {
     };
   }, [globals]);
 
+  // One hidden file input per attach area, kept in the page for the area's life. An input made
+  // fresh and left outside the document sometimes opened no chooser in Chrome (about one Enter in
+  // five), and could be collected while the chooser was open, losing its change event.
+  const input = useRef<DomInput | null>(null);
+  useEffect(() => () => { input.current?.remove?.(); input.current = null; }, []);
+  const fileInput = (doc: NonNullable<DomGlobals["document"]>): DomInput => {
+    if (input.current) return input.current;
+    const created = doc.createElement("input");
+    created.type = "file";
+    created.accept = TEAM_GOAL_IMAGE_MIME_TYPES.join(",");
+    created.multiple = true;
+    created.tabIndex = -1;
+    created.setAttribute?.("aria-hidden", "true");
+    created.setAttribute?.("data-testid", "team-goal-images-input");
+    if (created.style) Object.assign(created.style, { position: "fixed", top: "0", width: "1px", height: "1px", opacity: "0", pointerEvents: "none" });
+    created.onchange = () => {
+      const files = Array.from(created.files ?? []);
+      // Cleared so choosing the same file again (after removing it) still reports a change.
+      created.value = "";
+      ingestRef.current(files);
+    };
+    doc.body?.appendChild(created);
+    input.current = created;
+    return created;
+  };
+  // Called from the button's click, which Enter and Space on the focused <button> also produce
+  // (on keydown), so it runs inside the user activation the chooser needs.
   const pick = () => {
     if (!globals?.document || disabled) return;
-    const input = globals.document.createElement("input");
-    input.type = "file";
-    input.accept = TEAM_GOAL_IMAGE_MIME_TYPES.join(",");
-    input.multiple = true;
-    input.onchange = () => ingestRef.current(Array.from(input.files ?? []));
-    input.click();
+    fileInput(globals.document).click();
   };
 
   const full = state.images.length >= TEAM_GOAL_IMAGE_MAX_COUNT;
@@ -174,7 +199,7 @@ function GoalImageTile({ p, name, bytes, uri, removeLabel, disabled, onRemove }:
 }) {
   const [focused, setFocused] = useState(false);
   return <View style={{ width: TILE_WIDTH, maxWidth: "100%", minWidth: 0, borderWidth: 1, borderColor: p.guide, borderRadius: RADIUS.md, overflow: "hidden", backgroundColor: p.background }}>
-    {uri ? <Image source={{ uri }} accessibilityLabel={name} resizeMode="cover" style={{ width: "100%", height: THUMB_HEIGHT, backgroundColor: p.hover }} />
+    {uri ? <Image source={{ uri }} accessibilityLabel={name} resizeMode="contain" style={{ width: "100%", height: THUMB_HEIGHT, backgroundColor: p.hover }} />
       : <View style={{ height: THUMB_HEIGHT, alignItems: "center", justifyContent: "center", backgroundColor: p.hover }}>
         <Icon name="Image" size={24} color={p.muted} />
       </View>}

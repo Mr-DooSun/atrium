@@ -132,7 +132,8 @@ test("every attachment phrase exists in all nine languages with the same placeho
 const p = { background: "#111", hover: "#222", guide: "#333", foreground: "#fff", muted: "#aaa", running: "#0af", pressed: "#444", danger: "#f00" } as Palette;
 function picker(os = "web") {
   const { react, mount } = createReact();
-  const inputs: { type: string; accept: string; multiple: boolean; clicked: number; files: unknown; onchange: (() => void) | null }[] = [];
+  const inputs: { type: string; accept: string; multiple: boolean; value: string; tabIndex: number; clicked: number; files: unknown; onchange: (() => void) | null }[] = [];
+  const appended: unknown[] = [];
   const reactNative = new Proxy({ Platform: { OS: os } } as Record<string, unknown>, {
     get: (target, key) => key in target ? target[key as string] : key === "__esModule" ? true : typeof key === "string" ? key : undefined,
   });
@@ -147,18 +148,21 @@ function picker(os = "web") {
     },
     globals: {
       FileReader, queueMicrotask,
-      document: { createElement: () => { const input = { type: "", accept: "", multiple: false, clicked: 0, files: null, onchange: null, click() { input.clicked++; } }; inputs.push(input); return input; } },
+      document: {
+        createElement: () => { const input = { type: "", accept: "", multiple: false, value: "", tabIndex: 0, clicked: 0, files: null, onchange: null, click() { input.clicked++; } }; inputs.push(input); return input; },
+        body: { appendChild: (node: unknown) => appended.push(node) },
+      },
     },
   });
   let state = form.blankGoalImages();
   type Props = Parameters<typeof mod.GoalImagePicker>[0];
   let props: Props = { p, state, disabled: false, children: "goal-field", onUpdate(update) { state = update(state); props = { ...props, state }; view.update(props); } };
   const view = mount(mod.GoalImagePicker, props);
-  return { view, inputs, state: () => state };
+  return { view, inputs, appended, state: () => state };
 }
 
 test("the attach button is a labelled button that opens a file picker for the four image types", async () => {
-  const { view, inputs, state } = picker();
+  const { view, inputs, appended, state } = picker();
   const tree = view.tree();
   const attach = findAll(tree, el => el.props.testID === "team-goal-images-attach")[0];
   assert.equal(attach.props.accessibilityRole, "button");
@@ -169,8 +173,13 @@ test("the attach button is a labelled button that opens a file picker for the fo
   assert.equal(inputs[0].accept, "image/png,image/jpeg,image/webp,image/gif");
   assert.equal(inputs[0].multiple, true);
   assert.equal(inputs[0].clicked, 1);
+  // The input lives in the page (a detached one sometimes opened no chooser) and is out of the tab order.
+  assert.deepEqual(appended, [inputs[0]]);
+  assert.equal(inputs[0].tabIndex, -1);
   inputs[0].files = [{ name: "mock.png", type: "image/png", size: 3, body: "AAAA" }, { name: "notes.txt", type: "text/plain", size: 3, body: "" }];
+  inputs[0].value = "C:\\fakepath\\mock.png";
   inputs[0].onchange!();
+  assert.equal(inputs[0].value, "", "cleared so the same file can be chosen again");
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(state().images.map(image => image.name), ["mock.png"]);
   assert.deepEqual(state().notices, [{ problem: "unsupported-type", name: "notes.txt" }]);
@@ -183,6 +192,11 @@ test("the attach button is a labelled button that opens a file picker for the fo
   assert.equal(list.props.style.flexWrap, "wrap", "thumbnails wrap at narrow widths");
   tiles[0].props.onRemove();
   assert.deepEqual(state().images, []);
+  // Picking again reuses the same input rather than adding another to the page.
+  findAll(view.tree(), el => el.props.testID === "team-goal-images-attach")[0].props.onPress();
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].clicked, 2);
+  assert.equal(appended.length, 1);
 });
 
 test("the hint states the limits from the shared constants", () => {
@@ -195,4 +209,17 @@ test("native apps without a page DOM show the goal field only", () => {
   const { view } = picker("ios");
   assert.equal(findAll(view.tree(), el => el.props.testID === "team-goal-images-attach").length, 0);
   assert.match(JSON.stringify(view.tree()), /goal-field/);
+});
+
+test("thumbnails show the whole picture: screenshots and mockups are not cropped", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ GoalImageTile: (props: Record<string, unknown>) => unknown }>("client/team/goal-images.tsx", ["GoalImageTile"], {
+    react, modules: { "../../shared/team/attachments": attachments, "./form": form },
+  });
+  for (const onRemove of [() => {}, undefined]) {
+    const tree = mount(mod.GoalImageTile, { p, name: "wide.png", bytes: 3, uri: "data:image/png;base64,AAAA", onRemove, removeLabel: "remove" }).tree();
+    const image = findAll(tree, el => typeName(el) === "Image")[0];
+    assert.equal(image.props.resizeMode, "contain");
+    assert.equal(image.props.style.backgroundColor, p.hover);
+  }
 });
