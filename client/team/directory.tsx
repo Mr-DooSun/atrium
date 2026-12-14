@@ -179,7 +179,7 @@ function Directory(props: PluginScreenProps) {
       const at = closedAt ?? team.updatedAt ?? team.createdAt;
       const card = ended ? null : summarizeTeamCard(team);
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
-      const meta = [...directoryMeta(projectName(team.projectId), relativeTime(at, now, locale), ended ? 0 : running, t("runningCount", { n: running })), progress].filter(Boolean);
+      const meta = [...directoryMeta(projectName(team.projectId), relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
       const dotColor: Record<CardDot, string> = { error: p.danger, blocked: p.warning, running: p.running, idle: p.muted };
       const dotLabel = card && card.memberCount > 0 ? [t("directoryMembers", { n: card.memberCount }),
         ...(["error", "blocked", "running", "idle"] as const).filter(kind => card.counts[kind] > 0)
@@ -212,7 +212,7 @@ function Directory(props: PluginScreenProps) {
                 {card.dots.map((kind, index) => kind === "error" ? <Icon key={index} name="X" size={10} color={dotColor.error} />
                   : <View key={index} style={{ width: 8, height: 8, borderRadius: 4, ...(kind === "idle" ? { borderWidth: 1.5, borderColor: dotColor.idle } : { backgroundColor: dotColor[kind] }) }} />)}
                 {card.hidden > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>{"+" + card.hidden}</Text>}
-                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1, marginLeft: SPACE.xs }}>{t("directoryMembers", { n: card.memberCount })}</Text>
+                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1, marginLeft: SPACE.xs }}>{t("directoryMembers", { n: card.memberCount }) + (running > 0 ? " · " + t("runningCount", { n: running }) : "")}</Text>
               </View>}
               {card?.recent && <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, minWidth: 0 }}>
                 {(card.recent.role ? card.recent.role + ": " : "") + card.recent.text}</Text>}
