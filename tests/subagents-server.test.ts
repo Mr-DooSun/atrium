@@ -7,6 +7,24 @@ const T0 = Date.parse("2026-12-05T10:00:00.000Z");
 const at = (ms: number) => new Date(ms).toISOString();
 const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Retries `check` every few ms until it passes, then rethrows its last failure after `timeoutMs`.
+ * For things that must arrive (an event, a read, a stream); a busy machine only makes them later.
+ * Checks that something did NOT happen keep a real `tick` instead.
+ */
+async function eventually(check: () => void, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+    }
+    await tick(2);
+  }
+}
+
 type Observer = { snapshot(value: unknown): void; update(message: unknown): void; error?(error: unknown): void };
 type AgentState = { provider: string; archivedAt?: string | null } | null;
 
@@ -150,9 +168,10 @@ test("snapshot first, seed from recent agents, then coalesced per-parent updates
     assert.deepEqual(a.events[0], { type: "snapshot", summaries: [] });
     assert.equal(fake.streams.length, 1);
     fake.streams[0]!.observer!.snapshot({ subscriptionId: "s1" });
-    await tick();
-    assert.deepEqual(fake.refetched, ["p1"]);
-    assert.equal(a.events.length, 2);
+    await eventually(() => {
+      assert.deepEqual(fake.refetched, ["p1"]);
+      assert.equal(a.events.length, 2);
+    });
     assert.equal(a.events[1].type, "update");
     assert.equal(a.events[1].parentId, "p1");
     assert.deepEqual(a.events[1].summary.done, { completed: 1, failed: 0, lastAt: at(T0) });
@@ -164,8 +183,7 @@ test("snapshot first, seed from recent agents, then coalesced per-parent updates
     });
     observer.update(upsert("toolu_x", "running"));
     observer.update(upsert("toolu_x", "running", { subtitle: "Explore · 31.4k tokens" }));
-    await tick();
-    assert.equal(a.events.length, 3, "two upserts within the window give one update");
+    await eventually(() => assert.equal(a.events.length, 3, "two upserts within the window give one update"));
     assert.equal(a.events[2].summary.runningTotal, 1);
 
     observer.update(upsert("toolu_x", "running", { subtitle: "Explore · 40k tokens" }));
@@ -200,14 +218,17 @@ test("M5: on owner handover the old stream is released before the new one starts
     assert.equal(second.streams.length, 0, "one stream per plugin server");
     a.controller.abort();
     assert.equal(second.streams.length, 0, "the replacement waits for the release");
-    await tick(60);
-    assert.equal(first.streams[0]!.released, true);
-    assert.equal(second.streams.length, 1);
+    await eventually(() => {
+      assert.equal(first.streams[0]!.released, true);
+      assert.equal(second.streams.length, 1);
+    });
     assert.equal(counters.peakStreams, 1);
     b.controller.abort();
-    await tick(60);
-    assert.equal(second.streams[0]!.released, true);
-    assert.equal(counters.activeStreams, 0);
+    await eventually(() => {
+      assert.equal(second.streams[0]!.released, true);
+      assert.equal(counters.activeStreams, 0);
+    });
+    await tick();
     assert.equal(first.streams.length + second.streams.length, 2, "nothing starts after the last subscriber left");
   } finally {
     a.controller.abort();
@@ -224,16 +245,16 @@ test("a failed stream is retried, and events from the released one are ignored",
     hub.subscribe(a.context);
     const dead = fake.streams[0]!.observer!;
     dead.error?.(new Error("socket closed"));
-    await tick();
-    assert.equal(fake.streams[0]!.released, true);
-    assert.equal(fake.streams.length, 2);
+    await eventually(() => {
+      assert.equal(fake.streams[0]!.released, true);
+      assert.equal(fake.streams.length, 2);
+    });
     assert.equal(fake.counters.peakStreams, 1);
     dead.update(upsert("toolu_late", "running"));
     await tick();
     assert.equal(a.events.length, 1, "only the snapshot");
     fake.streams[1]!.observer!.update(upsert("toolu_live", "running"));
-    await tick();
-    assert.equal(a.events.length, 2);
+    await eventually(() => assert.equal(a.events.length, 2));
   } finally {
     a.controller.abort();
     hub.stop();
@@ -251,13 +272,13 @@ test("M2: the expiry tick forgets parents that were archived or deleted", async 
     observer.snapshot({});
     observer.update(upsert("toolu_a", "running"));
     observer.update(upsert("toolu_b", "running", { parentAgentId: "p2" }));
-    await tick(10);
-    assert.equal(a.events.filter((event) => event.type === "update" && event.summary).length, 2);
+    await eventually(() => assert.equal(a.events.filter((event) => event.type === "update" && event.summary).length, 2));
     state.p1 = { provider: "claude", archivedAt: at(T0) };
     state.p2 = null;
-    await tick(80);
-    const cleared = a.events.filter((event) => event.type === "update" && event.summary === null).map((event) => event.parentId);
-    assert.deepEqual(cleared.sort(), ["p1", "p2"]);
+    await eventually(() => {
+      const cleared = a.events.filter((event) => event.type === "update" && event.summary === null).map((event) => event.parentId);
+      assert.deepEqual(cleared.sort(), ["p1", "p2"]);
+    });
   } finally {
     a.controller.abort();
     hub.stop();
@@ -276,7 +297,7 @@ test("M1 + S3: a reconnect reseeds running parents with the parent's provider an
     observer.snapshot({});
     await tick();
     observer.update(upsert("call_lost", "running", { provider: "codex", title: "Lost one", description: "lost_one" }));
-    await tick();
+    await eventually(() => assert.equal(a.events.at(-1).summary?.runningTotal, 1));
     // While the stream was down call_lost finished out of the tail and call_new started.
     tails.p1 = [{
       type: "tool_call", callId: "call_new", name: "Sub-agent", status: "running",
@@ -284,11 +305,12 @@ test("M1 + S3: a reconnect reseeds running parents with the parent's provider an
     }];
     clock += SUBAGENT_PROVIDER_QUIET_MS; // and the provider has said nothing since
     observer.snapshot({});
-    await tick(40);
-    const last = a.events.at(-1);
-    assert.equal(last.parentId, "p1");
-    assert.deepEqual(last.summary.running.map((row: { label: string }) => row.label), ["Count f1"]);
-    assert.equal(last.summary.done.completed, 1);
+    await eventually(() => {
+      const last = a.events.at(-1);
+      assert.equal(last.parentId, "p1");
+      assert.deepEqual(last.summary?.running.map((row: { label: string }) => row.label), ["Count f1"]);
+      assert.equal(last.summary.done.completed, 1);
+    });
   } finally {
     a.controller.abort();
     hub.stop();
@@ -308,8 +330,13 @@ test("S4: at most four daemon reads at once, even across overlapping seeds", asy
     observer.snapshot({});
     await tick(5);
     observer.snapshot({});
-    await tick(150);
-    assert.ok(fake.refetched.length >= 12);
+    // Every read has landed, so the peak below covers all of them.
+    await eventually(() => {
+      assert.ok(fake.refetched.length >= 12);
+      assert.equal(fake.counters.activeReads, 0);
+    });
+    await tick();
+    assert.equal(fake.counters.activeReads, 0);
     assert.ok(fake.counters.peakReads <= 4, `peak ${fake.counters.peakReads}`);
   } finally {
     a.controller.abort();
@@ -328,10 +355,11 @@ test("N3: stopping clears the pending seed retry timer", async () => {
     const before = timers();
     hub.subscribe(a.context);
     fake.streams[0]!.observer!.snapshot({});
-    await tick();
-    assert.equal(fake.listCalls(), 1);
-    // The expiry interval and the hour-long retry wait.
-    assert.equal(timers(), before + 2);
+    await eventually(() => {
+      assert.equal(fake.listCalls(), 1);
+      // The expiry interval and the hour-long retry wait.
+      assert.equal(timers(), before + 2);
+    });
     a.controller.abort();
     await tick();
     assert.equal(timers(), before + 1, "only the grace timer is left; the retry wait is gone");
@@ -357,7 +385,7 @@ test("R2-M1: seeds run one at a time, so an older tail read can't land after a n
     observer.snapshot({});
     await tick();
     observer.update(upsert("toolu_a", "running"));
-    await tick();
+    await eventually(() => assert.equal(a.events.at(-1).summary?.runningTotal, 1));
     clock += SUBAGENT_PROVIDER_QUIET_MS;
     const item = (status: string) => ({
       type: "tool_call", callId: "toolu_a", name: "Agent", status,
@@ -366,14 +394,19 @@ test("R2-M1: seeds run one at a time, so an older tail read can't land after a n
     // The first reconnect's read is slow and stale (running); the second's is quick (completed).
     tailQueue.p1 = [{ delayMs: 60, items: [item("running")] }, { delayMs: 1, items: [item("completed")] }];
     observer.snapshot({});
-    await tick(5);
+    // The second reconnect comes while the first one's slow read is out.
+    await eventually(() => assert.equal(tailQueue.p1!.length, 1));
     observer.snapshot({});
-    await tick(150);
-    assert.deepEqual(fake.refetched, ["p1", "p1"]);
-    const last = a.events.at(-1);
-    assert.equal(last.parentId, "p1");
-    assert.equal(last.summary.runningTotal, 0);
-    assert.equal(last.summary.done.completed, 1);
+    // Both reads must have landed before the outcome counts: polling for it alone could catch the
+    // quick read's result before a stale one lands after it.
+    await eventually(() => assert.deepEqual(fake.refetched, ["p1", "p1"]));
+    await tick();
+    await eventually(() => {
+      const last = a.events.at(-1);
+      assert.equal(last.parentId, "p1");
+      assert.equal(last.summary?.runningTotal, 0);
+      assert.equal(last.summary.done.completed, 1);
+    });
   } finally {
     a.controller.abort();
     hub.stop();
@@ -394,13 +427,11 @@ test("R2-M2: a slow release holds the replacement back until it settles, resolve
       a.controller.abort();
       await tick(150);
       assert.equal(second.streams.length, 0, "still waiting for the release");
-      await tick(100);
-      assert.equal(second.streams.length, 1);
+      await eventually(() => assert.equal(second.streams.length, 1));
       assert.equal(counters.peakStreams, 1);
       // The new stream's snapshot reseeds as usual.
       second.streams[0]!.observer!.snapshot({});
-      await tick();
-      assert.equal(second.listCalls(), 1);
+      await eventually(() => assert.equal(second.listCalls(), 1));
     } finally {
       a.controller.abort();
       b.controller.abort();
@@ -418,7 +449,12 @@ test("R2-M3: a snapshot storm gives one agent listing, and listing shares the re
     hub.subscribe(a.context);
     const observer = fake.streams[0]!.observer!;
     for (let i = 0; i < 10; i++) observer.snapshot({});
-    await tick(200);
+    await eventually(() => {
+      assert.ok(fake.refetched.length >= 12);
+      assert.equal(fake.counters.activeReads, 0);
+    });
+    // Then a real wait: no second listing or extra read may follow.
+    await tick(50);
     assert.equal(fake.listCalls(), 1);
     assert.equal(fake.refetched.length, 12, "one coalesced rerun reads only unconfirmed running parents (none)");
     assert.ok(fake.counters.peakReads <= 4, `peak ${fake.counters.peakReads}`);
@@ -447,15 +483,18 @@ test("R3-M1: a reconnect during a slow reseed still gets its own reseed", async 
     hub.subscribe(a.context);
     const observer = fake.streams[0]!.observer!;
     observer.snapshot({});
-    await tick(30);
-    assert.equal(a.events.at(-1).summary.runningTotal, 1);
+    await eventually(() => assert.equal(a.events.at(-1).summary?.runningTotal, 1));
     observer.snapshot({});
-    await tick(10);
+    // The next reconnect comes while this one's slow read is out.
+    await eventually(() => assert.equal(tailQueue.p1!.length, 1));
     observer.snapshot({});
-    await tick(150);
-    assert.deepEqual(fake.refetched, ["p1", "p1", "p1"]);
-    assert.equal(a.events.at(-1).summary.runningTotal, 0);
-    assert.equal(a.events.at(-1).summary.done.completed, 1);
+    // All three reads land before the outcome counts (see R2-M1).
+    await eventually(() => assert.deepEqual(fake.refetched, ["p1", "p1", "p1"]));
+    await tick();
+    await eventually(() => {
+      assert.equal(a.events.at(-1).summary?.runningTotal, 0);
+      assert.equal(a.events.at(-1).summary.done.completed, 1);
+    });
   } finally {
     a.controller.abort();
     hub.stop();
@@ -538,13 +577,15 @@ test("R4: a parent whose initial tail read failed is read again on the next reco
     hub.subscribe(a.context);
     const observer = fake.streams[0]!.observer!;
     observer.snapshot({});
+    await eventually(() => assert.deepEqual(fake.refetched, ["p1"]));
     await tick(30);
     assert.deepEqual(fake.refetched, ["p1"]);
     assert.equal(a.events.length, 1, "nothing seeded yet");
     observer.snapshot({}); // the connection came back
-    await tick(30);
-    assert.deepEqual(fake.refetched, ["p1", "p1"]);
-    assert.deepEqual(a.events.at(-1).summary.done, { completed: 1, failed: 0, lastAt: at(T0) });
+    await eventually(() => {
+      assert.deepEqual(fake.refetched, ["p1", "p1"]);
+      assert.deepEqual(a.events.at(-1).summary?.done, { completed: 1, failed: 0, lastAt: at(T0) });
+    });
     observer.snapshot({});
     await tick(30);
     assert.deepEqual(fake.refetched, ["p1", "p1"], "a parent read once is not read again");
@@ -564,9 +605,10 @@ test("R4: without a reconnect, the expiry tick retries a failed tail read", asyn
   try {
     hub.subscribe(a.context);
     fake.streams[0]!.observer!.snapshot({});
-    await tick(120);
-    assert.deepEqual(fake.refetched, ["p1", "p1"]);
-    assert.equal(a.events.at(-1).summary.done.completed, 1);
+    await eventually(() => {
+      assert.deepEqual(fake.refetched, ["p1", "p1"]);
+      assert.equal(a.events.at(-1).summary?.done.completed, 1);
+    });
   } finally {
     a.controller.abort();
     hub.stop();
@@ -591,10 +633,9 @@ test("QA reload: a new subscriber within the grace period keeps background subag
   try {
     hub.subscribe(a.context);
     fake.streams[0]!.observer!.snapshot({});
-    await tick();
+    await eventually(() => assert.deepEqual(fake.refetched, ["p1"]));
     for (const id of ids) fake.streams[0]!.observer!.update(upsert(id, "running", { description: `sleep ${id}` }));
-    await tick();
-    assert.equal(a.events.at(-1).summary.runningTotal, 3);
+    await eventually(() => assert.equal(a.events.at(-1).summary?.runningTotal, 3));
     a.controller.abort(); // the web UI reloads: the only subscriber leaves
     await tick();
     assert.equal(fake.streams[0]!.released, true, "the stream does not outlive its subscriber");
@@ -604,8 +645,8 @@ test("QA reload: a new subscriber within the grace period keeps background subag
     assert.equal(b.events[0].summaries[0].runningTotal, 3, "the kept store answers the snapshot");
     assert.equal(fake.streams.length, 2);
     fake.streams[1]!.observer!.snapshot({});
-    await tick(40);
-    assert.ok(fake.refetched.length >= 2, "the new stream reseeds");
+    await eventually(() => assert.ok(fake.refetched.length >= 2, "the new stream reseeds"));
+    await tick(); // then a real wait for any update the reseed might wrongly send
     const updates = b.events.filter((event) => event.type === "update");
     assert.equal(updates.length, 0, "the reseed's completed timeline changes nothing");
   } finally {
@@ -647,16 +688,19 @@ test("QA rule 2: the expiry tick reseeds once the provider has been quiet, and t
     observer.snapshot({});
     await tick();
     observer.update(upsert("toolu_q", "running", { description: "sleep toolu_q" }));
-    await tick();
+    await eventually(() => assert.equal(a.events.at(-1).summary?.runningTotal, 1));
     observer.snapshot({}); // a reconnect: toolu_q is now in doubt
+    // The reconnect's read lands, and still the row stays running.
+    await eventually(() => assert.deepEqual(fake.refetched, ["p1"]));
     await tick(20);
     assert.equal(a.events.at(-1).summary.runningTotal, 1, "too soon to believe the timeline");
     const reads = fake.refetched.length;
     clock += SUBAGENT_PROVIDER_QUIET_MS;
-    await tick(80);
-    assert.ok(fake.refetched.length > reads, "the tick read the tail again");
-    assert.equal(a.events.at(-1).summary.runningTotal, 0);
-    assert.equal(a.events.at(-1).summary.done.completed, 1);
+    await eventually(() => {
+      assert.ok(fake.refetched.length > reads, "the tick read the tail again");
+      assert.equal(a.events.at(-1).summary?.runningTotal, 0);
+      assert.equal(a.events.at(-1).summary.done.completed, 1);
+    });
   } finally {
     a.controller.abort();
     hub.stop();

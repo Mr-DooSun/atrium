@@ -265,9 +265,11 @@ function TeamClosureProgress({ team, p, disabled, onRecord }: {
   </>;
 }
 
-export function TeamManagementView({ team, p, navigation, disabled = false, onRecord, onBusy, showConfiguration = true, onEdit }: {
+export function TeamManagementView({ team, p, navigation, disabled = false, onRecord, onBusy, showConfiguration = true, onEdit, onRevealDetails }: {
   team: TeamRecord; p: Palette; navigation: Navigation; disabled?: boolean;
   onRecord(team: TeamRecord): void; onBusy?(busy: boolean): void; showConfiguration?: boolean; onEdit?(): void;
+  /** Native wide screens only: asks the page to bring the details panel's top (y in this view) into view. */
+  onRevealDetails?(y: number): void;
 }) {
   const { t } = useTranslation(teamText);
   const command = useRpc(teamCommand);
@@ -383,6 +385,14 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     doc.addEventListener("keydown", key);
     return () => doc.removeEventListener("keydown", key);
   }, [wide, inspecting]);
+  // Native has no sticky panel, so a card opened further down would show its details off screen:
+  // ask the page to scroll the panel's top into view once per selection (team-live-view.md §4.3).
+  const detailsTop = useRef(0);
+  const selectionKey = inspecting && selection ? selection.kind + ":" + selection.id : null;
+  useEffect(() => {
+    if (Platform.OS === "web" || !wide || !selectionKey) return;
+    onRevealDetails?.(detailsTop.current);
+  }, [wide, selectionKey]);
   const inspector = <>
     {error && <Note p={p} error>{t(error)}</Note>}
     {busy && <Note p={p}>{t("operationPending")}</Note>}
@@ -472,7 +482,8 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     {teamSubagents.feed}
     {/* The details panel sits beside the map, its top level with the map's heading (not above the
         background work), and stays in view while the page scrolls (team-live-view.md §4.3). */}
-    <View style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: DETAILS_PANEL_GAP }}>
+    <View onLayout={event => { detailsTop.current = event.nativeEvent.layout.y; }}
+      style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: DETAILS_PANEL_GAP }}>
     <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0, gap: SPACE.xl }}>
     <TeamMap team={team} model={map} p={p} onSelect={select} selected={inspecting ? selection : null}
       modeReserve={wide && !inspecting ? DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP : 0} subagents={teamSubagents.subagents}

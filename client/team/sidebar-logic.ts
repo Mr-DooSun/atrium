@@ -140,16 +140,17 @@ export function groupTeamRoleRows(parentKey: string, children: readonly TreeNode
   return rows;
 }
 
-/** "Running" is work in progress (including waiting on a permission); "done" finished its turn. */
-export function teamRoleGroupCounts(members: readonly Pick<TeamMember, "status">[]): { running: number; done: number } {
+/** "Running" is work in progress (including waiting on a permission); "idle" finished its turn
+ * and waits, the same word the session status uses. */
+export function teamRoleGroupCounts(members: readonly Pick<TeamMember, "status">[]): { running: number; idle: number } {
   return {
     running: members.filter(member => ["running", "blocked", "creating"].includes(member.status)).length,
-    done: members.filter(member => member.status === "idle").length,
+    idle: members.filter(member => member.status === "idle").length,
   };
 }
 
 /** A group nobody is working in starts folded; an explicit fold or unfold is kept either way. */
-export function teamRoleGroupFolded(key: string, counts: { running: number; done: number }, collapsed: ReadonlySet<string>, expanded: ReadonlySet<string>): boolean {
+export function teamRoleGroupFolded(key: string, counts: { running: number; idle: number }, collapsed: ReadonlySet<string>, expanded: ReadonlySet<string>): boolean {
   if (collapsed.has(key)) return true;
   if (expanded.has(key)) return false;
   return counts.running === 0;

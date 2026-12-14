@@ -253,7 +253,7 @@ test("the map draws a role group as a flat role card that opens the role, with i
   const group = teamGraph(team).nodes.find(node => node.kind === "role-group")!;
   const card = mount(RoleGroupCard, { role: group.role, members: group.members, p, onPress() {} });
   const texts = findAll(card.tree(), el => typeName(el) === "Text").map(el => el.props.children);
-  assert.deepEqual(plain(texts), ["Review", "×3", "roleGroupSessions:3", "roleGroupRunning:1 · roleGroupDone:2"]);
+  assert.deepEqual(plain(texts), ["Review", "×3", "roleGroupSessions:3", "roleGroupRunning:1 · roleGroupIdle:2"]);
   const compact = mount(RoleGroupCard, { role: group.role, members: group.members, p, compact: true, onPress() {} });
   assert.deepEqual(plain(findAll(compact.tree(), el => typeName(el) === "Text").map(el => el.props.children)), ["Review", "×3"]);
 });
