@@ -222,11 +222,22 @@ test("zoom and pan turn on only when fitting would make nodes unreadable", () =>
   const fit = fitMap(nodes, small);
   assert.equal(fit.zoomable, true);
   assert.ok(fit.fitScale < MIN_READABLE_SCALE);
-  assert.equal(fit.boxHeight, small.height, "the box keeps its height to pan in");
+  assert.equal(fit.boxHeight, Math.min(small.height, Math.ceil(fit.layout.height)), "the box keeps room to pan in, no more");
   // "Show all" is the starting camera: the whole map, centred.
   assert.ok(fit.layout.width * fit.camera.scale <= small.width + 0.5 && fit.layout.height * fit.camera.scale <= small.height + 0.5);
   assert.ok(fit.camera.x >= 0 && fit.camera.y >= 0);
   assert.equal(fitMap(nodes, DESKTOP).zoomable, false);
+});
+
+test("a wide, short map that must zoom does not keep an empty band under it", () => {
+  // The details panel is open: a deep but small team is width-bound in a 600px-high box.
+  const items = [item("lead", null, "Lead"), item("a", "lead", "Review"), item("b", "a", "Mobile"), item("c", "b", "Layout"), item("d", "lead", "Quality")];
+  const fit = fitMap(groupMapItems(items), { width: 640, height: 600 });
+  assert.equal(fit.zoomable, true);
+  assert.ok(fit.boxHeight <= Math.ceil(fit.layout.height), `${fit.boxHeight} > ${fit.layout.height}`);
+  assert.ok(fit.boxHeight >= Math.ceil(fit.layout.height * fit.fitScale));
+  // Every node can still be shown at full size by panning sideways only.
+  assert.ok(fit.layout.height <= fit.boxHeight);
 });
 
 test("the camera stays in bounds: scale between fit and max, edges never pulled inside the box", () => {

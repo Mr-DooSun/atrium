@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  backgroundCommand, backgroundElapsed, canStopBackgroundItem, summarizeBackgroundCommand,
+  backgroundCommand, backgroundElapsed, canStopBackgroundItem, shownBackgroundCount, summarizeBackgroundCommand,
   summarizeBackgroundWork, takeBackgroundRows, type BackgroundSession, type PaseoBackgroundItem,
 } from "../client/team/background-work-logic";
 
@@ -76,4 +76,10 @@ test("elapsed time uses the largest whole unit, handles in-flight timestamps, an
   for (const [offset, unit, count] of cases) assert.deepEqual(backgroundElapsed(task, start + offset), { unit, count });
   assert.equal(backgroundElapsed({ ...task, startedAt: "" }, start), null);
   assert.equal(backgroundElapsed({ ...task, startedAt: "invalid" }, start), null);
+});
+
+test("only shells and monitors count as shown background work, each id once", () => {
+  assert.equal(shownBackgroundCount([]), 0);
+  assert.equal(shownBackgroundCount([item("h", "heartbeat")]), 0);
+  assert.equal(shownBackgroundCount([item("a"), item("a"), item("m", "monitor"), item("h", "heartbeat")]), 2);
 });

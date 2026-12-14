@@ -416,7 +416,7 @@ type TeamCardSummary = {
 
 ### 11.3 크기 맞춤과 확대·이동
 
-- `fitMap(nodes, 칸, modeWidth)` → `fitScale`(최대 1), `camera`(전체 보기: 가운데, 위→아래는 왼쪽 정렬), `boxHeight`(맞춘 높이. 남는 빈 칸을 두지 않는다).
+- `fitMap(nodes, 칸, modeWidth)` → `fitScale`(최대 1), `camera`(전체 보기: 가운데, 위→아래는 왼쪽 정렬), `boxHeight`(맞춘 높이. 남는 빈 칸을 두지 않는다. 확대·이동이 켜질 때도 칸 높이는 맵 높이(배율 1)까지만이다. 상세 패널을 열어 폭에 묶인 넓고 낮은 맵이 600px 칸 아래쪽을 비워 두던 것을 고침, 2026-12-14).
 - 왼쪽→오른쪽에서 `fitScale < 0.8`(`MIN_READABLE_SCALE`, 13px 글자가 약 10px)일 때만 `zoomable`: 확대·축소(전체 보기 ~ 1.5배)와 끌어 이동을 켜고 '전체 보기' 버튼으로 `camera`에 돌아간다. 처음 열 때는 전체 보기다. 미니맵은 없다.
 - 경계(`clampCamera`): 칸보다 작은 축은 가운데 고정, 큰 축은 맵 가장자리가 칸 가장자리에 닿을 때까지만 움직인다. 확대는 포인터 밑 지점을 고정(`zoomCamera`). Tab으로 칸 밖 노드에 가면 보일 만큼만 옮긴다(`revealInCamera`). Tab 순서는 가지 순서(`mapFocusOrder`).
 

@@ -316,7 +316,10 @@ export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, mode
   const layout = best!.layout;
   const fitScale = scaleFor(layout, { width, height: box.height });
   const zoomable = fitScale < MIN_READABLE_SCALE;
-  const boxHeight = zoomable && Number.isFinite(box.height) ? Math.floor(box.height) : Math.ceil(layout.height * fitScale);
+  // Zoomable: tall enough to see the map's whole height at full size (to pan along its width), never
+  // the whole box when the map is wide and short. Otherwise exactly the fitted map: no empty band.
+  const boxHeight = zoomable && Number.isFinite(box.height)
+    ? Math.min(Math.floor(box.height), Math.ceil(layout.height)) : Math.ceil(layout.height * fitScale);
   return { layout, fitScale, zoomable, fallback: false, boxHeight, camera: center(layout, fitScale, { width, height: boxHeight }) };
 }
 

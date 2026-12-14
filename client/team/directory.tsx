@@ -10,7 +10,7 @@ import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
 import { useExistingSubagents } from "../subagent-feed";
-import { autoAgentSnapshot, detectAutoTeams, type AutoAgent } from "./auto-team-logic";
+import { autoAgentSnapshot, autoWorkCandidates, detectAutoTeams, type AutoAgent } from "./auto-team-logic";
 import { summarizeAutoCard, directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
@@ -18,7 +18,7 @@ import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity 
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
-import { TeamBackgroundWorkCount } from "./background-work";
+import { TeamBackgroundWorkCount, useShownBackgroundCounts } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
@@ -88,7 +88,10 @@ function Directory(props: PluginScreenProps) {
       return snapshot ? JSON.stringify(snapshot) : [];
     },
   });
-  const automatic = detectAutoTeams(agentGroups.map(group => JSON.parse(group.key) as AutoAgent), summaries, hostId);
+  const autoAgents = agentGroups.map(group => JSON.parse(group.key) as AutoAgent);
+  // Heartbeats count in the snapshot too; only shells and monitors make a lone session a team.
+  const work = useShownBackgroundCounts(autoWorkCandidates(autoAgents));
+  const automatic = detectAutoTeams(autoAgents, summaries, hostId, work);
   const rows = [
     ...records.records.filter(team => team.hostId === hostId).map(team => ({
       team, auto: null, id: team.id, name: team.composition.name, project: projectName(team.projectId),
