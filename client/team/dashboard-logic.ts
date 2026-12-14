@@ -1,6 +1,7 @@
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamSessions, type TeamSessionEntry } from "./management-logic";
 import type { Palette } from "../theme";
+import { roleColorSlots, type MapItem } from "./team-map-logic";
 
 /** The graph is not an inferred workflow: only the recorded logical delegation edges are drawn. */
 export const historicalSession = (entry: TeamSessionEntry) =>
@@ -524,4 +525,51 @@ export function mapMotion(nodes: readonly { id: string; running: boolean; depth:
     budget: MOTION_BUDGET.map - flows.size, keep: options.keep?.pulses, prefer, reduced: options.reduced,
   });
   return { flows, pulses };
+}
+
+// ── Node graph: the team as map items ────────────────────────────────
+
+/** A team session (or a role nobody holds) as an item of the node graph (team-map-logic.ts). */
+export type TeamMapItem = MapItem & {
+  kind: "leader" | "member" | "waiting";
+  /** The session; absent for a role nobody holds. */
+  entry: TeamSessionEntry | null;
+  role: TeamRole | null;
+};
+
+/** The node graph's items: the map's sessions in the order `teamGraph` keeps them, with its role
+ * groups undone (the node graph groups by itself, and can open a group), then the roles nobody holds
+ * yet under the lead. Sibling members of one role share a group key; the lead, ended ancestors and
+ * unheld roles never group. `subagents` gives a session's running built-in subagents. */
+export function teamMapItems(team: TeamRecord, model: Pick<ReturnType<typeof teamGraph>, "nodes" | "waiting">,
+  subagents: (sessionId: string) => number = () => 0): TeamMapItem[] {
+  const roles = new Map(team.composition.roles.map(role => [role.id, role]));
+  const groups = new Map(model.nodes.filter(node => node.kind === "role-group").map(node => [node.id, node.parentId]));
+  const items: TeamMapItem[] = [];
+  let leaderId: string | null = null;
+  for (const node of model.nodes) {
+    if (node.kind !== "session") continue;
+    const { entry, historical } = node;
+    const parentId = node.parentId !== null && groups.has(node.parentId) ? groups.get(node.parentId)! : node.parentId;
+    const member = entry.kind === "member";
+    if (entry.kind === "leader" && !historical) leaderId ??= node.id;
+    items.push({
+      id: node.id, parentId, kind: member ? "member" : "leader", entry,
+      role: member ? roles.get(entry.session.roleId) ?? null : null,
+      groupKey: member && !historical ? entry.session.roleId : null,
+      status: entry.session.status, historical, subagents: Math.max(0, subagents(node.id)),
+    });
+  }
+  for (const role of model.waiting) items.push({
+    id: "waiting:" + role.id, parentId: leaderId, kind: "waiting", entry: null, role,
+    groupKey: null, status: "queued", waiting: true,
+  });
+  return items;
+}
+
+/** Each role's color slot (see `roleColorSlots`): roles in the order the team's composition lists
+ * them, so a role keeps its color as its sessions start and end, and the compact rows and the node
+ * graph agree. Roles a session holds that the composition no longer lists come after. */
+export function teamRoleColorSlots(team: TeamRecord): Map<string, number> {
+  return roleColorSlots([...team.composition.roles.map(role => role.id), ...team.members.map(member => member.roleId)]);
 }
