@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useProjects, useWorkspaces, useRpc, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
@@ -8,13 +8,13 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
-import { directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime } from "./directory-logic";
+import { directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
-import { TeamGeneratingIndicator } from "./activity-indicator";
-import { StatusRing } from "../marks";
+import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
+import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
@@ -80,6 +80,12 @@ function Directory(props: PluginScreenProps) {
     [team.composition.name, projectName(team.projectId)].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const inCategory = (team: TeamRecord, category: Filter) => category === "all" ? teamListCategory(team) !== "ended" : teamListCategory(team) === category;
   const visible = matching.filter(team => inCategory(team, filter));
+  // Only so many running rings turn at once (and none with reduce motion); the others stand still.
+  const allowed = useMotionAllowed();
+  const animatedRef = useRef<Set<string>>(new Set());
+  const animated = pickAnimated(visible.map(team => ({ id: team.id, running: teamActivity(team) === "working", changedAt: Date.parse(team.updatedAt) || undefined })),
+    { budget: MOTION_BUDGET.directory, keep: animatedRef.current, reduced: !allowed });
+  useEffect(() => { animatedRef.current = animated; });
   const run = async (task: () => Promise<void>) => {
     if (busyRef.current || locked) return;
     busyRef.current = true; setBusy(true); setError(false);
@@ -148,7 +154,7 @@ function Directory(props: PluginScreenProps) {
       <Text style={{ color: p.muted, textAlign: "center", ...TYPE.body }}>{t(query.trim() ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Text>
       {query.trim() ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
     </View>}
-    {visible.length > 0 && <View accessibilityRole="list" style={{ borderTopWidth: 1, borderTopColor: p.guide }}>
+    {visible.length > 0 && <View accessibilityRole="list" style={filter === "ended" ? { borderTopWidth: 1, borderTopColor: p.guide } : { gap: SPACE.md }}>
     {visible.map(team => {
       const ended = teamListCategory(team) === "ended";
       const members = activeTeamMembers(team);
@@ -171,14 +177,21 @@ function Directory(props: PluginScreenProps) {
       const words = directoryStatusNeedsWords(activity, ended, team.status === "cancelled");
       const running = members.running + (team.leader?.status === "running" ? 1 : 0);
       const at = closedAt ?? team.updatedAt ?? team.createdAt;
-      const meta = directoryMeta(projectName(team.projectId), relativeTime(at, now, locale), ended ? 0 : running, t("runningCount", { n: running }));
-      return <View key={team.id} testID="team-directory-row" accessibilityRole="none" style={{ borderBottomWidth: 1, borderBottomColor: p.guide }}>
+      const card = ended ? null : summarizeTeamCard(team);
+      const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
+      const meta = [...directoryMeta(projectName(team.projectId), relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
+      const dotColor: Record<CardDot, string> = { error: p.danger, blocked: p.warning, running: p.running, idle: p.muted };
+      const dotLabel = card && card.memberCount > 0 ? [t("directoryMembers", { n: card.memberCount }),
+        ...(["error", "blocked", "running", "idle"] as const).filter(kind => card.counts[kind] > 0)
+          .map(kind => card.counts[kind] + " " + t(({ error: "sessionFailed", blocked: "sessionBlocked", running: "sessionRunning", idle: "sessionIdle" } as const)[kind]))].join(" · ") : "";
+      return <View key={team.id} testID="team-directory-row" accessibilityRole="none" style={ended ? { borderBottomWidth: 1, borderBottomColor: p.guide }
+        : { borderWidth: 1, borderColor: p.guide, borderRadius: RADIUS.lg, backgroundColor: p.background, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, warning, new Date(at).toLocaleString(locale)].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
+          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, warning, dotLabel, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, new Date(at).toLocaleString(locale)].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
             onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>
-              {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <StatusRing color={tone} />
+              {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <LiveDot color={tone} running animate={animated.has(team.id)} />
                 : ended ? <Icon name="Archive" size={14} color={p.muted} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone }} />}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
@@ -191,10 +204,22 @@ function Directory(props: PluginScreenProps) {
                 {/* Narrow: the title keeps the whole first line and the status leads the meta line. */}
                 <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>
                   {words && compact ? <Text style={{ color: tone }}>{shortStatus + " · "}</Text> : null}
-                  {warning && <Text style={{ color: p.warning }}>{warning + " · "}</Text>}{meta.join(" · ")}
+                  {warning && ended && <Text style={{ color: p.warning }}>{warning + " · "}</Text>}{meta.join(" · ")}
                 </Text>
                 {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
               </View>
+              {card && card.memberCount > 0 && <View testID="team-card-members" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
+                {card.dots.map((kind, index) => kind === "error" ? <Icon key={index} name="X" size={10} color={dotColor.error} />
+                  : <View key={index} style={{ width: 8, height: 8, borderRadius: 4, ...(kind === "idle" ? { borderWidth: 1.5, borderColor: dotColor.idle } : { backgroundColor: dotColor[kind] }) }} />)}
+                {card.hidden > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>{"+" + card.hidden}</Text>}
+                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1, marginLeft: SPACE.xs }}>{t("directoryMembers", { n: card.memberCount }) + (running > 0 ? " · " + t("runningCount", { n: running }) : "")}</Text>
+              </View>}
+              {card?.recent && <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, minWidth: 0 }}>
+                {(card.recent.role ? card.recent.role + ": " : "") + card.recent.text}</Text>}
+              {warning && card && <View testID="team-card-warning" style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
+                <Icon name="X" size={12} color={p.danger} />
+                <Text numberOfLines={1} style={{ color: p.danger, ...TYPE.meta, flexShrink: 1 }}>{warning}</Text>
+              </View>}
             </View>
           </Pressable>
           <ActionMenu p={p} label={t("moreActions") + " · " + team.composition.name} items={[

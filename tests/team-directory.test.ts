@@ -7,6 +7,7 @@ import * as model from "../shared/team/model";
 import * as view from "../shared/team/view";
 import * as operations from "../shared/team/operations-rpc";
 import * as sidebarLogic from "../client/team/sidebar-logic";
+import * as dashboardLogic from "../client/team/dashboard-logic";
 import * as status from "../client/team/status";
 import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
@@ -18,6 +19,7 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
   return { ...createTeamDraft({ id, hostId, projectId, workspaceId: null, createdAt: now,
     composition: { name: id, goal: "Build", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } }), status };
 }
+let motionAllowed = true;
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 function setup(locale?: string) {
   const { react, mount } = createReact();
@@ -41,6 +43,7 @@ function setup(locale?: string) {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView", TextInput: "TextInput", Icon: "Icon" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
+      "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
@@ -257,12 +260,12 @@ test("working team rows reuse the chat session running ring and waiting rows do 
   // Plain working is the ring alone; the words stay in the row's accessibility label.
   assert.ok(!h.elements("Text").some(el => el.props.children === "statusWorking"));
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusWorking")));
-  assert.equal(h.elements("StatusRing").length, 1);
+  assert.equal(h.elements("LiveDot").length, 1);
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...team, leader: { ...leader, status: "blocked" } }]);
   h.search("");
   assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
-  assert.equal(h.elements("StatusRing").length, 0);
+  assert.equal(h.elements("LiveDot").length, 0);
 });
 
 
@@ -273,9 +276,34 @@ test("a partial warning keeps the running ring and names the failed member count
     { ...leader, id: "bad", agentId: "bad", roleId: "review", status: "failed", parentMemberId: null, task: "review" },
   ] }]);
   h.search(" ");
-  assert.equal(h.elements("StatusRing").length, 1);
-  assert.ok(h.elements("Text").some(el => el.props.children === 'memberFailures:{"n":1} · '));
+  assert.equal(h.elements("LiveDot").length, 1);
+  // A current team shows the warning on its own card line, not inside the meta line.
+  assert.equal(h.elements("View").filter(el => el.props.testID === "team-card-warning").length, 1);
+  assert.ok(h.elements("Text").some(el => el.props.children === 'memberFailures:{"n":1}'));
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes('statusWorking · memberFailures:{"n":1}')));
+});
+
+test("only the directory's motion budget of running rings turns; the other running teams stand still", () => {
+  const h = setup();
+  const leader = { id: "leader", ai, agentId: "leader-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
+  h.setRecords(Array.from({ length: 8 }, (_, index) => ({ ...fixture("t" + index, "p1", "active"), leader })));
+  h.search(" ");
+  const dots = h.elements("LiveDot");
+  assert.equal(dots.length, 8);
+  assert.equal(dots.filter(el => el.props.animate).length, 6);
+});
+
+test("nothing turns while motion is not allowed (reduce motion or a hidden screen)", () => {
+  motionAllowed = false;
+  try {
+    const h = setup();
+    const leader = { id: "leader", ai, agentId: "leader-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
+    h.setRecords([{ ...fixture("t0", "p1", "active"), leader }]);
+    h.search(" ");
+    const dots = h.elements("LiveDot");
+    assert.equal(dots.length, 1);
+    assert.equal(dots.filter(el => el.props.animate).length, 0);
+  } finally { motionAllowed = true; }
 });
 
 test("submitted reports do not display approval while the leader is still running", () => {
@@ -284,12 +312,12 @@ test("submitted reports do not display approval while the leader is still runnin
     leader: { id: "leader", ai, agentId: "agent", workspaceId: "workspace", createdAt: now, status: "running" as const } };
   h.setRecords([record]);
   h.search(" ");
-  assert.equal(h.elements("StatusRing").length, 1);
+  assert.equal(h.elements("LiveDot").length, 1);
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("statusWorking")));
   assert.ok(h.elements("Text").some(el => String(el.props.children).includes('runningCount:{"n":1}')));
   h.setRecords([{ ...record, leader: { ...record.leader, status: "idle" } }]);
   h.search("");
-  assert.equal(h.elements("StatusRing").length, 0);
+  assert.equal(h.elements("LiveDot").length, 0);
   assert.ok(h.elements("Text").some(el => el.props.children === "statusCompletionPending"));
 });
 
