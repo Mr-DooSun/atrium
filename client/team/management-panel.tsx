@@ -484,8 +484,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: DETAILS_PANEL_GAP }}>
       <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0 }}>
         <TeamMap team={team} model={map} p={p} onSelect={select} selected={inspecting ? selection : null}
-          modeReserve={wide && !inspecting ? DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP : 0} subagents={teamSubagents.subagents}
-          onOpenAgent={navigation ? agentId => navigation.openAgent({ agentId, serverId: team.hostId }) : undefined} />
+          modeReserve={wide && !inspecting ? DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP : 0} subagents={teamSubagents.subagents} />
       </View>
       {/* Wide screens keep the map in view and show the selected session beside it. */}
       {wide && inspecting && <View testID="team-session-inspector" style={[{ width: DETAILS_PANEL_WIDTH, flexShrink: 0, gap: SPACE.md, padding: SPACE.lg, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background },

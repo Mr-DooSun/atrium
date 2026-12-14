@@ -27,7 +27,7 @@ export type MapGroupNode<T extends MapItem = MapItem> = {
   /** Expanded: its members are drawn as nodes after it. Collapsed: they are not, and anything they
    * started hangs from the group node. */
   expanded: boolean;
-  /** The members' subagents together. */
+  /** The members' subagents together while closed; 0 while open (each member shows its own). */
   subagents: number;
 };
 export type MapNode<T extends MapItem = MapItem> = MapItemNode<T> | MapGroupNode<T>;
@@ -62,7 +62,8 @@ export function groupMapItems<T extends MapItem>(items: readonly T[], expanded: 
       nodes.push(group);
     }
     group.members.push(item);
-    group.subagents += Math.max(0, item.subagents ?? 0);
+    // Open, each member shows its own.
+    if (!group.expanded) group.subagents += Math.max(0, item.subagents ?? 0);
     if (group.expanded) nodes.push({ kind: "item", id: item.id, parentId: key, item });
     else into.set(item.id, key);
   }

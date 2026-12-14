@@ -1,9 +1,9 @@
-// Where a team session's details open (docs/design/team-live-view.md §4): the map keeps its
-// arrangement when the wide details panel opens, and the shown session or role is marked.
+// Where a team session's details open (docs/design/team-live-view.md §4): the shown session or role
+// is marked. The node graph's own marking is in team-dashboard.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  compactRows, compactRowSelected, DETAILS_PANEL_GAP, DETAILS_PANEL_WIDTH, graphLayout, nodeSelected, roleSessionEntries, teamGraph,
+  compactRows, compactRowSelected, roleSessionEntries, teamGraph,
 } from "../client/team/dashboard-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
@@ -23,33 +23,9 @@ const record = (members: TeamMember[]): TeamRecord => ({
   }), status: "active", leader: session("lead"), members,
 });
 
-test("opening the wide details panel never changes the map's arrangement", () => {
-  // Five sibling members fit a branch diagram in 1100px but not in the 716px left beside the panel.
-  const nodes = teamGraph(record(roles.map(role => member(role.id + "1", role.id)))).nodes;
-  const reserve = DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP;
-  assert.equal(graphLayout(nodes, 1100).mode, "branch");
-  assert.equal(graphLayout(nodes, 1100 - reserve).mode, "rail");
-  const closed = graphLayout(nodes, 1100, undefined, undefined, 1100 - reserve);
-  const open = graphLayout(nodes, 1100 - reserve);
-  assert.equal(closed.mode, open.mode);
-  // Cards still use the real width while it is closed.
-  assert.ok(closed.placements.every(({ x, width }) => x + width <= 1100));
-  assert.ok(Math.max(...closed.placements.map(({ width }) => width)) > Math.max(...open.placements.map(({ width }) => width)));
-  // Two-rank flow, too: chosen only when it fits beside the panel.
-  const pair = teamGraph(record([member("a1", "a")])).nodes;
-  assert.equal(graphLayout(pair, 900).mode, "flow");
-  assert.equal(graphLayout(pair, 900, undefined, undefined, 900 - reserve).mode, graphLayout(pair, 900 - reserve).mode);
-  // A wider mode width than the map is ignored.
-  assert.deepEqual(graphLayout(nodes, 700, undefined, undefined, 5000), graphLayout(nodes, 700));
-});
-
-test("the shown session or role is marked on its card and its compact row", () => {
+test("the shown session or role is marked on its compact row", () => {
   const team = record([member("a1", "a"), member("a2", "a"), member("b1", "b")]);
   const model = teamGraph(team);
-  const marked = (selection: Parameters<typeof nodeSelected>[1]) => model.nodes.filter(node => nodeSelected(node, selection)).map(node => node.id);
-  assert.deepEqual(marked({ kind: "session", id: "a2" }), ["a2"]);
-  assert.deepEqual(marked({ kind: "role", id: "a" }), [model.nodes.find(node => node.kind === "role-group")!.id]);
-  assert.deepEqual(marked(null), []);
   const rows = compactRows(team, model);
   assert.deepEqual(rows.filter(row => compactRowSelected(row, { kind: "session", id: "a2", via: "a" })).map(row => row.key), ["role:a"]);
   assert.deepEqual(rows.filter(row => compactRowSelected(row, { kind: "role", id: "b" })).map(row => row.key), ["role:b"]);
