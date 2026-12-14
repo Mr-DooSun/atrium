@@ -4,7 +4,7 @@ import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
-import { teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
+import { teamMemberFailures, teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
 import { ROW, TITLE_LINE, type Palette } from "../look";
 import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
@@ -129,15 +129,17 @@ export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
 }) {
   const { t } = useTranslation(teamText);
   const state = teamDisplayState(team);
+  const failures = teamMemberFailures(team);
   const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
   const label = teamLeaderShowsState(team) ? t(TEAM_DISPLAY_STATUS[state]) : null;
-  if (!label && !checkout && !customName && !extra) return null;
+  if (!label && !failures && !checkout && !customName && !extra) return null;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, overflow: "hidden" }}>
       {label ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
         <Text numberOfLines={1} style={{ ...TYPE.meta, color, flexShrink: 1 }}>{label}</Text>
       </View> : null}
+      {failures > 0 && <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.warning, flexShrink: 1 }}>{t("memberFailures", { n: failures })}</Text>}
       {checkout ? <View style={{ minWidth: 0, flexShrink: 2, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
       {customName ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.muted, flexShrink: 3 }}>{customName}</Text> : null}
       {extra ? <View style={{ minWidth: 0, flexShrink: 3, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{extra}</View> : null}
@@ -180,6 +182,7 @@ export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle
 }) {
   const { t } = useTranslation(teamText);
   const state = teamDisplayState(team);
+  const failures = teamMemberFailures(team);
   const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
   return (
     <>
@@ -194,6 +197,7 @@ export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {foldable ? <Icon name="Users" size={12} color={color} /> : null}
           <Text numberOfLines={1} style={{ fontSize: 12, color, flexShrink: 1 }}>{t(TEAM_DISPLAY_STATUS[state])}</Text>
+          {failures > 0 && <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.warning, flexShrink: 1 }}>{t("memberFailures", { n: failures })}</Text>}
         </View>
       </View>
     </>

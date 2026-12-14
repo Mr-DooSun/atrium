@@ -1,4 +1,4 @@
-import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "./model";
+import { isRoleHelper, roleStaffing, type TeamMember, type TeamRecord, type TeamRole, type TeamSession } from "./model";
 import type { TreeNode } from "../tree";
 
 export type TeamDisplayState = "draft" | "running" | "waiting" | "idle" | "blocked" | "error" |
@@ -43,6 +43,37 @@ export function completionActivity(team: TeamRecord): "running" | "blocked" | nu
   return null;
 }
 
+function failed(session: TeamSession | TeamMember): boolean {
+  return session.status === "failed" || session.status === "creation-failed" || session.status === "missing";
+}
+
+function live(session: TeamSession | TeamMember): boolean {
+  return session.status === "creating" || session.status === "running" || session.status === "idle" || session.status === "blocked";
+}
+
+function teamFailed(team: TeamRecord): boolean {
+  if (team.leader && failed(team.leader)) return true;
+  return !(team.leader && live(team.leader)) && !team.members.some(live);
+}
+
+/** Partial warnings count sessions, not roles. Only a later live holder of a single
+ * role supersedes a failed holder. Pool members and same-role helpers run independently. */
+export function teamMemberFailures(team: TeamRecord): number {
+  if ((team.status !== "active" && team.status !== "starting") || teamFailed(team)) return 0;
+  const failures = team.members.filter(failed);
+  if (!failures.length) return 0;
+  const single = new Set(team.composition.roles.filter(role => roleStaffing(role) === "single").map(role => role.id));
+  const latest = new Map<string, number>();
+  for (const member of team.members) {
+    if (!live(member) || !single.has(member.roleId) || isRoleHelper(team, member)) continue;
+    latest.set(member.roleId, Math.max(latest.get(member.roleId) ?? -Infinity, Date.parse(member.createdAt)));
+  }
+  return failures.filter(member => {
+    const replacement = latest.get(member.roleId);
+    return replacement === undefined || isRoleHelper(team, member) || replacement <= Date.parse(member.createdAt);
+  }).length;
+}
+
 export function teamDisplayState(team: TeamRecord): TeamDisplayState {
   switch (team.status) {
     case "draft": return "draft";
@@ -52,8 +83,8 @@ export function teamDisplayState(team: TeamRecord): TeamDisplayState {
     case "closed": return "closed";
     case "cancelled": return "cancelled";
   }
+  if (teamFailed(team)) return "error";
   const sessions = [team.leader, ...team.members].filter(session => session !== null);
-  if (sessions.some(session => ["failed", "creation-failed", "missing"].includes(session.status))) return "error";
   if (sessions.some(session => session.status === "blocked")) return "blocked";
   if (team.status === "starting" || sessions.some(session => session.status === "running" || session.status === "creating")) return "running";
   if (waitingRoles(team).length) return "waiting";

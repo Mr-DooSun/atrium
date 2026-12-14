@@ -3,7 +3,7 @@ import test from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import type { TreeNode } from "../shared/tree";
 import { type TeamComposition, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexSidebarTeamViews, indexTeamViews, teamListCategory, teamClosedAt, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, waitingRoles } from "../shared/team/view";
+import { applyTeamSidebarSnapshot, indexSidebarTeamViews, indexTeamViews, teamListCategory, teamClosedAt, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, teamDisplayState, teamMemberFailures, waitingRoles } from "../shared/team/view";
 
 const ai = { providerId: "claude", modelId: null, thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
@@ -43,9 +43,64 @@ test("waiting roles include queued requests and unstarted roles but not archived
   assert.deepEqual(waitingRoles(value).map(x => [x.role.id, x.queued]), [["worker", 1], ["reviewer", 0]]);
   assert.deepEqual(waitingRoles({ ...value, members: [member("one", "archived")] }).map(x => x.role.id), ["reviewer"]);
   assert.equal(teamDisplayState(value), "waiting");
-  assert.equal(teamDisplayState({ ...value, members: [member("one", "failed")] }), "error");
+  assert.equal(teamDisplayState({ ...value, members: [member("one", "failed")] }), "waiting");
   assert.equal(teamDisplayState({ ...value, members: [member("one", "running")] }), "running");
   assert.equal(teamDisplayState({ ...value, status: "completion-pending" }), "completion-pending");
+});
+
+test("only a failed lead or no surviving current session fails an operating team", () => {
+  const base = team("one");
+  for (const status of ["failed", "creation-failed", "missing"] as const) {
+    const broken = { ...base, leader: session("lead", "workspace", status), members: [member("working"), member("bad", status)] };
+    assert.equal(teamDisplayState(broken), "error");
+    assert.equal(teamMemberFailures(broken), 0);
+    const partial = { ...broken, leader: base.leader };
+    assert.equal(teamDisplayState(partial), "running");
+    assert.equal(teamMemberFailures(partial), 1);
+  }
+  const empty = { ...base, leader: null, planner: session("planner", "workspace", "running"), previousLeaders: [base.leader!] };
+  assert.equal(teamDisplayState(empty), "error");
+  const gone = { ...empty, leader: session("old", "workspace", "archived"),
+    members: [member("bad", "failed"), member("queued", "queued"), member("gone", "removed")] };
+  assert.equal(teamDisplayState(gone), "error");
+  assert.equal(teamMemberFailures(gone), 0);
+  assert.equal(teamDisplayState({ ...gone, members: [member("new", "creating")] }), "running");
+  assert.equal(teamDisplayState({ ...gone, members: [member("new", "blocked")] }), "blocked");
+  assert.equal(teamDisplayState({ ...gone, status: "completion-pending" }), "running");
+  for (const status of ["draft", "paused", "completion-pending", "closing", "closed", "cancelled"] as const) {
+    assert.equal(teamDisplayState({ ...gone, planner: null, status }), status);
+    assert.equal(teamMemberFailures({ ...gone, status }), 0);
+  }
+});
+
+test("parallel members count separately, ended sessions do not, and failures preserve idle or blocked", () => {
+  const base = team("one");
+  const failed = member("one", "failed");
+  const later = { ...member("two"), createdAt: "2026-12-09T00:01:00.000Z" };
+  const pool = { ...base, members: [failed, later, member("three")] };
+  assert.equal(teamMemberFailures(pool), 1);
+  assert.equal(teamDisplayState(pool), "running");
+  const quiet = { ...base, members: [failed, { ...member("review", "missing"), roleId: "reviewer" },
+    member("old", "archived"), member("removed", "removed"), member("cancelled", "cancelled")] };
+  assert.equal(teamMemberFailures(quiet), 2);
+  assert.equal(teamDisplayState(quiet), "idle");
+  assert.equal(teamDisplayState({ ...quiet, members: [...quiet.members, member("blocked", "blocked")] }), "blocked");
+});
+
+test("only a newer live single-role holder replaces a failure, never a same-role helper", () => {
+  const base = { ...team("one"), composition: { ...composition, roles: composition.roles.map(role => ({ ...role, staffing: "single" as const })) } };
+  const old = member("old", "failed");
+  const next = { ...member("next"), createdAt: "2026-12-09T00:01:00.000Z" };
+  const count = (...members: TeamMember[]) => teamMemberFailures({ ...base, members });
+  assert.equal(count(old, next), 0);
+  assert.equal(count({ ...next, status: "idle" }, old), 0);
+  assert.equal(count(old, { ...next, createdAt: now }), 1);
+  assert.equal(count(old, { ...next, roleId: "reviewer" }), 1);
+  assert.equal(count(old, { ...next, parentMemberId: old.id }), 1);
+  assert.equal(count(old, { ...member("helper", "missing"), parentMemberId: old.id }, next), 1);
+  for (const status of ["queued", "archived", "removed", "cancelled"] as const) {
+    assert.equal(count(old, { ...next, status }), 1);
+  }
 });
 
 test("closed teams and archived sessions do not tag ordinary sidebar rows", () => {

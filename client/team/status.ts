@@ -84,12 +84,19 @@ export function summarizeTeamActivity(teams: readonly TeamRecord[], hostId: stri
   });
 }
 
+export const TEAM_BADGE = {
+  ...TEAM_ACTIVITY,
+  memberFailures: { label: "memberFailures", tone: "warning" },
+} as const;
+type TeamBadge = keyof typeof TEAM_BADGE;
+
 /** Which activity speaks for all teams when only one fits (docs/design/ui-ux-standards.md §5.2).
  * Idle never takes the badge: a quiet sidebar means nothing needs the user. */
-export const TEAM_ACTIVITY_PRIORITY = ["error", "reply", "approval", "generating", "working", "closing", "paused"] as const satisfies readonly TeamActivity[];
+export const TEAM_ACTIVITY_PRIORITY = ["error", "reply", "approval", "memberFailures", "generating", "working", "closing", "paused"] as const satisfies readonly TeamBadge[];
 
-export function topTeamActivity(summary: readonly { activity: TeamActivity; count: number }[]): { activity: TeamActivity; count: number } | null {
+export function topTeamActivity(summary: readonly { activity: TeamActivity; count: number }[], failedMembers = 0): { activity: TeamBadge; count: number } | null {
   for (const activity of TEAM_ACTIVITY_PRIORITY) {
+    if (activity === "memberFailures" && failedMembers > 0) return { activity, count: failedMembers };
     const entry = summary.find(item => item.activity === activity && item.count > 0);
     if (entry) return entry;
   }

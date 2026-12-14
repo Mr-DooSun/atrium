@@ -50,7 +50,7 @@ test("a merged leader with nothing to add stays one line; extra info joins its m
     react,
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useSubscription: () => ({ status: "live" }) },
-      "../../shared/team/view": { teamDisplayState: () => "idle", waitingRoles: () => [] },
+      "../../shared/team/view": { teamDisplayState: () => "idle", teamMemberFailures: () => 0, waitingRoles: () => [] },
     },
   });
   assert.equal(TeamLeaderDetails({ team, checkout: null, p }), null);

@@ -266,6 +266,18 @@ test("working team rows reuse the chat session running ring and waiting rows do 
 });
 
 
+test("a partial warning keeps the running ring and names the failed member count", () => {
+  const h = setup();
+  const leader = { id: "lead", ai, agentId: "lead", workspaceId: "workspace", createdAt: now, status: "running" as const };
+  h.setRecords([{ ...fixture("working", "p1", "active"), leader, members: [
+    { ...leader, id: "bad", agentId: "bad", roleId: "review", status: "failed", parentMemberId: null, task: "review" },
+  ] }]);
+  h.search(" ");
+  assert.equal(h.elements("StatusRing").length, 1);
+  assert.ok(h.elements("Text").some(el => el.props.children === 'memberFailures:{"n":1} · '));
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes('statusWorking · memberFailures:{"n":1}')));
+});
+
 test("submitted reports do not display approval while the leader is still running", () => {
   const h = setup();
   const record = { ...fixture("reported", "p1", "completion-pending"), completionReport: "Report",
