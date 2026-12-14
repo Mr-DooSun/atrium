@@ -7,11 +7,13 @@ export type TeamGoalImageMimeType = typeof TEAM_GOAL_IMAGE_MIME_TYPES[number];
 export const TEAM_GOAL_IMAGE_MAX_COUNT = 5;
 /** Per image, decoded bytes. */
 export const TEAM_GOAL_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-/** All images together, decoded bytes. The images travel in one plugin RPC message as JSON; a relay
- * connection without chunking (e.g. a native WebSocket, supportsDrain=false) carries at most a
- * 32 MiB frame, and 5 x 5 MB as base64 (~35 MB) would not fit. 20 MiB is ~26.7 MB of base64, which
- * leaves room for the rest of the request. */
-export const TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+/** All images together, decoded bytes. The images travel in one plugin RPC message (and in the
+ * planner's agent.create) as JSON. A path that does not split messages has two ceilings: a 32 MiB
+ * relay frame, and with relay end-to-end encryption the ciphertext is base64-wrapped again, so the
+ * plaintext may be at most maxSecuredPlaintextByteLength(32 MiB) = 25,156,584 bytes
+ * (@getpaseo/relay secure-channel.js, daemon-client-relay-e2ee-transport.js). 16 MiB is ~22.4 MB of
+ * base64, which leaves room for the rest of the request under both. */
+export const TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 export const TEAM_GOAL_IMAGE_NAME_MAX = 200;
 /** Base64 length of the largest allowed image; anything longer is rejected before decoding. */
 const MAX_BASE64_LENGTH = Math.ceil(TEAM_GOAL_IMAGE_MAX_BYTES / 3) * 4;
