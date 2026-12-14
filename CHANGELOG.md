@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Show the team map immediately after the team summary, align wide session details with the map, and collapse background work into a count row below it.
+
 ## [0.32.0] - 2026-12-14
 
 ### Added
