@@ -91,6 +91,7 @@ test("list filters and paginates fixtures, confirms across sessions, and leaves 
   const rows = () => findAll(h.tree(), el => typeName(el) === "BackgroundWorkRow");
   const action = (label: string) => findAll(h.tree(), el => typeName(el) === "Action" && el.props.label === label).at(-1);
   const filter = (label: string) => findAll(h.tree(), el => typeName(el) === "Pressable" && textOf(el) === label)[0];
+  const disclosure = () => findAll(h.tree(), el => el.props.accessibilityLabel?.startsWith("backgroundWorkSummary:"))[0];
   const source = (session: BackgroundSession) => findAll(h.tree(),
     el => typeName(el) === "BackgroundSubscription" && el.props.session.key === session.key)[0]!.props;
   // The sandbox renders one component at a time. Deliver the same fixture snapshots as the subscription children.
@@ -102,8 +103,16 @@ test("list filters and paginates fixtures, confirms across sessions, and leaves 
   assert.equal(source(other).attempt, 1);
   source(other).update(other.key, { items: [monitor] });
 
+  assert.equal(disclosure()?.props.accessibilityLabel, "backgroundWorkSummary:12:1");
+  assert.equal(disclosure()?.props.accessibilityState.expanded, false);
+  assert.equal(rows().length, 0);
+  assert.equal(filter("backgroundAll"), undefined);
+  disclosure()!.props.onPress();
+  assert.equal(disclosure()?.props.accessibilityState.expanded, true);
   assert.equal(rows().length, 10);
-  assert.ok(textOf(h.tree()).includes("backgroundRunningCount:12 ·\u00a0backgroundMonitorCount:1"));
+  disclosure()!.props.onPress();
+  assert.equal(rows().length, 0);
+  disclosure()!.props.onPress();
   action("backgroundShowMore:3")!.props.onPress();
   assert.equal(rows().length, 13);
   const shellRow = rows().find(el => el.props.item.id === item.id && el.props.item.kind === "shell");
@@ -126,7 +135,7 @@ test("list filters and paginates fixtures, confirms across sessions, and leaves 
   assert.equal(rows()[0]!.props.selected, false);
   filter("backgroundAll")!.props.onPress();
   assert.equal(rows().length, 10);
-  assert.ok(textOf(h.tree()).includes("backgroundRunningCount:11"));
+  assert.equal(disclosure()?.props.accessibilityLabel, "backgroundWorkSummary:11:1");
 
   filter("backgroundMonitor")!.props.onPress();
   g.failStop(false);
@@ -136,7 +145,8 @@ test("list filters and paginates fixtures, confirms across sessions, and leaves 
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(g.stopped, [monitor]);
   source(session).update(session.key, { items: [] });
-  assert.equal(findAll(h.tree(), el => typeName(el) === "TeamSection").length, 0);
+  assert.equal(disclosure(), undefined);
+  assert.equal(rows().length, 0);
   assert.match(textOf(h.tree()), /backgroundStopResult:1:0/);
 });
 

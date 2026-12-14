@@ -401,8 +401,10 @@ test("the header is one status line with no number cards, and a wide layout show
   const modalOpen = () => findAll(tree(), el => el.props.title === role.name && "open" in el.props)[0]!.props.open;
   assert.equal(modalOpen(), true);
   assert.equal(findAll(tree(), el => el.props.testID === "team-session-inspector").length, 0);
-  // Wide: the same card moves into a side panel and the modal stays closed.
-  tree().props.onLayout({ nativeEvent: { layout: { width: 1200 } } });
+  tree().props.onLayout({ nativeEvent: { layout: { width: 959 } } });
+  assert.equal(modalOpen(), true);
+  // At 960px the same card moves into a side panel and the modal closes.
+  tree().props.onLayout({ nativeEvent: { layout: { width: 960 } } });
   assert.equal(modalOpen(), false);
   const panel = findAll(tree(), el => el.props.testID === "team-session-inspector")[0]!;
   assert.equal(findAll(panel, el => typeName(el) === "SessionCard").length, 1);
@@ -410,7 +412,7 @@ test("the header is one status line with no number cards, and a wide layout show
   assert.equal(findAll(tree(), el => el.props.testID === "team-session-inspector").length, 0);
 });
 
-test("wide details sit beside the map (not the background work), keep the map's arrangement, and mark the selection", () => {
+test("wide details share the map row above background work and history, keeping the map's arrangement and selection", () => {
   const active = team();
   active.members = [active.members[0]!, { ...active.members[0]!, id: "member-2", agentId: "agent-member-2", task: "Second review" }];
   const h = setup(active);
@@ -422,11 +424,15 @@ test("wide details sit beside the map (not the background work), keep the map's 
   h.map().onSelect({ kind: "role", id: role.id });
   assert.equal(h.map().modeReserve, 0);
   assert.deepEqual(plain(h.map().selected), { kind: "role", id: role.id });
-  // The background work is above the row that holds the map and the panel.
+  // The map row comes before full-width background work and the lower disclosures.
   const panel = findAll(tree(), el => el.props.testID === "team-session-inspector")[0]!;
   const row = findAll(tree(), el => Array.isArray(el.props.children) && el.props.children.includes(panel))[0]!;
-  assert.equal(findAll(row, el => typeName(el) === "TeamBackgroundWork").length, 0);
-  assert.equal(findAll(tree(), el => typeName(el) === "TeamBackgroundWork").length, 1);
+  assert.equal(findAll(row, el => typeName(el) === "TeamMap").length, 1);
+  const sections = tree().props.children;
+  const background = findAll(tree(), el => typeName(el) === "TeamBackgroundWork")[0]!;
+  const disclosures = sections.find((section: unknown) => findAll(section, el => el.props.label === "limits").length > 0);
+  assert.equal(sections.indexOf(background), sections.indexOf(row) + 1);
+  assert.equal(sections.indexOf(disclosures), sections.indexOf(background) + 1);
   // The panel is titled with the role, lists its sessions, and opens one with a way back.
   assert.ok(findAll(panel, el => el.props.accessibilityRole === "header" && el.props.children === role.name).length === 1);
   const sessions = findAll(panel, el => el.props.testID === "team-role-sessions")[0]!;

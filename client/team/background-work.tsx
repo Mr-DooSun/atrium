@@ -11,7 +11,7 @@ import {
   summarizeBackgroundWork, takeBackgroundRows, type BackgroundAgent, type BackgroundFilter,
   type BackgroundItem, type BackgroundScope, type BackgroundSession, type PaseoBackgroundItem,
 } from "./background-work-logic";
-import { Action, Note, TeamCard, TeamSection } from "./controls";
+import { Action, Note, TeamCard } from "./controls";
 import { teamSessions } from "./management-logic";
 import { useTeamTouch } from "./menu";
 import { teamText } from "./strings";
@@ -113,6 +113,8 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
   const sheet = useTeamTouch();
   const [snapshots, setSnapshots] = useState(() => new Map<string, Snapshot>());
   const [attempts, setAttempts] = useState(() => new Map<string, number>());
+  const [expanded, setExpanded] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [filter, setFilter] = useState<BackgroundFilter>("all");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -143,16 +145,15 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
     const snapshot = snapshots.get(target.key);
     return snapshot && "items" in snapshot ? [{ ...target, items: snapshot.items }] : [];
   }), [targets, snapshots]);
-  const { counts, groups } = useMemo(() => summarizeBackgroundWork(sessionItems, "all"), [sessionItems]);
+  const { summary, groups } = useMemo(() => summarizeBackgroundWork(sessionItems, "all"), [sessionItems]);
 
-  const total = counts.shell + counts.monitor;
-  const hasItems = total > 0;
+  const showList = expanded && summary !== null;
   useEffect(() => {
-    if (!hasItems) return;
+    if (!showList) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
-  }, [hasItems]);
+  }, [showList]);
 
   const available = useMemo(() => new Map<string, StopTarget>(groups.flatMap(group => group.rows
     .filter(({ item }) => canStopBackgroundItem(item))
@@ -225,14 +226,12 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
     for (const { key } of failures) next.set(key, (current.get(key) ?? 0) + 1);
     return next;
   });
-  const filtered = useMemo(() => filter === "all" ? groups : summarizeBackgroundWork(sessionItems, filter).groups, [filter, groups, sessionItems]);
-  const filteredCount = filter === "all" ? total : counts[filter];
+  const filtered = useMemo(() => showList ? filter === "all" ? groups : summarizeBackgroundWork(sessionItems, filter).groups : [],
+    [showList, filter, groups, sessionItems]);
+  const filteredCount = (filter === "all" ? summary?.total : summary?.[filter]) ?? 0;
   const visible = takeBackgroundRows(filtered, limit);
   const stopLabel = t("backgroundStopSelected", { count: selectedTargets.length });
-  const countSummary = [
-    counts.shell > 0 && t("backgroundRunningCount", { count: counts.shell }),
-    counts.monitor > 0 && t("backgroundMonitorCount", { count: counts.monitor }),
-  ].filter(Boolean).join(" ·\u00a0");
+  const summaryLabel = summary && t("backgroundWorkSummary", { running: summary.shell, monitors: summary.monitor });
   const resultLine = result && <Text accessibilityLiveRegion="polite" style={{ color: p.muted, ...TYPE.meta }}>
     {t("backgroundStopResult", result)}
   </Text>;
@@ -240,53 +239,62 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
   return <>
     {targets.map(session => <BackgroundSubscription key={session.key}
       attempt={attempts.get(session.key) ?? 0} session={session} update={updateSnapshot} />)}
-    {total === 0 && !loading && !failed ? resultLine : <TeamSection title={t("backgroundWork")} p={p}>
-      <TeamCard compact p={p}>
-        {total > 0 && <Text style={{ color: p.foreground, ...TYPE.control }}>{countSummary}</Text>}
+    {(summaryLabel || loading || failed || resultLine) && <View style={{ gap: SPACE.sm, minWidth: 0 }}>
+      {summaryLabel && <Pressable accessibilityRole="button" accessibilityLabel={summaryLabel} accessibilityState={{ expanded }}
+        onPress={() => setExpanded(open => !open)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={({ pressed }) => ({
+          minHeight: TOUCH_TARGET, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE.sm,
+          paddingHorizontal: SPACE.sm, borderWidth: 1, borderColor: focused ? p.running : p.guide, borderRadius: RADIUS.md,
+          backgroundColor: pressed ? p.pressed : "transparent",
+        })}>
+        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.control }}>{summaryLabel}</Text>
+        <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
+      </Pressable>}
+      {(loading || failed) && <View style={{ gap: SPACE.xs }}>
         {loading && <Note p={p}>{t("backgroundLoading")}</Note>}
         {failed && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm }}>
           <Note error p={p}>{t("backgroundUnavailable")}</Note>
           <Action label={t("retry")} p={p} disabled={busy} onPress={retryFailed} />
         </View>}
-        {total > 0 && (loading || failed) && <Note p={p}>{t("backgroundPartialCount")}</Note>}
-        {total === 0 && resultLine}
-        {total > 0 && <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs }}>
-            {(["all", "shell", "monitor"] as const).map(kind => <Pressable key={kind}
-              accessibilityRole="button" accessibilityState={{ selected: filter === kind }}
-              onPress={() => { setFilter(kind); setLimit(PAGE_SIZE); }}
-              style={({ pressed }) => ({
-                minHeight: sheet ? TOUCH_TARGET : 36, justifyContent: "center", paddingHorizontal: SPACE.sm, borderRadius: RADIUS.sm,
-                backgroundColor: filter === kind || pressed ? p.pressed : "transparent",
-              })}>
-              <Text style={{ color: filter === kind ? p.foreground : p.muted, ...TYPE.control }}>
-                {t(kind === "all" ? "backgroundAll" : workStatus[kind])}
-              </Text>
-            </Pressable>)}
-          </View>
-          {selectedTargets.length > 0 && <Action label={stopLabel} p={p} danger disabled={disabled || busy}
-            onPress={() => setConfirmation(selectedTargets)} />}
-          {resultLine}
-          {filteredCount === 0 && <Note p={p}>{t("backgroundNoneInFilter")}</Note>}
-          {visible.map(group => <View key={group.key} style={{ minWidth: 0 }}>
-            <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail"
-              style={{ color: p.foreground, ...TYPE.control, paddingVertical: SPACE.xs, minWidth: 0 }}>{group.title}</Text>
-            {group.rows.map(({ key, item }) => {
-              const id = stopKey(group.key, key);
-              return <BackgroundWorkRow key={key} item={item} now={now} p={p} selected={selected.has(id)} locked={disabled || busy}
-                onSelect={() => setSelected(current => {
-                  const next = new Set(current);
-                  if (next.has(id)) next.delete(id);
-                  else if (currentAvailability.current.has(id)) next.add(id);
-                  return next;
-                })} />;
-            })}
-          </View>)}
-          {filteredCount > limit && <Action label={t("backgroundShowMore", { count: Math.min(PAGE_SIZE, filteredCount - limit) })}
-            p={p} quiet onPress={() => setLimit(current => current + PAGE_SIZE)} />}
-        </>}
-      </TeamCard>
-    </TeamSection>}
+        {summary && <Note p={p}>{t("backgroundPartialCount")}</Note>}
+      </View>}
+      {!showList && resultLine}
+      {showList && <TeamCard compact p={p}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs }}>
+          {(["all", "shell", "monitor"] as const).map(kind => <Pressable key={kind}
+            accessibilityRole="button" accessibilityState={{ selected: filter === kind }}
+            onPress={() => { setFilter(kind); setLimit(PAGE_SIZE); }}
+            style={({ pressed }) => ({
+              minHeight: sheet ? TOUCH_TARGET : 36, justifyContent: "center", paddingHorizontal: SPACE.sm, borderRadius: RADIUS.sm,
+              backgroundColor: filter === kind || pressed ? p.pressed : "transparent",
+            })}>
+            <Text style={{ color: filter === kind ? p.foreground : p.muted, ...TYPE.control }}>
+              {t(kind === "all" ? "backgroundAll" : workStatus[kind])}
+            </Text>
+          </Pressable>)}
+        </View>
+        {selectedTargets.length > 0 && <Action label={stopLabel} p={p} danger disabled={disabled || busy}
+          onPress={() => setConfirmation(selectedTargets)} />}
+        {resultLine}
+        {filteredCount === 0 && <Note p={p}>{t("backgroundNoneInFilter")}</Note>}
+        {visible.map(group => <View key={group.key} style={{ minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail"
+            style={{ color: p.foreground, ...TYPE.control, paddingVertical: SPACE.xs, minWidth: 0 }}>{group.title}</Text>
+          {group.rows.map(({ key, item }) => {
+            const id = stopKey(group.key, key);
+            return <BackgroundWorkRow key={key} item={item} now={now} p={p} selected={selected.has(id)} locked={disabled || busy}
+              onSelect={() => setSelected(current => {
+                const next = new Set(current);
+                if (next.has(id)) next.delete(id);
+                else if (currentAvailability.current.has(id)) next.add(id);
+                return next;
+              })} />;
+          })}
+        </View>)}
+        {filteredCount > limit && <Action label={t("backgroundShowMore", { count: Math.min(PAGE_SIZE, filteredCount - limit) })}
+          p={p} quiet onPress={() => setLimit(current => current + PAGE_SIZE)} />}
+      </TeamCard>}
+    </View>}
     {confirmation && <Modal title={t("backgroundStopSelected", { count: confirmation.length })} open
       onOpenChange={open => { if (!open && !inFlight.current) setConfirmation(null); }}>
       <Modal.Content scrollable={false}>

@@ -22,17 +22,24 @@ test("same-role sessions stay separate and sort by the oldest matching job, with
     session("d", [item("ignored", "new-kind")]),
   ];
   const all = summarizeBackgroundWork(sessions, "all");
-  assert.deepEqual(all.counts, { shell: 5, monitor: 2 });
+  assert.deepEqual(all.summary, { shell: 5, monitor: 2, total: 7 });
   assert.deepEqual(all.groups.map(group => [group.key, group.rows.map(row => row.item.id)]), [
     ["a", ["shared", "a-shell"]],
     ["b", ["a", "z", "shared", "unknown"]],
     ["c", ["missing"]],
   ]);
   const shells = summarizeBackgroundWork(sessions, "shell");
-  assert.deepEqual(shells.counts, all.counts);
+  assert.deepEqual(shells.summary, all.summary);
   assert.deepEqual(shells.groups.map(group => group.key), ["b", "a"]);
   assert.deepEqual(summarizeBackgroundWork(sessions, "monitor").groups.map(group => group.key), ["a", "c"]);
   assert.deepEqual(summarizeBackgroundWork([session("a", ["task 10", "task 2", "task 1"].map(id => item(id)))], "all").groups[0]!.rows.map(row => row.item.id), ["task 1", "task 2", "task 10"]);
+});
+
+test("the disclosure summary keeps both counts when work exists and disappears when empty", () => {
+  assert.equal(summarizeBackgroundWork([], "all").summary, null);
+  assert.equal(summarizeBackgroundWork([session("a", [item("ignored", "new-kind")])], "all").summary, null);
+  assert.deepEqual(summarizeBackgroundWork([session("a", [item("a")])], "all").summary, { shell: 1, monitor: 0, total: 1 });
+  assert.deepEqual(summarizeBackgroundWork([session("a", [item("a", "monitor")])], "all").summary, { shell: 0, monitor: 1, total: 1 });
 });
 
 test("the first 10 visible rows and the next page keep session grouping intact", () => {
@@ -45,7 +52,7 @@ test("the first 10 visible rows and the next page keep session grouping intact",
   assert.deepEqual(takeBackgroundRows(results.groups, 20).map(group => group.rows.length), [8, 7, 5]);
   assert.deepEqual(takeBackgroundRows(results.groups, 30).map(group => group.rows.length), [8, 7, 7]);
   assert.deepEqual(takeBackgroundRows(results.groups, 0), []);
-  assert.equal(results.counts.shell, 22);
+  assert.equal(results.summary?.shell, 22);
 });
 
 test("command fallback keeps the exact input while the preview collapses whitespace and clips by code point", () => {

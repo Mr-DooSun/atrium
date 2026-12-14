@@ -97,7 +97,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const scrollRef = useRef<NativeScrollView>(null);
   useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
   // Where the management view starts in the scroll content, and how far the page is scrolled, so a
-  // details panel opened from far down the map can be scrolled into view on native wide screens.
+  // wide details panel can be scrolled into view from a distant map node or a history entry.
   const managementTop = useRef(0);
   const scrollOffset = useRef(0);
   const reducedMotion = useReducedMotion();

@@ -268,7 +268,7 @@ function TeamClosureProgress({ team, p, disabled, onRecord }: {
 export function TeamManagementView({ team, p, navigation, disabled = false, onRecord, onBusy, showConfiguration = true, onEdit, onRevealDetails }: {
   team: TeamRecord; p: Palette; navigation: Navigation; disabled?: boolean;
   onRecord(team: TeamRecord): void; onBusy?(busy: boolean): void; showConfiguration?: boolean; onEdit?(): void;
-  /** Native wide screens only: asks the page to bring the details panel's top (y in this view) into view. */
+  /** On wide screens, asks the page to bring the map row (y in this view) into view. */
   onRevealDetails?(y: number): void;
 }) {
   const { t } = useTranslation(teamText);
@@ -385,14 +385,14 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     doc.addEventListener("keydown", key);
     return () => doc.removeEventListener("keydown", key);
   }, [wide, inspecting]);
-  // Native has no sticky panel, so a card opened further down would show its details off screen:
-  // ask the page to scroll the panel's top into view once per selection (team-live-view.md §4.3).
+  // Native has no sticky inspector. On web, history sits below the sticky inspector's row.
   const detailsTop = useRef(0);
   const selectionKey = inspecting && selection ? selection.kind + ":" + selection.id : null;
+  const inspectingHistory = selectedSession !== undefined && map.history.some(({ session }) => session.id === selectedSession.session.id);
   useEffect(() => {
-    if (Platform.OS === "web" || !wide || !selectionKey) return;
+    if (!wide || !selectionKey || (Platform.OS === "web" && !inspectingHistory)) return;
     onRevealDetails?.(detailsTop.current);
-  }, [wide, selectionKey]);
+  }, [wide, selectionKey, inspectingHistory]);
   const inspector = <>
     {error && <Note p={p} error>{t(error)}</Note>}
     {busy && <Note p={p}>{t("operationPending")}</Note>}
@@ -478,28 +478,39 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}
     </View>
-    <TeamBackgroundWork team={team} p={p} disabled={locked} />
     {teamSubagents.feed}
-    {/* The details panel sits beside the map, its top level with the map's heading (not above the
-        background work), and stays in view while the page scrolls (team-live-view.md §4.3). */}
+    {/* The inspector shares the map's heading row. The sections below span both columns. */}
     <View onLayout={event => { detailsTop.current = event.nativeEvent.layout.y; }}
       style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: DETAILS_PANEL_GAP }}>
-    <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0, gap: SPACE.xl }}>
-    <TeamMap team={team} model={map} p={p} onSelect={select} selected={inspecting ? selection : null}
-      modeReserve={wide && !inspecting ? DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP : 0} subagents={teamSubagents.subagents}
-      onOpenAgent={navigation ? agentId => navigation.openAgent({ agentId, serverId: team.hostId }) : undefined} />
+      <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0 }}>
+        <TeamMap team={team} model={map} p={p} onSelect={select} selected={inspecting ? selection : null}
+          modeReserve={wide && !inspecting ? DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP : 0} subagents={teamSubagents.subagents}
+          onOpenAgent={navigation ? agentId => navigation.openAgent({ agentId, serverId: team.hostId }) : undefined} />
+      </View>
+      {/* Wide screens keep the map in view and show the selected session beside it. */}
+      {wide && inspecting && <View testID="team-session-inspector" style={[{ width: DETAILS_PANEL_WIDTH, flexShrink: 0, gap: SPACE.md, padding: SPACE.lg, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background },
+        Platform.OS === "web" ? STICKY_PANEL : null]}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.heading }}>{inspectorTitle}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("closeDetails")} onPress={() => setSelection(null)}
+            style={({ pressed }) => ({ width: TOUCH_TARGET, height: TOUCH_TARGET, margin: -SPACE.md, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
+            <Icon name="X" size={16} color={p.muted} />
+          </Pressable>
+        </View>
+        {inspector}
+      </View>}
+    </View>
+    <TeamBackgroundWork team={team} p={p} disabled={locked} />
     <View>
       {map.history.length > 0 && <Disclosure label={t("sessionHistory") + " (" + map.history.length + ")"} icon="History" p={p}
         expanded={historyExpanded} onPress={() => setHistoryExpanded(value => !value)}>
         {historyExpanded && map.history.map(entry => <Pressable key={entry.session.id} accessibilityRole="button"
-          accessibilityLabel={(entry.session.launchTitle ?? entry.session.id) + " · " + t(TEAM_SESSION_STATUS[entry.session.status])}
+          accessibilityLabel={(entry.session.launchTitle ?? sessionTitle(entry)) + " · " + t(TEAM_SESSION_STATUS[entry.session.status])}
           onPress={() => select({ kind: "session", id: entry.session.id })}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, padding: 8, minHeight: 44,
             borderRadius: 8, backgroundColor: pressed ? p.pressed : p.hover })}>
           <View style={{ flex: 1, gap: 4 }}>
-            <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13 }}>{entry.session.launchTitle ??
-              (entry.kind === "member" ? team.composition.roles.find(role => role.id === entry.session.roleId)?.name ?? t("role")
-                : t(entry.kind === "planner" ? "planner" : entry.kind === "leader" ? "leader" : "previousLeader"))}</Text>
+            <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13 }}>{entry.session.launchTitle ?? sessionTitle(entry)}</Text>
             <SessionStatus status={entry.session.status} p={p} />
           </View>
           <Icon name="ChevronRight" color={p.muted} size={16} />
@@ -526,20 +537,6 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         expanded={configurationExpanded} onPress={() => setConfigurationExpanded(value => !value)}>
         {configurationExpanded && <TeamConfigurationSummary team={team} p={p} providers={providers} />}
       </Disclosure>}
-    </View>
-    </View>
-    {/* Wide screens keep the map in view and show the selected session beside it. */}
-    {wide && inspecting && <View testID="team-session-inspector" style={[{ width: DETAILS_PANEL_WIDTH, flexShrink: 0, gap: SPACE.md, padding: SPACE.lg, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background },
-      Platform.OS === "web" ? STICKY_PANEL : null]}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.heading }}>{inspectorTitle}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("closeDetails")} onPress={() => setSelection(null)}
-          style={({ pressed }) => ({ width: TOUCH_TARGET, height: TOUCH_TARGET, margin: -SPACE.md, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
-          <Icon name="X" size={16} color={p.muted} />
-        </Pressable>
-      </View>
-      {inspector}
-    </View>}
     </View>
     <Modal title={inspectorTitle} open={!wide && inspecting} onOpenChange={open => { if (!open) setSelection(null); }}>
       <Modal.Content>

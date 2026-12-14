@@ -70,7 +70,8 @@ export function summarizeBackgroundWork(sessions: readonly SessionItems[], filte
     return rows.length ? [{ ...session, rows, start: rows[0]!.start }] : [];
   });
   groups.sort((a, b) => a.start - b.start || compareIds(a.scope.sessionId, b.scope.sessionId));
-  return { counts, groups };
+  const total = counts.shell + counts.monitor;
+  return { summary: total > 0 ? { ...counts, total } : null, groups };
 }
 
 export function takeBackgroundRows<T extends { rows: readonly unknown[] }>(groups: readonly T[], limit: number): T[] {
