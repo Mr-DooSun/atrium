@@ -180,6 +180,15 @@ test("planned resource identities satisfy the wire schemas and scope reservation
   assert.notEqual(worktreeId, plannedWorktreeWorkspaceId(hostId, "team-B", "worktree-A"));
 });
 
+test("planner creation forwards goal images to the workspace SDK without persisting them in metadata", async () => {
+  const f = fake();
+  const images = [{ data: "iVBORw0KGgo=", mimeType: "image/png" }];
+  await f.adapter.createSession({ ...leader, kind: "planner", images });
+  const { options } = f.agentCreates[0];
+  assert.deepEqual(options.images, images);
+  assert.ok(!JSON.stringify(options.metadata).includes(images[0].data));
+});
+
 test("creates in the exact workspace with full provider/model selection and independent team identity", async () => {
   const f = fake();
   const observation = await f.adapter.createSession(leader);

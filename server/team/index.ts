@@ -1,4 +1,5 @@
 import { previewTeamArchive, executeTeamArchive, type TeamArchiveTarget, type TeamArchivePlan } from "../../shared/team/archive-rpc";
+import { decodeGoalImages } from "./attachments";
 import { calculateTeamArchive } from "./archive";
 import { collectDescendants } from "../delete";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
@@ -256,12 +257,14 @@ export function registerTeam(server: PluginServerContext) {
       return team ? { status: "ready", team } : { status: "not-found" };
     } catch (error) { return failure(error); }
   });
-  server.handle(createTeam, async ({ hostId, ...input }, context) => {
+  server.handle(createTeam, async ({ hostId, id, projectId, composition, origin, images }, context) => {
     try {
       const store = await teamStoreFor(context, hostId);
-      await validateTeamScope(context, input.projectId, null);
-      if (input.origin) await validateTeamOrigin(context, input.projectId, input.origin.agentId);
-      return await store.create({ ...input, workspaceId: null });
+      const decoded = decodeGoalImages(images);
+      if (!decoded) throw new TeamStoreError("invalid-attachment");
+      await validateTeamScope(context, projectId, null);
+      if (origin) await validateTeamOrigin(context, projectId, origin.agentId);
+      return await store.create({ id, projectId, composition, ...(origin ? { origin } : {}), workspaceId: null }, decoded);
     } catch (error) { return failure(error); }
   });
   server.handle(cloneTeam, async ({ hostId, ...input }, context) => {

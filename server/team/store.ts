@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { goalImageFiles, type DecodedGoalImage } from "./attachments";
 import { canTransitionTeam, cloneTeamDraft, createTeamDraft } from "../../shared/team/lifecycle";
 import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, withoutDefaultStaffing, type TeamCollection, type TeamComposition, type TeamRecord, type TeamOrigin } from "../../shared/team/model";
 import type { TeamMutationResult, TeamRpcErrorCode } from "../../shared/team/rpc";
@@ -67,6 +68,7 @@ export function teamStorePath(home: string, hostId: string): string {
 
 export function createTeamStore(path: string, hostId: string, now: () => string = () => new Date().toISOString()) {
   const file = resolve(path);
+  const attachments = goalImageFiles(file);
   const empty = TeamCollectionSchema.parse({ version: 2, hostId, teams: [] });
 
   async function list(): Promise<TeamCollection> {
@@ -89,7 +91,7 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
     return (await list()).teams.find(team => team.id === id) ?? null;
   }
 
-  async function write(collection: TeamCollection): Promise<void> {
+  async function write(collection: TeamCollection, beforeCommit?: () => Promise<void>): Promise<void> {
     // "pool" is the default staffing; leaving it out keeps the file readable by older versions.
     const data = TeamCollectionSchema.safeParse({ ...collection, teams: collection.teams.map(team => ({ ...team, composition: withoutDefaultStaffing(team.composition) })) });
     if (!data.success || data.data.hostId !== hostId) throw new TeamStoreError("invalid-team");
@@ -99,6 +101,7 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
       const handle = await open(temp, "wx", 0o600);
       try { await handle.writeFile(JSON.stringify(data.data), "utf8"); await handle.sync(); }
       finally { await handle.close(); }
+      if (beforeCommit) await beforeCommit();
       await rename(temp, file);
       if (process.platform !== "win32") {
         try {
@@ -120,15 +123,30 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
     }
   }
 
-  function create(input: DraftInput): Promise<WriteResult> {
+  function create(input: DraftInput, images: DecodedGoalImage[] = []): Promise<WriteResult> {
     const draft = createTeamDraft({ ...input, composition: withoutDefaultStaffing(input.composition), hostId, createdAt: now() });
     return serialize(file, async () => {
       const collection = await list();
       const existing = collection.teams.find(team => team.id === draft.id);
       if (existing) return { status: "conflict", team: existing };
-      await write({ ...collection, teams: [...collection.teams, draft] });
+      if (images.length) {
+        try { draft.goalImages = await attachments.save(draft.id, images); }
+        catch { throw new TeamStoreError("storage-unavailable"); }
+      }
+      try { await write({ ...collection, teams: [...collection.teams, draft] }); }
+      catch (error) {
+        // The directory sync can fail after rename. Keep files if the record was committed.
+        if (draft.goalImages && !await get(draft.id)) await attachments.remove(draft.id);
+        throw error;
+      }
       return { status: "saved", team: draft };
     });
+  }
+
+  async function readGoalImages(team: TeamRecord) {
+    if (!team.goalImages?.length) return [];
+    try { return await attachments.read(team.id, team.goalImages); }
+    catch { throw new TeamStoreError("storage-unavailable"); }
   }
 
   function clone(input: CloneInput): Promise<WriteResult> {
@@ -158,6 +176,7 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
       // A transaction cannot move records across teams or hosts, or bypass lifecycle transitions.
       if (next.id !== current.id || next.hostId !== current.hostId || next.projectId !== current.projectId ||
           next.createdAt !== current.createdAt || (current.workspaceId !== null && (next.workspaceId !== current.workspaceId || next.workspaceOwnership !== current.workspaceOwnership)) ||
+          JSON.stringify(next.goalImages) !== JSON.stringify(current.goalImages) ||
           JSON.stringify(next.origin) !== JSON.stringify(current.origin) ||
           (next.status !== current.status && !canTransitionTeam(current.status, next.status))) {
         throw new TeamStoreError("invalid-team");
@@ -186,7 +205,10 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
       if (!["closed", "cancelled"].includes(current.status) ||
           !current.worktrees.every(worktree => ["deleted", "cancelled"].includes(worktree.status)) ||
           !await verify(current)) return { status: "error" as const, code: "invalid-state" as const };
-      await write({ ...collection, teams: collection.teams.filter(team => team.id !== id) });
+      // Only permanent deletion owns file cleanup. Stage and sync the new record first,
+      // and keep the old record available for retry if the files cannot be removed.
+      await write({ ...collection, teams: collection.teams.filter(team => team.id !== id) },
+        current.goalImages?.length ? () => attachments.remove(current.id) : undefined);
       return { status: "deleted" as const };
     });
   }
@@ -221,6 +243,6 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
     });
   }
 
-  return { list, get, create, clone, mutate, deleteRecord, saveDraft, subscribe };
+  return { list, get, create, readGoalImages, clone, mutate, deleteRecord, saveDraft, subscribe };
 }
 export type TeamStore = ReturnType<typeof createTeamStore>;
