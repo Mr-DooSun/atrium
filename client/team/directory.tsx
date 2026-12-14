@@ -13,7 +13,7 @@ import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
-import { LiveDot, TeamGeneratingIndicator, useReducedMotion } from "./activity-indicator";
+import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
@@ -81,10 +81,10 @@ function Directory(props: PluginScreenProps) {
   const inCategory = (team: TeamRecord, category: Filter) => category === "all" ? teamListCategory(team) !== "ended" : teamListCategory(team) === category;
   const visible = matching.filter(team => inCategory(team, filter));
   // Only so many running rings turn at once (and none with reduce motion); the others stand still.
-  const reduced = useReducedMotion();
+  const allowed = useMotionAllowed();
   const animatedRef = useRef<Set<string>>(new Set());
   const animated = pickAnimated(visible.map(team => ({ id: team.id, running: teamActivity(team) === "working", changedAt: Date.parse(team.updatedAt) || undefined })),
-    { budget: MOTION_BUDGET.directory, keep: animatedRef.current, reduced });
+    { budget: MOTION_BUDGET.directory, keep: animatedRef.current, reduced: !allowed });
   useEffect(() => { animatedRef.current = animated; });
   const run = async (task: () => Promise<void>) => {
     if (busyRef.current || locked) return;

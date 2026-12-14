@@ -19,6 +19,7 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
   return { ...createTeamDraft({ id, hostId, projectId, workspaceId: null, createdAt: now,
     composition: { name: id, goal: "Build", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } }), status };
 }
+let motionAllowed = true;
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 function setup(locale?: string) {
   const { react, mount } = createReact();
@@ -42,7 +43,7 @@ function setup(locale?: string) {
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView", TextInput: "TextInput", Icon: "Icon" },
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
-      "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useReducedMotion: () => false },
+      "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}) },
     },
@@ -290,6 +291,19 @@ test("only the directory's motion budget of running rings turns; the other runni
   const dots = h.elements("LiveDot");
   assert.equal(dots.length, 8);
   assert.equal(dots.filter(el => el.props.animate).length, 6);
+});
+
+test("nothing turns while motion is not allowed (reduce motion or a hidden screen)", () => {
+  motionAllowed = false;
+  try {
+    const h = setup();
+    const leader = { id: "leader", ai, agentId: "leader-agent", workspaceId: "workspace", createdAt: now, status: "running" as const };
+    h.setRecords([{ ...fixture("t0", "p1", "active"), leader }]);
+    h.search(" ");
+    const dots = h.elements("LiveDot");
+    assert.equal(dots.length, 1);
+    assert.equal(dots.filter(el => el.props.animate).length, 0);
+  } finally { motionAllowed = true; }
 });
 
 test("submitted reports do not display approval while the leader is still running", () => {
