@@ -229,6 +229,10 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
   const filteredCount = filter === "all" ? total : counts[filter];
   const visible = takeBackgroundRows(filtered, limit);
   const stopLabel = t("backgroundStopSelected", { count: selectedTargets.length });
+  const countSummary = [
+    counts.shell > 0 && t("backgroundRunningCount", { count: counts.shell }),
+    counts.monitor > 0 && t("backgroundMonitorCount", { count: counts.monitor }),
+  ].filter(Boolean).join(" ·\u00a0");
   const resultLine = result && <Text accessibilityLiveRegion="polite" style={{ color: p.muted, ...TYPE.meta }}>
     {t("backgroundStopResult", result)}
   </Text>;
@@ -238,12 +242,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
       attempt={attempts.get(session.key) ?? 0} session={session} update={updateSnapshot} />)}
     {total === 0 && !loading && !failed ? resultLine : <TeamSection title={t("backgroundWork")} p={p}>
       <TeamCard compact p={p}>
-        {total > 0 && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: SPACE.sm }}>
-          {counts.shell > 0 && <Text style={{ color: p.foreground, ...TYPE.control }}>{t("backgroundRunningCount", { count: counts.shell })}</Text>}
-          {counts.monitor > 0 && <Text style={{ color: p.foreground, ...TYPE.control }}>
-            {counts.shell > 0 && "·\u00a0"}{t("backgroundMonitorCount", { count: counts.monitor })}
-          </Text>}
-        </View>}
+        {total > 0 && <Text style={{ color: p.foreground, ...TYPE.control }}>{countSummary}</Text>}
         {loading && <Note p={p}>{t("backgroundLoading")}</Note>}
         {failed && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm }}>
           <Note error p={p}>{t("backgroundUnavailable")}</Note>

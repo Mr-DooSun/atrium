@@ -103,8 +103,7 @@ test("list filters and paginates fixtures, confirms across sessions, and leaves 
   source(other).update(other.key, { items: [monitor] });
 
   assert.equal(rows().length, 10);
-  assert.ok(textOf(h.tree()).includes("backgroundRunningCount:12"));
-  assert.ok(textOf(h.tree()).includes("backgroundMonitorCount:1"));
+  assert.ok(textOf(h.tree()).includes("backgroundRunningCount:12 ·\u00a0backgroundMonitorCount:1"));
   action("backgroundShowMore:3")!.props.onPress();
   assert.equal(rows().length, 13);
   const shellRow = rows().find(el => el.props.item.id === item.id && el.props.item.kind === "shell");

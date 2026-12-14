@@ -32,6 +32,7 @@ test("same-role sessions stay separate and sort by the oldest matching job, with
   assert.deepEqual(shells.counts, all.counts);
   assert.deepEqual(shells.groups.map(group => group.key), ["b", "a"]);
   assert.deepEqual(summarizeBackgroundWork(sessions, "monitor").groups.map(group => group.key), ["a", "c"]);
+  assert.deepEqual(summarizeBackgroundWork([session("a", ["task 10", "task 2", "task 1"].map(id => item(id)))], "all").groups[0]!.rows.map(row => row.item.id), ["task 1", "task 2", "task 10"]);
 });
 
 test("the first 10 visible rows and the next page keep session grouping intact", () => {

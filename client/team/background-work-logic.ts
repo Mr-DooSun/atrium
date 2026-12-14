@@ -49,7 +49,8 @@ export function backgroundElapsed(item: PaseoBackgroundItem, now: number) {
 }
 
 function compareIds(first: string, second: string): number {
-  return first < second ? -1 : first > second ? 1 : 0;
+  return first.localeCompare(second, undefined, { numeric: true })
+    || (first < second ? -1 : first > second ? 1 : 0);
 }
 
 export function summarizeBackgroundWork(sessions: readonly SessionItems[], filter: BackgroundFilter) {
