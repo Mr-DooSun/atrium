@@ -72,3 +72,10 @@ export function sessionControlAvailability(team: TeamRecord, entry: TeamSessionE
     ),
   };
 }
+
+/** Native wide screens have no sticky panel: when details open for a card further down, the page
+ * scrolls back once so the panel's top is in view. Null when the panel's top is already visible. */
+export function detailsPanelScrollTarget(scrollOffset: number, panelTop: number, margin: number): number | null {
+  const target = Math.max(0, panelTop - margin);
+  return scrollOffset > target ? target : null;
+}

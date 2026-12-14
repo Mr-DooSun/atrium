@@ -150,10 +150,10 @@ export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
 /** The heading of a role group: "Role ×N" and how many of them are running or done. It only folds
  * the group; it has no menu, archive or drag of its own (the rows under it keep theirs). */
 export function TeamRoleGroupHeading({ role, count, counts, open, p }: {
-  role: Pick<TeamRole, "name">; count: number; counts: { running: number; done: number }; open: boolean; p: Palette;
+  role: Pick<TeamRole, "name">; count: number; counts: { running: number; idle: number }; open: boolean; p: Palette;
 }) {
   const { t } = useTranslation(teamText);
-  const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
+  const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.idle ? t("roleGroupIdle", { n: counts.idle }) : ""].filter(Boolean).join(" · ");
   // Role names are long, so the count and states sit on their own line and never get cut off with
   // the name. "Same role, N sessions" says plainly that this is a group of peers, not a parent session.
   return (

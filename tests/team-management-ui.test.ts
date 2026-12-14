@@ -444,3 +444,13 @@ test("wide details sit beside the map (not the background work), keep the map's 
   const leaderTitle = () => { h.map().onSelect({ kind: "session", id: active.leader!.id }); return findAll(tree(), el => el.props.testID === "team-session-inspector")[0]!; };
   assert.ok(findAll(leaderTitle(), el => el.props.accessibilityRole === "header" && el.props.children === "leader").length === 1);
 });
+
+test("native wide screens scroll the details panel's top into view only when it is above the view", () => {
+  // Scrolled past the panel's top: scroll back to just above it.
+  assert.equal(logic.detailsPanelScrollTarget(900, 400, 16), 384);
+  // The panel's top is already in view: leave the page where it is.
+  assert.equal(logic.detailsPanelScrollTarget(200, 400, 16), null);
+  assert.equal(logic.detailsPanelScrollTarget(384, 400, 16), null);
+  // Never scroll above the start of the page.
+  assert.equal(logic.detailsPanelScrollTarget(50, 10, 16), 0);
+});

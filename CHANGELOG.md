@@ -22,6 +22,8 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - Show failed agent team members as a separate warning in the sidebar and team directory. A team stays active while its lead and other members keep working.
+- On wide screens in the Paseo iPad app, scroll the Agent team page back so a session's details are in view when you open them from a card far down the map.
+- Count a same-role group's sessions that finished their turn as "Idle", the word the session itself shows, instead of "Done".
 
 ### Changed
 

@@ -73,15 +73,15 @@ test("same-role members under one parent fold into one presentation group at the
 
 test("group counts running and finished members and stays folded by default only while nothing runs", () => {
   const verifiers = team.members.filter(entry => entry.roleId === "verifier" && entry.parentMemberId === null);
-  assert.deepEqual(teamRoleGroupCounts(verifiers), { running: 1, done: 2 });
-  assert.deepEqual(teamRoleGroupCounts(verifiers.map(entry => ({ ...entry, status: "idle" as const }))), { running: 0, done: 3 });
-  assert.deepEqual(teamRoleGroupCounts([{ ...verifiers[0], status: "blocked" }, { ...verifiers[1], status: "failed" }]), { running: 1, done: 0 });
+  assert.deepEqual(teamRoleGroupCounts(verifiers), { running: 1, idle: 2 });
+  assert.deepEqual(teamRoleGroupCounts(verifiers.map(entry => ({ ...entry, status: "idle" as const }))), { running: 0, idle: 3 });
+  assert.deepEqual(teamRoleGroupCounts([{ ...verifiers[0], status: "blocked" }, { ...verifiers[1], status: "failed" }]), { running: 1, idle: 0 });
   const none = new Set<string>();
-  assert.equal(teamRoleGroupFolded("g", { running: 0, done: 3 }, none, none), true);
-  assert.equal(teamRoleGroupFolded("g", { running: 1, done: 2 }, none, none), false);
+  assert.equal(teamRoleGroupFolded("g", { running: 0, idle: 3 }, none, none), true);
+  assert.equal(teamRoleGroupFolded("g", { running: 1, idle: 2 }, none, none), false);
   // An explicit choice wins over the default either way.
-  assert.equal(teamRoleGroupFolded("g", { running: 0, done: 3 }, none, new Set(["g"])), false);
-  assert.equal(teamRoleGroupFolded("g", { running: 2, done: 0 }, new Set(["g"]), none), true);
+  assert.equal(teamRoleGroupFolded("g", { running: 0, idle: 3 }, none, new Set(["g"])), false);
+  assert.equal(teamRoleGroupFolded("g", { running: 2, idle: 0 }, new Set(["g"]), none), true);
 });
 
 test("a row inside a role group is titled by its request ID instead of repeating the role name", () => {
@@ -99,7 +99,7 @@ function sidebarClient() {
   const { react } = createReact();
   return loadClient<{
     TeamAnnotation: (props: { view: TeamAgentView; rowTitle?: string; customName?: string; inOwnTeam?: boolean; inRoleGroup?: boolean; p: typeof p }) => unknown;
-    TeamRoleGroupHeading: (props: { role: { name: string }; count: number; counts: { running: number; done: number }; open: boolean; p: typeof p }) => unknown;
+    TeamRoleGroupHeading: (props: { role: { name: string }; count: number; counts: { running: number; idle: number }; open: boolean; p: typeof p }) => unknown;
   }>("client/team/sidebar.tsx", [], {
     react,
     modules: {
@@ -122,14 +122,14 @@ test("a grouped row's meta line is the task's first line; the group heading show
   const view = viewOf(node("w4-verify-pr71"))!;
   assert.equal(textOf(TeamAnnotation({ view, rowTitle: "w4-verify-pr71", inOwnTeam: true, inRoleGroup: true, p })), "Verify PR 71 independently");
   assert.equal(TeamAnnotation({ view, rowTitle: "2-E Verifier", inOwnTeam: true, p }), null);
-  const heading = TeamRoleGroupHeading({ role: { name: "2-E Verifier" }, count: 3, counts: { running: 1, done: 2 }, open: false, p });
+  const heading = TeamRoleGroupHeading({ role: { name: "2-E Verifier" }, count: 3, counts: { running: 1, idle: 2 }, open: false, p });
   assert.match(textOf(heading), /2-E Verifier×3/);
   // The count and states have their own line, so a long role name cannot cut them off, and the
   // line names the group as sessions of one role rather than a parent session.
-  assert.match(textOf(heading), /roleGroupSessions:3 · roleGroupRunning:1 · roleGroupDone:2/);
-  const idle = TeamRoleGroupHeading({ role: { name: "2-E Verifier" }, count: 3, counts: { running: 0, done: 3 }, open: true, p });
+  assert.match(textOf(heading), /roleGroupSessions:3 · roleGroupRunning:1 · roleGroupIdle:2/);
+  const idle = TeamRoleGroupHeading({ role: { name: "2-E Verifier" }, count: 3, counts: { running: 0, idle: 3 }, open: true, p });
   assert.doesNotMatch(textOf(idle), /roleGroupRunning/);
-  assert.match(textOf(idle), /roleGroupDone:3/);
+  assert.match(textOf(idle), /roleGroupIdle:3/);
 });
 
 const catalog = {

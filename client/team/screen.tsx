@@ -18,6 +18,8 @@ import { useTeamRecords } from "./use-team-records";
 import { TEAM_STATUS } from "./status";
 import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
 import { TeamManagementView } from "./management-panel";
+import { detailsPanelScrollTarget } from "./management-logic";
+import { useReducedMotion } from "../reduced-motion";
 import { allUsedRolesRetained, canEditTeamConfiguration, roleInUse } from "./management-logic";
 import { TeamProposalOverview } from "./proposal-overview";
 import { aiModelLabels, launchFacts, limitsSummary, roleSummaryParts } from "./proposal-logic";
@@ -93,6 +95,15 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const [selectedId, setSelectedId] = useState<string | null>(scope.teamId);
   const scrollRef = useRef<NativeScrollView>(null);
   useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
+  // Where the management view starts in the scroll content, and how far the page is scrolled, so a
+  // details panel opened from far down the map can be scrolled into view on native wide screens.
+  const managementTop = useRef(0);
+  const scrollOffset = useRef(0);
+  const reducedMotion = useReducedMotion();
+  const revealDetails = (y: number) => {
+    const target = detailsPanelScrollTarget(scrollOffset.current, managementTop.current + y, SPACE.lg);
+    if (target !== null) scrollRef.current?.scrollTo({ y: target, animated: !reducedMotion });
+  };
   const [view, setView] = useState<"management" | "configuration">(props.params.view === "configuration" ? "configuration" : "management");
   const [draftId] = useState(newTeamId);
   const [originAgentId, setOriginAgentId] = useState(scope.teamId ? undefined : scope.originAgentId);
@@ -188,10 +199,13 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 920, alignSelf: "center" }}>
       {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
-        <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}>
+        <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}
+          scrollEventThrottle={64} onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
           {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
+          <View onLayout={event => { managementTop.current = event.nativeEvent.layout.y; }}>
           <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
-            onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} />
+            onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} onRevealDetails={revealDetails} />
+          </View>
         </KeyboardScrollView>
       </View>}
       {selectedId !== null && selected === null

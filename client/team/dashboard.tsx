@@ -149,7 +149,7 @@ function RoleGroupCard({ role, members, p, compact = false, selected = false, on
   const [hovered, setHovered] = useState(false);
   const counts = teamRoleGroupCounts(members.map(({ session }) => session));
   const sessions = t("roleGroupSessions", { n: members.length });
-  const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
+  const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.idle ? t("roleGroupIdle", { n: counts.idle }) : ""].filter(Boolean).join(" · ");
   const strong = focused || selected;
   return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={[role.name, sessions, summary].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
