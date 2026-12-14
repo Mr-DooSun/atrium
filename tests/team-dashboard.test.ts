@@ -174,7 +174,7 @@ test("map measures container width, renders live nodes, and opens exact selectio
   const { TeamMap } = loadClient<typeof import("../client/team/dashboard.tsx")>("client/team/dashboard.tsx", [], {
     react,
     modules: {
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [], useSettings: () => ({ status: "ready", values: { view: "detailed" }, revision: "r", save: async () => true }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
       "./dashboard-logic": graphLogic, "./status": status,
       "../provider-icons": { providerMark: () => null }, "./strings": {},
@@ -214,7 +214,7 @@ test("the lead's map card uses its height like a member's: the team goal under i
   const { NodeCard } = loadClient<any>("client/team/dashboard.tsx", ["NodeCard"], {
     react,
     modules: {
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [], useSettings: () => ({ status: "loading" }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
       "./dashboard-logic": graphLogic, "./status": status,
       "../provider-icons": { providerMark: () => null }, "./strings": {},
@@ -232,7 +232,7 @@ test("the lead's map card uses its height like a member's: the team goal under i
 test("the map draws a role group as a flat role card that opens the role, with its sessions under it", () => {
   const { react, mount } = createReact();
   const modules = {
-    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }), useAgents: () => [] },
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }), useAgents: () => [], useSettings: () => ({ status: "loading" }) },
     "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
     "./dashboard-logic": graphLogic, "./status": status,
     "../provider-icons": { providerMark: () => null }, "./strings": {}, "./sidebar-logic": sidebarLogic,
@@ -302,7 +302,7 @@ test("room for subagent lines under a card pushes later cards down; no card, blo
 test("the map hangs a live session's running subagents under its card, opening its conversation; none for others", () => {
   const { react, mount } = createReact();
   const modules = {
-    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [] },
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [], useSettings: () => ({ status: "loading" }) },
     "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
     "./dashboard-logic": graphLogic, "./status": status,
     "../provider-icons": { providerMark: () => null }, "./strings": {}, "./sidebar-logic": sidebarLogic,

@@ -1,8 +1,102 @@
-import { ActivityIndicator, View } from "react-native";
+// Live activity marks shared by the team map, the team list and the sidebar's mini map
+// (docs/design/team-live-view.md §6). Callers pick colors and which items may move
+// (`pickAnimated` with their screen's `MOTION_BUDGET`); these only draw.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, View } from "react-native";
+import { edgePath, MOTION_MS, pathStops, type EdgeSegment } from "./dashboard-logic";
 
 /** Native and web spinner, drawn in the small space of a status marker. */
 export function TeamGeneratingIndicator({ color }: { color: string }) {
   return <View testID="team-generating-spinner" style={{ width: 13, height: 13, alignItems: "center", justifyContent: "center" }}>
     <ActivityIndicator accessible={false} size="small" color={color} style={{ transform: [{ scale: 0.65 }] }} />
   </View>;
+}
+
+type MotionQuery = { matches: boolean; addEventListener?(type: "change", listener: (event: { matches: boolean }) => void): void;
+  removeEventListener?(type: "change", listener: (event: { matches: boolean }) => void): void };
+
+/** The system's "reduce motion" setting, kept current: the browser's prefers-reduced-motion on the
+ * web, the accessibility setting on iOS and Android. False until it is known. */
+export function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const matchMedia = (globalThis as { matchMedia?: (query: string) => MotionQuery }).matchMedia;
+      const query = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+      if (!query) return;
+      setReduced(query.matches);
+      const change = (event: { matches: boolean }) => setReduced(event.matches);
+      query.addEventListener?.("change", change);
+      return () => query.removeEventListener?.("change", change);
+    }
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().then(value => { if (alive) setReduced(value); }, () => {});
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", value => setReduced(!!value));
+    return () => { alive = false; subscription?.remove(); };
+  }, []);
+  return reduced;
+}
+
+const nativeDriver = Platform.OS !== "web";
+
+/** A state dot. Running draws the running ring (the sidebar's shape: a quarter arc on a faint track
+ * around a dot); it turns only when `animate`, otherwise the arc stands still and still reads as
+ * running. Not running: a filled dot. `size` is the square it takes (default 14). */
+export function LiveDot({ color, running, animate, size = 14 }: { color: string; running: boolean; animate: boolean; size?: number }) {
+  const spin = useRef(new Animated.Value(0)).current;
+  const spinning = running && animate;
+  useEffect(() => {
+    if (!spinning) { spin.setValue(0); return; }
+    const loop = Animated.loop(Animated.timing(spin, { toValue: 1, duration: MOTION_MS.spin, easing: Easing.linear, useNativeDriver: nativeDriver }));
+    loop.start();
+    return () => loop.stop();
+  }, [spin, spinning]);
+  const ring = Math.max(6, size - 2);
+  const dot = Math.max(4, Math.round(size * (running ? 0.43 : 0.57)));
+  const circle = { width: ring, height: ring, borderRadius: ring / 2, borderWidth: 1.5 } as const;
+  return <View testID={running ? (spinning ? "live-dot-spinning" : "live-dot-still") : "live-dot"} pointerEvents="none"
+    style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+    {running && <View style={{ ...circle, position: "absolute", borderColor: color, opacity: 0.3 }} />}
+    {running && <Animated.View style={{ position: "absolute", width: ring, height: ring,
+      transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }}>
+      <View style={{ ...circle, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />
+    </Animated.View>}
+    <View style={{ width: dot, height: dot, borderRadius: dot / 2, backgroundColor: color }} />
+  </View>;
+}
+
+const FLOW_DOT = 5;
+
+/** One parent→child connection drawn from thin boxes (`segments`, parent end first, in the parent
+ * view's coordinates). Running: thicker and stronger. Running and `animate`: a small dot travels
+ * along it from parent to child, then rests. */
+export function LiveEdge({ segments, color, running, animate }: { segments: readonly EdgeSegment[]; color: string; running: boolean; animate: boolean }) {
+  const thin = running ? 3 : 2;
+  const flowing = running && animate && segments.length > 0;
+  const key = segments.map(({ x, y, width, height }) => [x, y, width, height].join(",")).join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` spells out `segments`.
+  const path = useMemo(() => edgePath(segments), [key]);
+  const travel = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!flowing || path.length < 2) { travel.setValue(0); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(travel, { toValue: 1, duration: MOTION_MS.flow, easing: Easing.inOut(Easing.quad), useNativeDriver: nativeDriver }),
+      Animated.delay(MOTION_MS.flowRest),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [travel, flowing, path]);
+  const stops = pathStops(path);
+  const offset = thin / 2 - FLOW_DOT / 2;
+  return <>
+    {segments.map(({ x, y, width, height }, index) => <View key={index} pointerEvents="none" style={{ position: "absolute", left: x, top: y,
+      width: width <= 1 ? thin : width, height: height <= 1 ? thin : height, backgroundColor: color, opacity: running ? 0.9 : 0.46 }} />)}
+    {flowing && path.length >= 2 && <Animated.View testID="live-edge-flow" pointerEvents="none" style={{ position: "absolute", left: 0, top: 0,
+      width: FLOW_DOT, height: FLOW_DOT, borderRadius: FLOW_DOT / 2, backgroundColor: color,
+      opacity: travel.interpolate({ inputRange: [0, 0.08, 0.92, 1], outputRange: [0, 1, 1, 0] }),
+      transform: [
+        { translateX: travel.interpolate({ inputRange: stops, outputRange: path.map(point => point.x + offset) }) },
+        { translateY: travel.interpolate({ inputRange: stops, outputRange: path.map(point => point.y + offset) }) },
+      ] }} />}
+  </>;
 }
