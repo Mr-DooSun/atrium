@@ -1,6 +1,7 @@
 // Subagent rows in the sidebar, without React: folding the `sidebar.subagents` stream into one
 // summary per parent agent, finding a row's summary, what a row says, and whether a folded row
 // hides running subagents. Subagents are never tree nodes; they hang off their parent agent's row.
+import type { AgentRef } from "@getpaseo/plugin/client";
 import type { SubagentRow, SubagentSummary } from "../shared/subagents/rpc";
 import type { TreeNode } from "../shared/tree";
 
@@ -141,4 +142,58 @@ export function subagentsRunningUnder(
   if (own && running(own)) return true;
   for (const key of descendantAgents(node)) if (running(key)) return true;
   return false;
+}
+
+export type SoloNode = { kind: "soloChildren" | "soloSubagents" | "soloBackground"; count: number };
+
+const CHILD_GROUP = "children:";
+const WORK_GROUP = "work:";
+
+/** One useAgents projection. A running child can also own work under its own row.
+ * Group by count so changes are observable even when the agent refs stay the same. */
+export function soloActivityGroups(
+  agent: { background: boolean; parentAgent?: { key: string } | null; backgroundWork?: { count?: number } },
+  activeTurn: boolean,
+): string[] {
+  if (agent.background) return [];
+  const keys: string[] = [];
+  if (activeTurn && agent.parentAgent?.key) keys.push(CHILD_GROUP + agent.parentAgent.key);
+  const count = agent.backgroundWork?.count ?? 0;
+  if (Number.isSafeInteger(count) && count > 0) keys.push(WORK_GROUP + count);
+  return keys;
+}
+
+/** Rebuild from current refs so an ended task or detached child leaves no stale marker.
+ * Only the provider feed needs the own-host restriction. Paseo refs are host-qualified. */
+export function soloActivityByParent(
+  agents: readonly AgentRef[],
+  groups: readonly { key: string; items: readonly AgentRef[] }[],
+  summaries: SubagentMap,
+  ownHost: string | null,
+  isTeamAgent?: (agent: AgentRef) => boolean,
+): Map<string, SoloNode[]> {
+  const children = new Map<string, number>();
+  const work = new Map<string, number>();
+  for (const group of groups) {
+    if (group.key.startsWith(CHILD_GROUP)) {
+      children.set(group.key.slice(CHILD_GROUP.length), group.items.length);
+    } else if (group.key.startsWith(WORK_GROUP)) {
+      const count = Number(group.key.slice(WORK_GROUP.length));
+      for (const ref of group.items) work.set(ref.key, count);
+    }
+  }
+  const result = new Map<string, SoloNode[]>();
+  for (const agent of agents) {
+    if (isTeamAgent?.(agent)) continue;
+    const summary = summaryForAgent(summaries, agent, ownHost);
+    const nodes: SoloNode[] = [];
+    const sessions = children.get(agent.key) ?? 0;
+    const running = Math.max(summary?.runningTotal ?? 0, summary?.running?.length ?? 0);
+    const background = work.get(agent.key) ?? 0;
+    if (sessions > 0) nodes.push({ kind: "soloChildren", count: sessions });
+    if (running > 0) nodes.push({ kind: "soloSubagents", count: running });
+    if (background > 0) nodes.push({ kind: "soloBackground", count: background });
+    if (nodes.length) result.set(agent.key, nodes);
+  }
+  return result;
 }
