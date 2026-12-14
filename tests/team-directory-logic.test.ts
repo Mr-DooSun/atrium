@@ -67,7 +67,7 @@ test("every status a list row can show is short in every language (QA-2-04, stan
 });
 
 // ── Team cards ──
-import { DIRECTORY_DOT_CAP, animatedTeamIds, summarizeTeamCard } from "../client/team/directory-logic.ts";
+import { DIRECTORY_DOT_CAP, summarizeTeamCard } from "../client/team/directory-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession, type TeamTask } from "../shared/team/model.ts";
 
@@ -130,11 +130,4 @@ test("progress counts real ledger work only: dropped tasks are left out, no ledg
   assert.equal(summarizeTeamCard(cardTeam([], [cardTask("1", { status: "dropped", dropReason: "no" })])).progress, null);
   const tasks = [cardTask("1", { status: "done" }), cardTask("2", { status: "done" }), cardTask("3"), cardTask("4", { status: "blocked" }), cardTask("5", { status: "dropped", dropReason: "no" })];
   assert.deepEqual(summarizeTeamCard(cardTeam([], tasks)).progress, { done: 2, total: 4 });
-});
-
-test("animatedTeamIds gives the first running teams the budget in list order", () => {
-  const teams = [{ id: "a", animates: true }, { id: "b", animates: false }, { id: "c", animates: true }, { id: "d", animates: true }];
-  assert.deepEqual([...animatedTeamIds(teams, 2)], ["a", "c"]);
-  assert.deepEqual([...animatedTeamIds(teams, 0)], []);
-  assert.deepEqual([...animatedTeamIds(teams, 10)], ["a", "c", "d"]);
 });

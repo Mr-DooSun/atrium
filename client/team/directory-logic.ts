@@ -129,14 +129,3 @@ export function summarizeTeamCard(team: TeamRecord): TeamCardSummary {
     progress: counted.length ? { done: counted.filter(task => task.status === "done").length, total: counted.length } : null,
   };
 }
-
-/** Which running teams may animate: the first `cap` in list order; the rest get a still dot.
- * `cap` comes from the team map's animation budget once that lands. */
-export function animatedTeamIds(teams: ReadonlyArray<{ id: string; animates: boolean }>, cap: number): Set<string> {
-  const ids = new Set<string>();
-  for (const team of teams) {
-    if (ids.size >= Math.max(0, cap)) break;
-    if (team.animates) ids.add(team.id);
-  }
-  return ids;
-}

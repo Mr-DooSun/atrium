@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useProjects, useWorkspaces, useRpc, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
@@ -13,8 +13,8 @@ import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
-import { TeamGeneratingIndicator } from "./activity-indicator";
-import { StatusRing } from "../marks";
+import { LiveDot, TeamGeneratingIndicator, useReducedMotion } from "./activity-indicator";
+import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
@@ -80,6 +80,12 @@ function Directory(props: PluginScreenProps) {
     [team.composition.name, projectName(team.projectId)].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const inCategory = (team: TeamRecord, category: Filter) => category === "all" ? teamListCategory(team) !== "ended" : teamListCategory(team) === category;
   const visible = matching.filter(team => inCategory(team, filter));
+  // Only so many running rings turn at once (and none with reduce motion); the others stand still.
+  const reduced = useReducedMotion();
+  const animatedRef = useRef<Set<string>>(new Set());
+  const animated = pickAnimated(visible.map(team => ({ id: team.id, running: teamActivity(team) === "working", changedAt: Date.parse(team.updatedAt) || undefined })),
+    { budget: MOTION_BUDGET.directory, keep: animatedRef.current, reduced });
+  useEffect(() => { animatedRef.current = animated; });
   const run = async (task: () => Promise<void>) => {
     if (busyRef.current || locked) return;
     busyRef.current = true; setBusy(true); setError(false);
@@ -185,7 +191,7 @@ function Directory(props: PluginScreenProps) {
             onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>
-              {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <StatusRing color={tone} />
+              {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <LiveDot color={tone} running animate={animated.has(team.id)} />
                 : ended ? <Icon name="Archive" size={14} color={p.muted} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone }} />}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
