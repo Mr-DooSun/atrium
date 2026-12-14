@@ -44,8 +44,8 @@ const AVATAR = 28;
 const TREE_X = SPACE.md + AVATAR / 2;
 /** The text column starts after the avatar; expanded panels line up with it. */
 const TEXT_X = AVATAR + SPACE.md;
-/** The pane beside the roster, as wide as the team map's session inspector. */
-const ROLE_PANE_WIDTH = 360;
+/** The pane beside the roster: wide enough that the host's settings rows (a 160px label basis) keep the selected profile and model readable. */
+const ROLE_PANE_WIDTH = 400;
 
 type ChipTone = "accent" | "muted" | "danger";
 function Chip({ label, icon, tone = "muted", p }: { label: string; icon?: string; tone?: ChipTone; p: Palette }) {
@@ -172,6 +172,12 @@ function ProposalRole(props: RoleProps) {
   const [open, setOpen] = useState(!!edit && !title.trim());
   // Beside a pane the row never expands in place; its selection is the pane.
   const expanded = !onSelect && open;
+  // When the pane goes away (the overview narrowed) with this role in it, the details move under the row.
+  const inPane = useRef(false);
+  useEffect(() => {
+    if (onSelect) inPane.current = selected;
+    else if (inPane.current) { inPane.current = false; setOpen(true); }
+  });
   const view = roleView(props, t);
   const { heading, note, summary, chip, subwork, subworkLabel, available, modeName, accessibleAi } = view;
   const expansionLabel = onSelect ? (selected ? t("closeDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails"))
@@ -236,7 +242,7 @@ function RoleDetailPane({ role, onClose }: { role: RoleProps; onClose(): void })
   const sticky = Platform.OS === "web" ? { position: "sticky", top: 0 } as object : {};
   return <View testID="team-role-detail-pane" accessibilityLabel={view.heading}
     style={{ width: ROLE_PANE_WIDTH, flexShrink: 0, alignSelf: "stretch", borderLeftWidth: 1, borderLeftColor: p.guide }}>
-    <View style={{ ...sticky, padding: SPACE.lg, gap: SPACE.lg }}>
+    <View style={{ ...sticky, paddingVertical: SPACE.lg, paddingHorizontal: SPACE.md, gap: SPACE.lg }}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md }}>
         <RoleAvatar leader={leader} ai={role.ai} p={p} />
         <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
@@ -316,11 +322,15 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
   useEffect(() => {
     const added = newUnnamedRole(knownRoles.current, shown.roles);
     knownRoles.current = roleIds;
-    if (added) setSelected(added);
+    if (added && pane) setSelected(added);
   });
+  // Narrowed with a role open: the row expands in place (ProposalRole), and no selection lingers to reopen the pane later.
+  useEffect(() => { if (!pane && selected !== null) setSelected(null); }, [pane, selected]);
   // Escape closes the pane, never in the middle of composing (Korean, Japanese and Chinese input).
-  const onKeyDown = (event: { key?: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number }; preventDefault?(): void; stopPropagation?(): void }) => {
-    if (event.key !== "Escape" || selection === null || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229) return;
+  // Inputs and open menus keep their own Escape (leave the field, close the menu).
+  const onKeyDown = (event: { key?: string; isComposing?: boolean; keyCode?: number; defaultPrevented?: boolean; target?: { closest?(selector: string): unknown }; nativeEvent?: { isComposing?: boolean; keyCode?: number }; preventDefault?(): void; stopPropagation?(): void }) => {
+    if (event.key !== "Escape" || selection === null || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229) return;
+    if (event.target?.closest?.('input, textarea, select, [contenteditable="true"], [role="listbox"], [role="menu"], [role="dialog"]')) return;
     setSelected(null);
     event.preventDefault?.();
     event.stopPropagation?.();
@@ -355,7 +365,8 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
       {/* Wide enough, the roster and the selected role sit side by side in one box, the pane as tall as the roster.
           No overflow clip here: it would stop the pane's content from staying in view on the web. */}
       <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, flexDirection: "row", minWidth: 0 }}>
-      <View style={{ flex: 1, minWidth: 0, paddingVertical: SPACE.xs }}>
+      <View style={{ flex: 1, minWidth: 0, paddingVertical: SPACE.xs, overflow: "hidden", borderTopLeftRadius: RADIUS.lg, borderBottomLeftRadius: RADIUS.lg,
+        ...(pane && selectedRole ? {} : { borderTopRightRadius: RADIUS.lg, borderBottomRightRadius: RADIUS.lg }) }}>
         {rows.map(({ key, role }) => <ProposalRole key={key} {...role}
           {...(pane ? { selected: selection === key, onSelect: () => setSelected(current => current === key ? null : key) } : {})} />)}
         {shown.roles.length === 0 && <View style={{ paddingVertical: SPACE.sm, paddingLeft: SPACE.md + TEXT_X, paddingRight: SPACE.md }}><Note p={p}>{t("noRoles")}</Note></View>}
@@ -374,7 +385,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
           </Pressable>
         </View>}
       </View>
-      {pane && selectedRole && <RoleDetailPane role={selectedRole.role} onClose={() => setSelected(null)} />}
+      {pane && selectedRole && <RoleDetailPane key={selectedRole.key} role={selectedRole.role} onClose={() => setSelected(null)} />}
       </View>
     </View>
     <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 12 }}>

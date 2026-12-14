@@ -147,3 +147,45 @@ test("a row beside the pane selects instead of expanding, and says so", () => {
   findAll(pane.tree(), el => el.props.accessibilityLabel === "closeDetails")[0]!.props.onPress();
   assert.ok(closed);
 });
+
+test("a role added at a narrow width expands in place and leaves no selection to open the pane later", () => {
+  const { h, props, layout, pane } = overview(true);
+  layout(500);
+  const added = form.editTeamForm({ ...composition, roles: [{ id: "new-role", name: "", instructions: "", ai, permissions: { canDelegate: false, canCreateWorktree: false } }] }).roles[0]!;
+  h.update({ ...props, editor: { ...props.editor!, form: { ...props.editor!.form, roles: [...props.editor!.form.roles, added] } } });
+  layout(900);
+  assert.equal(pane(), undefined);
+});
+
+test("narrowing with a role in the pane moves its details under its row", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], { react, modules });
+  const role = composition.roles[0]!;
+  const base = { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions, showProfile: false, catalog, p: palette };
+  const row = mount<Record<string, unknown>>(mod.ProposalRole, { ...base, selected: true, onSelect() {} });
+  const button = () => findAll(row.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
+  row.update(base);
+  assert.equal(button().accessibilityState.expanded, true);
+  assert.ok(textOf(row.tree()).includes("subwork · subworkApp"));
+});
+
+test("Escape closes the pane, but not from an input, a menu or a control that already used it", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const web = { Platform: { OS: "web" }, Pressable: "Pressable", Text: "Text", View: "View" };
+  const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], { react, modules: { ...modules, "react-native": web } });
+  const h = mount(mod.TeamProposalOverview, { composition, catalog, p: palette });
+  const root = () => findAll(h.tree(), el => el.props.testID === "team-proposal-overview")[0]!;
+  root().props.onLayout({ nativeEvent: { layout: { width: 900 } } });
+  const rows = () => findAll(h.tree(), el => typeName(el) === "ProposalRole");
+  const pane = () => findAll(h.tree(), el => typeName(el) === "RoleDetailPane")[0];
+  rows()[1]!.props.onSelect();
+  const key = (target: unknown, extra = {}) => root().props.onKeyDown({ key: "Escape", target, preventDefault() {}, stopPropagation() {}, ...extra });
+  key({ closest: (selector: string) => selector.includes("textarea") ? {} : null });
+  assert.ok(pane());
+  key({ closest: () => null }, { defaultPrevented: true });
+  assert.ok(pane());
+  key({ closest: () => null }, { isComposing: true });
+  assert.ok(pane());
+  key({ closest: () => null });
+  assert.equal(pane(), undefined);
+});

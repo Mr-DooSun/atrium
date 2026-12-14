@@ -114,8 +114,8 @@ export function launchFacts(composition: Pick<TeamComposition, "roles" | "limits
 /** The lead's key in a roster selection. Role IDs are planner-made, so the lead's key is one no ID can be. */
 export const LEADER_SELECTION = "\u0000leader";
 
-/** The narrowest overview that keeps the side pane: the pane, and a roster at least as wide as it. */
-export const ROLE_PANE_MIN_OVERVIEW = 720;
+/** The narrowest overview that keeps the side pane: the pane (400px) and a roster of at least 360px. */
+export const ROLE_PANE_MIN_OVERVIEW = 760;
 
 /** Where a role's details open: beside the roster where both fit, under the row otherwise (and before the first layout). */
 export function roleDetailLayout(width: number): "pane" | "inline" {
