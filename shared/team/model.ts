@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TEAM_GOAL_IMAGE_MAX_COUNT, TeamGoalImageRefSchema } from "./attachments";
 
 export const TeamIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
 const scopedIdSchema = z.string().min(1);
@@ -292,6 +293,8 @@ export const TeamRecordSchema = z.strictObject({
   // Evidence of an explicit primary worktree cleanup attempt; historical workspace binding is preserved.
   primaryWorktreeCleanup: z.strictObject({ workspaceId: scopedIdSchema, path: scopedIdSchema, branch: scopedIdSchema, status: z.enum(["cleaning", "deleted"]) }).optional(),
   origin: TeamOriginSchema.optional(),
+  /** Goal images saved as files at team creation. Absent when none were attached. */
+  goalImages: z.array(TeamGoalImageRefSchema).max(TEAM_GOAL_IMAGE_MAX_COUNT).optional(),
   composition: TeamCompositionSchema,
   status: TeamStatusSchema,
   planner: TeamSessionSchema.nullable(),

@@ -13,7 +13,9 @@ const busy = (agent: Agent) => !agent.archivedAt && (!["idle", "closed", "error"
   !!agent.activeTurn || !!agent.pendingPermissions.length || agent.attentionReason === "permission");
 
 /** Full daemon snapshot + owner records. No labels, UI parent adoption, or workspace co-location
- * can confer team ownership. Labels can only deny an otherwise ordinary operation. */
+ * can confer team ownership. Labels can only deny an otherwise ordinary operation.
+ * Archiving keeps the team record and its goal image paths, so the files stay with the
+ * history until the user deletes the record. */
 export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly TeamRecord[], agents: readonly Agent[], workspaces: readonly Workspace[]): TeamArchivePlan {
   const hostTeams = teams.filter(team => team.hostId === target.hostId);
   const plain = (blockedReason: TeamArchivePlan["blockedReason"] = null, agentIds: string[] = []): TeamArchivePlan => ({

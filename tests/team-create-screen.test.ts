@@ -1224,3 +1224,35 @@ test("the text-link action is still a native button, so Enter opens it from the 
     assert.equal(pressable.props.accessibilityRole, "button", `link=${link}`);
   }
 });
+
+test("goal images travel with team.create, and a refused list says so", async () => {
+  const h = setup(null, false, { noWorkspaces: true });
+  h.field("goal").onChange("Match the attached mockup");
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  const picker = h.el("GoalImagePicker", () => true)!;
+  assert.equal(picker.disabled, false);
+  picker.onUpdate((current: ReturnType<typeof form.blankGoalImages>) => form.addGoalImages(current, [{ name: "mockup.png", mimeType: "image/png", data: "AAAA" }]));
+  h.setResult({ status: "error", code: "invalid-attachment" });
+  h.action("startPlanner").onPress();
+  await flush();
+  assert.equal(h.calls[0].name, "team.create");
+  assert.deepEqual(h.calls[0].input.images, [{ name: "mockup.png", mimeType: "image/png", data: "AAAA" }]);
+  assert.equal(rpc.createTeam.input.safeParse(h.calls[0].input).success, true);
+  assert.ok(findAll(h.component.tree(), item => typeName(item) === "Note" && item.props.children === "invalidAttachment").length);
+
+  // Without images the field is left out entirely.
+  const plain = setup(null, false, { noWorkspaces: true });
+  plain.field("goal").onChange("No images");
+  plain.el("TeamAiSelect", () => true)!.onChange(ai);
+  plain.action("saveDraft").onPress();
+  await flush();
+  assert.equal("images" in plain.calls[0].input, false);
+});
+
+test("after creation the editor shows the saved images instead of the picker", () => {
+  const record = { ...planned(), goalImages: [{ name: "mockup.png", mimeType: "image/png" as const, path: "/host/team/mockup.png", bytes: 1200 }] };
+  const h = setup(record);
+  assert.equal(h.el("GoalImagePicker", () => true), undefined);
+  const saved = h.el("SavedGoalImages", () => true)!;
+  assert.deepEqual(saved.items.map((item: { name: string }) => item.name), ["mockup.png"]);
+});

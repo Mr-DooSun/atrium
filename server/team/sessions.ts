@@ -34,6 +34,7 @@ export interface TeamSessionTarget {
 export interface TeamSessionCreate extends TeamSessionTarget {
   title: string;
   prompt?: string;
+  images?: Parameters<WorkspaceHandle["agents"]["create"]>[0]["images"];
 }
 
 export interface TeamWorktreeTarget {
@@ -560,6 +561,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       title: target.title,
       ...(target.parentAgentId ? { parent: target.parentAgentId } : {}),
       ...(target.prompt === undefined ? {} : { prompt: target.prompt, clientMessageId: id }),
+      ...(target.images?.length ? { images: target.images } : {}),
       labels: {
         [teamLabelKey]: target.teamId,
         [sessionLabelKey]: target.sessionId,

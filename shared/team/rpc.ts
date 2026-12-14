@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { TEAM_GOAL_IMAGE_MAX_COUNT, TeamGoalImageSchema } from "./attachments";
 import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, TeamOriginSchema, MAX_TEAM_ORIGIN_CONTEXT } from "./model";
 
 const hostId = z.string().min(1).max(256).regex(/^\S+$/);
@@ -10,7 +11,7 @@ const scope = { hostId, projectId: scopeId };
 // Error codes travel without raw filesystem, SDK or validation details. The UI translates them.
 export const TeamRpcErrorCodeSchema = z.enum([
   "host-unavailable", "host-mismatch", "scope-unavailable", "project-missing", "workspace-missing",
-  "workspace-project-mismatch", "storage-unavailable", "storage-corrupt", "invalid-team", "not-draft",
+  "workspace-project-mismatch", "storage-unavailable", "storage-corrupt", "invalid-team", "not-draft", "invalid-attachment",
 ]);
 export type TeamRpcErrorCode = z.infer<typeof TeamRpcErrorCodeSchema>;
 const error = z.strictObject({ status: z.literal("error"), code: TeamRpcErrorCodeSchema });
@@ -40,10 +41,15 @@ export type TeamGetResult = z.infer<typeof TeamGetResultSchema>;
 export const listTeams = defineRpc({ name: "team.list", input: z.strictObject({ hostId }), output: TeamListResultSchema });
 export const getTeam = defineRpc({ name: "team.get", input: z.strictObject({ hostId, id: TeamIdSchema }), output: TeamGetResultSchema });
 
-/** A client-generated ID makes retries safe; an existing ID always returns a conflict. */
+/** A client-generated ID makes retries safe; an existing ID always returns a conflict.
+ * `images` are goal attachments; the server checks them again, writes them to files and keeps
+ * only references on the record (`TeamRecord.goalImages`). A bad list returns "invalid-attachment". */
 export const createTeam = defineRpc({
   name: "team.create",
-  input: z.strictObject({ ...scope, id: TeamIdSchema, composition: TeamCompositionSchema, origin: TeamOriginSchema.optional() }),
+  input: z.strictObject({
+    ...scope, id: TeamIdSchema, composition: TeamCompositionSchema, origin: TeamOriginSchema.optional(),
+    images: z.array(TeamGoalImageSchema).max(TEAM_GOAL_IMAGE_MAX_COUNT).optional(),
+  }),
   output: TeamMutationResultSchema,
 });
 
