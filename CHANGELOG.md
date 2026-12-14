@@ -10,7 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
-- Attach images to an Agent team goal: pick files, paste or drop up to 5 PNG, JPEG, WebP or GIF images (5 MB each, 16 MB in all) under the goal, with thumbnails, per-image removal and a notice when a limit is passed. The planner receives the images with its instructions, and the lead and every member get the saved files' paths to open. The files are kept next to the team record, not in a workspace, stay when the team is closed or archived, and are removed when the team record is deleted. Once a team with images is saved, Atrium 0.31.0 and earlier cannot read that host's team file.
+- Attach images to an Agent team goal: pick files, paste or drop up to 5 PNG, JPEG, WebP or GIF images (5 MB each, 16 MB in all) under the goal, with thumbnails and per-image removal. On the web and desktop app, an image over the size limits (up to 50 MB) is scaled down in the app to at most 2048 px on its long edge and saved as WebP (JPEG where the browser cannot write WebP) instead of being refused; an animated GIF keeps its first frame. A notice says when an image was scaled down or left out. The planner receives the images with its instructions, and the lead and every member get the saved files' paths to open. The files are kept next to the team record, not in a workspace, stay when the team is closed or archived, and are removed when the team record is deleted. Once a team with images is saved, Atrium 0.31.0 and earlier cannot read that host's team file.
 
 ## [0.31.0] - 2026-12-14
 

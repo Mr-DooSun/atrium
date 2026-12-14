@@ -20,3 +20,15 @@ Initial real-provider verification tested integration commit `2d73797`; keyboard
 The earlier attachment-button 4/5 observation was reported to the lead; the fixed build passed the pre-registered recheck above. The real-provider run retained the actual user HOME while using a temporary PASEO_HOME and an unused loopback port. The existing provider definition and login location were referenced; no credential files were copied and the actual Paseo config was not changed. The real Claude profile may retain this test conversation. All test agents were archived, the isolated daemon stopped, and its temporary home removed. An earlier attempt with a temporary HOME failed login and its planner was cancelled and archived.
 
 The desktop screenshot includes the filled goal; the desktop, mobile and limit screenshots use the fixed contain thumbnails and show the entire image text. review.png shows the earlier actual proposal and persisted image list. To limit cost and prevent answer leakage during member verification, the lead and sole member were switched to Haiku 4.5 and their instructions were edited to ask only for image reading. The actual planner initially proposed a more expensive lead and included the two codes in its proposal; those code-bearing instructions were removed before launching the member.
+
+## Follow-up: large images are scaled down (lead, `97e2b5b`)
+
+Isolated `--hold-ui` daemon on `97e2b5b`, playwright-core with installed Chrome, Korean locale.
+
+| Check | Result | Evidence / procedure |
+| --- | --- | --- |
+| Paste into the goal field | Pass | Real PNG on the clipboard, Cmd+V in the goal field: the image is attached and the goal text is unchanged. With "Attach images" focused it is attached too; a text paste goes into the goal. With nothing focused, a paste is not taken (paste is handled inside the attachment area only). |
+| Large image picked | Pass | Two 5120×2880 PNGs (31.7 MB, and 25.4 MB with transparency) picked through the file chooser: added as `big-screen.webp` 503 KB and `big-alpha.webp` 475 KB, each with the notice "…png은(는) 커서 줄여서 넣었어요." (`shrink-desktop.png`). |
+| Large image pasted | Pass | The same 31.7 MB PNG pasted from the clipboard: added as `image.webp` 503 KB. |
+| Mobile 375 | Pass | Three tiles wrap; `scrollWidth` 375 (`shrink-mobile.png`). |
+
