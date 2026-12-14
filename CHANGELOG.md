@@ -8,9 +8,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
-### Fixed
+## [0.33.0] - 2026-12-15
 
-- A session whose only background work is a heartbeat no longer shows up as an automatic team, and a team map that must zoom no longer leaves an empty band below it when the details panel is open.
+### Added
+
+- Agent teams now shows read-only maps for sessions with visible children, running subagents, or background work. Select a node to open its conversation.
 
 ### Changed
 
@@ -19,9 +21,9 @@ features or behavior changes go in a minor release (0.2.0).
 - Draw the detailed team map as a node graph that fits the whole team on one screen (left to right, top to bottom on phones), with same-role groups that open in place, zoom and drag only when nodes would get too small, and a muted color per role shared with the compact rows.
 - Spread the team role colors further apart, so neighbouring roles such as teal and sky no longer look alike in the dark theme.
 
-### Added
+### Fixed
 
-- Agent teams now shows read-only maps for sessions with visible children, running subagents, or background work. Select a node to open its conversation.
+- A session whose only background work is a heartbeat no longer shows up as an automatic team, and a team map that must zoom no longer leaves an empty band below it when the details panel is open.
 
 ## [0.32.0] - 2026-12-14
 
@@ -531,7 +533,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.33.0
 [0.32.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.32.0
 [0.31.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.31.0
 [0.30.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.30.0
