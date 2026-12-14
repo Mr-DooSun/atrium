@@ -19,7 +19,7 @@ export function useTeamSubagents(team: TeamRecord): {
   const { showSubagents } = sidebarFeatures(useSettings(sidebarSettings));
   const ownHost = useOwnHost();
   const enabled = showSubagents && ownHost !== null && ownHost === team.hostId;
-  const { map, feed } = useSubagentMap(enabled);
+  const { map, feed } = useSubagentMap(enabled ? ownHost : null);
   return {
     feed,
     subagents: session => enabled && session.agentId ? summaryForAgent(map, { id: session.agentId, hostId: team.hostId }, ownHost) : null,

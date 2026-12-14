@@ -149,7 +149,7 @@ export type CompactRow = {
   top: CompactBucket | null;
 };
 
-function countBuckets(entries: readonly TeamSessionEntry[]) {
+export function countBuckets(entries: readonly { session: { status: string } }[]) {
   const counts = COMPACT_BUCKETS.map(bucket => ({ bucket, count: entries.filter(({ session }) => compactBucket(session.status) === bucket).length }))
     .filter(({ count }) => count > 0);
   return { counts, top: counts[0]?.bucket ?? null };

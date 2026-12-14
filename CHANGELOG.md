@@ -14,6 +14,10 @@ features or behavior changes go in a minor release (0.2.0).
 - Show the team map immediately after the team summary, align wide session details with the map, and collapse background work into a count row below it.
 - Draw the detailed team map as a node graph that fits the whole team on one screen (left to right, top to bottom on phones), with same-role groups that open in place, zoom and drag only when nodes would get too small, and a muted color per role shared with the compact rows.
 
+### Added
+
+- Agent teams now shows read-only maps for sessions with visible children, running subagents, or background work. Select a node to open its conversation.
+
 ## [0.32.0] - 2026-12-14
 
 ### Added

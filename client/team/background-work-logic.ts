@@ -13,7 +13,10 @@ export type BackgroundScope = {
   workspaceId: string;
 };
 
-export type BackgroundSession = { key: string; title: string; scope: BackgroundScope };
+// Paseo reads work by host + agent. Only a managed team supplies ownership for stopping it.
+type AgentScope = Pick<BackgroundScope, "hostId" | "agentId" | "workspaceId">;
+export type BackgroundSession = { key: string; title: string; scope: BackgroundScope | AgentScope };
+const sessionId = ({ scope }: BackgroundSession) => "sessionId" in scope ? scope.sessionId : scope.agentId;
 type SessionItems = BackgroundSession & { items: readonly PaseoBackgroundItem[] };
 
 export function backgroundItemKey(item: PaseoBackgroundItem): string {
@@ -69,7 +72,7 @@ export function summarizeBackgroundWork(sessions: readonly SessionItems[], filte
     rows.sort((a, b) => a.start - b.start || compareIds(a.item.id, b.item.id));
     return rows.length ? [{ ...session, rows, start: rows[0]!.start }] : [];
   });
-  groups.sort((a, b) => a.start - b.start || compareIds(a.scope.sessionId, b.scope.sessionId));
+  groups.sort((a, b) => a.start - b.start || compareIds(sessionId(a), sessionId(b)));
   const total = counts.shell + counts.monitor;
   return { summary: total > 0 ? { ...counts, total } : null, groups };
 }

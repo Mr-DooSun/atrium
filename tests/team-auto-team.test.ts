@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { autoAgentSnapshot, detectAutoTeams } from "../client/team/auto-team-logic";
+import { summarizeAutoCard } from "../client/team/directory-logic";
+import type { SubagentSummary } from "../shared/subagents/rpc";
+
+type Snapshot = Parameters<typeof autoAgentSnapshot>[0];
+const agent = (id: string, parent: string | null = null, fields: Partial<Snapshot> = {}) => autoAgentSnapshot({
+  hostId: "host", id, workspaceId: "workspace", title: "Title " + id, status: "idle", updatedAt: "2026-12-13T00:00:00Z",
+  labels: {}, metadata: {}, background: false, backgroundWork: { count: 0 }, attentionReason: null,
+  parentAgent: parent ? { hostId: "host", id: parent } : null, parentAgentId: parent, ...fields,
+});
+const root = agent("root");
+const child = agent("one", "root");
+const detect = (...agents: ReturnType<typeof agent>[]) => detectAutoTeams(agents, new Map(), "host");
+
+test("a visible child creates a team even at rest, but unlabelled peers and ordinary running turns do not", () => {
+  assert.deepEqual(detect(root, agent("peer", null, { labels: { role: "reviewer" }, status: "running" })), []);
+  const teams = detect(child, root);
+  assert.equal(teams.length, 1);
+  assert.equal(teams[0]!.leader.id, "root");
+  assert.equal(teams[0]!.members[0]!.role, "Title one");
+  assert.equal(summarizeAutoCard(teams[0]!).activity, "idle");
+});
+
+test("an idle child keeps the team visible until the session closes, even before archival", () => {
+  assert.equal(detect(root, child).length, 1);
+  const closed = agent("one", "root", { status: "closed" });
+  assert.deepEqual(detect(root, closed), []);
+  assert.deepEqual(detect(root, closed, agent("two", "root"))[0]!.members.map(m => m.id), ["two"]);
+});
+
+test("a closed root cannot lead even with a live child and background work", () => {
+  const closed = agent("root", null, { status: "closed", backgroundWork: { count: 1 } });
+  assert.deepEqual(detect(closed, child), []);
+});
+
+test("a closed intermediate session cuts off its entire branch without promoting descendants", () => {
+  const branch = [agent("middle", "root", { status: "closed" }),
+    agent("deep", "middle", { status: "running" }), agent("leaf", "deep")];
+  assert.deepEqual(detect(root, ...branch), []);
+  assert.deepEqual(detect(root, child, ...branch)[0]!.members.map(m => m.id), ["one"]);
+});
+
+test("three direct children and nested sessions keep their parent, depth and role across workspaces", () => {
+  const teams = detect(root, agent("deep", "grandchild"), agent("grandchild", "two"), child,
+    agent("two", "root", { labels: { role: " Review " }, workspaceId: "elsewhere", status: "running" }),
+    agent("three", "root", { status: "error" }));
+  assert.equal(teams.length, 1);
+  const team = teams[0]!;
+  assert.deepEqual(team.members.map(m => [m.id, m.depth, m.parentId]), [
+    ["one", 1, "root"], ["two", 1, "root"], ["three", 1, "root"], ["grandchild", 2, "two"], ["deep", 3, "grandchild"],
+  ]);
+  assert.equal(team.members[1]!.role, "Review");
+  const { card, activity, failures } = summarizeAutoCard(team);
+  assert.deepEqual(card.dots, ["error", "running", "idle", "idle", "idle", "idle"]);
+  assert.equal(activity, "working");
+  assert.equal(failures, 1);
+  assert.equal(card.progress, null);
+  assert.equal(card.recent, null);
+});
+
+test("hidden, archived, and Atrium-owned sessions cannot lead, join or bridge a team", () => {
+  const excluded: Partial<Snapshot>[] = [{ archivedAt: "2026-12-14" }, { background: true }, { labels: { "atrium.team.session": "" } },
+    { labels: { "atrium.team-session-id": "s" } }, { metadata: { "atrium.team.session": {} } }];
+  for (const fields of excluded) {
+    assert.deepEqual(detect(root, agent("one", "root", fields), agent("two", "one")), []);
+    assert.deepEqual(detect(agent("root", null, fields), child), []);
+  }
+  assert.deepEqual(detect(agent("one", null, { parentAgentId: "absent" }), agent("two", "one")), []);
+  assert.deepEqual(detect(agent("one", "two"), agent("two", "one")), []);
+});
+
+test("identical ids on different hosts cannot connect, even with a foreign parent ref", () => {
+  const remote = agent("root", null, { hostId: "remote" });
+  assert.deepEqual(detect(remote, child), []);
+  assert.deepEqual(detect(root, remote, agent("two", "root", { hostId: "remote" })), []);
+  const teams = detect(root, remote, child, agent("one", "root", { hostId: "remote", parentAgent: { hostId: "remote", id: "root" } }));
+  assert.equal(new Set(teams.map(team => team.id)).size, 2);
+  for (const team of teams) assert.deepEqual(team.members.map(member => member.hostId), [team.leader.hostId]);
+});
+
+test("solo provider work uses only live own-host summaries and disappears on completion", () => {
+  const summary: SubagentSummary = { parentId: "root", runningTotal: 8, running: [], failed: [], done: null };
+  const summaries = new Map([["root", summary]]);
+  const team = detectAutoTeams([root], summaries, "host")[0]!;
+  assert.equal(team.leader.subagentCount, 8);
+  assert.equal(summarizeAutoCard(team).activity, "working");
+  assert.equal(summarizeAutoCard(team).card.memberCount, 1);
+  assert.deepEqual(detectAutoTeams([root], summaries, "other"), []);
+  assert.deepEqual(detectAutoTeams([root], summaries, null), []);
+  summaries.set("root", { ...summary, runningTotal: 0, done: { completed: 8, failed: 0, lastAt: "now" } });
+  assert.deepEqual(detectAutoTeams([root], summaries, "host"), []);
+});
+
+test("background work alone qualifies an idle root only while the count is positive", () => {
+  const solo = (count: number) => detect(agent("root", null, { backgroundWork: { count } }));
+  assert.equal(solo(2)[0]!.leader.backgroundCount, 2);
+  assert.equal(summarizeAutoCard(solo(1)[0]!).activity, "working");
+  for (const count of [0, -1, 1.5]) assert.deepEqual(solo(count), []);
+});

@@ -39,8 +39,17 @@ export function summaryForAgent(
   return map.get(agent.id) ?? null;
 }
 
+export function runningSubagentCount(summary: SubagentSummary | null | undefined): number {
+  return Math.max(summary?.runningTotal ?? 0, summary?.running?.length ?? 0);
+}
+
+export function backgroundCount(agent: { backgroundWork?: { count?: number } }): number {
+  const count = agent.backgroundWork?.count ?? 0;
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 export function hasRunningSubagents(summary: SubagentSummary | null | undefined): boolean {
-  return !!summary && (summary.runningTotal > 0 || summary.running.length > 0);
+  return runningSubagentCount(summary) > 0;
 }
 
 /** How many running subagents have no row of their own ("외 N개 실행 중"); 0 when all are drawn. */
@@ -158,8 +167,8 @@ export function soloActivityGroups(
   if (agent.background) return [];
   const keys: string[] = [];
   if (activeTurn && agent.parentAgent?.key) keys.push(CHILD_GROUP + agent.parentAgent.key);
-  const count = agent.backgroundWork?.count ?? 0;
-  if (Number.isSafeInteger(count) && count > 0) keys.push(WORK_GROUP + count);
+  const count = backgroundCount(agent);
+  if (count > 0) keys.push(WORK_GROUP + count);
   return keys;
 }
 
@@ -188,7 +197,7 @@ export function soloActivityByParent(
     const summary = summaryForAgent(summaries, agent, ownHost);
     const nodes: SoloNode[] = [];
     const sessions = children.get(agent.key) ?? 0;
-    const running = Math.max(summary?.runningTotal ?? 0, summary?.running?.length ?? 0);
+    const running = runningSubagentCount(summary);
     const background = work.get(agent.key) ?? 0;
     if (sessions > 0) nodes.push({ kind: "soloChildren", count: sessions });
     if (running > 0) nodes.push({ kind: "soloSubagents", count: running });
