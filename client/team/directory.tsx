@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useProjects, useWorkspaces, useRpc, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
+import { teamMemberFailures, teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
 import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../../shared/team/operations-rpc";
 import { palette } from "../theme";
@@ -159,6 +159,8 @@ function Directory(props: PluginScreenProps) {
       const primary = workspaceInfo.find(workspace => workspace.id === team.workspaceId && workspace.projectId === team.projectId);
       const projectAvailable = options.some(option => option.id === team.projectId);
       const state = teamDisplayState(team);
+      const failures = teamMemberFailures(team);
+      const warning = failures ? t("memberFailures", { n: failures }) : null;
       const proposal = proposalState(team);
       const activity = teamActivity(team);
       const statusLabel = t(activity === "generating" ? "statusGenerating" : proposal ?? (activity === "working" || activity === "reply" ? TEAM_ACTIVITY[activity].label : TEAM_DISPLAY_STATUS[state]));
@@ -172,7 +174,7 @@ function Directory(props: PluginScreenProps) {
       const meta = directoryMeta(projectName(team.projectId), relativeTime(at, now, locale), ended ? 0 : running, t("runningCount", { n: running }));
       return <View key={team.id} testID="team-directory-row" accessibilityRole="none" style={{ borderBottomWidth: 1, borderBottomColor: p.guide }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, new Date(at).toLocaleString(locale)].join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
+          <Pressable accessibilityRole="button" accessibilityLabel={[team.composition.name, projectName(team.projectId), statusLabel, warning, new Date(at).toLocaleString(locale)].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !projectAvailable || busy }} disabled={!projectAvailable || busy}
             onPress={() => viewTeam(team)} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>
@@ -188,7 +190,8 @@ function Directory(props: PluginScreenProps) {
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 {/* Narrow: the title keeps the whole first line and the status leads the meta line. */}
                 <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>
-                  {words && compact ? <Text style={{ color: tone }}>{shortStatus + " · "}</Text> : null}{meta.join(" · ")}
+                  {words && compact ? <Text style={{ color: tone }}>{shortStatus + " · "}</Text> : null}
+                  {warning && <Text style={{ color: p.warning }}>{warning + " · "}</Text>}{meta.join(" · ")}
                 </Text>
                 {!ended && <TeamBackgroundWorkCount team={team} p={p} />}
               </View>

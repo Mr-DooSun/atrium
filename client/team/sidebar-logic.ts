@@ -1,5 +1,5 @@
 import type { TeamMember, TeamRecord, TeamRole } from "../../shared/team/model";
-import { teamListCategory, type TeamAgentView, type TeamViewIndex, type ProjectTeamRows } from "../../shared/team/view";
+import { teamListCategory, teamMemberFailures, type TeamAgentView, type TeamViewIndex, type ProjectTeamRows } from "../../shared/team/view";
 import type { TreeNode } from "../../shared/tree";
 
 type Ref = { hostId: string; id: string };
@@ -170,6 +170,11 @@ export function projectTeamLeaderRoot(group: ProjectTeamRows, agentRefs: Readonl
 /** UI-only fold/reveal tree. Never pass this node to archive, delete or reorder operations. */
 export function mergedTeamFoldNode(leader: TreeNode, peers: readonly TreeNode[]): TreeNode {
   return peers.length ? { ...leader, children: [...leader.children, ...peers] } : leader;
+}
+
+/** The header counts affected members across this host, separately from counts of teams. */
+export function sidebarMemberFailures(teams: readonly TeamRecord[], hostId: string): number {
+  return teams.reduce((sum, team) => team.hostId === hostId ? sum + teamMemberFailures(team) : sum, 0);
 }
 
 /** Active roster counts do not include queue reservations, historical sessions or the leader. */

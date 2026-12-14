@@ -14,6 +14,10 @@ features or behavior changes go in a minor release (0.2.0).
 - Give each agent team a task ledger. The lead and members record tasks with an owner, a status, done criteria, decisions and outputs (`team_task_add`, `team_task_update`, `team_tasks`). A member can change only tasks it owns or created; the lead can change any. The lead can report the team complete only after every task is done, or dropped with a reason.
 - When a lead's or member's context is compacted, send that session one brief so it can pick up where it was: its role, the team goal, who it reports to and its tasks, and for the lead the whole ledger.
 
+### Fixed
+
+- Show failed agent team members as a separate warning in the sidebar and team directory. A team stays active while its lead and other members keep working.
+
 ## [0.30.0] - 2026-12-14
 
 ### Changed

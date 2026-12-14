@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord, type TeamSession } from "../shared/team/model";
+import { sidebarMemberFailures } from "../client/team/sidebar-logic";
 import * as status from "../client/team/status";
 import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox";
 
@@ -57,6 +58,7 @@ test("sidebar renders counts and spinner from live records, clears stale state a
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow", Icon: "Icon" },
       "./use-team-records": { useTeamRecords: () => ({ status: "ready", stream, records }) },
+      "./sidebar-logic": { sidebarMemberFailures },
       "./status": status, "../theme": { palette: () => ({ running: "blue", warning: "amber", muted: "gray" }) },
     },
   });
@@ -76,6 +78,18 @@ test("sidebar renders counts and spinner from live records, clears stale state a
   const working = findAll(h.tree().props.trailing, el => typeName(el) === "StatusRing");
   assert.equal(working.length, 1);
   assert.equal(working[0]?.props.color, "blue");
+  const failed = { ...session("failed"), roleId: "reviewer", task: "review", parentMemberId: null };
+  const partial = { ...active("running"), members: [failed] };
+  records = [partial, { ...partial, hostId: "other" }, { ...partial, status: "closed" }];
+  h.update(props);
+  assert.deepEqual(status.summarizeTeamActivity(records, "host"), [{ activity: "working", count: 1 }]);
+  assert.equal(sidebarMemberFailures(records, "host"), 1);
+  assert.deepEqual(shown(), ["team-sidebar-memberFailures"]);
+  assert.deepEqual(badges(), ["statusWorking 1, memberFailures"]);
+  assert.deepEqual(status.topTeamActivity([{ activity: "idle", count: 1 }], 2), { activity: "memberFailures", count: 2 });
+  for (const activity of ["reply", "approval", "error"] as const) {
+    assert.equal(status.topTeamActivity([{ activity, count: 1 }], 2)?.activity, activity);
+  }
   // Idle teams need nothing from the user, so the row stays quiet.
   records = [active("idle")]; h.update(props);
   assert.equal(h.tree().props.trailing, undefined);

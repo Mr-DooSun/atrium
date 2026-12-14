@@ -50,6 +50,16 @@ function client() {
   });
 }
 
+test("both project heading and merged leader show partial failures", () => {
+  const { TeamProjectHeading, TeamLeaderDetails } = client();
+  const partial = { ...team, members: [
+    { ...team.leader, id: "bad", agentId: "bad", roleId: "review", status: "failed" as const, task: "review", parentMemberId: null },
+  ] };
+  assert.equal(textOf(TeamLeaderDetails({ team: partial, checkout: null, p })), "memberFailures:1");
+  const heading = TeamProjectHeading({ team: partial, open: false, foldable: false, toggleLabel: "", onToggle() {}, p });
+  assert.match(textOf(heading), /sessionIdlememberFailures:1/);
+});
+
 test("leader annotation displays explicit team, role and session state", () => {
   const { TeamAnnotation, TeamAgentMark } = client();
   const membership = indexTeamViews([team]).byAgent("host", "lead-agent")!;
