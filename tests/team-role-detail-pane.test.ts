@@ -220,3 +220,15 @@ test("Escape closes the pane, but not from an input, a menu or a control that al
   key({ closest: () => null });
   assert.equal(pane(), undefined);
 });
+
+test("an Add role press that added nothing does not open a role that arrives later", () => {
+  const { h, props, layout, rows, pane } = overview(true);
+  layout(900);
+  rows()[1]!.props.onSelect();
+  findAll(h.tree(), el => el.props.accessibilityLabel === "addRole")[0]!.props.onPress();
+  // The press was refused: the roster re-renders unchanged.
+  h.update({ ...props });
+  const added = form.editTeamForm({ ...composition, roles: [{ id: "new-role", name: "", instructions: "", ai, permissions: { canDelegate: false, canCreateWorktree: false } }] }).roles[0]!;
+  h.update({ ...props, editor: { ...props.editor!, form: { ...props.editor!.form, roles: [...props.editor!.form.roles, added] } } });
+  assert.equal(pane()?.props.role.title, "Reviewer");
+});

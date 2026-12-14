@@ -332,7 +332,8 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
     const added = newUnnamedRole(knownRoles.current, shown.roles);
     knownRoles.current = roleIds;
     if (added && adding.current) setDisclosure(current => openRoleDisclosure(current, added, layout));
-    if (added) adding.current = false;
+    // The press counts for the next roster only: an add that changed nothing must not open a later arrival.
+    adding.current = false;
   });
   const closePane = () => {
     const key = selection;
