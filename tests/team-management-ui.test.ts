@@ -397,7 +397,8 @@ test("the header is one status line with no number cards, and a wide layout show
   assert.equal(findAll(tree(), el => el.props.accessibilityLabel === "executionState").length, 0);
   assert.ok(findAll(tree(), el => String(el.props.accessibilityLabel ?? "").startsWith("executionState · ")).length === 1);
   h.map().onSelect({ kind: "session", id: active.members[0].id });
-  const modalOpen = () => findAll(tree(), el => el.props.title === "sessions" && "open" in el.props)[0]!.props.open;
+  // The sheet is titled with what it shows: the session's role.
+  const modalOpen = () => findAll(tree(), el => el.props.title === role.name && "open" in el.props)[0]!.props.open;
   assert.equal(modalOpen(), true);
   assert.equal(findAll(tree(), el => el.props.testID === "team-session-inspector").length, 0);
   // Wide: the same card moves into a side panel and the modal stays closed.
@@ -407,4 +408,39 @@ test("the header is one status line with no number cards, and a wide layout show
   assert.equal(findAll(panel, el => typeName(el) === "SessionCard").length, 1);
   findAll(panel, el => el.props.accessibilityLabel === "closeDetails")[0]!.props.onPress();
   assert.equal(findAll(tree(), el => el.props.testID === "team-session-inspector").length, 0);
+});
+
+test("wide details sit beside the map (not the background work), keep the map's arrangement, and mark the selection", () => {
+  const active = team();
+  active.members = [active.members[0]!, { ...active.members[0]!, id: "member-2", agentId: "agent-member-2", task: "Second review" }];
+  const h = setup(active);
+  const tree = () => h.view.tree();
+  tree().props.onLayout({ nativeEvent: { layout: { width: 1200 } } });
+  // Closed: the map picks its arrangement as if the panel were open; nothing is marked.
+  assert.equal(h.map().modeReserve, graph.DETAILS_PANEL_WIDTH + graph.DETAILS_PANEL_GAP);
+  assert.equal(h.map().selected, null);
+  h.map().onSelect({ kind: "role", id: role.id });
+  assert.equal(h.map().modeReserve, 0);
+  assert.deepEqual(plain(h.map().selected), { kind: "role", id: role.id });
+  // The background work is above the row that holds the map and the panel.
+  const panel = findAll(tree(), el => el.props.testID === "team-session-inspector")[0]!;
+  const row = findAll(tree(), el => Array.isArray(el.props.children) && el.props.children.includes(panel))[0]!;
+  assert.equal(findAll(row, el => typeName(el) === "TeamBackgroundWork").length, 0);
+  assert.equal(findAll(tree(), el => typeName(el) === "TeamBackgroundWork").length, 1);
+  // The panel is titled with the role, lists its sessions, and opens one with a way back.
+  assert.ok(findAll(panel, el => el.props.accessibilityRole === "header" && el.props.children === role.name).length === 1);
+  const sessions = findAll(panel, el => el.props.testID === "team-role-sessions")[0]!;
+  const rows = findAll(sessions, el => el.props.accessibilityRole === "button");
+  assert.equal(rows.length, 2);
+  rows[1]!.props.onPress();
+  assert.deepEqual(plain(h.map().selected), { kind: "session", id: "member-2", via: role.id });
+  const back = findAll(tree(), el => el.props.testID === "team-details-back-to-role")[0]!;
+  assert.equal(back.props.accessibilityLabel, 'backToRole{"role":"Reviewer"}');
+  back.props.onPress();
+  assert.deepEqual(plain(h.map().selected), { kind: "role", id: role.id });
+  // A session opened from the map has no way back to a role.
+  h.map().onSelect({ kind: "session", id: "member-2" });
+  assert.equal(findAll(tree(), el => el.props.testID === "team-details-back-to-role").length, 0);
+  const leaderTitle = () => { h.map().onSelect({ kind: "session", id: active.leader!.id }); return findAll(tree(), el => el.props.testID === "team-session-inspector")[0]!; };
+  assert.ok(findAll(leaderTitle(), el => el.props.accessibilityRole === "header" && el.props.children === "leader").length === 1);
 });
