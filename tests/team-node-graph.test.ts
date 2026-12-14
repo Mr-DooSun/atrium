@@ -1,0 +1,374 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  MAP_DOWN_WIDTH, MAP_NODE, MAX_MAP_SCALE, MIN_READABLE_SCALE, ROLE_COLOR_COUNT, clampCamera, fitMap, groupMapItems, layoutMap,
+  mapFocusOrder, mapGroupId, panCamera, revealInCamera, roleColorSlots, zoomCamera,
+  type MapItem, type MapLayout, type MapNode, type MapRect,
+} from "../client/team/team-map-logic.ts";
+import { teamGraph, teamMapItems, teamRoleColorSlots } from "../client/team/dashboard-logic.ts";
+import { edgePath } from "../client/team/dashboard-logic.ts";
+import { palette, roleColors } from "../client/theme.ts";
+import { createTeamDraft } from "../shared/team/lifecycle.ts";
+import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
+
+// ── Fixtures ─────────────────────────────────────────────────────────
+
+const item = (id: string, parentId: string | null, groupKey: string | null, extra: Partial<MapItem> = {}): MapItem =>
+  ({ id, parentId, groupKey, status: "running", ...extra });
+/** A lead and `n` members under it, each in its own role unless `role` is given. */
+const flatTeam = (n: number, role?: string): MapItem[] =>
+  [item("lead", null, null), ...Array.from({ length: n }, (_, i) => item("m" + i, "lead", role ?? "role-" + i))];
+
+/** Wide team screen: map beside the details panel at 1440px. */
+const DESKTOP = { width: 1000, height: 600 };
+
+const inside = (a: MapRect, b: MapRect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const box = (p: MapLayout["placements"][number]): MapRect => ({ x: p.x, y: p.y, width: p.width + (p.mark?.width ?? 0), height: p.height });
+
+/** What every layout keeps: each node once, pills 28–32 tall and apart, edges that run straight
+ * from the parent's right (or bottom) to the child's left at its middle without crossing another pill. */
+function assertSound(layout: MapLayout, nodes: readonly MapNode[]) {
+  assert.deepEqual(layout.placements.map(p => p.node.id).sort(), nodes.map(node => node.id).sort());
+  const byId = new Map(layout.placements.map(p => [p.node.id, p]));
+  for (const p of layout.placements) {
+    assert.ok(p.height >= 28 && p.height <= 32, "pill height");
+    assert.ok(p.x >= 0 && p.y >= 0 && p.x + box(p).width <= layout.width && p.y + p.height <= layout.height, "within the layout");
+  }
+  for (let i = 0; i < layout.placements.length; i++) for (let j = i + 1; j < layout.placements.length; j++) {
+    assert.ok(!inside(box(layout.placements[i]!), box(layout.placements[j]!)), `${layout.placements[i]!.node.id} overlaps ${layout.placements[j]!.node.id}`);
+  }
+  const linked = nodes.filter(node => node.parentId && byId.has(node.parentId) && node.parentId !== node.id);
+  assert.deepEqual(layout.edges.map(edge => edge.childId).sort(), linked.map(node => node.id).sort());
+  for (const edge of layout.edges) {
+    const parent = byId.get(edge.parentId)!;
+    const child = byId.get(edge.childId)!;
+    assert.equal(child.node.parentId, edge.parentId);
+    for (const s of edge.segments) assert.ok(s.width === 1 || s.height === 1, "straight runs");
+    const points = edgePath(edge.segments);
+    const end = points.at(-1)!;
+    assert.deepEqual(end, { x: child.x, y: child.y + child.height / 2 }, "ends at the child's left middle");
+    const start = points[0]!;
+    if (layout.direction === "right") assert.deepEqual(start, { x: parent.x + box(parent).width, y: parent.y + parent.height / 2 });
+    else assert.equal(start.y, parent.y + parent.height);
+    for (const other of layout.placements) {
+      if (other === parent || other === child) continue;
+      for (const s of edge.segments) assert.ok(!inside(s, box(other)), `edge ${edge.parentId}>${edge.childId} crosses ${other.node.id}`);
+    }
+  }
+}
+
+// ── Grouping ─────────────────────────────────────────────────────────
+
+test("same-role siblings become one role ×N node; open, it keeps its members after it", () => {
+  const items = [...flatTeam(0), item("a", "lead", "review"), item("b", "lead", "review", { subagents: 2 }), item("c", "lead", "review", { status: "failed" }),
+    item("d", "lead", "design"), item("a1", "a", "test")];
+  const closed = groupMapItems(items);
+  const group = mapGroupId("lead", "review");
+  assert.deepEqual(closed.map(node => node.id), ["lead", group, "d", "a1"]);
+  const node = closed[1]!;
+  assert.ok(node.kind === "group");
+  assert.deepEqual(node.members.map(member => member.id), ["a", "b", "c"]);
+  assert.equal(node.subagents, 2);
+  assert.equal(node.expanded, false);
+  // What a member of a closed group started hangs from the group.
+  assert.equal(closed.find(n => n.id === "a1")!.parentId, group);
+
+  const open = groupMapItems(items, new Set([group]));
+  assert.deepEqual(open.map(n => [n.id, n.parentId]), [["lead", null], [group, "lead"], ["a", group], ["b", group], ["c", group], ["d", "lead"], ["a1", "a"]]);
+  assertSound(layoutMap(open, "right"), open);
+});
+
+test("one role under several parents groups per parent, never across parents", () => {
+  const items = [item("lead", null, null), item("x", "lead", "lead-role"), item("y", "lead", "other"),
+    item("x1", "x", "review"), item("x2", "x", "review"), item("y1", "y", "review"), item("y2", "y", "review"), item("y3", "y", "review")];
+  const nodes = groupMapItems(items);
+  const groups = nodes.filter(node => node.kind === "group");
+  assert.deepEqual(groups.map(g => [g.parentId, g.kind === "group" ? g.members.length : 0]), [["x", 2], ["y", 3]]);
+  assertSound(layoutMap(nodes, "right"), nodes);
+});
+
+test("the lead, unheld roles, ended ancestors and lone members are never grouped", () => {
+  const items = [item("lead", null, null), item("w1", "lead", "review", { waiting: true }), item("w2", "lead", "review", { waiting: true }),
+    item("old", "lead", "review", { historical: true }), item("live", "lead", "review")];
+  assert.ok(groupMapItems(items).every(node => node.kind === "item"));
+});
+
+// ── Layout and fitting ───────────────────────────────────────────────
+
+for (const n of [1, 5, 12, 30]) test(`a team of ${n} fits the wide map readably, left to right`, () => {
+  for (const nodes of [groupMapItems(flatTeam(n)), groupMapItems(flatTeam(n, "same"))]) {
+    const fit = fitMap(nodes, DESKTOP);
+    assert.equal(fit.layout.direction, "right");
+    assert.equal(fit.fallback, false);
+    assert.equal(fit.zoomable, false, "no zoom needed");
+    assert.ok(fit.fitScale >= MIN_READABLE_SCALE && fit.fitScale <= 1);
+    assert.ok(fit.layout.width * fit.fitScale <= DESKTOP.width + 0.5 && fit.layout.height * fit.fitScale <= DESKTOP.height + 0.5, "whole team in the box");
+    assert.ok(fit.boxHeight <= DESKTOP.height);
+    assertSound(fit.layout, nodes);
+    const lead = fit.layout.placements.find(p => p.node.id === "lead")!;
+    for (const p of fit.layout.placements) if (p !== lead) assert.ok(p.x > lead.x, "members right of the lead");
+  }
+});
+
+test("a small team stays one column at full size, centred", () => {
+  const fit = fitMap(groupMapItems(flatTeam(5)), DESKTOP);
+  assert.equal(fit.fitScale, 1);
+  assert.equal(fit.layout.rows, 5);
+  assert.equal(new Set(fit.layout.placements.filter(p => p.depth === 1).map(p => p.x)).size, 1);
+  assert.equal(fit.camera.x, Math.round((DESKTOP.width - fit.layout.width) / 2));
+  assert.equal(fit.boxHeight, fit.layout.height, "the box is as tall as the map, not the screen");
+  // The lead sits level with the middle of its members.
+  const lead = fit.layout.placements.find(p => p.node.id === "lead")!;
+  const members = fit.layout.placements.filter(p => p.depth === 1);
+  assert.equal(lead.y + lead.height / 2, (members[0]!.y + members.at(-1)!.y) / 2 + MAP_NODE.height / 2);
+});
+
+test("thirty members wrap into columns reached by a bus, keeping edges clear of pills", () => {
+  const nodes = groupMapItems(flatTeam(30));
+  const fit = fitMap(nodes, DESKTOP);
+  assert.ok(fit.layout.rows < 30);
+  assert.ok(new Set(fit.layout.placements.filter(p => p.depth === 1).map(p => p.x)).size > 1);
+  assertSound(fit.layout, nodes);
+});
+
+test("depth 3: lead → member → member's member → its member, one column per depth", () => {
+  const items = [item("lead", null, null), item("a", "lead", "plan"), item("b", "lead", "docs"),
+    item("a1", "a", "build"), item("a2", "a", "build"), item("a1x", "a1", "test", { subagents: 3 }), item("b1", "b", "test")];
+  for (const expanded of [new Set<string>(), new Set([mapGroupId("a", "build")])]) {
+    const nodes = groupMapItems(items, expanded);
+    const layout = fitMap(nodes, DESKTOP).layout;
+    assertSound(layout, nodes);
+    const at = (id: string) => layout.placements.find(p => p.node.id === id)!;
+    assert.equal(at("lead").depth, 0);
+    assert.equal(at("a").depth, 1);
+    assert.equal(at("a1x").depth, expanded.size ? 4 : 3, "under the group, or under its member when open");
+    assert.ok(at("lead").x < at("a").x);
+    // The subagent mark sits right of its pill, and the edge out of a parent starts after it.
+    assert.deepEqual(at("a1x").mark, { x: at("a1x").x + at("a1x").width, y: at("a1x").y, width: MAP_NODE.mark, height: MAP_NODE.height });
+    const columnXs = new Map<number, Set<number>>();
+    for (const p of layout.placements) columnXs.set(p.depth, (columnXs.get(p.depth) ?? new Set()).add(p.x));
+    for (const xs of columnXs.values()) assert.equal(xs.size, 1, "one column per depth");
+  }
+});
+
+test("a parent with both branches and many leaves stacks branches, then leaf columns, without crossings", () => {
+  const items = [item("lead", null, null), item("a", "lead", "plan"), item("a1", "a", "x"), item("a2", "a1", "y"),
+    ...Array.from({ length: 14 }, (_, i) => item("l" + i, "lead", "leaf" + i))];
+  const nodes = groupMapItems(items);
+  for (const rows of [Infinity, 7, 5, 3, 1]) assertSound(layoutMap(nodes, "right", rows), nodes);
+});
+
+test("corrupt parent links (a cycle, a missing parent) still draw every node", () => {
+  const nodes = groupMapItems([item("a", "b", null), item("b", "a", null), item("c", "missing", null), item("d", "d", null)]);
+  for (const direction of ["right", "down"] as const) {
+    const layout = layoutMap(nodes, direction, direction === "down" ? 400 : Infinity);
+    assert.deepEqual(layout.placements.map(p => p.node.id).sort(), ["a", "b", "c", "d"]);
+  }
+});
+
+test(`below ${MAP_DOWN_WIDTH}px the map runs top to bottom, pills as wide as the box`, () => {
+  const items = [item("lead", null, null), item("a", "lead", "plan"), item("a1", "a", "build", { subagents: 1 }), item("a1x", "a1", "test"), item("b", "lead", "docs")];
+  const nodes = groupMapItems(items);
+  const fit = fitMap(nodes, { width: 358, height: 600 });
+  assert.equal(fit.layout.direction, "down");
+  assert.equal(fit.fallback, false);
+  assert.equal(fit.fitScale, 1);
+  assert.deepEqual(fit.layout.placements.map(p => p.node.id), ["lead", "a", "a1", "a1x", "b"], "branch order");
+  for (const p of fit.layout.placements) {
+    assert.equal(p.x, p.depth * MAP_NODE.indent);
+    assert.equal(p.x + p.width + MAP_NODE.mark, 358, "pill and mark room fill the width");
+  }
+  assert.deepEqual(fit.camera, { scale: 1, x: 0, y: 0 });
+  assertSound(fit.layout, nodes);
+  // Thirty members grow downward; the page scrolls rather than the map shrinking.
+  const tall = fitMap(groupMapItems(flatTeam(30)), { width: 390, height: 600 });
+  assert.equal(tall.fitScale, 1);
+  assert.equal(tall.boxHeight, tall.layout.height);
+});
+
+test("top to bottom never shrinks labels: a tree too deep for the width falls back to the compact rows", () => {
+  // A phone (390px screen, 358px map): depth 3 at full size, pills no narrower than their least width.
+  const items = [item("lead", null, null), item("a", "lead", "a"), item("b", "a", "b"), item("c", "b", "c")];
+  const phone = fitMap(groupMapItems(items), { width: 358, height: 600 });
+  assert.equal(phone.fallback, false);
+  assert.equal(phone.fitScale, 1);
+  assert.equal(phone.camera.scale, 1);
+  assert.ok(phone.layout.placements.every(p => p.width >= MAP_NODE.minWidth));
+  // Each level takes 24px; at 358px the eighth level still fits, the ninth does not.
+  const chain = (depth: number) => groupMapItems([item("n0", null, null), ...Array.from({ length: depth }, (_, i) => item("n" + (i + 1), "n" + i, "r" + i))]);
+  assert.equal(fitMap(chain(8), { width: 358, height: 600 }).fallback, false);
+  const deep = fitMap(chain(9), { width: 358, height: 600 });
+  assert.equal(deep.fallback, true);
+  assert.equal(deep.fitScale, 1, "never scaled below full size");
+  assert.equal(fitMap(chain(4), { width: 150, height: 600 }).fallback, true);
+  assert.equal(fitMap(chain(1), { width: 0, height: 600 }).fallback, true, "unmeasured");
+});
+
+test("the arrangement follows modeWidth, so opening the details panel only rescales", () => {
+  const nodes = groupMapItems(flatTeam(30));
+  const closed = fitMap(nodes, { width: 1380, height: 600 }, 996);
+  const open = fitMap(nodes, { width: 996, height: 600 }, 996);
+  assert.equal(closed.layout.rows, open.layout.rows);
+  assert.deepEqual(closed.layout.placements.map(p => [p.x, p.y]), open.layout.placements.map(p => [p.x, p.y]));
+  // A modeWidth under the down width picks top to bottom for both.
+  assert.equal(fitMap(nodes, { width: 900, height: 600 }, 500).layout.direction, "down");
+});
+
+// ── Zoom and pan ─────────────────────────────────────────────────────
+
+test("zoom and pan turn on only when fitting would make nodes unreadable", () => {
+  const nodes = groupMapItems(flatTeam(30));
+  const small = { width: 600, height: 300 };
+  const fit = fitMap(nodes, small);
+  assert.equal(fit.zoomable, true);
+  assert.ok(fit.fitScale < MIN_READABLE_SCALE);
+  assert.equal(fit.boxHeight, small.height, "the box keeps its height to pan in");
+  // "Show all" is the starting camera: the whole map, centred.
+  assert.ok(fit.layout.width * fit.camera.scale <= small.width + 0.5 && fit.layout.height * fit.camera.scale <= small.height + 0.5);
+  assert.ok(fit.camera.x >= 0 && fit.camera.y >= 0);
+  assert.equal(fitMap(nodes, DESKTOP).zoomable, false);
+});
+
+test("the camera stays in bounds: scale between fit and max, edges never pulled inside the box", () => {
+  const content = { width: 908, height: 402 };
+  const view = { width: 600, height: 300 };
+  const min = 0.66;
+  // Out-of-range scales are clamped.
+  assert.equal(clampCamera({ scale: 9, x: 0, y: 0 }, content, view, min).scale, MAX_MAP_SCALE);
+  assert.equal(clampCamera({ scale: 0.1, x: 0, y: 0 }, content, view, min).scale, min);
+  // At scale 1 the map is larger than the box: it may move only until its far edge meets the box's.
+  const far = clampCamera({ scale: 1, x: -5000, y: -5000 }, content, view, min);
+  assert.deepEqual(far, { scale: 1, x: view.width - content.width, y: view.height - content.height });
+  const near = clampCamera({ scale: 1, x: 300, y: 300 }, content, view, min);
+  assert.deepEqual(near, { scale: 1, x: 0, y: 0 });
+  // Smaller than the box along an axis: centred there, whatever the drag.
+  const wide = clampCamera({ scale: 1, x: -100, y: 50 }, { width: 908, height: 100 }, view, min);
+  assert.deepEqual(wide, { scale: 1, x: -100, y: 100 });
+  // Garbage in still gives a usable camera.
+  const nan = clampCamera({ scale: Number.NaN, x: Number.NaN, y: Number.POSITIVE_INFINITY }, content, view, min);
+  assert.ok(Number.isFinite(nan.scale) && Number.isFinite(nan.x) && Number.isFinite(nan.y));
+});
+
+test("zooming keeps the point under the pointer still; panning stops at the bounds", () => {
+  const content = { width: 908, height: 402 };
+  const view = { width: 600, height: 300 };
+  const start = clampCamera({ scale: 0.66, x: 0, y: 0 }, content, view, 0.66);
+  const anchor = { x: 300, y: 150 };
+  const mapPoint = { x: (anchor.x - start.x) / start.scale, y: (anchor.y - start.y) / start.scale };
+  const zoomed = zoomCamera(start, 1.25, anchor, content, view, 0.66);
+  assert.ok(Math.abs(zoomed.scale - 0.825) < 1e-9);
+  assert.ok(Math.abs(mapPoint.x * zoomed.scale + zoomed.x - anchor.x) <= 1, "x stays under the pointer");
+  assert.ok(Math.abs(mapPoint.y * zoomed.scale + zoomed.y - anchor.y) <= 1, "y stays under the pointer");
+  // Zooming out past "Show all" stops there.
+  assert.equal(zoomCamera(zoomed, 0.1, anchor, content, view, 0.66).scale, 0.66);
+  assert.equal(zoomCamera(zoomed, 100, anchor, content, view, 0.66).scale, MAX_MAP_SCALE);
+  const panned = panCamera({ scale: 1, x: 0, y: 0 }, -50, -20, content, view, 0.66);
+  assert.deepEqual(panned, { scale: 1, x: -50, y: -20 });
+  assert.deepEqual(panCamera(panned, 10_000, 10_000, content, view, 0.66), { scale: 1, x: 0, y: 0 });
+});
+
+test("keyboard focus on a node off screen moves the camera just enough to show it", () => {
+  const content = { width: 908, height: 402 };
+  const view = { width: 600, height: 300 };
+  const camera = { scale: 1, x: 0, y: 0 };
+  const rect = { x: 700, y: 350, width: 176, height: 30 };
+  const shown = revealInCamera(camera, rect, content, view, 0.66);
+  assert.ok(rect.x + shown.x >= 0 && rect.x + rect.width + shown.x <= view.width);
+  assert.ok(rect.y + shown.y >= 0 && rect.y + rect.height + shown.y <= view.height);
+  assert.deepEqual(revealInCamera(camera, { x: 10, y: 10, width: 176, height: 30 }, content, view, 0.66), camera, "already visible");
+});
+
+test("Tab goes through the map branch by branch, parents first", () => {
+  const items = [item("lead", null, null), item("a", "lead", "x"), item("b", "lead", "y"), item("a1", "a", "z"), item("b1", "b", "z")];
+  const layout = fitMap(groupMapItems(items), DESKTOP).layout;
+  assert.deepEqual(mapFocusOrder(layout).map(node => node.id), ["lead", "a", "a1", "b", "b1"]);
+});
+
+// ── Role colors ──────────────────────────────────────────────────────
+
+test("role colors go by first appearance, start over after six, and skip the lead", () => {
+  const slots = roleColorSlots([null, "a", "b", "a", "", undefined, "c", "d", "e", "f", "g", "h"]);
+  assert.deepEqual([...slots], [["a", 0], ["b", 1], ["c", 2], ["d", 3], ["e", 4], ["f", 5], ["g", 0], ["h", 1]]);
+  assert.equal(ROLE_COLOR_COUNT, 6);
+});
+
+const toLinear = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const luminance = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map(at => toLinear(parseInt(hex.slice(at, at + 2), 16)));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x! + 0.05) / (y! + 0.05); };
+const theme = (surface0: string) => ({ surface0, surface1: surface0, surface2: surface0, foreground: "#888888", foregroundMuted: "#888888", border: "#888888" }) as Parameters<typeof palette>[0];
+
+test("role colors: six distinct hues per theme, readable as lines on both backgrounds, none a status color", () => {
+  for (const background of ["#101010", "#ffffff"]) {
+    const p = palette(theme(background));
+    const colors = roleColors(p);
+    assert.equal(colors.length, ROLE_COLOR_COUNT);
+    assert.equal(new Set(colors).size, ROLE_COLOR_COUNT);
+    for (const color of colors) {
+      assert.match(color, /^#[0-9a-f]{6}$/);
+      assert.ok(contrast(color, background) >= 3, `${color} on ${background}`);
+      assert.ok(![p.running, p.danger, p.warning, p.success, p.muted].includes(color));
+    }
+  }
+  assert.notDeepEqual(roleColors(palette(theme("#101010"))), roleColors(palette(theme("#ffffff"))));
+});
+
+// ── A team record as map items ───────────────────────────────────────
+
+const ai = { providerId: "codex", modelId: "model", thinkingOptionId: null, modeId: null };
+const now = "2026-12-14T00:00:00.000Z";
+const permissions = { canDelegate: true, canCreateWorktree: false };
+const session = (id: string, status: TeamSession["status"] = "running"): TeamSession => ({ id, workspaceId: "workspace", agentId: "agent-" + id, status, ai, createdAt: now });
+const member = (id: string, roleId: string, parentMemberId: string | null = null, status: TeamSession["status"] = "running"): TeamMember =>
+  ({ ...session(id, status), roleId, task: "Task " + id, parentMemberId });
+const record = (): TeamRecord => ({
+  ...createTeamDraft({
+    id: "team", hostId: "host", workspaceId: "workspace", projectId: "project", createdAt: now,
+    composition: { name: "Team", goal: "Goal", plannerAi: ai, leaderAi: ai, leaderInstructions: "Lead", limits: { ...DEFAULT_TEAM_LIMITS },
+      roles: ["plan", "review", "docs", "design"].map(id => ({ id, name: id, instructions: id, ai, permissions })) },
+  }),
+  status: "active", leader: session("lead"),
+  members: [member("p", "plan"), member("r1", "review", "p"), member("r2", "review", "p", "failed"), member("old", "docs", null, "archived"),
+    member("o1", "docs", "old"), member("r3", "review")],
+});
+
+test("a team record becomes map items: role groups undone, unheld roles under the lead", () => {
+  const team = record();
+  const model = teamGraph(team);
+  const items = teamMapItems(team, model, id => id === "p" ? 2 : 0);
+  const byId = new Map(items.map(entry => [entry.id, entry]));
+  assert.equal(byId.get("lead")!.kind, "leader");
+  assert.equal(byId.get("lead")!.groupKey, null);
+  assert.equal(byId.get("r1")!.parentId, "p", "real parent, not teamGraph's role group");
+  assert.equal(byId.get("r1")!.groupKey, "review");
+  assert.equal(byId.get("old")!.historical, true);
+  assert.equal(byId.get("old")!.groupKey, null);
+  assert.equal(byId.get("p")!.subagents, 2);
+  assert.deepEqual(items.filter(entry => entry.waiting).map(entry => [entry.id, entry.parentId, entry.kind]), [["waiting:design", "lead", "waiting"]]);
+  // r1 and r2 share parent and role; r3 is the same role under the lead and stays apart.
+  const nodes = groupMapItems(items);
+  const groups = nodes.filter(node => node.kind === "group");
+  assert.deepEqual(groups.map(group => group.kind === "group" ? group.members.map(entry => entry.id) : []), [["r1", "r2"]]);
+  assertSound(fitMap(nodes, DESKTOP).layout, nodes);
+});
+
+test("team role colors follow the composition, so they hold as sessions come and go", () => {
+  const team = record();
+  assert.deepEqual([...teamRoleColorSlots(team)], [["plan", 0], ["review", 1], ["docs", 2], ["design", 3]]);
+  const fewer = { ...team, members: team.members.filter(entry => entry.roleId !== "plan") };
+  assert.equal(teamRoleColorSlots(fewer).get("review"), 1);
+  const stray = { ...team, members: [...team.members, member("s", "gone")] };
+  assert.equal(teamRoleColorSlots(stray).get("gone"), 4);
+});
+
+test("status changes never move or resize nodes", () => {
+  const items = [item("lead", null, null), item("a", "lead", "x"), item("b", "lead", "x"), item("c", "lead", "y", { subagents: 1 }), item("c1", "c", "z")];
+  const shape = (status: string) => {
+    const fit = fitMap(groupMapItems(items.map(entry => ({ ...entry, status }))), DESKTOP);
+    return fit.layout.placements.map(p => [p.node.id, p.x, p.y, p.width, p.height]);
+  };
+  const running = shape("running");
+  for (const status of ["failed", "blocked", "idle", "queued", "creating"]) assert.deepEqual(shape(status), running);
+});

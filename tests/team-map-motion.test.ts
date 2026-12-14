@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as graphLogic from "../client/team/dashboard-logic.ts";
-import { MOTION_BUDGET, mapMotion, motionChanges, teamGraph } from "../client/team/dashboard-logic.ts";
-import * as status from "../client/team/status.ts";
+import { MOTION_BUDGET, mapMotion, motionChanges, teamGraph, teamMapItems } from "../client/team/dashboard-logic.ts";
+import * as mapLogic from "../client/team/team-map-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
 import type { Palette } from "../client/theme.ts";
@@ -64,23 +64,32 @@ test("mapMotion: at most four flows and eight loops in all; the selected session
   assert.deepEqual(mapMotion(nodes, { reduced: true }), { flows: new Set(), pulses: new Set() });
 });
 
-function loadMap(allowed: boolean, reduced = !allowed) {
+/** react-native for the node graph: a window, a pan responder that keeps its config, no web. */
+export const graphNative = (height = 900) => new Proxy({
+  useWindowDimensions: () => ({ width: 1440, height }),
+  PanResponder: { create: (config: unknown) => ({ panHandlers: { config } }) },
+  Platform: { OS: "ios" },
+} as Record<string, unknown>, { get: (target, key) => key === "__esModule" ? true : typeof key === "string" ? target[key] ?? key : undefined });
+
+function loadGraph(allowed: boolean, reduced = !allowed) {
   const { react, mount } = createReact({ runEffects: true });
-  const { TeamMap } = loadClient<typeof import("../client/team/dashboard.tsx")>("client/team/dashboard.tsx", [], {
+  const { NodeGraph } = loadClient<typeof import("../client/team/team-map-view.tsx")>("client/team/team-map-view.tsx", [], {
     react,
     modules: {
-      "@getpaseo/plugin/client": {
-        useTranslation: () => ({ t: (key: string) => key }), useAgents: () => [],
-        useSettings: () => ({ status: "ready", values: { view: "detailed" }, revision: "r", save: async () => true }),
-      },
-      "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
-      "./dashboard-logic": graphLogic, "./status": status, "../provider-icons": { providerMark: () => null }, "./strings": {},
+      "react-native": graphNative(),
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./strings": {},
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => reduced, useMotionAllowed: () => allowed },
     },
   });
-  return { mount, TeamMap };
+  return { mount, NodeGraph };
 }
+
+/** The team's node graph items, labelled as the team screen labels them. */
+const items = (team: TeamRecord) => teamMapItems(team, teamGraph(team)).map(item => ({ ...item, label: item.role?.name ?? "Lead", statusLabel: item.status, roleColor: null }));
+const graphProps = (team: TeamRecord) => ({ items: items(team), p, isSelected: () => false, onOpen() {}, fallback: "FALLBACK" });
 
 const layoutTo = (tree: unknown, width: number) =>
   findAll(tree, el => typeName(el) === "View" && !!el.props.onLayout)[0]!.props.onLayout({ nativeEvent: { layout: { width } } });
@@ -88,41 +97,42 @@ const layoutTo = (tree: unknown, width: number) =>
 test("a map of twelve running members animates within its budget, and nothing with reduce motion", () => {
   const team = record(Array.from({ length: 12 }, (_, index) => member("m" + index, "r" + index)));
   for (const allowed of [true, false]) {
-    const { mount, TeamMap } = loadMap(allowed);
-    const map = mount(TeamMap, { team, model: teamGraph(team), p, onSelect() {} });
+    const { mount, NodeGraph } = loadGraph(allowed);
+    const map = mount(NodeGraph, graphProps(team));
     layoutTo(map.tree(), 1200);
     const flows = findAll(map.tree(), el => typeName(el) === "LiveEdge" && el.props.animate).length;
-    const pulses = findAll(map.tree(), el => typeName(el) === "NodeCard" && el.props.pulse).length;
-    assert.equal(findAll(map.tree(), el => typeName(el) === "LiveEdge").length, 12);
+    const spins = findAll(map.tree(), el => typeName(el) === "GraphPill" && el.props.spin).length;
+    // Twelve members and the two roles nobody holds.
+    assert.equal(findAll(map.tree(), el => typeName(el) === "LiveEdge").length, 14);
     if (allowed) {
       assert.equal(flows, MOTION_BUDGET.mapFlows);
-      assert.equal(flows + pulses, MOTION_BUDGET.map);
-    } else assert.equal(flows + pulses, 0);
+      assert.equal(flows + spins, MOTION_BUDGET.map);
+    } else assert.equal(flows + spins, 0);
     // Running edges stay lit either way.
-    assert.ok(findAll(map.tree(), el => typeName(el) === "LiveEdge").every(el => el.props.running));
-    assert.ok(findAll(map.tree(), el => typeName(el) === "NodeCard").every(el => el.props.transition === allowed));
+    assert.equal(findAll(map.tree(), el => typeName(el) === "LiveEdge" && el.props.running).length, 12);
+    assert.ok(findAll(map.tree(), el => typeName(el) === "GraphPill").every(el => el.props.transition === allowed));
   }
 });
 
 test("a member that joins appears with its edge, a member that fails flashes once; nothing on first drawing or with reduce motion", () => {
   for (const reduced of [false, true]) {
-    const { mount, TeamMap } = loadMap(!reduced, reduced);
+    const { mount, NodeGraph } = loadGraph(!reduced, reduced);
     const team = record([member("a", "r0"), member("b", "r1")]);
-    const map = mount(TeamMap, { team, model: teamGraph(team), p, onSelect() {} });
+    const map = mount(NodeGraph, graphProps(team));
     layoutTo(map.tree(), 1200);
     const fresh = () => findAll(map.tree(), el => typeName(el) === "Appear" && el.props.fresh).length;
-    const flashing = () => findAll(map.tree(), el => typeName(el) === "NodeCard" && el.props.flash).map(el => el.props.entry.session.id);
+    const flashing = () => findAll(map.tree(), el => typeName(el) === "GraphPill" && el.props.flash).map(el => el.props.node.id);
     assert.equal(fresh(), 0);
     const joined = record([member("a", "r0"), member("b", "r1"), member("c", "r2")]);
-    map.update({ team: joined, model: teamGraph(joined), p, onSelect() {} });
-    // The card and its edge.
+    map.update(graphProps(joined));
+    // The node and its edge.
     assert.equal(fresh(), reduced ? 0 : 2);
     const failed = record([member("a", "r0", "failed"), member("b", "r1"), member("c", "r2")]);
-    map.update({ team: failed, model: teamGraph(failed), p, onSelect() {} });
+    map.update(graphProps(failed));
     assert.deepEqual(flashing(), reduced ? [] : ["a"]);
     assert.equal(fresh(), 0);
     // Drawn again with nothing new: no flash.
-    map.update({ team: failed, model: teamGraph(failed), p, onSelect() {} });
+    map.update(graphProps(failed));
     assert.deepEqual(flashing(), []);
   }
 });

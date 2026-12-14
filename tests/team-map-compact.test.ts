@@ -2,9 +2,10 @@
 // list and the sidebar's mini map (docs/design/team-live-view.md §3, §5, §6).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { groupMapItems, layoutMap } from "../client/team/team-map-logic.ts";
 import * as graphLogic from "../client/team/dashboard-logic.ts";
 import {
-  compactRows, compactRowTarget, edgePath, graphLayout, MOTION_BUDGET, pathStops, pickAnimated, resolveMapView, statusDots, teamGraph,
+  compactRows, compactRowTarget, edgePath, MOTION_BUDGET, teamMapItems, pathStops, pickAnimated, resolveMapView, statusDots, teamGraph,
 } from "../client/team/dashboard-logic.ts";
 import * as status from "../client/team/status.ts";
 import * as teamView from "../shared/team/view.ts";
@@ -143,20 +144,20 @@ test("edgePath follows a map edge from the parent end, whichever way its segment
   assert.deepEqual(edgePath([]), []);
   assert.deepEqual(pathStops([{ x: 0, y: 0 }, { x: 0, y: 30 }, { x: 10, y: 30 }]), [0, 0.75, 1]);
   assert.deepEqual(pathStops([{ x: 0, y: 0 }]), [0]);
-  // Every real edge of the map gives a path from the parent's side to the child's card.
+  // Every real edge of the map gives a path from the parent's side to the child's node.
   const team = record([member("b1", "build"), member("r1", "review", "b1"), member("r2", "review", "b1")]);
-  for (const width of [1200, 700, 300]) {
-    const layout = graphLayout(teamGraph(team).nodes, width);
-    const edges = new Map<string, typeof layout.strokes>();
-    for (const stroke of layout.strokes) edges.set(stroke.parentId + ">" + stroke.childId, [...edges.get(stroke.parentId + ">" + stroke.childId) ?? [], stroke]);
-    for (const segments of edges.values()) {
-      const path = edgePath(segments);
+  const nodes = groupMapItems(teamMapItems(team, teamGraph(team)), new Set(["group:" + JSON.stringify(["b1", "review"])]));
+  for (const layout of [layoutMap(nodes, "right"), layoutMap(nodes, "right", 1), layoutMap(nodes, "down", 358)]) {
+    for (const edge of layout.edges) {
+      const path = edgePath(edge.segments);
       const stops = pathStops(path);
       assert.equal(stops.at(-1), 1);
       assert.ok(stops.every((stop, index) => index === 0 || stop > stops[index - 1]!), "strictly increasing stops for interpolation");
-      const parent = layout.placements.find(({ node }) => node.id === segments[0]!.parentId)!;
+      const parent = layout.placements.find(({ node }) => node.id === edge.parentId)!;
+      const child = layout.placements.find(({ node }) => node.id === edge.childId)!;
       const start = path[0]!;
-      assert.ok(start.x >= parent.x && start.x <= parent.x + parent.width && start.y >= parent.y, `${layout.mode}: starts at the parent`);
+      assert.ok(start.x >= parent.x && start.y >= parent.y, `${layout.direction}: starts at the parent`);
+      assert.deepEqual(path.at(-1), { x: child.x, y: child.y + child.height / 2 }, `${layout.direction}: ends at the child`);
     }
   }
 });
@@ -294,4 +295,8 @@ test("LiveDot turns its ring only when running and allowed to move; LiveEdge flo
     .map(el => el.props.style.width);
   assert.deepEqual(thickness(true), [3, 30]);
   assert.deepEqual(thickness(false), [2, 30]);
+  // A role color on the branch into the child only; the runs siblings share keep the neutral color.
+  const colors = findAll(mount(LiveEdge, { segments, color: "#888", endColor: "#6bbea4", running: false, animate: false }).tree(), el => typeName(el) === "View")
+    .map(el => [el.props.style.backgroundColor, el.props.style.opacity]);
+  assert.deepEqual(colors, [["#888", 0.46], ["#6bbea4", 0.9]]);
 });

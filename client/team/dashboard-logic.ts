@@ -1,6 +1,7 @@
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamSessions, type TeamSessionEntry } from "./management-logic";
-import type { Palette } from "../theme";
+import { roleColors, type Palette } from "../theme";
+import { roleColorSlots, type MapItem } from "./team-map-logic";
 
 /** The graph is not an inferred workflow: only the recorded logical delegation edges are drawn. */
 export const historicalSession = (entry: TeamSessionEntry) =>
@@ -97,207 +98,19 @@ export function teamGraph(team: TeamRecord) {
   };
 }
 
-/** `height` is the card's; `below` is the room under it for the session's subagent lines (0 when none). */
-export type GraphPlacement = { node: GraphNode; x: number; y: number; width: number; height: number; below: number };
-export type GraphStroke = { x: number; y: number; width: number; height: number; parentId: string; childId: string };
-export type GraphLayout = { width: number; height: number; mode: "flow" | "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
-
 /** The details panel beside the map on wide team screens, and the gap before it. */
 export const DETAILS_PANEL_WIDTH = 360;
 export const DETAILS_PANEL_GAP = 24;
 /** At this team screen width and wider, details open in a panel beside the map; narrower, in a sheet. */
 export const DETAILS_PANEL_MIN_SCREEN = 960;
 
-/** A full map card: title, status and two lines of task. */
-export const NODE_HEIGHT = 112;
-/** A compact map card at narrow widths: one row, title and status mark (QA-1-02). */
-export const COMPACT_NODE_HEIGHT = 44;
-/** Below this measured map width the cards turn compact. */
+/** Below this measured map width compact rows leave out their session dots. */
 export const COMPACT_MAP_WIDTH = 520;
-const WIDE_GAP = 24;
-const RANK_GAP = 44;
-/** How far a rail-mode child card sits right of its parent; subagent lines sit as far in, right of the rail. */
-export const RAIL_INDENT = 24;
-const RAIL_GAP = 12;
-const MIN_CARD = 158;
 
 export const sessionTone = (status: string, p: Palette) =>
   ["failed", "creation-failed", "missing"].includes(status) ? p.danger :
     status === "blocked" || status === "queued" ? p.warning :
       status === "running" || status === "creating" ? p.running : p.muted;
-
-/** Branch diagram when the whole tree fits; an indented rail diagram otherwise. No card collisions,
- * artificial edges or truncated descendants. Extremely deep trees may scroll horizontally.
- * `below` reserves room under a card (its subagent lines); edges leave a parent under that room. */
-export function graphLayout(nodes: readonly GraphNode[], availableWidth: number, nodeHeight: number = NODE_HEIGHT,
-  below: (id: string) => number = () => 0, modeWidth: number = availableWidth): GraphLayout {
-  const NODE_H = nodeHeight;
-  const room = new Map(nodes.map(node => [node.id, Math.max(0, Math.round(below(node.id)))]));
-  const roomOf = (id: string) => room.get(id) ?? 0;
-  const width = Math.max(1, Math.floor(availableWidth));
-  // The arrangement (flow, branch or rail) is chosen for `modeWidth`, which can be narrower than the
-  // map: the width it would have beside an open details panel, so opening the panel never moves cards
-  // to another arrangement. Cards are then laid out in the real width.
-  const fit = Math.max(1, Math.min(width, Math.floor(modeWidth)));
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const children = new Map<string, GraphNode[]>();
-  const roots: GraphNode[] = [];
-  for (const node of nodes) {
-    if (node.parentId && node.parentId !== node.id && byId.has(node.parentId)) {
-      const siblings = children.get(node.parentId) ?? [];
-      siblings.push(node);
-      children.set(node.parentId, siblings);
-    } else roots.push(node);
-  }
-  const leafCounts = new Map<string, number>();
-  const seen = new Set<string>();
-  let maxDepth = 0;
-  // Post-order without relying on the member array's storage order.
-  const count = (node: GraphNode, depth = 0): number => {
-    const id = node.id;
-    if (seen.has(id)) return 0;
-    seen.add(id);
-    maxDepth = Math.max(maxDepth, depth);
-    const leaves = Math.max(1, (children.get(id) ?? []).reduce((sum, child) => sum + count(child, depth + 1), 0));
-    leafCounts.set(id, leaves);
-    return leaves;
-  };
-  let leaves = roots.reduce((sum, root) => sum + count(root), 0);
-  // The model rejects cycles, but corrupt input must not hide all nodes or hang rendering.
-  for (const node of nodes) if (!seen.has(node.id)) {
-    roots.push(node);
-    leaves += count(node);
-  }
-  const useBranch = fit >= 500 && leaves * MIN_CARD + Math.max(0, leaves - 1) * WIDE_GAP <= fit;
-  const placements: GraphPlacement[] = [];
-  const strokes: GraphStroke[] = [];
-  const placed = new Set<string>();
-  const segment = (x1: number, y1: number, x2: number, y2: number, parentId: string, childId: string) =>
-    strokes.push({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.max(1, Math.abs(x2 - x1)), height: Math.max(1, Math.abs(y2 - y1)), parentId, childId });
-
-  // Shallow/sparse trees benefit from a left-to-right flow, using width instead of a tall,
-  // mostly empty vertical canvas. Deeper or fan-out trees retain the ranked branch layout.
-  const ranks = maxDepth + 1;
-  if (fit >= 620 && leaves <= 2 && ranks >= 2 && ranks * 220 + (ranks - 1) * 64 + 32 <= fit) {
-    const cardWidth = Math.min(300, Math.floor((width - (ranks - 1) * 64 - 32) / ranks));
-    const rankGap = Math.min(132, Math.floor((width - ranks * cardWidth - 32) / (ranks - 1)));
-    // Every leaf slot is as tall as the tallest card plus its lines, so lines never meet the next card.
-    const pitch = NODE_H + Math.max(0, ...room.values()) + WIDE_GAP;
-    const start = Math.round((width - (ranks * cardWidth + (ranks - 1) * rankGap)) / 2);
-    function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
-      const id = node.id;
-      if (placed.has(id)) return;
-      placed.add(id);
-      const n = leafCounts.get(id) ?? 1;
-      const x = start + depth * (cardWidth + rankGap);
-      const y = Math.round(leaf * pitch + (n - 1) * pitch / 2);
-      const p = { node, x, y, width: cardWidth, height: NODE_H, below: roomOf(id) };
-      placements.push(p);
-      if (parentPlacement) {
-        const parentId = parentPlacement.node.id;
-        const px = parentPlacement.x + cardWidth;
-        const py = Math.round(parentPlacement.y + NODE_H / 2);
-        const cy = Math.round(y + NODE_H / 2);
-        const mid = Math.round(px + rankGap / 2);
-        segment(px, py, mid, py, parentId, id);
-        segment(mid, py, mid, cy, parentId, id);
-        segment(mid, cy, x, cy, parentId, id);
-      }
-      let next = leaf;
-      for (const child of children.get(id) ?? []) {
-        if (placed.has(child.id)) continue;
-        place(child, next, depth + 1, p);
-        next += leafCounts.get(child.id) ?? 1;
-      }
-    }
-    let leaf = 0;
-    for (const root of roots) {
-      place(root, leaf, 0);
-      leaf += leafCounts.get(root.id) ?? 1;
-    }
-    return { width, mode: "flow", height: placements.reduce((max, p) => Math.max(max, p.y + p.height + p.below), 0), placements, strokes };
-  }
-
-  if (useBranch) {
-    // A rank is as tall as its tallest card plus that card's lines.
-    const depthOf = new Map<string, number>();
-    const walk = (node: GraphNode, depth: number) => {
-      if (depthOf.has(node.id)) return;
-      depthOf.set(node.id, depth);
-      for (const child of children.get(node.id) ?? []) walk(child, depth + 1);
-    };
-    for (const root of roots) walk(root, 0);
-    const rankRoom: number[] = [];
-    for (const [id, depth] of depthOf) rankRoom[depth] = Math.max(rankRoom[depth] ?? 0, roomOf(id));
-    const rankTop: number[] = [0];
-    for (let depth = 1; depth <= maxDepth + 1; depth++) rankTop[depth] = rankTop[depth - 1]! + NODE_H + (rankRoom[depth - 1] ?? 0) + RANK_GAP;
-    const cardWidth = Math.min(282, Math.floor((width - (leaves - 1) * WIDE_GAP) / Math.max(1, leaves)));
-    const slot = cardWidth + WIDE_GAP;
-    const start = (width - (leaves * slot - WIDE_GAP)) / 2;
-    function place(node: GraphNode, leaf: number, depth: number, parentPlacement?: GraphPlacement) {
-      const id = node.id;
-      if (placed.has(id)) return;
-      placed.add(id);
-      const n = leafCounts.get(id) ?? 1;
-      const x = Math.round(start + leaf * slot + (n - 1) * slot / 2);
-      const p = { node, x, y: rankTop[depth] ?? depth * (NODE_H + RANK_GAP), width: cardWidth, height: NODE_H, below: roomOf(id) };
-      placements.push(p);
-      if (parentPlacement) {
-        const parentId = parentPlacement.node.id;
-        const px = Math.round(parentPlacement.x + cardWidth / 2);
-        const cx = Math.round(x + cardWidth / 2);
-        // Leave the parent under its own lines, and turn halfway through the gap above this rank.
-        const py = parentPlacement.y + NODE_H + parentPlacement.below;
-        const mid = p.y - RANK_GAP / 2;
-        segment(px, py, px, mid, parentId, id);
-        segment(px, mid, cx, mid, parentId, id);
-        segment(cx, mid, cx, p.y, parentId, id);
-      }
-      let next = leaf;
-      for (const child of children.get(id) ?? []) {
-        if (placed.has(child.id)) continue;
-        place(child, next, depth + 1, p);
-        next += leafCounts.get(child.id) ?? 1;
-      }
-    }
-    let leaf = 0;
-    for (const root of roots) {
-      place(root, leaf, 0);
-      leaf += leafCounts.get(root.id) ?? 1;
-    }
-    return { width, mode: "branch", height: placements.reduce((max, p) => Math.max(max, p.y + p.height + p.below), 0), placements, strokes };
-  }
-
-  // Depth-first visual order retains the actual hierarchy even at narrow panel widths.
-  const ordered: { node: GraphNode; depth: number; parentIndex?: number }[] = [];
-  function order(node: GraphNode, depth: number, parentIndex?: number) {
-    const id = node.id;
-    if (placed.has(id)) return;
-    placed.add(id);
-    const index = ordered.length;
-    ordered.push({ node, depth, parentIndex });
-    for (const child of children.get(id) ?? []) order(child, depth + 1, index);
-  }
-  for (const root of roots) order(root, 0);
-  const contentWidth = Math.max(width, ...ordered.map(({ depth }) => depth * RAIL_INDENT + MIN_CARD));
-  let top = 0;
-  ordered.forEach(({ node, depth, parentIndex }) => {
-    const x = depth * RAIL_INDENT;
-    const p = { node, x, y: top, width: contentWidth - x, height: NODE_H, below: roomOf(node.id) };
-    top += NODE_H + p.below + RAIL_GAP;
-    placements.push(p);
-    if (parentIndex !== undefined) {
-      const parentPlacement = placements[parentIndex]!;
-      const parentId = parentPlacement.node.id;
-      const id = node.id;
-      const rail = parentPlacement.x + 10;
-      const y = p.y + NODE_H / 2;
-      segment(rail, parentPlacement.y + NODE_H, rail, y, parentId, id);
-      segment(rail, y, p.x, y, parentId, id);
-    }
-  });
-  return { width: contentWidth, mode: "rail", height: placements.length ? placements.at(-1)!.y + NODE_H + placements.at(-1)!.below : 0, placements, strokes };
-}
 
 // ── Compact map: one row per role ────────────────────────────────────
 
@@ -468,13 +281,6 @@ export function pathStops(points: readonly EdgePoint[]): number[] {
 /** What the details panel or sheet shows. `via` is the role a session was opened from, for "← role". */
 export type MapSelection = { kind: "session" | "role"; id: string; via?: string };
 
-/** Whether a map card shows what the details show. */
-export function nodeSelected(node: GraphNode, selection: MapSelection | null | undefined): boolean {
-  if (!selection) return false;
-  return node.kind === "session" ? selection.kind === "session" && node.entry.session.id === selection.id
-    : selection.kind === "role" && node.role.id === selection.id;
-}
-
 /** Whether a compact row holds what the details show. */
 export function compactRowSelected(row: CompactRow, selection: MapSelection | null | undefined): boolean {
   if (!selection) return false;
@@ -524,4 +330,62 @@ export function mapMotion(nodes: readonly { id: string; running: boolean; depth:
     budget: MOTION_BUDGET.map - flows.size, keep: options.keep?.pulses, prefer, reduced: options.reduced,
   });
   return { flows, pulses };
+}
+
+// ── Node graph: the team as map items ────────────────────────────────
+
+/** A team session (or a role nobody holds) as an item of the node graph (team-map-logic.ts). */
+export type TeamMapItem = MapItem & {
+  kind: "leader" | "member" | "waiting";
+  /** The session; absent for a role nobody holds. */
+  entry: TeamSessionEntry | null;
+  role: TeamRole | null;
+};
+
+/** The node graph's items: the map's sessions in the order `teamGraph` keeps them, with its role
+ * groups undone (the node graph groups by itself, and can open a group), then the roles nobody holds
+ * yet under the lead. Sibling members of one role share a group key; the lead, ended ancestors and
+ * unheld roles never group. `subagents` gives a session's running built-in subagents. */
+export function teamMapItems(team: TeamRecord, model: Pick<ReturnType<typeof teamGraph>, "nodes" | "waiting">,
+  subagents: (sessionId: string) => number = () => 0): TeamMapItem[] {
+  const roles = new Map(team.composition.roles.map(role => [role.id, role]));
+  const groups = new Map(model.nodes.filter(node => node.kind === "role-group").map(node => [node.id, node.parentId]));
+  const items: TeamMapItem[] = [];
+  let leaderId: string | null = null;
+  for (const node of model.nodes) {
+    if (node.kind !== "session") continue;
+    const { entry, historical } = node;
+    const parentId = node.parentId !== null && groups.has(node.parentId) ? groups.get(node.parentId)! : node.parentId;
+    const member = entry.kind === "member";
+    if (entry.kind === "leader" && !historical) leaderId ??= node.id;
+    items.push({
+      id: node.id, parentId, kind: member ? "member" : "leader", entry,
+      role: member ? roles.get(entry.session.roleId) ?? null : null,
+      groupKey: member && !historical ? entry.session.roleId : null,
+      status: entry.session.status, historical, subagents: Math.max(0, subagents(node.id)),
+    });
+  }
+  for (const role of model.waiting) items.push({
+    id: "waiting:" + role.id, parentId: leaderId, kind: "waiting", entry: null, role,
+    groupKey: null, status: "queued", waiting: true,
+  });
+  return items;
+}
+
+/** Each role's color slot (see `roleColorSlots`): roles in the order the team's composition lists
+ * them, so a role keeps its color as its sessions start and end, and the compact rows and the node
+ * graph agree. Roles a session holds that the composition no longer lists come after. */
+export function teamRoleColorSlots(team: TeamRecord): Map<string, number> {
+  return roleColorSlots([...team.composition.roles.map(role => role.id), ...team.members.map(member => member.roleId)]);
+}
+
+/** A role's color on this team's map (compact row bar, node border, edge into the node), or null for
+ * the neutral color: the lead, and a session without a role. */
+export function teamRoleColor(team: TeamRecord, p: Pick<Palette, "background">): (roleId: string | null | undefined) => string | null {
+  const slots = teamRoleColorSlots(team);
+  const colors = roleColors(p);
+  return roleId => {
+    const slot = roleId ? slots.get(roleId) : undefined;
+    return slot === undefined ? null : colors[slot % colors.length] ?? null;
+  };
 }

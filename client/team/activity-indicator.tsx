@@ -47,8 +47,12 @@ const FLOW_DOT = 5;
 
 /** One parent→child connection drawn from thin boxes (`segments`, parent end first, in the parent
  * view's coordinates). Running: thicker and stronger. Running and `animate`: a small dot travels
- * along it from parent to child, then rests. */
-export function LiveEdge({ segments, color, running, animate }: { segments: readonly EdgeSegment[]; color: string; running: boolean; animate: boolean }) {
+ * along it from parent to child, then rests. With `endColor`, the last run (the branch into the
+ * child) and the dot take that color, at full strength; the runs it may share with its siblings keep
+ * `color`. */
+export function LiveEdge({ segments, color, endColor, running, animate }: {
+  segments: readonly EdgeSegment[]; color: string; endColor?: string; running: boolean; animate: boolean;
+}) {
   const thin = running ? 3 : 2;
   const flowing = running && animate && segments.length > 0;
   const key = segments.map(({ x, y, width, height }) => [x, y, width, height].join(",")).join("|");
@@ -67,10 +71,13 @@ export function LiveEdge({ segments, color, running, animate }: { segments: read
   const stops = pathStops(path);
   const offset = thin / 2 - FLOW_DOT / 2;
   return <>
-    {segments.map(({ x, y, width, height }, index) => <View key={index} pointerEvents="none" style={{ position: "absolute", left: x, top: y,
-      width: width <= 1 ? thin : width, height: height <= 1 ? thin : height, backgroundColor: color, opacity: running ? 0.9 : 0.46 }} />)}
+    {segments.map(({ x, y, width, height }, index) => {
+      const end = !!endColor && index === segments.length - 1;
+      return <View key={index} pointerEvents="none" style={{ position: "absolute", left: x, top: y,
+        width: width <= 1 ? thin : width, height: height <= 1 ? thin : height, backgroundColor: end ? endColor : color, opacity: running || end ? 0.9 : 0.46 }} />;
+    })}
     {flowing && path.length >= 2 && <Animated.View testID="live-edge-flow" pointerEvents="none" style={{ position: "absolute", left: 0, top: 0,
-      width: FLOW_DOT, height: FLOW_DOT, borderRadius: FLOW_DOT / 2, backgroundColor: color,
+      width: FLOW_DOT, height: FLOW_DOT, borderRadius: FLOW_DOT / 2, backgroundColor: endColor ?? color,
       opacity: travel.interpolate({ inputRange: [0, 0.08, 0.92, 1], outputRange: [0, 1, 1, 0] }),
       transform: [
         { translateX: travel.interpolate({ inputRange: stops, outputRange: path.map(point => point.x + offset) }) },
