@@ -185,7 +185,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     </View>}
   </View>;
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: p.background }}>
-    <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 760, alignSelf: "center" }}>
+    <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 920, alignSelf: "center" }}>
       {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
         <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}>

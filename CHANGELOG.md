@@ -20,6 +20,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Show failed agent team members as a separate warning in the sidebar and team directory. A team stays active while its lead and other members keep working.
 
+### Changed
+
+- On wide screens, open a role's details beside the team roster instead of under its row, in a pane as tall as the roster. Choosing a role shows its full instructions, profile, reasoning, mode and permissions, or its editor while the team can be changed. Choosing another role replaces the pane; choosing the role again, its close button or Escape closes it. Narrower screens still expand the row in place. Team creation and configuration screens grow from 760px to 920px wide to make room.
+
 ## [0.30.0] - 2026-12-14
 
 ### Changed
