@@ -2,6 +2,7 @@ import { isModeUnselected, type AdjustedAiField } from "../../shared/team/ai-com
 import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 import { suggestTeamName } from "./team-name";
+import { TEAM_GOAL_IMAGE_MAX_BYTES, TEAM_GOAL_IMAGE_MAX_COUNT, TEAM_GOAL_IMAGE_NAME_MAX, TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES, base64ByteLength, checkTeamGoalImageFile, checkTeamGoalImages, isTeamGoalImageMimeType, type TeamGoalImage, type TeamGoalImageMimeType, type TeamGoalImageProblem } from "../../shared/team/attachments";
 
 export const LIMIT_FIELDS = ["concurrentMembers", "totalMembers", "delegationDepth"] as const;
 export type LimitField = typeof LIMIT_FIELDS[number];
@@ -174,4 +175,134 @@ export type TeamCreationPhase = "goal" | "composition" | "review";
 export function creationPhase(record: TeamRecord | null, requesting = false): TeamCreationPhase {
   if (record?.planner?.agentId && (record.composition.roles.length || record.composition.leaderInstructions.trim())) return "review";
   return requesting || record?.planner ? "composition" : "goal";
+}
+
+/** A goal image held in memory until the team is created. `id` is local (list keys, removal). */
+export interface GoalImageDraft extends TeamGoalImage {
+  id: string;
+  /** Decoded size, shown next to the name. */
+  bytes: number;
+}
+/** Why a picked, pasted or dropped file was left out; `name` is the file's (absent for "too-many"). */
+export interface GoalImageNotice { problem: TeamGoalImageProblem; name?: string }
+export interface GoalImagesState { images: GoalImageDraft[]; notices: GoalImageNotice[] }
+/** The browser's view of a file before it is read. */
+export interface GoalImageFileInfo { name: string; type: string; size: number }
+
+export function goalImagesTotalBytes(images: readonly Pick<GoalImageDraft, "bytes">[]): number {
+  return images.reduce((sum, image) => sum + image.bytes, 0);
+}
+
+export function blankGoalImages(): GoalImagesState {
+  return { images: [], notices: [] };
+}
+
+const GOAL_IMAGE_EXTENSIONS: Record<TeamGoalImageMimeType, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+
+/** A pasted screenshot often has no name (or a generic one); give it a readable, bounded one. */
+export function goalImageName(name: string, mimeType: TeamGoalImageMimeType, index: number): string {
+  const trimmed = name.trim();
+  if (trimmed) return trimmed.length > TEAM_GOAL_IMAGE_NAME_MAX ? trimmed.slice(0, TEAM_GOAL_IMAGE_NAME_MAX) : trimmed;
+  return `image-${index + 1}.${GOAL_IMAGE_EXTENSIONS[mimeType]}`;
+}
+
+/** Splits files before reading them: which ones fit (type, size, the room left), and notices for the rest. */
+export function planGoalImageFiles<T extends GoalImageFileInfo>(state: Pick<GoalImagesState, "images">, files: readonly T[]): { accept: T[]; notices: GoalImageNotice[] } {
+  const accept: T[] = [];
+  const notices: GoalImageNotice[] = [];
+  let overflow = false;
+  let total = goalImagesTotalBytes(state.images);
+  for (const file of files) {
+    const problem = checkTeamGoalImageFile(file);
+    if (problem) { notices.push({ problem, name: file.name }); continue; }
+    if (state.images.length + accept.length >= TEAM_GOAL_IMAGE_MAX_COUNT) { overflow = true; continue; }
+    if (total + file.size > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) { notices.push({ problem: "total-too-large", name: file.name }); continue; }
+    total += file.size;
+    accept.push(file);
+  }
+  if (overflow) notices.push({ problem: "too-many" });
+  return { accept, notices };
+}
+
+/** Strips a `data:<type>;base64,` prefix (FileReader output); anything else is not base64 image data. */
+export function base64FromDataUrl(dataUrl: string): string | null {
+  const match = /^data:[^;,]*;base64,(.*)$/s.exec(dataUrl);
+  return match ? match[1] : null;
+}
+
+/** Adds read images, checking them as the server will. Earlier notices (from planning) are kept;
+ * the newest batch's notices replace older ones. Applies to the latest state, so batches read in
+ * parallel still stop at the limit. */
+export function addGoalImages(state: GoalImagesState, read: readonly TeamGoalImage[], planned: readonly GoalImageNotice[] = []): GoalImagesState {
+  const images = [...state.images];
+  const notices: GoalImageNotice[] = planned.filter(notice => notice.problem !== "too-many");
+  let overflow = planned.some(notice => notice.problem === "too-many");
+  let total = goalImagesTotalBytes(images);
+  for (const image of read) {
+    const name = goalImageName(image.name, image.mimeType, images.length);
+    if (!isTeamGoalImageMimeType(image.mimeType)) { notices.push({ problem: "unsupported-type", name }); continue; }
+    const bytes = base64ByteLength(image.data);
+    if (bytes === null || bytes === 0) { notices.push({ problem: "invalid-data", name }); continue; }
+    if (bytes > TEAM_GOAL_IMAGE_MAX_BYTES) { notices.push({ problem: "too-large", name }); continue; }
+    if (images.length >= TEAM_GOAL_IMAGE_MAX_COUNT) { overflow = true; continue; }
+    if (total + bytes > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) { notices.push({ problem: "total-too-large", name }); continue; }
+    total += bytes;
+    images.push({ id: newTeamId(), name, mimeType: image.mimeType, data: image.data, bytes });
+  }
+  if (overflow) notices.push({ problem: "too-many" });
+  return { images, notices };
+}
+
+export function removeGoalImage(state: GoalImagesState, id: string): GoalImagesState {
+  return { images: state.images.filter(image => image.id !== id), notices: [] };
+}
+
+/** Notices for files that were never read (all rejected while planning). */
+export function withGoalImageNotices(state: GoalImagesState, notices: readonly GoalImageNotice[]): GoalImagesState {
+  return { images: state.images, notices: [...notices] };
+}
+
+/** The `team.create` field: omitted when nothing is attached, or when the list would be refused. */
+export function goalImagesForRpc(state: Pick<GoalImagesState, "images">): TeamGoalImage[] | undefined {
+  if (!state.images.length) return undefined;
+  const images = state.images.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+  return checkTeamGoalImages(images) ? undefined : images;
+}
+
+/** True when the attached list can be sent as is. */
+export function goalImagesSendable(state: Pick<GoalImagesState, "images">): boolean {
+  return !state.images.length || goalImagesForRpc(state) !== undefined;
+}
+
+/** The translation key of a notice; each takes `{{name}}` and limit placeholders. */
+export const GOAL_IMAGE_NOTICE_KEYS = {
+  "too-many": "goalImageTooMany",
+  "too-large": "goalImageTooLarge",
+  "total-too-large": "goalImageTotalTooLarge",
+  "unsupported-type": "goalImageUnsupported",
+  "invalid-data": "goalImageUnreadable",
+} as const satisfies Record<TeamGoalImageProblem, string>;
+
+export function goalImageNoticeKey(problem: TeamGoalImageProblem): typeof GOAL_IMAGE_NOTICE_KEYS[TeamGoalImageProblem] {
+  return GOAL_IMAGE_NOTICE_KEYS[problem];
+}
+
+/** "5 MB" style size, rounded to one decimal for MB and whole KB below. */
+export function goalImageSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024) * 10) / 10} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Thumbnail URL of an in-memory image. */
+export function goalImageUri(image: Pick<TeamGoalImage, "mimeType" | "data">): string {
+  return `data:${image.mimeType};base64,${image.data}`;
+}
+
+/** What the review and refinement stages show for the saved images: the record's references, with
+ * the in-memory picture when this editor still holds the same image (same position and name). */
+export function savedGoalImages(record: Pick<TeamRecord, "goalImages"> | null, local: readonly GoalImageDraft[]): { key: string; name: string; bytes: number; uri: string | null }[] {
+  return (record?.goalImages ?? []).map((ref, index) => {
+    const match = local[index]?.name === ref.name && local[index]?.mimeType === ref.mimeType ? local[index] : undefined;
+    return { key: `${index}:${ref.name}`, name: ref.name, bytes: ref.bytes, uri: match ? goalImageUri(match) : null };
+  });
 }
