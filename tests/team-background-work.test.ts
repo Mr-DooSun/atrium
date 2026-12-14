@@ -1,29 +1,52 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox";
+import { createReact, findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord } from "../shared/team/model";
 import * as logic from "../client/team/management-logic";
+import * as work from "../client/team/background-work-logic";
+import type { BackgroundSession, PaseoBackgroundItem } from "../client/team/background-work-logic";
 
 const scope = { hostId: "host", projectId: "project", teamId: "team", sessionId: "session", agentId: "agent", workspaceId: "workspace" };
 const item = { id: "work", kind: "shell", description: null, command: "npm run dev", startedAt: "2026-12-11T00:00:00Z", canStop: true, stopToken: "exact-token" };
+const session = { key: scope.sessionId, title: "QA", scope };
+const other = { key: "other", title: "QA (2)", scope: { ...scope, sessionId: "other", agentId: "other-agent" } };
 type Module = typeof import("../client/team/background-work");
-function fakeAgent() {
-  let current = [item];
-  let owner = { ...scope };
+
+function fakeAgent(ownerScope = scope) {
+  let current: PaseoBackgroundItem[] = [item];
+  let owner = { ...ownerScope };
+  let stopFails = false;
   const stopped: unknown[] = [];
   const agent = {
-    refresh: async () => ({ agent: { id: scope.agentId, workspaceId: scope.workspaceId, archivedAt: null, metadata: { "atrium.team.session": owner } } }),
+    refresh: async () => ({
+      agent: { id: ownerScope.agentId, workspaceId: ownerScope.workspaceId, archivedAt: null, metadata: { "atrium.team.session": owner } },
+    }),
     backgroundWork: {
       list: async () => current,
-      stop: async (value: unknown) => { stopped.push(value); },
+      stop: async (value: unknown) => {
+        if (stopFails) throw new Error("Provider rejected stop");
+        stopped.push(value);
+      },
       subscribe: (listener: (items: typeof current) => void) => { listener(current); return () => {}; },
     },
   };
-  return { agent, stopped, replace: (items: typeof current) => { current = items; }, changeOwner: () => { owner = { ...owner, hostId: "other" }; } };
+  return {
+    agent, stopped, replace: (items: typeof current) => { current = items; },
+    changeOwner: () => { owner = { ...owner, hostId: "other" }; },
+    failStop: (fails: boolean) => { stopFails = fails; },
+  };
 }
-test("confirmed background stop is restricted to the same agent, workspace, owner and exact live item", async () => {
-  const { stopConfirmedBackgroundWork } = loadClient<Module>("client/team/background-work.tsx");
+
+const baseModules = {
+  "./background-work-logic": work,
+  "./management-logic": logic,
+  "./menu": { useTeamTouch: () => true },
+};
+const t = (key: string, args?: Record<string, string | number>) => args ? [key, ...Object.values(args)].join(":") : key;
+
+test("confirmed background stop rechecks owner, exact live item, stop token and current view", async () => {
+  const { stopConfirmedBackgroundWork } = loadClient<Module>("client/team/background-work.tsx", [], { modules: baseModules });
   const f = fakeAgent();
   await stopConfirmedBackgroundWork(f.agent as never, scope, item, () => true);
   assert.deepEqual(f.stopped, [item]);
@@ -31,33 +54,114 @@ test("confirmed background stop is restricted to the same agent, workspace, owne
   await assert.rejects(stopConfirmedBackgroundWork(f.agent as never, scope, item, () => true));
   f.replace([{ ...item, canStop: false }]);
   await assert.rejects(stopConfirmedBackgroundWork(f.agent as never, scope, item, () => true));
-  f.replace([item]); f.changeOwner();
+  const monitor = { ...item, kind: "monitor", command: undefined, description: "original monitor" };
+  f.replace([{ ...monitor, description: "replacement monitor" }]);
+  await assert.rejects(stopConfirmedBackgroundWork(f.agent as never, scope, monitor, () => true));
+  f.replace([item]);
+  let checks = 0;
+  await assert.rejects(stopConfirmedBackgroundWork(f.agent as never, scope, item, () => ++checks < 3));
+  f.changeOwner();
   await assert.rejects(stopConfirmedBackgroundWork(f.agent as never, scope, item, () => true));
-  await assert.rejects(stopConfirmedBackgroundWork(f.agent as never, scope, item, () => false));
   assert.equal(f.stopped.length, 1);
 });
-test("background work is not stopped until the user confirms its exact command", async () => {
+
+test("list filters and paginates fixtures, confirms across sessions, and leaves failed items selectable", async () => {
   const f = fakeAgent();
+  const g = fakeAgent(other.scope);
+  g.failStop(true);
+  const monitor = { ...item, kind: "monitor", command: undefined, description: "Waiting for the job", startedAt: "" };
+  g.replace([monitor]);
+  const fixtures = [item, ...Array.from({ length: 11 }, (_, i) => ({
+    ...item, id: `shell-${i}`, command: `echo ${i}`, canStop: false,
+  }))];
+  f.replace(fixtures);
   const { react, mount } = createReact({ runEffects: true });
-  const { AgentBackgroundWork } = loadClient<{ AgentBackgroundWork(props: unknown): unknown }>("client/team/background-work.tsx", ["AgentBackgroundWork"], {
-    react, modules: {
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), getPaseoClient: (host: string) => {
-        assert.equal(host, scope.hostId); return { agents: { ref: (id: string) => { assert.equal(id, scope.agentId); return f.agent; } } };
+  const { BackgroundWorkList } = loadClient<{ BackgroundWorkList(props: unknown): unknown }>("client/team/background-work.tsx", ["BackgroundWorkList"], {
+    react, globals: { setInterval: () => 1, clearInterval: () => undefined }, modules: {
+      ...baseModules,
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t }), getPaseoClient: (host: string) => {
+        assert.equal(host, scope.hostId);
+        return { agents: { ref: (id: string) => id === scope.agentId ? f.agent : g.agent } };
       } },
-      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
     },
   });
-  const h = mount(AgentBackgroundWork, { scope, title: "QA", p: {}, disabled: false });
-  const actions = () => findAll(h.tree(), el => typeName(el) === "Action" && el.props.label === "backgroundStop");
-  assert.equal(f.stopped.length, 0);
-  actions()[0]!.props.onPress();
-  assert.equal(f.stopped.length, 0);
-  assert.ok(findAll(h.tree(), el => el.props.open === true).length);
-  actions().at(-1)!.props.onPress();
+  const props = { targets: [session, other], p: {}, disabled: false };
+  const h = mount(BackgroundWorkList, props);
+  const rows = () => findAll(h.tree(), el => typeName(el) === "BackgroundWorkRow");
+  const action = (label: string) => findAll(h.tree(), el => typeName(el) === "Action" && el.props.label === label).at(-1);
+  const filter = (label: string) => findAll(h.tree(), el => typeName(el) === "Pressable" && textOf(el) === label)[0];
+  const source = (session: BackgroundSession) => findAll(h.tree(),
+    el => typeName(el) === "BackgroundSubscription" && el.props.session.key === session.key)[0]!.props;
+  // The sandbox renders one component at a time. Deliver the same fixture snapshots as the subscription children.
+  source(session).update(session.key, { items: fixtures });
+  assert.ok(textOf(h.tree()).includes("backgroundPartialCount"));
+  source(other).update(other.key, { failed: true });
+  action("retry")!.props.onPress();
+  assert.equal(source(session).attempt, 0);
+  assert.equal(source(other).attempt, 1);
+  source(other).update(other.key, { items: [monitor] });
+
+  assert.equal(rows().length, 10);
+  assert.ok(textOf(h.tree()).includes("backgroundRunningCount:12"));
+  assert.ok(textOf(h.tree()).includes("backgroundMonitorCount:1"));
+  action("backgroundShowMore:3")!.props.onPress();
+  assert.equal(rows().length, 13);
+  const shellRow = rows().find(el => el.props.item.id === item.id && el.props.item.kind === "shell");
+  shellRow!.props.onSelect();
+  filter("backgroundMonitor")!.props.onPress();
+  assert.equal(rows().length, 1);
+  rows()[0]!.props.onSelect();
+  assert.equal(f.stopped.length + g.stopped.length, 0);
+  action("backgroundStopSelected:2")!.props.onPress();
+  assert.equal(f.stopped.length + g.stopped.length, 0);
+  const modal = findAll(h.tree(), el => el.props.open === true)[0];
+  assert.match(textOf(modal), /npm run dev.*Waiting for the job/);
+  assert.ok(findAll(modal, el => typeName(el) === "ScrollView").length);
+  action("backgroundStopSelected:2")!.props.onPress();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(f.stopped.length, 1);
+  assert.deepEqual(f.stopped, [item]);
+  assert.deepEqual(g.stopped, []);
+  assert.match(textOf(h.tree()), /backgroundStopResult:1:1/);
+  assert.equal(rows()[0]!.props.item, monitor);
+  assert.equal(rows()[0]!.props.selected, false);
+  filter("backgroundAll")!.props.onPress();
+  assert.equal(rows().length, 10);
+  assert.ok(textOf(h.tree()).includes("backgroundRunningCount:11"));
+
+  filter("backgroundMonitor")!.props.onPress();
+  g.failStop(false);
+  rows()[0]!.props.onSelect();
+  action("backgroundStopSelected:1")!.props.onPress();
+  action("backgroundStopSelected:1")!.props.onPress();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(g.stopped, [monitor]);
+  source(session).update(session.key, { items: [] });
+  assert.equal(findAll(h.tree(), el => typeName(el) === "TeamSection").length, 0);
+  assert.match(textOf(h.tree()), /backgroundStopResult:1:0/);
 });
-test("background section excludes foreign agents, unowned workspace IDs and sessions without work", () => {
+
+test("a row previews one line and expands the exact command separately from selection", () => {
+  const { react, mount } = createReact();
+  const { BackgroundWorkRow } = loadClient<{ BackgroundWorkRow(props: unknown): unknown }>("client/team/background-work.tsx", ["BackgroundWorkRow"], {
+    react, modules: { ...baseModules, "@getpaseo/plugin/client": { useTranslation: () => ({ t }) } },
+  });
+  const command = `printf '  long\\n\n${"ab".repeat(50)}'`;
+  let selected = 0;
+  const h = mount(BackgroundWorkRow, { item: { ...item, command }, now: Date.parse(item.startedAt) + 91_000, p: {},
+    selected: false, locked: false, onSelect: () => selected++ });
+  const press = (role: string) => findAll(h.tree(), el => el.props.accessibilityRole === role)[0];
+  assert.ok(findAll(h.tree(), el => el.props.numberOfLines === 1 && textOf(el).endsWith("…")).length);
+  assert.ok(textOf(h.tree()).includes("backgroundMinutes:1"));
+  assert.ok(!textOf(h.tree()).includes(command));
+  press("button")!.props.onPress();
+  assert.equal(selected, 0);
+  assert.ok(findAll(h.tree(), el => el.props.selectable === true && textOf(el) === command).length);
+  press("checkbox")!.props.onPress();
+  assert.equal(selected, 1);
+});
+
+test("discovery excludes foreign hosts, wrong workspaces and sessions without work", () => {
   const ai = { providerId: "profile", modelId: null, thinkingOptionId: null, modeId: null };
   const team: TeamRecord = { ...createTeamDraft({ id: scope.teamId, hostId: scope.hostId, projectId: scope.projectId, workspaceId: scope.workspaceId, createdAt: item.startedAt,
     composition: { name: "Team", goal: "Review", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } }),
@@ -65,19 +169,18 @@ test("background section excludes foreign agents, unowned workspace IDs and sess
   const agent = { id: scope.agentId, workspaceId: scope.workspaceId, ref: { id: scope.agentId, hostId: scope.hostId }, backgroundWork: { count: 1 } };
   let agents = [agent, { ...agent, id: "unrelated", ref: { ...agent.ref, id: "unrelated" } }, { ...agent, ref: { ...agent.ref, hostId: "foreign" } }, { ...agent, workspaceId: "foreign" }, { ...agent, backgroundWork: { count: 0 } }];
   const { TeamBackgroundWork, TeamBackgroundWorkCount } = loadClient<Module>("client/team/background-work.tsx", [], {
-    modules: { "@getpaseo/plugin/client": {
-      useTranslation: () => ({ t: (key: string) => key }),
-      useAgents: ({ where, groupBy }: { where: (agent: unknown) => boolean; groupBy?: (agent: unknown) => string }) => groupBy
-        ? agents.filter(where).map(agent => ({ key: groupBy(agent), items: [agent.ref] }))
-        : agents.filter(where).map(agent => agent.ref),
-    }, "./management-logic": logic },
+    modules: { ...baseModules, "@getpaseo/plugin/client": {
+      useTranslation: () => ({ t }),
+      useAgents: ({ where, groupBy }: { where: (agent: unknown) => boolean; groupBy: (agent: unknown) => string }) =>
+        agents.filter(where).map(agent => ({ key: groupBy(agent), items: [agent.ref] })),
+    } },
   });
   const render = () => TeamBackgroundWork({ team, p: {} as never, disabled: false });
-  const rows = findAll(render(), el => typeName(el) === "AgentBackgroundWork");
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0]?.props.scope.agentId, scope.agentId);
+  const targets = () => findAll(render(), el => typeName(el) === "BackgroundWorkList")[0]!.props.targets;
+  assert.equal(targets().length, 1);
+  assert.equal(targets()[0].scope.agentId, scope.agentId);
   assert.ok(findAll(TeamBackgroundWorkCount({ team, p: {} as never }), el => typeName(el) === "Text").length);
   agents = agents.slice(1);
-  assert.equal(render(), null);
+  assert.equal(targets().length, 0);
   assert.equal(TeamBackgroundWorkCount({ team, p: {} as never }), null);
 });

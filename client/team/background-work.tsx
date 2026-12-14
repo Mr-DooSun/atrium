@@ -1,19 +1,28 @@
-import { useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useAgents, useTranslation } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { Modal } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Palette } from "../theme";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
+import {
+  backgroundCommand, backgroundElapsed, backgroundItemKey, canStopBackgroundItem, summarizeBackgroundCommand,
+  summarizeBackgroundWork, takeBackgroundRows, type BackgroundAgent, type BackgroundFilter,
+  type BackgroundItem, type BackgroundScope, type BackgroundSession, type PaseoBackgroundItem,
+} from "./background-work-logic";
 import { Action, Note, TeamCard, TeamSection } from "./controls";
 import { teamSessions } from "./management-logic";
+import { useTeamTouch } from "./menu";
 import { teamText } from "./strings";
 
-type Handle = ReturnType<ReturnType<typeof getPaseoClient>["agents"]["ref"]>;
-type Item = Awaited<ReturnType<Handle["backgroundWork"]["list"]>>[number];
-type Scope = { hostId: string; teamId: string; projectId: string; sessionId: string; agentId: string; workspaceId: string };
+const PAGE_SIZE = 10;
+const workStatus = { shell: "backgroundRunning", monitor: "backgroundMonitor" } as const;
+const elapsedText = {
+  seconds: "backgroundSeconds", minutes: "backgroundMinutes", hours: "backgroundHours", days: "backgroundDays",
+} as const;
 
-function ownsAgent(agent: Awaited<ReturnType<Handle["refresh"]>>, scope: Scope): boolean {
+function ownsAgent(agent: Awaited<ReturnType<BackgroundAgent["refresh"]>>, scope: BackgroundScope): boolean {
   const snapshot = agent?.agent;
   if (!snapshot || snapshot.id !== scope.agentId || snapshot.workspaceId !== scope.workspaceId || snapshot.archivedAt) return false;
   const meta = snapshot.metadata?.["atrium.team.session"];
@@ -22,85 +31,281 @@ function ownsAgent(agent: Awaited<ReturnType<Handle["refresh"]>>, scope: Scope):
     meta.projectId === scope.projectId && meta.sessionId === scope.sessionId;
 }
 
-/** Recheck provider identity and the exact background item after user confirmation.
- * Never stop a whole agent or OS process group to clean an individual background task. */
-export async function stopConfirmedBackgroundWork(agent: Handle, scope: Scope, selected: Item, stillCurrent: () => boolean) {
-  if (!selected.canStop || !stillCurrent() || !ownsAgent(await agent.refresh(), scope)) throw new Error("Background work unavailable");
+/** Recheck provider identity and the exact background item after user confirmation. */
+export async function stopConfirmedBackgroundWork(agent: BackgroundAgent, scope: BackgroundScope, selected: PaseoBackgroundItem, stillCurrent: () => boolean) {
+  if (!canStopBackgroundItem(selected) || !stillCurrent() || !ownsAgent(await agent.refresh(), scope) || !stillCurrent()) {
+    throw new Error("Background work unavailable");
+  }
   const live = await agent.backgroundWork.list();
-  const match = live.find(item => item.id === selected.id && item.startedAt === selected.startedAt && item.stopToken === selected.stopToken
-    && item.kind === selected.kind && item.command === selected.command);
-  if (!match?.canStop || !stillCurrent()) throw new Error("Background work changed");
+  const selectedKey = backgroundItemKey(selected);
+  const match = live.find(item => backgroundItemKey(item) === selectedKey);
+  if (!match || !canStopBackgroundItem(match) || !stillCurrent()) throw new Error("Background work changed");
   await agent.backgroundWork.stop(match);
 }
 
-function AgentBackgroundWork({ scope, title, p, disabled }: { scope: Scope; title: string; p: Palette; disabled: boolean }) {
-  const { t } = useTranslation(teamText);
-  const [items, setItems] = useState<Item[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [confirm, setConfirm] = useState<Item | null>(null);
-  const [busy, setBusy] = useState(false);
-  const alive = useRef(false);
-  const inFlight = useRef(false);
-  const locked = useRef(disabled);
-  locked.current = disabled;
+type Snapshot = { items: PaseoBackgroundItem[] } | { failed: true };
+type UpdateSnapshot = (key: string, snapshot?: Snapshot) => void;
+
+/** Each session keeps its own subscription when other sessions come or go. */
+function BackgroundSubscription({ session, attempt, update }: {
+  session: BackgroundSession; attempt: number; update: UpdateSnapshot;
+}) {
+  const { key, scope: { hostId, agentId } } = session;
   useEffect(() => {
-    alive.current = true;
-    setLoading(true);
-    setFailed(false);
-    let released = false;
+    let active = true;
     let unsubscribe: (() => void) | undefined;
-    const fail = () => { if (!released) { setFailed(true); setLoading(false); } };
+    const fail = () => { if (active) update(key, { failed: true }); };
     try {
-      const agent = getPaseoClient(scope.hostId).agents.ref(scope.agentId);
-      unsubscribe = agent.backgroundWork.subscribe(next => {
-        if (!released) { setItems(next); setFailed(false); setLoading(false); }
+      unsubscribe = getPaseoClient(hostId).agents.ref(agentId).backgroundWork.subscribe(items => {
+        if (active) update(key, { items });
       }, { onError: fail });
     } catch { fail(); }
-    return () => { alive.current = false; released = true; unsubscribe?.(); };
-  }, [scope.hostId, scope.agentId, attempt]);
+    return () => {
+      active = false;
+      unsubscribe?.();
+      update(key);
+    };
+  }, [key, hostId, agentId, attempt, update]);
+  return null;
+}
 
-  const command = (item: Item) => item.command || item.description || item.kind;
+function BackgroundWorkRow({ item, now, p, selected, locked, onSelect }: {
+  item: BackgroundItem; now: number; p: Palette; selected: boolean; locked: boolean; onSelect: () => void;
+}) {
+  const { t } = useTranslation(teamText);
+  const [expanded, setExpanded] = useState(false);
+  const status = t(workStatus[item.kind]);
+  const command = backgroundCommand(item, status);
+  const summary = summarizeBackgroundCommand(command);
+  const elapsed = backgroundElapsed(item, now);
+  const age = elapsed ? t(elapsedText[elapsed.unit], { count: elapsed.count }) : "—";
+  return <View style={{ borderTopWidth: 1, borderTopColor: p.guide, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
+      {canStopBackgroundItem(item) && <Pressable accessibilityRole="checkbox" accessibilityLabel={t("backgroundSelect", { task: summary })}
+        accessibilityState={{ checked: selected, disabled: locked }} disabled={locked} onPress={onSelect}
+        style={({ pressed }) => ({
+          width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: "center", justifyContent: "center",
+          borderRadius: RADIUS.sm, opacity: locked ? DISABLED_OPACITY : 1, backgroundColor: pressed ? p.pressed : "transparent",
+        })}>
+        <Icon name={selected ? "SquareCheck" : "Square"} size={16} color={selected ? p.running : p.muted} />
+      </Pressable>}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityLabel={t("backgroundTaskDetails", { task: summary, status, age })} onPress={() => setExpanded(open => !open)}
+        style={({ pressed }) => ({
+          flex: 1, minWidth: 0, minHeight: TOUCH_TARGET, flexDirection: "row", alignItems: "center",
+          gap: SPACE.sm, paddingHorizontal: SPACE.xs, borderRadius: RADIUS.sm, backgroundColor: pressed ? p.pressed : "transparent",
+        })}>
+        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body }}>{summary}</Text>
+        <Text style={{ color: p.muted, ...TYPE.meta }}>{age}</Text>
+        <Text style={{ color: p.foreground, ...TYPE.meta }}>{status}</Text>
+        <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={p.muted} />
+      </Pressable>
+    </View>
+    {expanded && <Text selectable style={{ color: p.foreground, ...TYPE.body, margin: SPACE.sm, minWidth: 0 }}>{command}</Text>}
+  </View>;
+}
+
+type StopTarget = { key: string; session: BackgroundSession; item: BackgroundItem };
+const stopKey = (sessionKey: string, itemKey: string) => JSON.stringify([sessionKey, itemKey]);
+
+function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSession[]; p: Palette; disabled: boolean }) {
+  const { t } = useTranslation(teamText);
+  const sheet = useTeamTouch();
+  const [snapshots, setSnapshots] = useState(() => new Map<string, Snapshot>());
+  const [attempts, setAttempts] = useState(() => new Map<string, number>());
+  const [filter, setFilter] = useState<BackgroundFilter>("all");
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [confirmation, setConfirmation] = useState<StopTarget[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ stopped: number; skipped: number } | null>(null);
+  const [now, setNow] = useState(Date.now);
+  const alive = useRef(false);
+  const inFlight = useRef(false);
+  const interrupted = useRef(disabled);
+  if (disabled) interrupted.current = true;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  const updateSnapshot = useCallback<UpdateSnapshot>((key, snapshot) => {
+    setSnapshots(current => {
+      const next = new Map(current);
+      if (snapshot) next.set(key, snapshot);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const sessionItems = useMemo(() => targets.flatMap(target => {
+    const snapshot = snapshots.get(target.key);
+    return snapshot && "items" in snapshot ? [{ ...target, items: snapshot.items }] : [];
+  }), [targets, snapshots]);
+  const { counts, groups } = useMemo(() => summarizeBackgroundWork(sessionItems, "all"), [sessionItems]);
+
+  const total = counts.shell + counts.monitor;
+  const hasItems = total > 0;
+  useEffect(() => {
+    if (!hasItems) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [hasItems]);
+
+  const available = useMemo(() => new Map<string, StopTarget>(groups.flatMap(group => group.rows
+    .filter(({ item }) => canStopBackgroundItem(item))
+    .map(({ key, item }) => {
+      const id = stopKey(group.key, key);
+      return [id, { key: id, session: group, item }];
+    }))), [groups]);
+  const currentAvailability = useRef(available);
+  currentAvailability.current = available;
+  useEffect(() => {
+    setSelected(current => {
+      const valid = new Set([...current].filter(key => available.has(key)));
+      return valid.size === current.size ? current : valid;
+    });
+  }, [available]);
+  const selectedTargets = [...available.values()].filter(({ key }) => selected.has(key));
+
   const confirmStop = async () => {
-    if (!confirm || disabled || failed || inFlight.current) return;
-    const selected = confirm;
+    if (!confirmation?.length || disabled || inFlight.current) return;
     inFlight.current = true;
+    interrupted.current = false;
     setBusy(true);
+    setResult(null);
+    let stopped = 0;
     try {
-      const agent = getPaseoClient(scope.hostId).agents.ref(scope.agentId);
-      await stopConfirmedBackgroundWork(agent, scope, selected, () => alive.current && !locked.current);
-      if (alive.current) {
-        setItems(current => current.filter(item => item.id !== selected.id || item.startedAt !== selected.startedAt || item.stopToken !== selected.stopToken));
-        setConfirm(null);
+      for (const target of confirmation) {
+        if (!alive.current || interrupted.current) break;
+        if (!currentAvailability.current.has(target.key)) continue;
+        const { scope } = target.session;
+        try {
+          const agent = getPaseoClient(scope.hostId).agents.ref(scope.agentId);
+          await stopConfirmedBackgroundWork(agent, scope, target.item,
+            () => alive.current && !interrupted.current && currentAvailability.current.has(target.key));
+          stopped++;
+          updateSnapshotAfterStop(target);
+        } catch {
+          // Keep unconfirmed items visible so the user can try again.
+        }
       }
-    } catch {
-      if (alive.current) { setFailed(true); setConfirm(null); }
     } finally {
       inFlight.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setSelected(new Set());
+        setResult({ stopped, skipped: confirmation.length - stopped });
+        setConfirmation(null);
+        setBusy(false);
+      }
     }
   };
-  return <View style={{ gap: 8 }}>
-    <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{title}</Text>
-    {loading && <Note p={p}>{t("backgroundLoading")}</Note>}
-    {failed && <View style={{ gap: 6 }}><Note error p={p}>{t("backgroundUnavailable")}</Note>
-      <Action label={t("retry")} compact p={p} disabled={busy || disabled} onPress={() => setAttempt(n => n + 1)} /></View>}
-    {!loading && !failed && items.length === 0 && <Note p={p}>{t("backgroundNone")}</Note>}
-    {!failed && items.map(item => <View key={JSON.stringify([item.id, item.startedAt])} style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 8, gap: 5 }}>
-      <Text selectable style={{ color: p.foreground, fontSize: 13 }}>{command(item)}</Text>
-      <Note p={p}>{item.startedAt ? new Date(item.startedAt).toLocaleString() : item.kind}</Note>
-      {item.canStop && <Action label={t("backgroundStop")} compact danger p={p} disabled={disabled || busy} onPress={() => setConfirm(item)} />}
-    </View>)}
-    <Modal title={t("backgroundStop")} open={confirm !== null} onOpenChange={open => { if (!open && !inFlight.current) setConfirm(null); }}>
-      <Modal.Content>
-        {confirm && <Note p={p}>{command(confirm)}</Note>}
-        <Note p={p}>{t("backgroundStopHint")}</Note>
-        <Action label={t("backgroundStop")} p={p} danger disabled={disabled || busy || failed} onPress={() => void confirmStop()} />
-        <Action label={t("cancel")} p={p} disabled={busy} onPress={() => setConfirm(null)} />
+
+  function updateSnapshotAfterStop(target: StopTarget) {
+    if (!alive.current) return;
+    const sessionKey = target.session.key;
+    setSnapshots(current => {
+      const snapshot = current.get(sessionKey);
+      if (!snapshot || !("items" in snapshot)) return current;
+      const items = snapshot.items.filter(item => stopKey(sessionKey, backgroundItemKey(item)) !== target.key);
+      return new Map(current).set(sessionKey, { items });
+    });
+  }
+
+  const loading = targets.some(target => !snapshots.has(target.key));
+  const failures = targets.filter(target => {
+    const snapshot = snapshots.get(target.key);
+    return snapshot && "failed" in snapshot;
+  });
+  const failed = failures.length > 0;
+  const retryFailed = () => setAttempts(current => {
+    const next = new Map(current);
+    for (const { key } of failures) next.set(key, (current.get(key) ?? 0) + 1);
+    return next;
+  });
+  const filtered = useMemo(() => filter === "all" ? groups : summarizeBackgroundWork(sessionItems, filter).groups, [filter, groups, sessionItems]);
+  const filteredCount = filter === "all" ? total : counts[filter];
+  const visible = takeBackgroundRows(filtered, limit);
+  const stopLabel = t("backgroundStopSelected", { count: selectedTargets.length });
+  const resultLine = result && <Text accessibilityLiveRegion="polite" style={{ color: p.muted, ...TYPE.meta }}>
+    {t("backgroundStopResult", result)}
+  </Text>;
+
+  return <>
+    {targets.map(session => <BackgroundSubscription key={session.key}
+      attempt={attempts.get(session.key) ?? 0} session={session} update={updateSnapshot} />)}
+    {total === 0 && !loading && !failed ? resultLine : <TeamSection title={t("backgroundWork")} p={p}>
+      <TeamCard compact p={p}>
+        {total > 0 && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: SPACE.sm }}>
+          {counts.shell > 0 && <Text style={{ color: p.foreground, ...TYPE.control }}>{t("backgroundRunningCount", { count: counts.shell })}</Text>}
+          {counts.monitor > 0 && <Text style={{ color: p.foreground, ...TYPE.control }}>
+            {counts.shell > 0 && "·\u00a0"}{t("backgroundMonitorCount", { count: counts.monitor })}
+          </Text>}
+        </View>}
+        {loading && <Note p={p}>{t("backgroundLoading")}</Note>}
+        {failed && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm }}>
+          <Note error p={p}>{t("backgroundUnavailable")}</Note>
+          <Action label={t("retry")} p={p} disabled={busy} onPress={retryFailed} />
+        </View>}
+        {total > 0 && (loading || failed) && <Note p={p}>{t("backgroundPartialCount")}</Note>}
+        {total === 0 && resultLine}
+        {total > 0 && <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs }}>
+            {(["all", "shell", "monitor"] as const).map(kind => <Pressable key={kind}
+              accessibilityRole="button" accessibilityState={{ selected: filter === kind }}
+              onPress={() => { setFilter(kind); setLimit(PAGE_SIZE); }}
+              style={({ pressed }) => ({
+                minHeight: sheet ? TOUCH_TARGET : 36, justifyContent: "center", paddingHorizontal: SPACE.sm, borderRadius: RADIUS.sm,
+                backgroundColor: filter === kind || pressed ? p.pressed : "transparent",
+              })}>
+              <Text style={{ color: filter === kind ? p.foreground : p.muted, ...TYPE.control }}>
+                {t(kind === "all" ? "backgroundAll" : workStatus[kind])}
+              </Text>
+            </Pressable>)}
+          </View>
+          {selectedTargets.length > 0 && <Action label={stopLabel} p={p} danger disabled={disabled || busy}
+            onPress={() => setConfirmation(selectedTargets)} />}
+          {resultLine}
+          {filteredCount === 0 && <Note p={p}>{t("backgroundNoneInFilter")}</Note>}
+          {visible.map(group => <View key={group.key} style={{ minWidth: 0 }}>
+            <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail"
+              style={{ color: p.foreground, ...TYPE.control, paddingVertical: SPACE.xs, minWidth: 0 }}>{group.title}</Text>
+            {group.rows.map(({ key, item }) => {
+              const id = stopKey(group.key, key);
+              return <BackgroundWorkRow key={key} item={item} now={now} p={p} selected={selected.has(id)} locked={disabled || busy}
+                onSelect={() => setSelected(current => {
+                  const next = new Set(current);
+                  if (next.has(id)) next.delete(id);
+                  else if (currentAvailability.current.has(id)) next.add(id);
+                  return next;
+                })} />;
+            })}
+          </View>)}
+          {filteredCount > limit && <Action label={t("backgroundShowMore", { count: Math.min(PAGE_SIZE, filteredCount - limit) })}
+            p={p} quiet onPress={() => setLimit(current => current + PAGE_SIZE)} />}
+        </>}
+      </TeamCard>
+    </TeamSection>}
+    {confirmation && <Modal title={t("backgroundStopSelected", { count: confirmation.length })} open
+      onOpenChange={open => { if (!open && !inFlight.current) setConfirmation(null); }}>
+      <Modal.Content scrollable={false}>
+        <ScrollView style={{ flexShrink: 1, minHeight: 0 }} contentContainerStyle={{ gap: SPACE.sm }}>
+          <Note p={p}>{t("backgroundBulkStopHint")}</Note>
+          {confirmation.map(({ session, item, key }) => <View key={key} style={{ minWidth: 0, gap: SPACE.xxs }}>
+            <Text style={{ color: p.muted, ...TYPE.meta }}>{session.title}</Text>
+            <Text selectable style={{ color: p.foreground, ...TYPE.body }}>{backgroundCommand(item, t(workStatus[item.kind]))}</Text>
+          </View>)}
+        </ScrollView>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACE.sm }}>
+          <Action label={t("cancel")} p={p} quiet disabled={busy} onPress={() => setConfirmation(null)} />
+          <Action label={t("backgroundStopSelected", { count: confirmation.length })} p={p} danger
+            disabled={disabled || busy} onPress={() => void confirmStop()} />
+        </View>
       </Modal.Content>
-    </Modal>
-  </View>;
+    </Modal>}
+  </>;
 }
 
 const liveSessions = (team: TeamRecord) => teamSessions(team).filter(({ session }) =>
@@ -110,31 +315,41 @@ const hasBackgroundWork = (team: TeamRecord, sessions: ReturnType<typeof liveSes
   a.ref.hostId === team.hostId && (a.backgroundWork?.count ?? 0) > 0 &&
   sessions.some(({ session }) => session.agentId === a.id && session.workspaceId === a.workspaceId);
 
-/** A separate notice: background processes can intentionally outlive an idle turn. */
+const agentWorkspaceKey = (agentId: string, workspaceId: string) => JSON.stringify([agentId, workspaceId]);
+
+/** Background processes can intentionally outlive an idle turn. */
 export function TeamBackgroundWorkCount({ team, p }: { team: TeamRecord; p: Palette }) {
   const { t } = useTranslation(teamText);
   const groups = useAgents({ where: hasBackgroundWork(team, liveSessions(team)), groupBy: a => String(a.backgroundWork.count) });
   const count = groups.reduce((total, group) => total + Number(group.key) * group.items.length, 0);
-  return count > 0 ? <Text style={{ color: p.warning, fontSize: 12 }}>{t("backgroundWork")} {count}</Text> : null;
+  return count > 0 ? <Text style={{ color: p.warning, ...TYPE.meta }}>{t("backgroundWork")} {count}</Text> : null;
 }
 
-/** The daemon's live count is the discovery source, not process-name guesses or team status. */
 export function TeamBackgroundWork({ team, p, disabled }: { team: TeamRecord; p: Palette; disabled: boolean }) {
   const { t } = useTranslation(teamText);
   const sessions = liveSessions(team);
-  const refs = useAgents({ where: hasBackgroundWork(team, sessions) });
-  const targets = sessions.filter(({ session }) => refs.some(ref => ref.id === session.agentId && ref.hostId === team.hostId));
-  if (!targets.length) return null;
-  return <TeamSection title={t("backgroundWork")} p={p}>
-    <TeamCard compact p={p}>
-      <Note p={p}>{t("backgroundWorkHint")}</Note>
-      {targets.map(entry => {
-        const { session, kind } = entry;
-        const title = session.launchTitle ?? (entry.kind === "member" ? team.composition.roles.find(role => role.id === entry.session.roleId)?.name ?? t("role")
-          : t(kind === "leader" ? "leader" : kind === "planner" ? "planner" : "previousLeader"));
-        const scope: Scope = { hostId: team.hostId, projectId: team.projectId, teamId: team.id, sessionId: session.id, agentId: session.agentId!, workspaceId: session.workspaceId! };
-        return <AgentBackgroundWork key={JSON.stringify(scope)} scope={scope} title={title} disabled={disabled} p={p} />;
-      })}
-    </TeamCard>
-  </TeamSection>;
+  const agents = useAgents({
+    where: hasBackgroundWork(team, sessions),
+    groupBy: agent => agentWorkspaceKey(agent.id, agent.workspaceId),
+  });
+  const discovered = new Set(agents.map(group => group.key));
+  const eligible = sessions.flatMap(({ session, kind }) => {
+    const { agentId, workspaceId } = session;
+    if (!agentId || !workspaceId) return [];
+    const title = session.launchTitle ?? (kind === "member"
+      ? team.composition.roles.find(role => role.id === session.roleId)?.name ?? t("role")
+      : t(kind === "leader" ? "leader" : kind === "planner" ? "planner" : "previousLeader"));
+    const scope = { hostId: team.hostId, projectId: team.projectId, teamId: team.id, sessionId: session.id, agentId, workspaceId };
+    return [{ key: JSON.stringify(scope), scope, title }];
+  });
+  const titles = new Map<string, number>();
+  const counts = new Map<string, number>();
+  for (const { title } of eligible) counts.set(title, (counts.get(title) ?? 0) + 1);
+  const targets = eligible.map(session => {
+    if (counts.get(session.title) === 1) return session;
+    const count = (titles.get(session.title) ?? 0) + 1;
+    titles.set(session.title, count);
+    return { ...session, title: t("backgroundSessionNumber", { title: session.title, count }) };
+  }).filter(({ scope }) => discovered.has(agentWorkspaceKey(scope.agentId, scope.workspaceId)));
+  return <BackgroundWorkList key={JSON.stringify([team.hostId, team.projectId, team.id])} targets={targets} p={p} disabled={disabled} />;
 }
