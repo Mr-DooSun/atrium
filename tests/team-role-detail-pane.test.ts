@@ -8,7 +8,7 @@ import { createReact, findAll, loadClient, textOf, typeName } from "./helpers/cl
 import type { Palette } from "../client/theme.ts";
 import type { TeamProviderCatalog } from "../client/team/ai-select.tsx";
 
-const { LEADER_SELECTION, ROLE_PANE_MIN_OVERVIEW, newUnnamedRole, resolveRoleSelection, roleDetailLayout } = proposalLogic;
+const { LEADER_SELECTION, ROLE_PANE_MIN_OVERVIEW, disclosureForLayout, disclosureForRoster, newUnnamedRole, openRoleDisclosure, roleDetailLayout, toggleRoleDisclosure } = proposalLogic;
 
 const ai: AiSelection = { providerId: "claude-profile", modelId: "sonnet", thinkingOptionId: "high", modeId: "plan" };
 const composition: TeamComposition = {
@@ -42,12 +42,33 @@ test("role details open beside the roster only where the pane and a roster as wi
   assert.equal(roleDetailLayout(ROLE_PANE_MIN_OVERVIEW), "pane");
 });
 
-test("a selection survives only while its role is on the roster; the lead's key is no role ID", () => {
-  assert.equal(resolveRoleSelection(null, ["a"]), null);
-  assert.equal(resolveRoleSelection("a", ["a", "b"]), "a");
-  assert.equal(resolveRoleSelection("gone", ["a"]), null);
-  assert.equal(resolveRoleSelection(LEADER_SELECTION, []), LEADER_SELECTION);
+test("open roles survive only while on the roster; the lead's key is no role ID", () => {
+  const state = { pane: "gone", inline: ["a", "gone"] };
+  assert.deepEqual(disclosureForRoster(state, ["a"]), { pane: null, inline: ["a"] });
+  const kept = { pane: LEADER_SELECTION, inline: [] };
+  assert.equal(disclosureForRoster(kept, []), kept, "unchanged state keeps its identity");
   assert.notEqual(LEADER_SELECTION, "leader");
+});
+
+test("the same roles stay open across a change of layout", () => {
+  // Widening: the latest row expanded in place moves to the pane.
+  assert.deepEqual(disclosureForLayout({ pane: null, inline: ["a", "b"] }, "pane"), { pane: "b", inline: [] });
+  // Narrowing: the pane's role moves under its row, after the rows already open.
+  assert.deepEqual(disclosureForLayout({ pane: "c", inline: [] }, "inline"), { pane: null, inline: ["c"] });
+  const idle = { pane: null, inline: [] };
+  assert.equal(disclosureForLayout(idle, "pane"), idle);
+  assert.equal(disclosureForLayout(idle, "inline"), idle);
+});
+
+test("a press switches or closes the pane, and expands or collapses a row in place", () => {
+  assert.deepEqual(toggleRoleDisclosure({ pane: "a", inline: [] }, "b", "pane"), { pane: "b", inline: [] });
+  assert.deepEqual(toggleRoleDisclosure({ pane: "a", inline: [] }, "a", "pane"), { pane: null, inline: [] });
+  assert.deepEqual(toggleRoleDisclosure({ pane: null, inline: ["a"] }, "b", "inline"), { pane: null, inline: ["a", "b"] });
+  assert.deepEqual(toggleRoleDisclosure({ pane: null, inline: ["a", "b"] }, "a", "inline"), { pane: null, inline: ["b"] });
+  // Opening never closes.
+  assert.deepEqual(openRoleDisclosure({ pane: "a", inline: [] }, "a", "pane"), { pane: "a", inline: [] });
+  const open = { pane: null, inline: ["a"] };
+  assert.equal(openRoleDisclosure(open, "a", "inline"), open);
 });
 
 test("only a role added since the last roster, with no name yet, opens for editing", () => {
@@ -98,28 +119,59 @@ test("a wide overview selects a role into a pane beside the roster; the row agai
   assert.equal(pane(), undefined);
 });
 
-test("a removed role closes its pane, and narrowing the overview returns the details under the rows", () => {
+test("a removed role closes its pane and stays closed when the removal is discarded", () => {
   const { h, props, layout, rows, pane } = overview(true);
   layout(900);
   rows()[1]!.props.onSelect();
   assert.equal(pane()?.props.role.title, "Reviewer");
   const without = { ...composition, roles: composition.roles.slice(1) };
-  h.update({ ...props, composition: without, editor: { ...props.editor!, form: form.editTeamForm(without) } });
+  h.update({ ...props, editor: { ...props.editor!, form: form.editTeamForm(without) } });
   assert.equal(pane(), undefined);
-  rows()[1]!.props.onSelect();
-  assert.equal(pane()?.props.role.title, "Builder");
-  layout(500);
+  // Discarding the changes brings the role back, not its pane.
+  h.update(props);
+  assert.equal(rows().length, 3);
   assert.equal(pane(), undefined);
-  assert.ok(rows().every(row => row.props.onSelect === undefined));
 });
 
-test("a role added with no name opens in the pane for editing", () => {
-  const { h, props, layout, pane } = overview(true);
+test("narrowing moves the pane's role under its row, and widening moves it back", () => {
+  const { layout, rows, pane } = overview(true);
   layout(900);
-  const added = { id: "new-role", name: "", instructions: "", ai, permissions: { canDelegate: false, canCreateWorktree: false } };
-  h.update({ ...props, editor: { ...props.editor!, form: { ...props.editor!.form, roles: [...props.editor!.form.roles, form.editTeamForm({ ...composition, roles: [added] }).roles[0]!] } } });
-  assert.equal(pane()?.props.role.title, "");
-  assert.ok(pane()?.props.role.edit, "the pane edits, it does not only describe");
+  rows()[2]!.props.onSelect();
+  layout(500);
+  assert.equal(pane(), undefined);
+  assert.deepEqual(rows().map(row => row.props.open), [false, false, true]);
+  assert.ok(rows().every(row => row.props.onSelect === undefined));
+  // A row expanded in place at the narrow width is the one the pane shows when it widens.
+  rows()[1]!.props.onToggle();
+  layout(900);
+  assert.equal(pane()?.props.role.title, "Reviewer");
+  assert.ok(rows().every(row => row.props.open === undefined));
+});
+
+test("a role added with Add role opens for editing: in the pane when wide, under its row when narrow", () => {
+  for (const width of [900, 500]) {
+    const { h, props, layout, rows, pane } = overview(true);
+    layout(width);
+    findAll(h.tree(), el => el.props.accessibilityLabel === "addRole")[0]!.props.onPress();
+    const added = form.editTeamForm({ ...composition, roles: [{ id: "new-role", name: "", instructions: "", ai, permissions: { canDelegate: false, canCreateWorktree: false } }] }).roles[0]!;
+    h.update({ ...props, editor: { ...props.editor!, form: { ...props.editor!.form, roles: [...props.editor!.form.roles, added] } } });
+    if (width === 900) {
+      assert.equal(pane()?.props.role.title, "");
+      assert.ok(pane()?.props.role.edit, "the pane edits, it does not only describe");
+    } else {
+      assert.equal(pane(), undefined);
+      assert.equal(rows()[3]!.props.open, true);
+    }
+  }
+});
+
+test("an unnamed role that arrives without Add role (a refresh) opens nothing by itself", () => {
+  const { h, props, layout, rows, pane } = overview(true);
+  layout(900);
+  rows()[1]!.props.onSelect();
+  const added = form.editTeamForm({ ...composition, roles: [{ id: "new-role", name: "", instructions: "", ai, permissions: { canDelegate: false, canCreateWorktree: false } }] }).roles[0]!;
+  h.update({ ...props, editor: { ...props.editor!, form: { ...props.editor!.form, roles: [...props.editor!.form.roles, added] } } });
+  assert.equal(pane()?.props.role.title, "Reviewer");
 });
 
 test("a row beside the pane selects instead of expanding, and says so", () => {
@@ -146,27 +198,6 @@ test("a row beside the pane selects instead of expanding, and says so", () => {
   assert.ok(text.includes("Review the diff") && text.includes("claude-profile") && text.includes("subwork · subworkApp") && text.includes("reasoning · High"), text);
   findAll(pane.tree(), el => el.props.accessibilityLabel === "closeDetails")[0]!.props.onPress();
   assert.ok(closed);
-});
-
-test("a role added at a narrow width expands in place and leaves no selection to open the pane later", () => {
-  const { h, props, layout, pane } = overview(true);
-  layout(500);
-  const added = form.editTeamForm({ ...composition, roles: [{ id: "new-role", name: "", instructions: "", ai, permissions: { canDelegate: false, canCreateWorktree: false } }] }).roles[0]!;
-  h.update({ ...props, editor: { ...props.editor!, form: { ...props.editor!.form, roles: [...props.editor!.form.roles, added] } } });
-  layout(900);
-  assert.equal(pane(), undefined);
-});
-
-test("narrowing with a role in the pane moves its details under its row", () => {
-  const { react, mount } = createReact({ runEffects: true });
-  const mod = loadClient<{ ProposalRole: (params: unknown) => unknown }>("client/team/proposal-overview.tsx", ["ProposalRole"], { react, modules });
-  const role = composition.roles[0]!;
-  const base = { title: role.name, ai: role.ai, instructions: role.instructions, permissions: role.permissions, showProfile: false, catalog, p: palette };
-  const row = mount<Record<string, unknown>>(mod.ProposalRole, { ...base, selected: true, onSelect() {} });
-  const button = () => findAll(row.tree(), el => el.props.accessibilityRole === "button")[0]!.props;
-  row.update(base);
-  assert.equal(button().accessibilityState.expanded, true);
-  assert.ok(textOf(row.tree()).includes("subwork · subworkApp"));
 });
 
 test("Escape closes the pane, but not from an input, a menu or a control that already used it", () => {

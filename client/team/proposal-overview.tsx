@@ -7,7 +7,7 @@ import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
 import { isModeUnselected, isTeamAiSelectionAvailable } from "./ai-selection";
-import { LEADER_SELECTION, aiModelLabels, limitsSummary, modeChip, newUnnamedRole, profilesToName, resolveRoleSelection, roleDetailLayout, roleSummaryParts, splitRoleName } from "./proposal-logic";
+import { LEADER_SELECTION, aiModelLabels, disclosureForLayout, disclosureForRoster, limitsSummary, modeChip, newUnnamedRole, openRoleDisclosure, profilesToName, roleDetailLayout, roleSummaryParts, splitRoleName, toggleRoleDisclosure, type RoleDisclosure } from "./proposal-logic";
 import { providerMark } from "../provider-icons";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { Action, Field, Note } from "./controls";
@@ -95,6 +95,10 @@ interface RoleProps {
   leader?: boolean; last?: boolean; showProfile: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor; adjusted?: readonly ("model" | "thinking" | "mode")[];
   /** Set where the overview shows details beside the roster: the row selects instead of expanding. */
   selected?: boolean; onSelect?(): void;
+  /** Set where the overview keeps which rows are expanded in place; without it the row keeps its own. */
+  open?: boolean; onToggle?(): void;
+  /** The row's pressable, so the overview can return focus to it when the pane closes. */
+  rowRef?(node: unknown): void;
 }
 
 /** The team strings' translate function, as useTranslation(teamText) gives it. */
@@ -167,17 +171,11 @@ function roleEditor({ title, ai, instructions, permissions, staffing, catalog, p
  * The lead heads the tree; members hang under it on a guide line (§2.2: title, one meta line,
  * two lines of instructions, and chips only for what differs from the usual). */
 function ProposalRole(props: RoleProps) {
-  const { title, ai, instructions, permissions, staffing, leader = false, last = false, p, edit, adjusted = [], selected = false, onSelect } = props;
+  const { title, ai, instructions, permissions, staffing, leader = false, last = false, p, edit, adjusted = [], selected = false, onSelect, open: shownOpen, onToggle, rowRef } = props;
   const { t } = useTranslation(teamText);
-  const [open, setOpen] = useState(!!edit && !title.trim());
+  const [ownOpen, setOwnOpen] = useState(!!edit && !title.trim());
   // Beside a pane the row never expands in place; its selection is the pane.
-  const expanded = !onSelect && open;
-  // When the pane goes away (the overview narrowed) with this role in it, the details move under the row.
-  const inPane = useRef(false);
-  useEffect(() => {
-    if (onSelect) inPane.current = selected;
-    else if (inPane.current) { inPane.current = false; setOpen(true); }
-  });
+  const expanded = !onSelect && (onToggle ? !!shownOpen : ownOpen);
   const view = roleView(props, t);
   const { heading, note, summary, chip, subwork, subworkLabel, available, modeName, accessibleAi } = view;
   const expansionLabel = onSelect ? (selected ? t("closeDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails"))
@@ -197,7 +195,7 @@ function ProposalRole(props: RoleProps) {
     <View style={{ flex: 1, minWidth: 0 }}>
       {leader && !last && <View style={{ position: "absolute", left: TREE_X, top: SPACE.md + AVATAR, bottom: 0, width: 1, backgroundColor: p.guide }} />}
       <Pressable accessibilityRole="button" accessibilityLabel={`${title.trim() || heading} · ${accessibleAi} · ${expansionLabel}`}
-        accessibilityState={onSelect ? { selected, expanded: selected } : { expanded }} onPress={() => onSelect ? onSelect() : setOpen(value => !value)}
+        accessibilityState={onSelect ? { selected, expanded: selected } : { expanded }} ref={rowRef as never} onPress={() => onSelect ? onSelect() : onToggle ? onToggle() : setOwnOpen(value => !value)}
         style={({ pressed }) => ({ paddingVertical: SPACE.md, paddingHorizontal: leader ? SPACE.md : SPACE.xs, paddingRight: SPACE.md, minHeight: TOUCH_TARGET + SPACE.md, borderRadius: RADIUS.md,
           backgroundColor: pressed ? p.pressed : selected ? p.selected : "transparent" })}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md }}>
@@ -278,7 +276,10 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
   const [goalExpanded, setGoalExpanded] = useState(false);
   const [limitsExpanded, setLimitsExpanded] = useState(false);
   const [width, setWidth] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  // Rows added with no name open for editing, as they did before the pane.
+  const [disclosure, setDisclosure] = useState<RoleDisclosure>(() => ({ pane: null,
+    inline: editor ? (editor.form ?? composition).roles.filter(role => !role.name.trim()).map(role => role.id) : [] }));
+  const rowRefs = useRef(new Map<string, { focus?(): void }>());
   const shown = editor?.form ?? composition;
   const ais = [shown.leaderAi, ...shown.roles.map(role => role.ai)].filter((ai): ai is AiSelection => !!ai);
   // A profile without its own mark shows the generic bot, which says nothing: name it always.
@@ -314,24 +315,36 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
         removeDisabled: editor.canRemoveRole ? !editor.canRemoveRole(role.id) : false } } as RoleProps })),
   ];
   const roleIds = shown.roles.map(role => role.id);
-  const pane = roleDetailLayout(width) === "pane";
-  const selection = resolveRoleSelection(selected, roleIds);
+  const layout = roleDetailLayout(width);
+  const pane = layout === "pane";
+  const shownDisclosure = disclosureForLayout(disclosureForRoster(disclosure, roleIds), layout);
+  const selection = shownDisclosure.pane;
   const selectedRole = rows.find(row => row.key === selection);
-  // A role just added with no name opens for editing: under its row inline, in the pane beside the roster.
+  // Keep the stored state in step with the roster and layout, so a removed role stays forgotten and
+  // the roles that were open stay open when the overview widens or narrows.
+  useEffect(() => {
+    if (shownDisclosure !== disclosure) setDisclosure(shownDisclosure);
+  });
+  // A role the user just added with "Add role" opens for editing; roles arriving any other way do not.
   const knownRoles = useRef(roleIds);
+  const adding = useRef(false);
   useEffect(() => {
     const added = newUnnamedRole(knownRoles.current, shown.roles);
     knownRoles.current = roleIds;
-    if (added && pane) setSelected(added);
+    if (added && adding.current) setDisclosure(current => openRoleDisclosure(current, added, layout));
+    if (added) adding.current = false;
   });
-  // Narrowed with a role open: the row expands in place (ProposalRole), and no selection lingers to reopen the pane later.
-  useEffect(() => { if (!pane && selected !== null) setSelected(null); }, [pane, selected]);
-  // Escape closes the pane, never in the middle of composing (Korean, Japanese and Chinese input).
+  const closePane = () => {
+    const key = selection;
+    setDisclosure(current => ({ ...current, pane: null }));
+    // Back to the row that opened the pane, so the keyboard carries on from there.
+    if (key !== null) setTimeout(() => rowRefs.current.get(key)?.focus?.(), 0);
+  };
   // Inputs and open menus keep their own Escape (leave the field, close the menu).
   const onKeyDown = (event: { key?: string; isComposing?: boolean; keyCode?: number; defaultPrevented?: boolean; target?: { closest?(selector: string): unknown }; nativeEvent?: { isComposing?: boolean; keyCode?: number }; preventDefault?(): void; stopPropagation?(): void }) => {
     if (event.key !== "Escape" || selection === null || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229) return;
     if (event.target?.closest?.('input, textarea, select, [contenteditable="true"], [role="listbox"], [role="menu"], [role="dialog"]')) return;
-    setSelected(null);
+    closePane();
     event.preventDefault?.();
     event.stopPropagation?.();
   };
@@ -367,8 +380,9 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
       <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, flexDirection: "row", minWidth: 0 }}>
       <View style={{ flex: 1, minWidth: 0, paddingVertical: SPACE.xs, overflow: "hidden", borderTopLeftRadius: RADIUS.lg, borderBottomLeftRadius: RADIUS.lg,
         ...(pane && selectedRole ? {} : { borderTopRightRadius: RADIUS.lg, borderBottomRightRadius: RADIUS.lg }) }}>
-        {rows.map(({ key, role }) => <ProposalRole key={key} {...role}
-          {...(pane ? { selected: selection === key, onSelect: () => setSelected(current => current === key ? null : key) } : {})} />)}
+        {rows.map(({ key, role }) => <ProposalRole key={key} {...role} rowRef={node => { if (node) rowRefs.current.set(key, node as { focus?(): void }); else rowRefs.current.delete(key); }}
+          {...(pane ? { selected: selection === key, onSelect: () => setDisclosure(current => toggleRoleDisclosure(current, key, "pane")) }
+            : { open: shownDisclosure.inline.includes(key), onToggle: () => setDisclosure(current => toggleRoleDisclosure(current, key, "inline")) })} />)}
         {shown.roles.length === 0 && <View style={{ paddingVertical: SPACE.sm, paddingLeft: SPACE.md + TEXT_X, paddingRight: SPACE.md }}><Note p={p}>{t("noRoles")}</Note></View>}
         {/* Adding a role is the tree's last branch, so it reads as "another member under the lead". */}
         {canAdd && <View style={{ flexDirection: "row" }}>
@@ -376,7 +390,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
             <View style={{ position: "absolute", left: TREE_X, top: 0, width: 1, height: SPACE.sm + AVATAR / 2, backgroundColor: p.guide }} />
             <View style={{ position: "absolute", left: TREE_X, top: SPACE.sm + AVATAR / 2, right: 0, height: 1, backgroundColor: p.guide }} />
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("addRole")} onPress={editor.onAddRole}
+          <Pressable accessibilityRole="button" accessibilityLabel={t("addRole")} onPress={() => { adding.current = true; editor.onAddRole(); }}
             style={({ pressed }) => ({ flex: 1, flexDirection: "row", alignItems: "center", gap: SPACE.md, paddingVertical: SPACE.sm, paddingHorizontal: SPACE.xs, marginRight: SPACE.md, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderStyle: "dashed", borderColor: p.muted }}>
               <Icon name="Plus" size={14} color={p.muted} />
@@ -385,7 +399,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
           </Pressable>
         </View>}
       </View>
-      {pane && selectedRole && <RoleDetailPane key={selectedRole.key} role={selectedRole.role} onClose={() => setSelected(null)} />}
+      {pane && selectedRole && <RoleDetailPane key={selectedRole.key} role={selectedRole.role} onClose={closePane} />}
       </View>
     </View>
     <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 12 }}>

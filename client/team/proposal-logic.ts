@@ -114,18 +114,43 @@ export function launchFacts(composition: Pick<TeamComposition, "roles" | "limits
 /** The lead's key in a roster selection. Role IDs are planner-made, so the lead's key is one no ID can be. */
 export const LEADER_SELECTION = "\u0000leader";
 
-/** The narrowest overview that keeps the side pane: the pane (400px) and a roster of at least 360px. */
-export const ROLE_PANE_MIN_OVERVIEW = 760;
+/** The narrowest overview that keeps the side pane: the pane (400px plus its 1px border), a roster of at least 360px, and the box's two 1px borders. */
+export const ROLE_PANE_MIN_OVERVIEW = 763;
+
+export type RoleDetailLayout = "pane" | "inline";
 
 /** Where a role's details open: beside the roster where both fit, under the row otherwise (and before the first layout). */
-export function roleDetailLayout(width: number): "pane" | "inline" {
+export function roleDetailLayout(width: number): RoleDetailLayout {
   return width >= ROLE_PANE_MIN_OVERVIEW ? "pane" : "inline";
 }
 
-/** The selection still on the roster, or none: a removed role closes its pane. */
-export function resolveRoleSelection(selection: string | null, roleIds: readonly string[]): string | null {
-  if (selection === null) return null;
-  return selection === LEADER_SELECTION || roleIds.includes(selection) ? selection : null;
+/** Which roles show their details: the one in the pane, and the rows expanded in place (oldest first). Only one of the two is in use at a time. */
+export interface RoleDisclosure { pane: string | null; inline: readonly string[] }
+
+/** The same roles stay open across a change of layout: the latest row expanded in place moves to the pane, and the pane's role moves under its row. */
+export function disclosureForLayout(state: RoleDisclosure, layout: RoleDetailLayout): RoleDisclosure {
+  if (layout === "pane") return state.inline.length ? { pane: state.inline[state.inline.length - 1]!, inline: [] } : state;
+  return state.pane === null ? state : { pane: null, inline: [...state.inline.filter(key => key !== state.pane), state.pane] };
+}
+
+/** Forget roles no longer on the roster, so a role restored later (changes discarded) does not reopen by itself. */
+export function disclosureForRoster(state: RoleDisclosure, roleIds: readonly string[]): RoleDisclosure {
+  const present = (key: string) => key === LEADER_SELECTION || roleIds.includes(key);
+  const pane = state.pane !== null && present(state.pane) ? state.pane : null;
+  const inline = state.inline.filter(present);
+  return pane === state.pane && inline.length === state.inline.length ? state : { pane, inline };
+}
+
+/** Press on a role: the pane switches to it or closes; a row expands or collapses in place. */
+export function toggleRoleDisclosure(state: RoleDisclosure, key: string, layout: RoleDetailLayout): RoleDisclosure {
+  if (layout === "pane") return { pane: state.pane === key ? null : key, inline: [] };
+  return { pane: null, inline: state.inline.includes(key) ? state.inline.filter(entry => entry !== key) : [...state.inline, key] };
+}
+
+/** Open a role (one just added for editing) without closing it if it is already open. */
+export function openRoleDisclosure(state: RoleDisclosure, key: string, layout: RoleDetailLayout): RoleDisclosure {
+  if (layout === "pane") return { pane: key, inline: [] };
+  return state.inline.includes(key) ? state : { pane: null, inline: [...state.inline, key] };
 }
 
 /** A role added since the last roster with no name yet: the one to open for editing. */
