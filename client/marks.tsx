@@ -9,13 +9,17 @@ import { SPACE, RADIUS, TYPE } from "./tokens";
 import { ROW, TITLE_LINE, showsFolderChip, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
 import { providerMark } from "./provider-icons";
 import { sidebarText } from "./sidebar-strings";
+import { useMotionAllowed } from "./reduced-motion";
 
 // ── Status mark: same geometry as Paseo's own sidebar ──────────────────
 
-/** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. */
+/** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. With reduce
+ * motion, or while the screen is hidden, the arc stands still (the same shape still reads as running). */
 export function StatusRing({ color }: { color: string }) {
   const spin = useRef(new Animated.Value(0)).current;
+  const allowed = useMotionAllowed();
   useEffect(() => {
+    if (!allowed) { spin.setValue(0); return; }
     const loop = Animated.loop(
       Animated.timing(spin, {
         toValue: 1,
@@ -26,7 +30,7 @@ export function StatusRing({ color }: { color: string }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [spin]);
+  }, [spin, allowed]);
   const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
   const circle = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 } as const;
   return (

@@ -15,6 +15,7 @@ features or behavior changes go in a minor release (0.2.0).
 - Give each agent team a task ledger. The lead and members record tasks with an owner, a status, done criteria, decisions and outputs (`team_task_add`, `team_task_update`, `team_tasks`). A member can change only tasks it owns or created; the lead can change any. The lead can report the team complete only after every task is done, or dropped with a reason.
 - When a lead's or member's context is compacted, send that session one brief so it can pick up where it was: its role, the team goal, who it reports to and its tasks, and for the lead the whole ledger.
 - Switch the Agent team map between Compact and Detailed. Compact shows the lead and then one row per role, with its state, a dot for each session (up to five, then +N) and how many sessions are in each state, failures first. Pressing a row opens its only session or the role. The choice is kept on this device; until one is picked, a team with eight or more live sessions opens compact.
+- Make the Agent team map show its work: a running card's bar breathes, a small dot flows along the lead-to-member connection of a running member, colors change smoothly (web), a member that joins fades in with its connection, and a card that runs into trouble brightens twice. At most eight loops run at once (four flows), the newest running first, so big teams stay smooth; the others keep the same still look. With reduce motion, or while the screen is hidden, nothing moves, and the running ring in the sidebar stands still too.
 
 ### Fixed
 

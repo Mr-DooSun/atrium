@@ -485,3 +485,43 @@ export function compactRowSelected(row: CompactRow, selection: MapSelection | nu
 export function roleSessionEntries(team: TeamRecord, roleId: string): TeamSessionEntry[] {
   return teamSessions(team).filter(entry => entry.kind === "member" && entry.session.roleId === roleId && !historicalSession(entry));
 }
+
+// ── Motion on the map: what moves this time ──────────────────────────
+
+/** States that need someone's attention; arriving in one brightens the card once. */
+export const ATTENTION_STATES: ReadonlySet<string> = new Set(["failed", "creation-failed", "missing", "blocked"]);
+
+/** What changed since the map last drew (`previous` is null on its first drawing, when nothing
+ * appears or flashes): cards that just appeared and cards that just arrived in a state that needs
+ * attention. Together at most `budget`, appearances first; the rest are drawn at once. */
+export function motionChanges(previous: ReadonlyMap<string, string> | null, current: ReadonlyMap<string, string>,
+  budget: number = MOTION_BUDGET.transient): { appear: Set<string>; flash: Set<string> } {
+  const appear = new Set<string>();
+  const flash = new Set<string>();
+  if (!previous) return { appear, flash };
+  const limit = Math.max(0, Math.floor(budget));
+  for (const id of current.keys()) {
+    if (appear.size >= limit) break;
+    if (!previous.has(id)) appear.add(id);
+  }
+  for (const [id, status] of current) {
+    if (appear.size + flash.size >= limit) break;
+    const before = previous.get(id);
+    if (before !== undefined && ATTENTION_STATES.has(status) && !ATTENTION_STATES.has(before)) flash.add(id);
+  }
+  return { appear, flash };
+}
+
+/** The map's looping motion within its budget: flows on running edges first (at most `mapFlows`),
+ * then pulses on running cards with what is left. Running role groups count as running edges. */
+export function mapMotion(nodes: readonly { id: string; running: boolean; depth: number; changedAt?: number; card: boolean }[],
+  options: { reduced: boolean; selected?: string | null; keep?: { flows: ReadonlySet<string>; pulses: ReadonlySet<string> } }): { flows: Set<string>; pulses: Set<string> } {
+  const prefer = options.selected ? new Set([options.selected]) : undefined;
+  const flows = pickAnimated(nodes.filter(node => node.depth > 0), {
+    budget: Math.min(MOTION_BUDGET.mapFlows, MOTION_BUDGET.map), keep: options.keep?.flows, prefer, reduced: options.reduced,
+  });
+  const pulses = pickAnimated(nodes.filter(node => node.card), {
+    budget: MOTION_BUDGET.map - flows.size, keep: options.keep?.pulses, prefer, reduced: options.reduced,
+  });
+  return { flows, pulses };
+}
