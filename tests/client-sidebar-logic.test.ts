@@ -430,7 +430,7 @@ describe("OtherHostNotice (another host's chat, named as the sidebar names it)",
 test("General saves the sidebar's chat limit and applies it after filtering", async () => {
   const { react, mount } = createReact();
   const hosts = ["a", "b"].map((serverId) => ({ serverId, label: serverId }));
-  const chats = ["a", "b", "a", "b", "a", "a"].map((hostId, id) => ({ hostId, id, key: String(id) }));
+  const chats = ["a", "b", "a", "b", "a", "a", "b"].map((hostId, id) => ({ hostId, id, key: String(id) }));
   let values = chatSettings.schema.parse({});
   const modal = Object.assign(() => null, { Content: "ModalContent" });
   const { ChatSection } = loadClient("client/chat.tsx", [], {
@@ -457,23 +457,23 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
       "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: modal, useToast: () => ({}) },
       "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
       "./collapsed-store": { useCollapsed: () => [new Set(), () => undefined] },
-      "./look": { ROW: { minHeight: 36, paddingVertical: 8 } },
+      "./look": { ROW: { minHeight: 36, paddingVertical: 8, gap: 2 } },
       // The folded header ranks states with these; the rest of ./marks stays stubbed.
       "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: null };
+  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null };
   const sidebar = mount(ChatSection, props);
   const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
   const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];
 
   assert.deepEqual(shown(), [0, 2, 1]);
-  button("showMore 3").props.onPress();
-  assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3]);
+  button("showMore 4").props.onPress();
+  assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3, 6]);
   button("showLess").props.onPress();
   assert.deepEqual(shown(), [0, 2, 1]);
 
-  button("showMore 3").props.onPress();
+  button("showMore 4").props.onPress();
   const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
   limitButton.props.onPress();
   const option = findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === "2")[0];
@@ -481,9 +481,20 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
   assert.equal(values.visibleChats, 2);
   assert.deepEqual(shown(), [0, 1]);
   assert.equal(findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radiogroup").length, 0);
-  sidebar.update({ ...props, view: { layout: { compact: true } } });
-  assert.deepEqual(shown(), [0, 1]);
-  button("showMore 4").props.onPress();
+  sidebar.update({ ...props, view: { layout: { compact: true, platform: "ios" } } });
+  assert.deepEqual(shown(), [0, 2, 1, 3]);
+  assert.equal(sidebar.tree().props.style.paddingBottom, 8, "the General panel only adds its own padding");
+  const [chatList] = findAll(sidebar.tree(), (el) => typeName(el) === "ScrollView");
+  assert.equal(chatList.props.style.flexGrow, 0, "a short list does not grow into empty space");
+  assert.equal(chatList.props.style.maxHeight, 36 * 6, "long chat lists stay scrollable within the compact cap");
+  assert.equal(findAll(chatList, (el) => Boolean(el.props.accessibilityHint)).length, 2, "both host toggles scroll with their chats");
+  button("showMore 2").props.onPress();
+  assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3]);
+  button("showMore 1").props.onPress();
+  assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3, 6]);
+  const firstHostToggle = findAll(sidebar.tree(), (el) => el.props.accessibilityHint === "a" && textOf(el) === "showLess")[0];
+  firstHostToggle.props.onPress();
+  assert.deepEqual(shown(), [0, 2, 1, 3, 6], "collapsing the first host leaves the other expanded");
   const hostOption = findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === "a")[0];
   hostOption.props.onPress();
   assert.deepEqual(shown(), [0, 2]);

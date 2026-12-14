@@ -1,5 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
+import { Dimensions, PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -22,7 +22,7 @@ import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
-import { RADIUS, SPACE, TYPE } from "./tokens";
+import { RADIUS, SPACE, TYPE, floatingClearance } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir } from "./chat";
@@ -264,6 +264,15 @@ const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 
 export function NestedSidebar(view: PluginSidebarViewProps) {
   const { t } = useTranslation(sidebarText);
+  const sidebarRef = useRef<View>(null);
+  const [footerClearance, setFooterClearance] = useState(() => floatingClearance(0));
+  const compactNative = view.layout.compact && view.layout.platform !== "web";
+  const measureFooterClearance = () => {
+    // Measure the outer frame, which includes our padding, so the result only counts space Paseo left.
+    sidebarRef.current?.measureInWindow((_x, y, _width, height) => {
+      if (height > 0) setFooterClearance(floatingClearance(Dimensions.get("window").height - (y + height)));
+    });
+  };
   const sidebarPrefs = useSettings(sidebarSettings);
   const { showSubagents, showWorktreeBadges, showRecentlyArchived, showPanes } = sidebarFeatures(sidebarPrefs);
   // Every host's free chat folder lives in the pinned General section below, not in the tree.
@@ -1098,7 +1107,11 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
   return (
-    <View style={{ flex: 1 }}>
+    <View
+      ref={sidebarRef}
+      onLayout={compactNative ? measureFooterClearance : undefined}
+      style={{ flex: 1, paddingBottom: compactNative ? footerClearance : 0 }}
+    >
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
     {subagentFeed}
     {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
