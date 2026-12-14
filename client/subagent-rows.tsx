@@ -1,16 +1,13 @@
 // Subagent lines under an agent row: in the project tree and under General chats. They are light
 // rows hanging off their parent, not sessions: no menu, drag, fold or chevron of their own. Each
 // opens the parent; in panes a running one also asks to show its tool call.
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { SubagentSummary } from "../shared/subagents/rpc";
 import { ROW, type Palette } from "./look";
-import { useMotionAllowed } from "./reduced-motion";
-import { LiveDot, LiveEdge } from "./team/activity-indicator";
-import { MOTION_BUDGET, pickAnimated } from "./team/dashboard-logic";
-import { agentBucket, StatusMark } from "./marks";
+import { StatusMark } from "./marks";
 import { openInPanes } from "./panes/drop-bus";
 import { sidebarText } from "./sidebar-strings";
 import { type SoloNode, moreRunning, subagentChatRowId, subagentRowText } from "./subagent-rows-logic";
@@ -58,8 +55,7 @@ export function SubagentRows({
   return (
     <View>
       {activity && solo ? (
-        <SubagentLine kind="activity" text={activity} label={`${activity} · ${action}`} onPress={open()}
-          map={<SoloMap parent={parent} nodes={solo} p={p} />} {...line} />
+        <SubagentLine kind="activity" text={activity} label={`${activity} · ${action}`} onPress={open()} {...line} />
       ) : null}
       {summary?.running.map((row) => {
         const text = subagentRowText(row);
@@ -89,7 +85,6 @@ export function SubagentRows({
 
 function SubagentLine({
   kind,
-  map,
   text,
   label,
   onPress,
@@ -97,7 +92,6 @@ function SubagentLine({
   p,
 }: {
   kind: "running" | "more" | "activity";
-  map?: ReactNode;
   text: string;
   label: string;
   onPress(): void;
@@ -139,13 +133,11 @@ function SubagentLine({
           style={{ position: "absolute", left: 2, top: 0, bottom: -ROW.gap, width: 3, backgroundColor: placement.laneColor, opacity: 0.8 }}
         />
       ) : null}
-      {map ?? <View style={{ width: 16, height: SUBAGENT_ROW.line, alignItems: "center", justifyContent: "center" }}>
-        {kind === "running" ? (
-          <StatusMark bucket="running" p={p} />
-        ) : null}
-      </View>}
+      <View style={{ width: 16, height: SUBAGENT_ROW.line, alignItems: "center", justifyContent: "center" }}>
+        {kind === "more" ? null : <StatusMark bucket="running" p={p} />}
+      </View>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, opacity: hovered ? 0.85 : SUBAGENT_ROW.opacity }}>
-        {!map && <Icon name="Bot" size={12} color={p.muted} />}
+        <Icon name="Bot" size={12} color={p.muted} />
         <Text
           numberOfLines={1}
           selectable={false}
@@ -156,51 +148,4 @@ function SubagentLine({
       </View>
     </Pressable>
   );
-}
-
-const Motion = createContext<{
-  register: (id: string, count: number) => () => void;
-  animated: ReadonlySet<string>;
-} | null>(null);
-
-/** Register only mounted mini maps. A folded project, filtered chat or closed section uses no slots. */
-export function SidebarMotion({ children }: { children: ReactNode }) {
-  const allowed = useMotionAllowed();
-  const [rows, setRows] = useState(() => new Map<string, number>());
-  const register = useCallback((id: string, count: number) => {
-    setRows(prev => new Map(prev).set(id, count));
-    return () => setRows(prev => {
-      const next = new Map(prev);
-      next.delete(id);
-      return next;
-    });
-  }, []);
-  const previous = useRef(new Set<string>());
-  const animated = useMemo(() => {
-    const candidates = Array.from(rows, ([id, count]) =>
-      Array.from({ length: count + 1 }, (_, i) => ({ id: id + "/" + i, running: true, depth: i }))).flat();
-    return pickAnimated(candidates, { budget: MOTION_BUDGET.sidebar, reduced: !allowed, keep: previous.current });
-  }, [rows, allowed]);
-  useEffect(() => { previous.current = animated; }, [animated]);
-  return <Motion.Provider value={{ register, animated }}>{children}</Motion.Provider>;
-}
-
-/** One short edge leads from the parent's actual state to a cluster of up to three running rings. */
-function SoloMap({ parent, nodes, p }: { parent: AgentRef; nodes: readonly SoloNode[]; p: Palette }) {
-  const bucket = useAgent(parent, a => agentBucket(a));
-  const color = bucket === "running" ? p.running : bucket === "failed" ? p.danger
-    : bucket === "needs_input" ? p.warning : bucket === "attention" ? p.success : p.idle;
-  const motion = useContext(Motion);
-  const id = useId();
-  const register = motion?.register;
-  useEffect(() => register?.(id, nodes.length), [register, id, nodes.length]);
-  const moves = (slot: number) => motion?.animated.has(id + "/" + slot) ?? false;
-  return <View testID="solo-activity-map" pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", height: 16 }}>
-    <LiveDot size={12} color={color} running={bucket === "running"} animate={false} />
-    <View style={{ width: 14 }} />
-    <LiveEdge segments={[{ x: 12, y: 6.5, width: 14, height: 1 }]} color={p.running} running animate={moves(1)} />
-    {nodes.map((node, index) => (
-      <LiveDot key={node.kind} size={12} color={p.running} running animate={moves(index === 0 ? 0 : index + 1)} />
-    ))}
-  </View>;
 }
