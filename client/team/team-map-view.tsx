@@ -10,7 +10,7 @@ import type { Palette } from "../theme";
 import { RADIUS, SPACE, TYPE } from "../tokens";
 import { mapMotion, motionChanges, sessionTone, statusDots, MOTION_MS } from "./dashboard-logic";
 import {
-  clampCamera, fitMap, groupMapItems, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera, MAX_MAP_SCALE,
+  clampCamera, fitMap, groupMapItems, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
   type MapBox, type MapCamera, type MapFit, type MapItem, type MapNode, type MapPlacement,
 } from "./team-map-logic";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
@@ -86,7 +86,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
     Math.max(0, inner - modeReserve));
   const { layout } = fit;
   const box: MapBox = { width: inner, height: fit.boxHeight };
-  const view = fit.zoomable && camera ? clampCamera(camera, layout, box, fit.fitScale) : fit.camera;
+  const view = fit.zoomable && camera ? clampCamera(camera, layout, box, fit.fitScale, fit.maxScale) : fit.camera;
 
   // Dragging moves the map (only while it can be zoomed). A press without movement still reaches the node.
   const live = useRef({ fit, view, box });
@@ -102,18 +102,18 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
         const from = dragFrom.current;
         if (!from) return;
         const { fit: current, box: frame } = live.current;
-        setCamera(panCamera(from, g.dx, g.dy, current.layout, frame, current.fitScale));
+        setCamera(panCamera(from, g.dx, g.dy, current.layout, frame, current.fitScale, current.maxScale));
       },
       onPanResponderRelease: () => { dragFrom.current = null; },
       onPanResponderTerminate: () => { dragFrom.current = null; },
     });
   }
-  const zoom = (factor: number) => setCamera(zoomCamera(view, factor, { x: box.width / 2, y: box.height / 2 }, layout, box, fit.fitScale));
+  const zoom = (factor: number) => setCamera(zoomCamera(view, factor, { x: box.width / 2, y: box.height / 2 }, layout, box, fit.fitScale, fit.maxScale));
   // Tab onto a node outside the frame brings it into view.
   const reveal = (placement: MapPlacement) => {
     if (!fit.zoomable) return;
     const rect = { x: placement.x, y: placement.y, width: placement.width + (placement.mark?.width ?? 0), height: placement.height };
-    const next = revealInCamera(view, rect, layout, box, fit.fitScale);
+    const next = revealInCamera(view, rect, layout, box, fit.fitScale, fit.maxScale);
     if (next.x !== view.x || next.y !== view.y) setCamera(next);
   };
 
@@ -151,6 +151,12 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const shift = (offset: number, size: number) => offset - (1 - scale) * size / 2;
   return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: FRAME, borderRadius: RADIUS.lg, borderWidth: 1,
     borderColor: p.guide, backgroundColor: p.background }}>
+    {/* Above the map, never over it: a short map's box would otherwise hide its corner node. */}
+    {width > 0 && fit.zoomable && <View testID="team-node-graph-zoom" style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE.xxs, marginBottom: SPACE.xs }}>
+      <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.fitScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />
+      <MapButton label={t("mapZoomIn")} icon="Plus" p={p} disabled={view.scale >= fit.maxScale - 1e-6} onPress={() => zoom(ZOOM_STEP)} />
+      <MapButton label={t("mapShowAll")} p={p} disabled={camera === null} onPress={() => setCamera(null)} />
+    </View>}
     {width > 0 && <View testID="team-node-graph-frame" {...(fit.zoomable ? pan.current.panHandlers : {})}
       style={{ height: fit.boxHeight, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null) }}>
       <View style={{ position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
@@ -186,12 +192,6 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
           </Appear>;
         })}
       </View>
-      {fit.zoomable && <View style={{ position: "absolute", top: 0, right: 0, flexDirection: "row", gap: SPACE.xxs, padding: SPACE.xxs,
-        borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>
-        <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.fitScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />
-        <MapButton label={t("mapZoomIn")} icon="Plus" p={p} disabled={view.scale >= MAX_MAP_SCALE - 1e-6} onPress={() => zoom(ZOOM_STEP)} />
-        <MapButton label={t("mapShowAll")} p={p} disabled={camera === null} onPress={() => setCamera(null)} />
-      </View>}
     </View>}
   </View>;
 }

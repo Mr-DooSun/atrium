@@ -83,6 +83,10 @@ test("zoom and drag turn on only when fitting would make nodes unreadable; Show 
   const start = transform(map.tree());
   assert.ok(start.scale < MIN_READABLE_SCALE, "fitted below readable");
   assert.deepEqual(buttons(map.tree()).map(el => [el.props.label, el.props.disabled]), [["mapZoomOut", true], ["mapZoomIn", false], ["mapShowAll", true]]);
+  // The zoom buttons sit above the map's box, never over a node inside it.
+  const frameOf = () => findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!;
+  assert.equal(findAll(frameOf(), el => el.props.label === "mapZoomIn").length, 0);
+  assert.equal(findAll(map.tree(), el => el.props.testID === "team-node-graph-zoom").length, 1);
   buttons(map.tree())[1]!.props.onPress();
   const zoomed = transform(map.tree());
   assert.ok(zoomed.scale > start.scale);

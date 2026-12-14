@@ -56,6 +56,12 @@ function compareIds(first: string, second: string): number {
     || (first < second ? -1 : first > second ? 1 : 0);
 }
 
+/** Shells and monitors in one session's list: the work this screen can show. The snapshot's
+ * `backgroundWork.count` also counts other kinds (a heartbeat, say), which are not activity here. */
+export function shownBackgroundCount(items: readonly PaseoBackgroundItem[]): number {
+  return new Set(items.filter(item => item.kind === "shell" || item.kind === "monitor").map(item => item.id)).size;
+}
+
 export function summarizeBackgroundWork(sessions: readonly SessionItems[], filter: BackgroundFilter) {
   const counts = { shell: 0, monitor: 0 };
   const groups = sessions.flatMap(({ items, ...session }) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autoAgentSnapshot, detectAutoTeams } from "../client/team/auto-team-logic";
+import { autoAgentSnapshot, autoWorkCandidates, autoWorkKey, detectAutoTeams } from "../client/team/auto-team-logic";
 import { summarizeAutoCard } from "../client/team/directory-logic";
 import type { SubagentSummary } from "../shared/subagents/rpc";
 
@@ -98,4 +98,26 @@ test("background work alone qualifies an idle root only while the count is posit
   assert.equal(solo(2)[0]!.leader.backgroundCount, 2);
   assert.equal(summarizeAutoCard(solo(1)[0]!).activity, "working");
   for (const count of [0, -1, 1.5]) assert.deepEqual(solo(count), []);
+});
+
+test("a lone session counts only the shells and monitors its background list confirmed (not heartbeats)", () => {
+  const solo = agent("root", null, { backgroundWork: { count: 1 } })!;
+  const work = (count?: number) => new Map(count === undefined ? [] : [[autoWorkKey(solo), count]]);
+  assert.deepEqual(autoWorkCandidates([solo, root, null]).map(a => a.id), ["root"]);
+  // Only a heartbeat: the snapshot counts it, the list shows no shell or monitor.
+  assert.deepEqual(detectAutoTeams([solo], new Map(), "host", work(0)), []);
+  // Not answered yet: not shown rather than shown and taken back.
+  assert.deepEqual(detectAutoTeams([solo], new Map(), "host", work()), []);
+  const team = detectAutoTeams([solo], new Map(), "host", work(1))[0]!;
+  assert.equal(team.leader.backgroundCount, 1);
+  assert.equal(summarizeAutoCard(team).activity, "working");
+  // Never more than the snapshot says, while one of them lags behind the other.
+  assert.equal(detectAutoTeams([solo], new Map(), "host", work(3))[0]!.leader.backgroundCount, 1);
+});
+
+test("a team with children shows only confirmed shells and monitors, and stays a team without them", () => {
+  const leader = agent("root", null, { backgroundWork: { count: 2 } })!;
+  const team = detectAutoTeams([leader, child], new Map(), "host", new Map([[autoWorkKey(leader), 0]]))[0]!;
+  assert.equal(team.leader.backgroundCount, 0);
+  assert.equal(team.members.length, 1);
 });

@@ -276,8 +276,12 @@ export type MapFit<N extends MapNode = MapNode> = {
   zoomable: boolean;
   /** Even top to bottom the map does not fit this width at full size: show the compact rows instead. */
   fallback: boolean;
-  /** How tall the map's box should be: the box height when zoomable, otherwise the map's own fitted height. */
+  /** How tall the map's box should be: the map's own fitted height, or when zoomable at most the
+   * map's height at full size (never an empty band under a wide, short map). */
   boxHeight: number;
+  /** The most the map may be zoomed in. When the box hugs a wide, short map's height, no more than
+   * that height allows, so zooming never cuts the nodes off at the top and bottom. */
+  maxScale: number;
   /** "Show all": the whole map, centred (top to bottom: from the left edge). */
   camera: MapCamera;
 };
@@ -303,7 +307,7 @@ export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, mode
     // in the box mean the compact rows instead.
     const layout = layoutMap(nodes, "down", width);
     const fallback = width <= 0 || layout.placements.some(p => p.x + MAP_NODE.minWidth + MAP_NODE.mark > width);
-    return { layout, fitScale: 1, zoomable: false, fallback, boxHeight: layout.height, camera: { scale: 1, x: 0, y: 0 } };
+    return { layout, fitScale: 1, zoomable: false, fallback, boxHeight: layout.height, maxScale: 1, camera: { scale: 1, x: 0, y: 0 } };
   }
   const leafRun = longestLeafRun(nodes);
   let best: { layout: MapLayout<N>; scale: number } | null = null;
@@ -316,8 +320,13 @@ export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, mode
   const layout = best!.layout;
   const fitScale = scaleFor(layout, { width, height: box.height });
   const zoomable = fitScale < MIN_READABLE_SCALE;
-  const boxHeight = zoomable && Number.isFinite(box.height) ? Math.floor(box.height) : Math.ceil(layout.height * fitScale);
-  return { layout, fitScale, zoomable, fallback: false, boxHeight, camera: center(layout, fitScale, { width, height: boxHeight }) };
+  // Zoomable: tall enough to see the map's whole height at full size (to pan along its width), never
+  // the whole box when the map is wide and short. Otherwise exactly the fitted map: no empty band.
+  const boxHeight = zoomable && Number.isFinite(box.height)
+    ? Math.min(Math.floor(box.height), Math.ceil(layout.height)) : Math.ceil(layout.height * fitScale);
+  const hugs = zoomable && boxHeight >= layout.height && boxHeight < layout.height * MAX_MAP_SCALE;
+  const maxScale = !zoomable ? fitScale : hugs ? Math.max(fitScale, boxHeight / Math.max(1, layout.height)) : MAX_MAP_SCALE;
+  return { layout, fitScale, zoomable, fallback: false, boxHeight, maxScale, camera: center(layout, fitScale, { width, height: boxHeight }) };
 }
 
 /** The most childless siblings under any one node. */

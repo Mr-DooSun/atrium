@@ -222,11 +222,32 @@ test("zoom and pan turn on only when fitting would make nodes unreadable", () =>
   const fit = fitMap(nodes, small);
   assert.equal(fit.zoomable, true);
   assert.ok(fit.fitScale < MIN_READABLE_SCALE);
-  assert.equal(fit.boxHeight, small.height, "the box keeps its height to pan in");
+  assert.equal(fit.boxHeight, Math.min(small.height, Math.ceil(fit.layout.height)), "the box keeps room to pan in, no more");
   // "Show all" is the starting camera: the whole map, centred.
   assert.ok(fit.layout.width * fit.camera.scale <= small.width + 0.5 && fit.layout.height * fit.camera.scale <= small.height + 0.5);
   assert.ok(fit.camera.x >= 0 && fit.camera.y >= 0);
   assert.equal(fitMap(nodes, DESKTOP).zoomable, false);
+});
+
+test("a wide, short map that must zoom does not keep an empty band under it", () => {
+  // The details panel is open: a deep but small team is width-bound in a 600px-high box.
+  const items = [item("lead", null, "Lead"), item("a", "lead", "Review"), item("b", "a", "Mobile"), item("c", "b", "Layout"), item("d", "lead", "Quality")];
+  const fit = fitMap(groupMapItems(items), { width: 640, height: 600 });
+  assert.equal(fit.zoomable, true);
+  assert.ok(fit.boxHeight <= Math.ceil(fit.layout.height), `${fit.boxHeight} > ${fit.layout.height}`);
+  assert.ok(fit.boxHeight >= Math.ceil(fit.layout.height * fit.fitScale));
+  // Every node can still be shown at full size by panning sideways only, and zooming stops there:
+  // further in would cut the nodes off at the top and bottom of the short box.
+  assert.ok(fit.layout.height <= fit.boxHeight);
+  assert.ok(fit.maxScale >= 1 && fit.layout.height * fit.maxScale <= fit.boxHeight + 1e-6, String(fit.maxScale));
+  const box = { width: 640, height: fit.boxHeight };
+  const zoomed = zoomCamera(fit.camera, 10, { x: 320, y: fit.boxHeight / 2 }, fit.layout, box, fit.fitScale, fit.maxScale);
+  assert.ok(zoomed.scale <= fit.maxScale + 1e-9);
+  assert.equal(zoomed.y, clampCamera(zoomed, fit.layout, box, fit.fitScale, fit.maxScale).y);
+  // A map taller than the box keeps the full zoom range (it pans up and down anyway).
+  const tall = fitMap(groupMapItems(flatTeam(30)), { width: 600, height: 300 });
+  assert.equal(tall.boxHeight, 300);
+  assert.equal(tall.maxScale, MAX_MAP_SCALE);
 });
 
 test("the camera stays in bounds: scale between fit and max, edges never pulled inside the box", () => {

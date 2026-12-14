@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- A session whose only background work is a heartbeat no longer shows up as an automatic team, and a team map that must zoom no longer leaves an empty band below it when the details panel is open.
+
 ### Changed
 
 - Drop the dot-and-line activity map in front of the sidebar's "Child sessions", "Subagents" and "Background tasks" line; the line now starts with the running mark like other subagent lines, since its text already says what is running.

@@ -5,6 +5,7 @@ import { createTeamDraft } from "../shared/team/lifecycle";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord } from "../shared/team/model";
 import * as logic from "../client/team/management-logic";
 import * as work from "../client/team/background-work-logic";
+import * as autoTeam from "../client/team/auto-team-logic";
 import type { BackgroundSession, PaseoBackgroundItem } from "../client/team/background-work-logic";
 
 const scope = { hostId: "host", projectId: "project", teamId: "team", sessionId: "session", agentId: "agent", workspaceId: "workspace" };
@@ -40,6 +41,7 @@ function fakeAgent(ownerScope = scope) {
 
 const baseModules = {
   "./background-work-logic": work,
+  "./auto-team-logic": autoTeam,
   "./management-logic": logic,
   "./menu": { useTeamTouch: () => true },
 };
@@ -243,4 +245,34 @@ test("auto teams reuse Paseo streams only for live work and never offer selectio
   cleanup();
   assert.equal(unsubscribed, 1);
   assert.equal(fixture.stopped.length, 0);
+});
+
+test("the directory asks each candidate's list once and counts only shells and monitors", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const lists = new Map<string, (items: PaseoBackgroundItem[]) => void>();
+  let unsubscribed: string[] = [];
+  const modules = {
+    ...baseModules,
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t }), getPaseoClient: (host: string) => ({
+      agents: { ref: (id: string) => ({ backgroundWork: { subscribe: (receive: (items: PaseoBackgroundItem[]) => void) => {
+        lists.set(host + "/" + id, receive);
+        return () => { unsubscribed.push(host + "/" + id); };
+      } } }) },
+    }) },
+  };
+  const { useShownBackgroundCounts } = loadClient("client/team/background-work.tsx", [], { react, modules });
+  const Probe = ({ sessions }: { sessions: { hostId: string; id: string }[] }) =>
+    ({ type: "Probe", props: { counts: Object.fromEntries(useShownBackgroundCounts(sessions)) } });
+  const solo = { hostId: "own", id: "solo" };
+  const h = mount(Probe, { sessions: [solo, solo] });
+  assert.deepEqual([...lists.keys()], ["own/solo"]);
+  assert.deepEqual(h.tree().props.counts, {});
+  lists.get("own/solo")!([{ id: "beat", kind: "heartbeat", startedAt: "2026-12-11T00:00:00Z", description: null }]);
+  assert.deepEqual(h.tree().props.counts, { '["own","solo"]': 0 });
+  lists.get("own/solo")!([{ ...item, id: "a" }, { ...item, id: "a" }, { ...item, id: "m", kind: "monitor" }]);
+  assert.deepEqual(h.tree().props.counts, { '["own","solo"]': 2 });
+  // A session that is no longer a candidate stops its list and drops its answer.
+  h.update({ sessions: [] });
+  assert.deepEqual(unsubscribed, ["own/solo"]);
+  assert.deepEqual(h.tree().props.counts, {});
 });

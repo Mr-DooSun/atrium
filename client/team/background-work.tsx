@@ -3,12 +3,12 @@ import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useAgents, useTranslation } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import type { AutoTeam } from "./auto-team-logic";
+import { autoWorkKey, type AutoAgent, type AutoTeam } from "./auto-team-logic";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import {
-  backgroundCommand, backgroundElapsed, backgroundItemKey, canStopBackgroundItem, summarizeBackgroundCommand,
+  backgroundCommand, backgroundElapsed, backgroundItemKey, canStopBackgroundItem, shownBackgroundCount, summarizeBackgroundCommand,
   summarizeBackgroundWork, takeBackgroundRows, type BackgroundAgent, type BackgroundFilter,
   type BackgroundItem, type BackgroundScope, type BackgroundSession, type PaseoBackgroundItem,
 } from "./background-work-logic";
@@ -327,6 +327,42 @@ const hasBackgroundWork = (team: TeamRecord, sessions: ReturnType<typeof liveSes
 const agentWorkspaceKey = (agentId: string, workspaceId: string) => JSON.stringify([agentId, workspaceId]);
 
 /** Background processes can intentionally outlive an idle turn. */
+/** Shells and monitors per session (keyed by `autoWorkKey`), from the same background list the
+ * screens show. Only sessions whose snapshot already counts background work are asked, so most
+ * sessions open no list at all. A session missing from the map has not answered (or failed). */
+export function useShownBackgroundCounts(sessions: readonly Pick<AutoAgent, "hostId" | "id">[]): ReadonlyMap<string, number> {
+  const keys = [...new Set(sessions.map(autoWorkKey))].sort();
+  const joined = JSON.stringify(keys);
+  const [counts, setCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  useEffect(() => {
+    const wanted = JSON.parse(joined) as string[];
+    // Keep the last answer of a session still asked while its list reconnects; drop the others.
+    setCounts(previous => [...previous.keys()].every(key => wanted.includes(key))
+      ? previous : new Map([...previous].filter(([key]) => wanted.includes(key))));
+    const stops = wanted.map(key => {
+      const [hostId, agentId] = JSON.parse(key) as [string, string];
+      let active = true;
+      const set = (count?: number) => {
+        if (!active) return;
+        setCounts(previous => {
+          if (previous.get(key) === count) return previous;
+          const next = new Map(previous);
+          if (count === undefined) next.delete(key); else next.set(key, count);
+          return next;
+        });
+      };
+      let unsubscribe: (() => void) | undefined;
+      try {
+        unsubscribe = getPaseoClient(hostId).agents.ref(agentId).backgroundWork.subscribe(items => set(shownBackgroundCount(items)),
+          { onError: () => set(undefined) });
+      } catch { set(undefined); }
+      return () => { active = false; unsubscribe?.(); };
+    });
+    return () => { for (const stop of stops) stop(); };
+  }, [joined]);
+  return counts;
+}
+
 export function TeamBackgroundWorkCount({ team, p }: { team: TeamRecord; p: Palette }) {
   const { t } = useTranslation(teamText);
   const groups = useAgents({ where: hasBackgroundWork(team, liveSessions(team)), groupBy: a => String(a.backgroundWork.count) });
