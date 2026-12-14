@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
 import { useRpc, useTranslation, useWorkspace, useWorkspaces, type PluginAgentPanelProps, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { KeyboardScrollView } from "../keyboard";
@@ -21,7 +21,7 @@ import { completionActivity } from "../../shared/team/view";
 import { StatusRing } from "../marks";
 import { TeamBackgroundWork } from "./background-work";
 import { useTeamRecords } from "./use-team-records";
-import { sessionTone, teamGraph } from "./dashboard-logic";
+import { DETAILS_PANEL_GAP, DETAILS_PANEL_MIN_SCREEN, DETAILS_PANEL_WIDTH, roleSessionEntries, sessionTone, teamGraph } from "./dashboard-logic";
 import { SessionAi, SessionStatus, TeamMap, type MapSelection } from "./dashboard";
 import { useTeamSubagents } from "./use-team-subagents";
 
@@ -29,6 +29,10 @@ type Navigation = PluginScreenProps["navigation"];
 type TeamCommand = "pause" | "resume" | "replace-leader" | "close";
 type SessionCommand = "stop" | "archive" | "retry";
 type RunAction = (action: () => Promise<TeamOperationResult>, onSaved?: () => void) => Promise<void>;
+
+/** Web only: the details panel stays in view while the team page scrolls, scrolling inside when taller
+ * than the window (React Native's types leave these styles out). */
+const STICKY_PANEL = { position: "sticky", top: SPACE.lg, maxHeight: `calc(100vh - ${SPACE.lg * 2}px)`, overflowY: "auto" } as unknown as ViewStyle;
 
 const SUBWORK_KEY = { solo: "subworkSolo", app: "subworkApp", team: "subworkTeam" } as const satisfies Record<RoleSubwork, string>;
 
@@ -122,15 +126,13 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onO
   run: RunAction; onArchive(entry: TeamSessionEntry): void; onOpenConversation?(): void; providers?: readonly TeamProvider[];
 }) {
   const { t } = useTranslation(teamText);
-  const { kind, session } = entry;
+  const { session } = entry;
   const commands = sessionControlAvailability(team, entry);
   const send = useRpc(sendTeamMessage);
   const sessionCommand = useRpc(teamSessionCommand);
   const [message, setMessage] = useState("");
   const messageId = useRef(newTeamId());
   const [expanded, setExpanded] = useState(false);
-  const title = entry.kind === "member" ? team.composition.roles.find(({ id }) => id === entry.session.roleId)?.name ?? t("role") :
-    t(kind === "leader" ? "leader" : kind === "planner" ? "planner" : "previousLeader");
   const sendMessage = () => {
     if (disabled || !commands.send || !message.trim()) return;
     void run(() => send({ hostId: team.hostId, id: team.id, sessionId: session.id, messageId: messageId.current, message: message.trim() }),
@@ -140,9 +142,9 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onO
     if (disabled || (action === "stop" ? !commands.stop : !commands.retry)) return;
     void run(() => sessionCommand({ hostId: team.hostId, id: team.id, expectedRevision: team.revision, sessionId: session.id, command: action }));
   };
+  // Its title is the details panel's or sheet's own title.
   return <View style={{ gap: 16 }}>
     <View style={{ gap: 6 }}>
-      <Heading p={p}>{title}</Heading>
       <SessionStatus status={session.status} p={p} />
       <SessionAi team={team} session={session} p={p} providers={providers} />
     </View>
@@ -302,7 +304,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   }));
   // One status line instead of number cards (standards §11.6): only the states that have sessions.
   const stateSummary = summary.filter(({ count }) => count > 0);
-  const wide = width >= 960;
+  const wide = width >= DETAILS_PANEL_MIN_SCREEN;
   useEffect(() => { onBusy?.(busy); return () => { onBusy?.(false); }; }, [busy, onBusy]);
 
   const run: RunAction = async (action, onSaved) => {
@@ -362,10 +364,35 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" ? p.success :
     completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   const inspecting = confirm === null && (selectedSession !== undefined || selectedRole !== undefined);
-  const inspectorTitle = selectedSession ? t("sessions") : selectedRole ? selectedRole.name : t("directoryDetails");
+  const sessionTitle = (entry: TeamSessionEntry) => entry.kind === "member"
+    ? team.composition.roles.find(({ id }) => id === entry.session.roleId)?.name ?? t("role")
+    : t(entry.kind === "leader" ? "leader" : entry.kind === "planner" ? "planner" : "previousLeader");
+  // The panel or sheet is titled with what it shows: the role, or the lead and so on.
+  const inspectorTitle = selectedSession ? sessionTitle(selectedSession) : selectedRole ? selectedRole.name : t("directoryDetails");
+  // A session opened from its role's details goes back there.
+  const backRole = selectedSession && selection?.kind === "session" && selection.via
+    ? team.composition.roles.find(role => role.id === selection.via) : undefined;
+  const roleEntries = selectedRole ? roleSessionEntries(team, selectedRole.id) : [];
+  // Esc closes the details panel on the web.
+  useEffect(() => {
+    if (Platform.OS !== "web" || !wide || !inspecting) return;
+    const doc = (globalThis as { document?: { addEventListener(type: string, listener: (event: { key?: string }) => void): void;
+      removeEventListener(type: string, listener: (event: { key?: string }) => void): void } }).document;
+    if (!doc) return;
+    const key = (event: { key?: string }) => { if (event.key === "Escape") setSelection(null); };
+    doc.addEventListener("keydown", key);
+    return () => doc.removeEventListener("keydown", key);
+  }, [wide, inspecting]);
   const inspector = <>
     {error && <Note p={p} error>{t(error)}</Note>}
     {busy && <Note p={p}>{t("operationPending")}</Note>}
+    {backRole && <Pressable testID="team-details-back-to-role" accessibilityRole="button" accessibilityLabel={t("backToRole", { role: backRole.name })}
+      onPress={() => setSelection({ kind: "role", id: backRole.id })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.xs, alignSelf: "flex-start", minHeight: TOUCH_TARGET,
+        marginVertical: -SPACE.sm, paddingRight: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
+      <Icon name="ChevronLeft" size={16} color={p.muted} />
+      <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.control }}>{backRole.name}</Text>
+    </Pressable>}
     {selectedSession && <SessionCard key={selectedSession.session.id} team={team} entry={selectedSession} p={p} navigation={navigation} providers={providers}
       disabled={locked} run={run} onOpenConversation={() => setSelection(null)} onArchive={(entry) => {
         if (!locked && sessionControlAvailability(team, entry).archive) {
@@ -376,6 +403,20 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       }} />}
     {selectedRole && <>
       {selectedRoleWaiting && <Note p={p}>{t("waitingRole")}</Note>}
+      {/* The role's sessions, each opening its own details here (with a way back). */}
+      {roleEntries.length > 0 && <View testID="team-role-sessions" style={{ gap: SPACE.xs }}>
+        <Text accessibilityRole="header" style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("roleSessionList")}</Text>
+        {roleEntries.map(entry => <Pressable key={entry.session.id} accessibilityRole="button"
+          accessibilityLabel={[entry.kind === "member" ? entry.session.task : "", t(TEAM_SESSION_STATUS[entry.session.status])].filter(Boolean).join(" · ")}
+          onPress={() => setSelection({ kind: "session", id: entry.session.id, via: selectedRole.id })}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minHeight: TOUCH_TARGET, paddingHorizontal: SPACE.sm,
+            borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : p.hover })}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: sessionTone(entry.session.status, p) }} />
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body }}>{entry.kind === "member" ? entry.session.task : sessionTitle(entry)}</Text>
+          <Text numberOfLines={1} style={{ flexShrink: 0, color: p.muted, ...TYPE.meta }}>{t(TEAM_SESSION_STATUS[entry.session.status])}</Text>
+          <Icon name="ChevronRight" size={14} color={p.muted} />
+        </Pressable>)}
+      </View>}
       <AiSummary ai={selectedRole.ai} p={p} providers={providers} />
       <Detail label={t("instructions")} value={selectedRole.instructions} p={p} />
       <Detail label={t("subwork")} value={t(SUBWORK_KEY[roleSubwork(selectedRole.permissions)])} p={p} />
@@ -427,11 +468,14 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}
     </View>
-    <View style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: SPACE.xl }}>
-    <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0, gap: SPACE.xl }}>
     <TeamBackgroundWork team={team} p={p} disabled={locked} />
     {teamSubagents.feed}
-    <TeamMap team={team} model={map} p={p} onSelect={select} subagents={teamSubagents.subagents}
+    {/* The details panel sits beside the map, its top level with the map's heading (not above the
+        background work), and stays in view while the page scrolls (team-live-view.md §4.3). */}
+    <View style={{ flexDirection: wide && inspecting ? "row" : "column", alignItems: wide && inspecting ? "flex-start" : "stretch", gap: DETAILS_PANEL_GAP }}>
+    <View style={{ flex: wide && inspecting ? 1 : undefined, minWidth: 0, gap: SPACE.xl }}>
+    <TeamMap team={team} model={map} p={p} onSelect={select} selected={inspecting ? selection : null}
+      modeReserve={wide && !inspecting ? DETAILS_PANEL_WIDTH + DETAILS_PANEL_GAP : 0} subagents={teamSubagents.subagents}
       onOpenAgent={navigation ? agentId => navigation.openAgent({ agentId, serverId: team.hostId }) : undefined} />
     <View>
       {map.history.length > 0 && <Disclosure label={t("sessionHistory") + " (" + map.history.length + ")"} icon="History" p={p}
@@ -474,9 +518,10 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
     </View>
     </View>
     {/* Wide screens keep the map in view and show the selected session beside it. */}
-    {wide && inspecting && <View testID="team-session-inspector" style={{ width: 360, flexShrink: 0, gap: SPACE.md, padding: SPACE.lg, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>
+    {wide && inspecting && <View testID="team-session-inspector" style={[{ width: DETAILS_PANEL_WIDTH, flexShrink: 0, gap: SPACE.md, padding: SPACE.lg, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background },
+      Platform.OS === "web" ? STICKY_PANEL : null]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{inspectorTitle}</Text>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.heading }}>{inspectorTitle}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={t("closeDetails")} onPress={() => setSelection(null)}
           style={({ pressed }) => ({ width: TOUCH_TARGET, height: TOUCH_TARGET, margin: -SPACE.md, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
           <Icon name="X" size={16} color={p.muted} />

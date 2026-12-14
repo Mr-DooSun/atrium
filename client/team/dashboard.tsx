@@ -6,7 +6,7 @@ import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "../../shared
 import { supersededMemberFailures } from "../../shared/team/view";
 import type { Palette } from "../theme";
 import { providerMark } from "../provider-icons";
-import { compactBucket, compactRows, compactRowTarget, graphLayout, pickAnimated, resolveMapView, statusDots, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT,
+import { compactBucket, compactRows, compactRowSelected, compactRowTarget, nodeSelected, type MapSelection, graphLayout, pickAnimated, resolveMapView, statusDots, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT,
   MOTION_BUDGET, NODE_HEIGHT, RAIL_INDENT, type CompactBucket, type CompactRow, type MapView } from "./dashboard-logic";
 import { LiveDot, useReducedMotion } from "./activity-indicator";
 import { teamMapSettings } from "./settings";
@@ -22,8 +22,12 @@ import { actualAiDiffers, actualAiGroupKey, aiIdName, parseActualAiGroupKey, swi
 import { aiSummaryParts } from "./proposal-logic";
 import type { TeamProvider } from "./ai-selection";
 
-export type MapSelection = { kind: "session" | "role"; id: string };
+export type { MapSelection } from "./dashboard-logic";
 export type TeamMapModel = ReturnType<typeof teamGraph>;
+
+/** The web reads a card's selection from aria-current (react-native-web drops accessibilityState's
+ * `selected` on a button); native reads accessibilityState. */
+const currentItem = (selected: boolean) => (selected ? { "aria-current": "true" } : {}) as object;
 
 export function SessionStatus({ status, p }: { status: TeamSessionEntry["session"]["status"]; p: Palette }) {
   const { t } = useTranslation(teamText);
@@ -71,8 +75,10 @@ export function SessionAi({ team, session, providers, p }: { team: TeamRecord; s
   </View>;
 }
 
-function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
-  entry: TeamSessionEntry; team: TeamRecord; p: Palette; historical?: boolean; compact?: boolean; onPress(): void;
+function NodeCard({ entry, team, p, historical, compact = false, selected = false, onPress }: {
+  entry: TeamSessionEntry; team: TeamRecord; p: Palette; historical?: boolean; compact?: boolean;
+  /** Shown in the details panel or sheet. */
+  selected?: boolean; onPress(): void;
 }) {
   const { t } = useTranslation(teamText);
   const { kind, session } = entry;
@@ -91,13 +97,16 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
   // The provider logo says which AI runs it; the model name stays in the accessibility label.
   const logo = kind === "leader" ? <Icon name="Network" color={p.foreground} size={15} />
     : mark ? <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} /> : <Icon name="Bot" color={p.foreground} size={15} />;
-  return <Pressable accessibilityRole="button" accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), ...(switched ? [switched.words] : [session.ai.providerId, session.ai.modelId]), task].filter(Boolean).join(" · ")}
+  const strong = focused || selected;
+  // Selected reads in the foreground color, never the running color, so a running card that is
+  // selected still differs from one that is not.
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={[title, t(TEAM_SESSION_STATUS[session.status]), ...(switched ? [switched.words] : [session.ai.providerId, session.ai.modelId]), task].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: focused ? 2 : 1,
-      borderColor: focused || hovered ? p.running : historical ? p.muted : attention ? color : p.guide,
-      borderStyle: historical ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : hovered ? p.selected : p.hover,
-      paddingHorizontal: focused ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : focused ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
+    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: strong ? 2 : 1,
+      borderColor: selected ? p.foreground : focused || hovered ? p.running : historical ? p.muted : attention ? color : p.guide,
+      borderStyle: historical && !selected ? "dashed" : "solid", backgroundColor: pressed ? p.pressed : hovered || selected ? p.selected : p.hover,
+      paddingHorizontal: strong ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : strong ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
       justifyContent: "center", overflow: "hidden" })}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
       {compact ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} /> : null}
@@ -119,8 +128,8 @@ function NodeCard({ entry, team, p, historical, compact = false, onPress }: {
 
 /** The heading card of a role group: the role, how many sessions it runs and their states. It is
  * drawn flat (no fill) so it never reads as a session; pressing it shows the role. */
-function RoleGroupCard({ role, members, p, compact = false, onPress }: {
-  role: TeamRole; members: readonly TeamSessionEntry[]; p: Palette; compact?: boolean; onPress(): void;
+function RoleGroupCard({ role, members, p, compact = false, selected = false, onPress }: {
+  role: TeamRole; members: readonly TeamSessionEntry[]; p: Palette; compact?: boolean; selected?: boolean; onPress(): void;
 }) {
   const { t } = useTranslation(teamText);
   const [focused, setFocused] = useState(false);
@@ -128,12 +137,13 @@ function RoleGroupCard({ role, members, p, compact = false, onPress }: {
   const counts = teamRoleGroupCounts(members.map(({ session }) => session));
   const sessions = t("roleGroupSessions", { n: members.length });
   const summary = [counts.running ? t("roleGroupRunning", { n: counts.running }) : "", counts.done ? t("roleGroupDone", { n: counts.done }) : ""].filter(Boolean).join(" · ");
-  return <Pressable accessibilityRole="button" accessibilityLabel={[role.name, sessions, summary].filter(Boolean).join(" · ")}
+  const strong = focused || selected;
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={[role.name, sessions, summary].filter(Boolean).join(" · ")}
     onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: focused ? 2 : 1,
-      borderColor: focused || hovered ? p.running : p.guide, backgroundColor: pressed ? p.pressed : p.background,
-      paddingHorizontal: focused ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : focused ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
+    style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: RADIUS.lg, borderWidth: strong ? 2 : 1,
+      borderColor: selected ? p.foreground : focused || hovered ? p.running : p.guide, backgroundColor: pressed ? p.pressed : selected ? p.selected : p.background,
+      paddingHorizontal: strong ? SPACE.md - 1 : SPACE.md, paddingVertical: compact ? 0 : strong ? SPACE.sm - 1 : SPACE.sm, gap: SPACE.xs,
       justifyContent: "center", overflow: "hidden" })}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
       <Icon name="Users" color={p.muted} size={15} />
@@ -145,13 +155,14 @@ function RoleGroupCard({ role, members, p, compact = false, onPress }: {
   </Pressable>;
 }
 
-function WaitingRole({ role, p, onPress }: { role: TeamRole; p: Palette; onPress(): void }) {
+function WaitingRole({ role, p, selected = false, onPress }: { role: TeamRole; p: Palette; selected?: boolean; onPress(): void }) {
   const { t } = useTranslation(teamText);
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityLabel={role.name + " · " + t("waitingRole")}
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={role.name + " · " + t("waitingRole")}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress}
-    style={({ pressed }) => ({ flexBasis: 158, flexGrow: 1, maxWidth: "100%", minWidth: 0, padding: 12, borderRadius: 12,
-      borderColor: focused ? p.running : p.guide, borderWidth: 1, borderStyle: "dashed", backgroundColor: pressed ? p.pressed : p.background, gap: 5 })}>
+    style={({ pressed }) => ({ flexBasis: 158, flexGrow: 1, maxWidth: "100%", minWidth: 0, padding: selected ? 11 : 12, borderRadius: 12,
+      borderColor: selected ? p.foreground : focused ? p.running : p.guide, borderWidth: selected ? 2 : 1, borderStyle: selected ? "solid" : "dashed",
+      backgroundColor: pressed ? p.pressed : selected ? p.selected : p.background, gap: 5 })}>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <Icon name="CircleDashed" size={16} color={p.muted} />
       <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>{role.name}</Text>
@@ -167,11 +178,12 @@ const BUCKET_STATUS = { failed: "failed", blocked: "blocked", running: "running"
 /** "Compact | Detailed" for the map; the choice is kept on this device. */
 function MapViewToggle({ view, p, onChange }: { view: MapView; p: Palette; onChange(view: MapView): void }) {
   const { t } = useTranslation(teamText);
-  return <View testID="team-map-view-toggle" accessibilityLabel={t("mapView")}
+  // Pick one of two: a radio group, which the web reads out with aria-checked.
+  return <View testID="team-map-view-toggle" accessibilityRole="radiogroup" accessibilityLabel={t("mapView")}
     style={{ flexDirection: "row", borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, padding: SPACE.xxs, gap: SPACE.xxs }}>
     {(["compact", "detailed"] as const).map(option => {
       const selected = option === view;
-      return <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected }}
+      return <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: selected }} aria-checked={selected}
         accessibilityLabel={t(option === "compact" ? "mapViewCompact" : "mapViewDetailed")}
         hitSlop={{ top: 6, bottom: 6 }} onPress={() => { if (!selected) onChange(option); }}
         style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: SPACE.md, borderRadius: RADIUS.sm,
@@ -186,8 +198,8 @@ function MapViewToggle({ view, p, onChange }: { view: MapView; p: Palette; onCha
 
 /** A compact map row: the role's state, its name, a dot per session (wide maps only) and how many
  * sessions are in each state. Pressing it shows its only session, or the role. */
-function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, onPress }: {
-  row: CompactRow; p: Palette; wide: boolean; animate: boolean; subagentsRunning: number; first: boolean; onPress(): void;
+function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, selected = false, onPress }: {
+  row: CompactRow; p: Palette; wide: boolean; animate: boolean; subagentsRunning: number; first: boolean; selected?: boolean; onPress(): void;
 }) {
   const { t } = useTranslation(teamText);
   const [focused, setFocused] = useState(false);
@@ -200,12 +212,12 @@ function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, onPres
   const dots = statusDots(row.sessions);
   const label = [name, row.sessions.length > 1 ? t("roleGroupSessions", { n: row.sessions.length }) : "",
     ...(row.kind === "waiting" ? [t("waitingRole")] : counts.map(({ text }) => text)), subagents].filter(Boolean).join(" · ");
-  return <Pressable testID="team-map-compact-row" accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+  return <Pressable testID="team-map-compact-row" accessibilityRole="button" accessibilityState={{ selected }} {...currentItem(selected)} accessibilityLabel={label} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minHeight: TOUCH_TARGET, minWidth: 0,
       paddingHorizontal: SPACE.md, borderTopWidth: first ? 0 : 1, borderColor: p.guide,
-      backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent",
-      ...(focused ? { outlineColor: p.running, outlineWidth: 2, outlineStyle: "solid", outlineOffset: -2 } : {}) })}>
+      backgroundColor: pressed ? p.pressed : selected ? p.selected : hovered ? p.hover : "transparent",
+      ...(focused || selected ? { outlineColor: selected ? p.foreground : p.running, outlineWidth: 2, outlineStyle: "solid", outlineOffset: -2 } : {}) })}>
     {row.kind === "waiting"
       ? <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}><Icon name="CircleDashed" size={13} color={p.muted} /></View>
       : <LiveDot color={row.top ? tone(row.top) : p.muted} running={row.top === "running"} animate={animate} />}
@@ -225,9 +237,9 @@ function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, onPres
 }
 
 /** The compact map: one row per role, the lead first (docs/design/team-live-view.md §3). */
-function CompactMap({ team, model, p, wide, subagents, onSelect }: {
+function CompactMap({ team, model, p, wide, subagents, selected, onSelect }: {
   team: TeamRecord; model: TeamMapModel; p: Palette; wide: boolean;
-  subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null; onSelect(selection: MapSelection): void;
+  subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null; selected?: MapSelection | null; onSelect(selection: MapSelection): void;
 }) {
   const reduced = useReducedMotion();
   // A failed session another took over is left out, as the team's partial failure count leaves it out.
@@ -240,6 +252,7 @@ function CompactMap({ team, model, p, wide, subagents, onSelect }: {
     {rows.map((row, index) => {
       const running = subagents ? row.sessions.reduce((sum, { session }) => sum + (subagents(session)?.runningTotal ?? 0), 0) : 0;
       return <CompactRoleRow key={row.key} row={row} p={p} wide={wide} first={index === 0} animate={animated.has(row.key)} subagentsRunning={running}
+        selected={compactRowSelected(row, selected)}
         onPress={() => { const target = compactRowTarget(row); if (target) onSelect(target); }} />;
     })}
   </View>;
@@ -247,8 +260,13 @@ function CompactMap({ team, model, p, wide, subagents, onSelect }: {
 
 /** Responsive delegation map, based only on persisted logical parents. Planner and old leaders
  * are kept separate; role reservations are visibly distinct from real session nodes. */
-export function TeamMap({ team, model, p, onSelect, subagents, onOpenAgent }: {
+export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve = 0, subagents, onOpenAgent }: {
   team: TeamRecord; model: TeamMapModel; p: Palette; onSelect(selection: MapSelection): void;
+  /** What the details show; its card or row is marked. */
+  selected?: MapSelection | null;
+  /** Room a closed details panel would take from the map when it opens. The arrangement is chosen as
+   * if it were open, so opening it never moves cards to another arrangement. */
+  modeReserve?: number;
   /** The AI app's own subagents running in a live session, drawn as light lines under its card like
    * in the sidebar. They are not team members: no card, edge or count of their own. */
   subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null;
@@ -277,7 +295,9 @@ export function TeamMap({ team, model, p, onSelect, subagents, onOpenAgent }: {
   // Only the room each card needs changes the layout, not every update of a line's text.
   const roomKey = [...room].map(([id, height]) => id + ":" + height).join("|");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `room` is what `roomKey` spells out.
-  const layout = useMemo(() => graphLayout(model.nodes, Math.max(1, (width || 220) - 24), compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT, id => room.get(id) ?? 0), [model.nodes, width, compact, roomKey]);
+  const available = Math.max(1, (width || 220) - 24);
+  const layout = useMemo(() => graphLayout(model.nodes, available, compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT, id => room.get(id) ?? 0,
+    Math.max(1, available - modeReserve)), [model.nodes, width, compact, roomKey, modeReserve]);
   const onLayout = (event: LayoutChangeEvent) => {
     const next = Math.floor(event.nativeEvent.layout.width);
     if (next > 0 && next !== width) setWidth(next);
@@ -314,8 +334,10 @@ export function TeamMap({ team, model, p, onSelect, subagents, onOpenAgent }: {
     {layout.placements.map(({ node, x, y, width, height }) => <View key={node.id}
       style={{ position: "absolute", left: x, top: y + 18, width, height }}>
       {node.kind === "session"
-        ? <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
-        : <RoleGroupCard role={node.role} members={node.members} p={p} compact={compact} onPress={() => onSelect({ kind: "role", id: node.role.id })} />}
+        ? <NodeCard team={team} entry={node.entry} p={p} historical={node.historical} compact={compact} selected={nodeSelected(node, selected)}
+          onPress={() => onSelect({ kind: "session", id: node.entry.session.id })} />
+        : <RoleGroupCard role={node.role} members={node.members} p={p} compact={compact} selected={nodeSelected(node, selected)}
+          onPress={() => onSelect({ kind: "role", id: node.role.id })} />}
     </View>)}
     {layout.placements.map(({ node, x, y, width, height, below }) => {
       const summary = summaries.get(node.id);
@@ -339,7 +361,7 @@ export function TeamMap({ team, model, p, onSelect, subagents, onOpenAgent }: {
       {model.nodes.length > 0 && <MapViewToggle view={view} p={p} onChange={chooseView} />}
     </View>
     {model.nodes.length > 0 && view === "compact" && <View onLayout={onLayout}>
-      <CompactMap team={team} model={model} p={p} wide={width === 0 || !compact} subagents={subagents} onSelect={onSelect} />
+      <CompactMap team={team} model={model} p={p} wide={width === 0 || !compact} subagents={subagents} selected={selected} onSelect={onSelect} />
     </View>}
     {model.nodes.length > 0 && view === "detailed" && <View onLayout={onLayout} style={{ alignSelf: "stretch", minWidth: 0, minHeight: (compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT) + 36, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background, overflow: "hidden" }}>
       {/* Wait for the actual container measure; the panel can be narrower than the window. */}
@@ -351,14 +373,16 @@ export function TeamMap({ team, model, p, onSelect, subagents, onOpenAgent }: {
       <Text style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("teamGraphOtherSessions")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {model.other.map(entry => <View key={entry.session.id} style={{ flexBasis: 158, flexGrow: 1, minWidth: 0, height: compact ? COMPACT_NODE_HEIGHT : NODE_HEIGHT }}>
-          <NodeCard entry={entry} team={team} p={p} compact={compact} onPress={() => onSelect({ kind: "session", id: entry.session.id })} />
+          <NodeCard entry={entry} team={team} p={p} compact={compact} selected={selected?.kind === "session" && selected.id === entry.session.id}
+            onPress={() => onSelect({ kind: "session", id: entry.session.id })} />
         </View>)}
       </View>
     </View>}
     {(view === "detailed" || model.nodes.length === 0) && model.waiting.length > 0 && <View style={{ gap: 8 }}>
       <Text style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("teamGraphUnassigned")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {model.waiting.map(role => <WaitingRole key={role.id} role={role} p={p} onPress={() => onSelect({ kind: "role", id: role.id })} />)}
+        {model.waiting.map(role => <WaitingRole key={role.id} role={role} p={p} selected={selected?.kind === "role" && selected.id === role.id}
+          onPress={() => onSelect({ kind: "role", id: role.id })} />)}
       </View>
     </View>}
     {model.nodes.length === 0 && model.other.length === 0 && model.waiting.length === 0 &&

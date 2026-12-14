@@ -102,6 +102,12 @@ export type GraphPlacement = { node: GraphNode; x: number; y: number; width: num
 export type GraphStroke = { x: number; y: number; width: number; height: number; parentId: string; childId: string };
 export type GraphLayout = { width: number; height: number; mode: "flow" | "branch" | "rail"; placements: GraphPlacement[]; strokes: GraphStroke[] };
 
+/** The details panel beside the map on wide team screens, and the gap before it. */
+export const DETAILS_PANEL_WIDTH = 360;
+export const DETAILS_PANEL_GAP = 24;
+/** At this team screen width and wider, details open in a panel beside the map; narrower, in a sheet. */
+export const DETAILS_PANEL_MIN_SCREEN = 960;
+
 /** A full map card: title, status and two lines of task. */
 export const NODE_HEIGHT = 112;
 /** A compact map card at narrow widths: one row, title and status mark (QA-1-02). */
@@ -124,11 +130,15 @@ export const sessionTone = (status: string, p: Palette) =>
  * artificial edges or truncated descendants. Extremely deep trees may scroll horizontally.
  * `below` reserves room under a card (its subagent lines); edges leave a parent under that room. */
 export function graphLayout(nodes: readonly GraphNode[], availableWidth: number, nodeHeight: number = NODE_HEIGHT,
-  below: (id: string) => number = () => 0): GraphLayout {
+  below: (id: string) => number = () => 0, modeWidth: number = availableWidth): GraphLayout {
   const NODE_H = nodeHeight;
   const room = new Map(nodes.map(node => [node.id, Math.max(0, Math.round(below(node.id)))]));
   const roomOf = (id: string) => room.get(id) ?? 0;
   const width = Math.max(1, Math.floor(availableWidth));
+  // The arrangement (flow, branch or rail) is chosen for `modeWidth`, which can be narrower than the
+  // map: the width it would have beside an open details panel, so opening the panel never moves cards
+  // to another arrangement. Cards are then laid out in the real width.
+  const fit = Math.max(1, Math.min(width, Math.floor(modeWidth)));
   const byId = new Map(nodes.map(node => [node.id, node]));
   const children = new Map<string, GraphNode[]>();
   const roots: GraphNode[] = [];
@@ -158,7 +168,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
     roots.push(node);
     leaves += count(node);
   }
-  const useBranch = width >= 500 && leaves * MIN_CARD + Math.max(0, leaves - 1) * WIDE_GAP <= width;
+  const useBranch = fit >= 500 && leaves * MIN_CARD + Math.max(0, leaves - 1) * WIDE_GAP <= fit;
   const placements: GraphPlacement[] = [];
   const strokes: GraphStroke[] = [];
   const placed = new Set<string>();
@@ -168,7 +178,7 @@ export function graphLayout(nodes: readonly GraphNode[], availableWidth: number,
   // Shallow/sparse trees benefit from a left-to-right flow, using width instead of a tall,
   // mostly empty vertical canvas. Deeper or fan-out trees retain the ranked branch layout.
   const ranks = maxDepth + 1;
-  if (width >= 620 && leaves <= 2 && ranks >= 2 && ranks * 220 + (ranks - 1) * 64 + 32 <= width) {
+  if (fit >= 620 && leaves <= 2 && ranks >= 2 && ranks * 220 + (ranks - 1) * 64 + 32 <= fit) {
     const cardWidth = Math.min(300, Math.floor((width - (ranks - 1) * 64 - 32) / ranks));
     const rankGap = Math.min(132, Math.floor((width - ranks * cardWidth - 32) / (ranks - 1)));
     // Every leaf slot is as tall as the tallest card plus its lines, so lines never meet the next card.
@@ -451,4 +461,27 @@ export function pathStops(points: readonly EdgePoint[]): number[] {
     run += length;
     return total > 0 ? run / total : 0;
   });
+}
+
+// ── Details: what is selected on the map ─────────────────────────────
+
+/** What the details panel or sheet shows. `via` is the role a session was opened from, for "← role". */
+export type MapSelection = { kind: "session" | "role"; id: string; via?: string };
+
+/** Whether a map card shows what the details show. */
+export function nodeSelected(node: GraphNode, selection: MapSelection | null | undefined): boolean {
+  if (!selection) return false;
+  return node.kind === "session" ? selection.kind === "session" && node.entry.session.id === selection.id
+    : selection.kind === "role" && node.role.id === selection.id;
+}
+
+/** Whether a compact row holds what the details show. */
+export function compactRowSelected(row: CompactRow, selection: MapSelection | null | undefined): boolean {
+  if (!selection) return false;
+  return selection.kind === "session" ? row.sessions.some(({ session }) => session.id === selection.id) : row.roleId === selection.id;
+}
+
+/** A role's current sessions, listed in its details so one can be opened there. */
+export function roleSessionEntries(team: TeamRecord, roleId: string): TeamSessionEntry[] {
+  return teamSessions(team).filter(entry => entry.kind === "member" && entry.session.roleId === roleId && !historicalSession(entry));
 }

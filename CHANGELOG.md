@@ -22,6 +22,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- On wide Agent team screens, open a session's or role's details beside the map rather than beside the background work, so they appear next to the card you pressed, and keep the panel in view while the page scrolls (web). Opening it no longer rearranges the map, and the card or row it shows is marked. A role's details list its sessions; one opened from there has a way back to the role. The panel and the narrow-screen sheet are titled with the role or lead they show. Esc closes the panel on the web.
 - On wide screens, open a role's details beside the team roster instead of under its row, in a pane as tall as the roster. Choosing a role shows its full instructions, profile, reasoning, mode and permissions, or its editor while the team can be changed. Choosing another role replaces the pane; choosing the role again, its close button or Escape closes it. Narrower screens still expand the row in place. Team creation and configuration screens grow from 760px to 920px wide to make room.
 
 ## [0.30.0] - 2026-12-14
