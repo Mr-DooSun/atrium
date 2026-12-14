@@ -80,7 +80,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   // null: "Show all". Kept only while the map can be zoomed.
   const [camera, setCamera] = useState<MapCamera | null>(null);
   const nodes = groupMapItems(items, expanded);
-  const inner = Math.max(0, width - 2 * FRAME);
+  // Inside the frame's padding and 1px border.
+  const inner = Math.max(0, width - 2 * (FRAME + 1));
   const fit: MapFit<MapNode<T>> = fitMap(nodes, { width: inner, height: Math.max(MIN_BOX, Math.round(window.height * BOX_SHARE)) },
     Math.max(0, inner - modeReserve));
   const { layout } = fit;
@@ -159,7 +160,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
           const lit = running.has(edge.childId);
           return <Appear key={"edge:" + edge.childId} fresh={changes.appear.has(edge.childId)} rise={false} passThrough
             style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
-            <LiveEdge segments={edge.segments} color={child ? colorOf(child.node) : p.muted} running={lit} animate={motion.flows.has(edge.childId)} />
+            <LiveEdge segments={edge.segments} color={p.muted} endColor={child ? colorOf(child.node) : undefined} running={lit} animate={motion.flows.has(edge.childId)} />
           </Appear>;
         })}
         {/* Drawn in Tab order: branch by branch, parents first. */}

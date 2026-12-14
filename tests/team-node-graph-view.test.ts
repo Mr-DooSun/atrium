@@ -79,7 +79,7 @@ test("a map too deep for a phone falls back to what the screen gives instead", (
 test("zoom and drag turn on only when fitting would make nodes unreadable; Show all returns", () => {
   const { mount, NodeGraph } = load(300);
   const map = mount(NodeGraph, props(team(30)));
-  layoutTo(map.tree(), 624);
+  layoutTo(map.tree(), 626);
   const start = transform(map.tree());
   assert.ok(start.scale < MIN_READABLE_SCALE, "fitted below readable");
   assert.deepEqual(buttons(map.tree()).map(el => [el.props.label, el.props.disabled]), [["mapZoomOut", true], ["mapZoomIn", false], ["mapShowAll", true]]);
