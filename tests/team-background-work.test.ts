@@ -195,3 +195,52 @@ test("discovery excludes foreign hosts, wrong workspaces and sessions without wo
   assert.equal(targets().length, 0);
   assert.equal(TeamBackgroundWorkCount({ team, p: {} as never }), null);
 });
+
+test("auto teams reuse Paseo streams only for live work and never offer selection or stop", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const subscribed: string[] = [];
+  let unsubscribed = 0;
+  const fixture = fakeAgent();
+  fixture.replace([item, { ...item, id: "monitor", kind: "monitor", command: "watch changes" }]);
+  const modules = {
+    ...baseModules,
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t }), getPaseoClient: (host: string) => ({
+      agents: { ref: (id: string) => ({ backgroundWork: { subscribe: (receive: (items: PaseoBackgroundItem[]) => void) => {
+        subscribed.push(host + "/" + id);
+        fixture.agent.backgroundWork.subscribe(receive);
+        return () => { unsubscribed++; };
+      } } }) },
+    }) },
+  };
+  const { AutoBackgroundWork, BackgroundWorkList, BackgroundWorkRow } =
+    loadClient("client/team/background-work.tsx", ["BackgroundWorkList", "BackgroundWorkRow"], {
+      react, globals: { setInterval: () => 1, clearInterval: () => undefined }, modules,
+    });
+  const leader = { hostId: "own", id: "root", title: "Root", backgroundCount: 0, workspaceId: "ws" };
+  const member = { ...leader, id: "child", title: "Review", backgroundCount: 2 };
+  const team = { id: "auto:internal", leader, members: [member] };
+  const list = AutoBackgroundWork({ team, p: {} });
+  assert.equal(list.props.targets.length, 1);
+  assert.ok(!("teamId" in list.props.targets[0].scope));
+  assert.equal(AutoBackgroundWork({ team: { ...team, members: [] }, p: {} }), null);
+  const h = mount(BackgroundWorkList, list.props);
+  const source = findAll(h.tree(), el => typeName(el) === "BackgroundSubscription")[0]!;
+  // Drive the subscription child separately and retain its cleanup as React would.
+  let cleanup = () => {};
+  const { BackgroundSubscription } = loadClient("client/team/background-work.tsx", ["BackgroundSubscription"], {
+    modules: { ...modules, react: { useEffect: (run: () => () => void) => { cleanup = run(); } } },
+  });
+  BackgroundSubscription(source.props);
+  assert.deepEqual(subscribed, ["own/child"]);
+  const toggle = findAll(h.tree(), el => el.props.accessibilityLabel === "backgroundWorkSummary:1:1")[0]!;
+  assert.equal(toggle.props["aria-expanded"], false);
+  toggle.props.onPress();
+  const rows = findAll(h.tree(), el => typeName(el) === "BackgroundWorkRow");
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.props.onSelect === undefined));
+  assert.equal(findAll(BackgroundWorkRow(rows[0]!.props), el => el.props.accessibilityRole === "checkbox").length, 0);
+  assert.equal(findAll(h.tree(), el => typeName(el) === "Action").length, 0);
+  cleanup();
+  assert.equal(unsubscribed, 1);
+  assert.equal(fixture.stopped.length, 0);
+});

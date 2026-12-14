@@ -363,7 +363,12 @@ test("auto cards share search, current count and dots, with no team controls, hi
   const open = h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("Design system"))!;
   assert.doesNotMatch(JSON.stringify(open.props), /internal-|private-child|directoryTasksProgress/);
   open.props.onPress();
-  assert.deepEqual(h.calls, [{ serverId: "host", agentId: root.id }]);
+  assert.equal(h.calls.length, 0);
+  const auto = h.elements("AutoTeamView")[0]!;
+  assert.equal(auto.props.team.id, 'auto:["host","internal-agent"]');
+  assert.equal(auto.props.team.members[0].id, child.id);
+  auto.props.onBack();
+  assert.deepEqual(h.titles(), ["Design system"]);
   h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   assert.deepEqual(h.titles(), []);
 });

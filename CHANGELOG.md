@@ -16,7 +16,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
-- Agent teams now lists automatic teams for visible child sessions and for solo sessions with running app subagents or background work.
+- Agent teams now shows read-only maps for sessions with visible children, running subagents, or background work. Select a node to open its conversation.
 
 ## [0.32.0] - 2026-12-14
 

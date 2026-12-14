@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useAgents, useTranslation } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import type { AutoTeam } from "./auto-team-logic";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Palette } from "../theme";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
@@ -70,7 +71,7 @@ function BackgroundSubscription({ session, attempt, update }: {
 }
 
 function BackgroundWorkRow({ item, now, p, selected, locked, onSelect }: {
-  item: BackgroundItem; now: number; p: Palette; selected: boolean; locked: boolean; onSelect: () => void;
+  item: BackgroundItem; now: number; p: Palette; selected: boolean; locked: boolean; onSelect?: () => void;
 }) {
   const { t } = useTranslation(teamText);
   const [expanded, setExpanded] = useState(false);
@@ -81,7 +82,7 @@ function BackgroundWorkRow({ item, now, p, selected, locked, onSelect }: {
   const age = elapsed ? t(elapsedText[elapsed.unit], { count: elapsed.count }) : "—";
   return <View style={{ borderTopWidth: 1, borderTopColor: p.guide, minWidth: 0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
-      {canStopBackgroundItem(item) && <Pressable accessibilityRole="checkbox" accessibilityLabel={t("backgroundSelect", { task: summary })}
+      {onSelect && canStopBackgroundItem(item) && <Pressable accessibilityRole="checkbox" accessibilityLabel={t("backgroundSelect", { task: summary })}
         accessibilityState={{ checked: selected, disabled: locked }} disabled={locked} onPress={onSelect}
         style={({ pressed }) => ({
           width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: "center", justifyContent: "center",
@@ -89,7 +90,7 @@ function BackgroundWorkRow({ item, now, p, selected, locked, onSelect }: {
         })}>
         <Icon name={selected ? "SquareCheck" : "Square"} size={16} color={selected ? p.running : p.muted} />
       </Pressable>}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
         accessibilityLabel={t("backgroundTaskDetails", { task: summary, status, age })} onPress={() => setExpanded(open => !open)}
         style={({ pressed }) => ({
           flex: 1, minWidth: 0, minHeight: TOUCH_TARGET, flexDirection: "row", alignItems: "center",
@@ -156,7 +157,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
   }, [showList]);
 
   const available = useMemo(() => new Map<string, StopTarget>(groups.flatMap(group => group.rows
-    .filter(({ item }) => canStopBackgroundItem(item))
+    .filter(({ item }) => "teamId" in group.scope && canStopBackgroundItem(item))
     .map(({ key, item }) => {
       const id = stopKey(group.key, key);
       return [id, { key: id, session: group, item }];
@@ -183,6 +184,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
         if (!alive.current || interrupted.current) break;
         if (!currentAvailability.current.has(target.key)) continue;
         const { scope } = target.session;
+        if (!("teamId" in scope)) continue;
         try {
           const agent = getPaseoClient(scope.hostId).agents.ref(scope.agentId);
           await stopConfirmedBackgroundWork(agent, scope, target.item,
@@ -262,7 +264,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
       {showList && <TeamCard compact p={p}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs }}>
           {(["all", "shell", "monitor"] as const).map(kind => <Pressable key={kind}
-            accessibilityRole="button" accessibilityState={{ selected: filter === kind }}
+            accessibilityRole="button" accessibilityState={{ selected: filter === kind }} aria-pressed={filter === kind}
             onPress={() => { setFilter(kind); setLimit(PAGE_SIZE); }}
             style={({ pressed }) => ({
               minHeight: sheet ? TOUCH_TARGET : 36, justifyContent: "center", paddingHorizontal: SPACE.sm, borderRadius: RADIUS.sm,
@@ -283,7 +285,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
           {group.rows.map(({ key, item }) => {
             const id = stopKey(group.key, key);
             return <BackgroundWorkRow key={key} item={item} now={now} p={p} selected={selected.has(id)} locked={disabled || busy}
-              onSelect={() => setSelected(current => {
+              onSelect={!("teamId" in group.scope) ? undefined : () => setSelected(current => {
                 const next = new Set(current);
                 if (next.has(id)) next.delete(id);
                 else if (currentAvailability.current.has(id)) next.add(id);
@@ -332,6 +334,29 @@ export function TeamBackgroundWorkCount({ team, p }: { team: TeamRecord; p: Pale
   return count > 0 ? <Text style={{ color: p.warning, ...TYPE.meta }}>{t("backgroundWork")} {count}</Text> : null;
 }
 
+function useSessionTitles(eligible: BackgroundSession[]) {
+  const { t } = useTranslation(teamText);
+  const titles = new Map<string, number>();
+  const counts = new Map<string, number>();
+  for (const { title } of eligible) counts.set(title, (counts.get(title) ?? 0) + 1);
+  return eligible.map(session => {
+    if (counts.get(session.title) === 1) return session;
+    const count = (titles.get(session.title) ?? 0) + 1;
+    titles.set(session.title, count);
+    return { ...session, title: t("backgroundSessionNumber", { title: session.title, count }) };
+  });
+}
+
+export function AutoBackgroundWork({ team, p }: { team: AutoTeam; p: Palette }) {
+  const { t } = useTranslation(teamText);
+  const sessions = [team.leader, ...team.members];
+  const targets = useSessionTitles(sessions.filter(session => session.backgroundCount > 0).map(session => {
+    const scope = { hostId: session.hostId, agentId: session.id, workspaceId: session.workspaceId };
+    return { key: JSON.stringify(scope), scope, title: session.title || session.role || t("archiveUntitledSession") };
+  }));
+  return targets.length ? <BackgroundWorkList key={team.id} targets={targets} p={p} disabled /> : null;
+}
+
 export function TeamBackgroundWork({ team, p, disabled }: { team: TeamRecord; p: Palette; disabled: boolean }) {
   const { t } = useTranslation(teamText);
   const sessions = liveSessions(team);
@@ -349,14 +374,6 @@ export function TeamBackgroundWork({ team, p, disabled }: { team: TeamRecord; p:
     const scope = { hostId: team.hostId, projectId: team.projectId, teamId: team.id, sessionId: session.id, agentId, workspaceId };
     return [{ key: JSON.stringify(scope), scope, title }];
   });
-  const titles = new Map<string, number>();
-  const counts = new Map<string, number>();
-  for (const { title } of eligible) counts.set(title, (counts.get(title) ?? 0) + 1);
-  const targets = eligible.map(session => {
-    if (counts.get(session.title) === 1) return session;
-    const count = (titles.get(session.title) ?? 0) + 1;
-    titles.set(session.title, count);
-    return { ...session, title: t("backgroundSessionNumber", { title: session.title, count }) };
-  }).filter(({ scope }) => discovered.has(agentWorkspaceKey(scope.agentId, scope.workspaceId)));
+  const targets = useSessionTitles(eligible).filter(({ scope }) => discovered.has(agentWorkspaceKey(scope.agentId, scope.workspaceId)));
   return <BackgroundWorkList key={JSON.stringify([team.hostId, team.projectId, team.id])} targets={targets} p={p} disabled={disabled} />;
 }

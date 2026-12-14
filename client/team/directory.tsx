@@ -8,6 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
+import { AutoTeamView } from "./auto-team-view";
 import { useExistingSubagents } from "../subagent-feed";
 import { autoAgentSnapshot, detectAutoTeams, type AutoAgent } from "./auto-team-logic";
 import { summarizeAutoCard, directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
@@ -78,6 +79,7 @@ function Directory(props: PluginScreenProps) {
   const clean = useRpc(cleanTeamWorktree);
   const remove = useRpc(deleteTeamRecord);
   const locked = busy || records.status !== "ready";
+  const [autoId, setAutoId] = useState<string | null>(null);
   const summaries = useExistingSubagents(hostId);
   const agentGroups = useAgents({
     where: agent => agent.hostId === hostId,
@@ -108,6 +110,8 @@ function Directory(props: PluginScreenProps) {
   const animated = pickAnimated(visible.map(row => ({ id: row.id, running: row.activity === "working", changedAt: Date.parse(row.updatedAt) || undefined })),
     { budget: MOTION_BUDGET.directory, keep: animatedRef.current, reduced: !allowed });
   useEffect(() => { animatedRef.current = animated; });
+  if (autoId) return <AutoTeamView key={autoId} team={automatic.find(team => team.id === autoId)}
+    navigation={props.navigation} p={p} onBack={() => setAutoId(null)} />;
   const run = async (task: () => Promise<void>) => {
     if (busyRef.current || locked) return;
     busyRef.current = true; setBusy(true); setError(false);
@@ -183,7 +187,7 @@ function Directory(props: PluginScreenProps) {
       const primaryRow = states?.[inspectionKey("primary", id)];
       const evidence = team?.primaryWorktreeCleanup;
       const primary = team && workspaceInfo.find(workspace => workspace.id === team.workspaceId && workspace.projectId === team.projectId);
-      const canOpen = team ? options.some(option => option.id === team.projectId) : !!props.navigation;
+      const canOpen = !team || options.some(option => option.id === team.projectId);
       const state = team ? teamDisplayState(team) : "idle";
       const failures = row.team ? teamMemberFailures(row.team) : row.failures;
       const warning = failures ? t("memberFailures", { n: failures }) : null;
@@ -199,7 +203,7 @@ function Directory(props: PluginScreenProps) {
       const card = row.team ? ended ? null : summarizeTeamCard(row.team) : row.card;
       const running = team ? activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0) : card?.runningCount ?? 0;
       const at = team ? teamClosedAt(team) ?? team.updatedAt ?? team.createdAt : row.updatedAt;
-      const open = () => team ? viewTeam(team) : props.navigation?.openAgent({ serverId: hostId, agentId: auto.leader.id });
+      const open = () => team ? viewTeam(team) : setAutoId(id);
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
       const meta = [...directoryMeta(project, relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
       const solo = auto && !auto.members.length ? auto.leader : null;

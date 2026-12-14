@@ -142,7 +142,19 @@ function NodeCard({ entry, team, p, historical, compact = false, selected = fals
 const BUCKET_STATUS = { failed: "failed", blocked: "blocked", running: "running", queued: "queued", idle: "idle" } as const satisfies Record<CompactBucket, string>;
 
 /** "Compact | Detailed" for the map; the choice is kept on this device. */
-function MapViewToggle({ view, p, onChange }: { view: MapView; p: Palette; onChange(view: MapView): void }) {
+export function useMapView(liveSessions: number) {
+  // Compact or detailed, kept on this device; shown at once, then saved.
+  const settings = useSettings(teamMapSettings);
+  const [chosen, setChosen] = useState<MapView | null>(null);
+  const view = resolveMapView(chosen ?? (settings.status === "ready" ? settings.values.view : "auto"), liveSessions);
+  const chooseView = (next: MapView) => {
+    setChosen(next);
+    if (settings.status === "ready") void settings.save({ ...settings.values, view: next }, settings.revision);
+  };
+  return { view, chooseView };
+}
+
+export function MapViewToggle({ view, p, onChange }: { view: MapView; p: Palette; onChange(view: MapView): void }) {
   const { t } = useTranslation(teamText);
   // Pick one of two: a radio group, which the web reads out with aria-checked.
   return <View testID="team-map-view-toggle" accessibilityRole="radiogroup" accessibilityLabel={t("mapView")}
@@ -164,8 +176,11 @@ function MapViewToggle({ view, p, onChange }: { view: MapView; p: Palette; onCha
 
 /** A compact map row: the role's state, its name, a dot per session (wide maps only) and how many
  * sessions are in each state. Pressing it shows its only session, or the role. */
-function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, bar = null, selected = false, onPress }: {
-  row: CompactRow; p: Palette; wide: boolean; animate: boolean; subagentsRunning: number; first: boolean;
+export function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first, bar = null, selected = false, onPress }: {
+  row: Pick<CompactRow, "kind" | "counts" | "top"> & {
+    role: { name: string } | null; sessions: readonly { session: { id: string; status: string } }[];
+  };
+  p: Palette; wide: boolean; animate: boolean; subagentsRunning: number; first: boolean;
   /** The role's color for the bar on the row's left edge (§11.4); null: neutral. */
   bar?: string | null; selected?: boolean; onPress(): void;
 }) {
@@ -255,14 +270,7 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
   const { t } = useTranslation(teamText);
   const [width, setWidth] = useState(0);
   const narrow = width > 0 && width < COMPACT_MAP_WIDTH;
-  // Compact or detailed, kept on this device; shown at once, then saved.
-  const settings = useSettings(teamMapSettings);
-  const [chosen, setChosen] = useState<MapView | null>(null);
-  const view = resolveMapView(chosen ?? (settings.status === "ready" ? settings.values.view : "auto"), model.statusEntries.length);
-  const chooseView = (next: MapView) => {
-    setChosen(next);
-    if (settings.status === "ready") void settings.save({ ...settings.values, view: next }, settings.revision);
-  };
+  const { view, chooseView } = useMapView(model.statusEntries.length);
   const onLayout = (event: LayoutChangeEvent) => {
     const next = Math.floor(event.nativeEvent.layout.width);
     if (next > 0 && next !== width) setWidth(next);
