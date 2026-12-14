@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork, type AiSelection, type RoleSubwork, type TeamComposition, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
@@ -7,7 +7,7 @@ import type { Palette } from "../theme";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
 import { isModeUnselected, isTeamAiSelectionAvailable } from "./ai-selection";
-import { aiModelLabels, limitsSummary, modeChip, profilesToName, roleSummaryParts, splitRoleName } from "./proposal-logic";
+import { LEADER_SELECTION, aiModelLabels, limitsSummary, modeChip, newUnnamedRole, profilesToName, resolveRoleSelection, roleDetailLayout, roleSummaryParts, splitRoleName } from "./proposal-logic";
 import { providerMark } from "../provider-icons";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { Action, Field, Note } from "./controls";
@@ -44,6 +44,8 @@ const AVATAR = 28;
 const TREE_X = SPACE.md + AVATAR / 2;
 /** The text column starts after the avatar; expanded panels line up with it. */
 const TEXT_X = AVATAR + SPACE.md;
+/** The pane beside the roster, as wide as the team map's session inspector. */
+const ROLE_PANE_WIDTH = 360;
 
 type ChipTone = "accent" | "muted" | "danger";
 function Chip({ label, icon, tone = "muted", p }: { label: string; icon?: string; tone?: ChipTone; p: Palette }) {
@@ -88,15 +90,19 @@ function SubworkPicker({ value, onChange, disabled, p }: { value: RoleSubwork; o
   </View>;
 }
 
-/** A roster row, not a separate dashboard card. The entire row expands for model and role edits.
- * The lead heads the tree; members hang under it on a guide line (§2.2: title, one meta line,
- * two lines of instructions, and chips only for what differs from the usual). */
-function ProposalRole({ title, ai, instructions, permissions, staffing, leader = false, last = false, showProfile, catalog, p, edit, adjusted = [] }: {
+interface RoleProps {
   title: string; ai: AiSelection | null; instructions: string; permissions?: TeamRolePermissions; staffing?: TeamRoleStaffing;
   leader?: boolean; last?: boolean; showProfile: boolean; catalog: TeamProviderCatalog; p: Palette; edit?: RoleEditor; adjusted?: readonly ("model" | "thinking" | "mode")[];
-}) {
-  const { t } = useTranslation(teamText);
-  const [expanded, setExpanded] = useState(!!edit && !title.trim());
+  /** Set where the overview shows details beside the roster: the row selects instead of expanding. */
+  selected?: boolean; onSelect?(): void;
+}
+
+/** The team strings' translate function, as useTranslation(teamText) gives it. */
+const useTeamText = () => useTranslation(teamText);
+type Translate = ReturnType<typeof useTeamText>["t"];
+
+/** What a role row and its details say, computed once for the row, the inline expansion and the side pane. */
+function roleView({ title, ai, permissions, showProfile, catalog }: RoleProps, t: Translate) {
   const provider = ai && catalog.providers.find(entry => entry.id === ai.providerId);
   const { model: modelLabel, reasoning } = aiModelLabels(ai, provider, {
     providerDefault: t("providerDefault"), selectProvider: t("selectProvider"), loading: t("modelLoading"), unknown: t("modelUnknown"),
@@ -108,17 +114,34 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
   const modeName = (id: string) => catalog.state !== "ready" ? t("modelLoading") : provider?.modes.find(entry => entry.id === id)?.label || t("modeUnknown");
   const mode = isModeUnselected(ai) ? t("modeChoiceRequired") : ai?.modeId == null ? undefined : modeName(ai.modeId);
   const { title: heading, note } = title.trim() ? splitRoleName(title) : { title: t("roleName"), note: null };
-  const expansionLabel = expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
   // Model first; the profile only where the team has several of this family (§11.5).
   const summary = ai ? roleSummaryParts(modelLabel, reasoning, showProfile ? profileName(catalog, ai.providerId) : null) : [t("selectProvider")];
-  const chip = modeChip(ai, provider ?? undefined);
-  const subwork = permissions ? roleSubwork(permissions) : null;
   const subworkLabel = { solo: t("subworkSolo"), app: t("subworkApp"), team: t("subworkTeam") };
-  // The row names the profile only where it must; the spoken label always does, once.
-  const accessibleAi = ai ? (showProfile ? summary : [profileName(catalog, ai.providerId), ...summary]).join(" · ") : summary.join(" · ");
-  // The editor takes the card's full width, as before the tree: the host's settings rows give their
-  // label a 160px basis, so the indented column left the selected profile and model cut short.
-  const editor = expanded && edit ? <View style={{ marginHorizontal: SPACE.xs, marginBottom: SPACE.sm, padding: SPACE.md, gap: SPACE.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>
+  return { provider, reasoning, available, modeName, mode, heading, note, summary, chip: modeChip(ai, provider ?? undefined),
+    subwork: permissions ? roleSubwork(permissions) : null, subworkLabel,
+    // The row names the profile only where it must; the spoken label always does, once.
+    accessibleAi: ai ? (showProfile ? summary : [profileName(catalog, ai.providerId), ...summary]).join(" · ") : summary.join(" · ") };
+}
+
+/** Everything about a role that the row leaves out. Called as a function, not mounted, so the row and the pane share it. */
+function roleDetails(props: RoleProps, view: ReturnType<typeof roleView>, t: Translate) {
+  const { ai, instructions, permissions, staffing, catalog, p } = props;
+  return <>
+    {!!instructions.trim() && <Text selectable style={{ color: p.foreground, ...TYPE.body }}>{instructions}</Text>}
+    {ai && <Note p={p}>{profileName(catalog, ai.providerId)}</Note>}
+    <Note p={p}>{`${t("reasoning")} · ${view.reasoning ?? t("providerDefault")}`}</Note>
+    <Note p={p}>{`${t("mode")} · ${view.mode ?? t("providerDefault")}`}</Note>
+    {permissions && <>
+      <Note p={p}>{`${t("subwork")} · ${view.subworkLabel[roleSubwork(permissions)]}`}</Note>
+      <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
+      <Note p={p}>{`${t("staffing")} · ${t(staffing === "single" ? "staffingSingle" : "staffingPool")}`}</Note>
+    </>}
+  </>;
+}
+
+/** The role's fields. Called as a function, not mounted, so the row and the pane share it. */
+function roleEditor({ title, ai, instructions, permissions, staffing, catalog, p }: RoleProps, edit: RoleEditor, t: Translate) {
+  return <>
     {edit.onNameChange && <Field label={t("roleName")} p={p} value={title} onChange={edit.onNameChange} disabled={edit.disabled} requiredMessage={t("invalidForm")} />}
     <Field label={t("instructions")} p={p} value={instructions} onChange={edit.onInstructionsChange} multiline disabled={edit.disabled} />
     <TeamAiSelect catalog={catalog} value={ai} onChange={edit.onAiChange} disabled={edit.disabled} />
@@ -136,6 +159,27 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
       <Action label={t("removeRole")} p={p} danger quiet compact disabled={edit.disabled || edit.removeDisabled} onPress={edit.onRemove} />
       {edit.removeDisabled && <Note p={p}>{t("roleInUse")}</Note>}
     </View>}
+  </>;
+}
+
+/** A roster row, not a separate dashboard card. The entire row expands for model and role edits,
+ * or, where the overview has room, selects the role for the pane beside the roster.
+ * The lead heads the tree; members hang under it on a guide line (§2.2: title, one meta line,
+ * two lines of instructions, and chips only for what differs from the usual). */
+function ProposalRole(props: RoleProps) {
+  const { title, ai, instructions, permissions, staffing, leader = false, last = false, p, edit, adjusted = [], selected = false, onSelect } = props;
+  const { t } = useTranslation(teamText);
+  const [open, setOpen] = useState(!!edit && !title.trim());
+  // Beside a pane the row never expands in place; its selection is the pane.
+  const expanded = !onSelect && open;
+  const view = roleView(props, t);
+  const { heading, note, summary, chip, subwork, subworkLabel, available, modeName, accessibleAi } = view;
+  const expansionLabel = onSelect ? (selected ? t("closeDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails"))
+    : expanded ? t("directoryHideDetails") : edit && !edit.disabled ? t("manualEdit") : t("directoryDetails");
+  // The editor takes the card's full width, as before the tree: the host's settings rows give their
+  // label a 160px basis, so the indented column left the selected profile and model cut short.
+  const editor = expanded && edit ? <View style={{ marginHorizontal: SPACE.xs, marginBottom: SPACE.sm, padding: SPACE.md, gap: SPACE.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background }}>
+    {roleEditor(props, edit, t)}
   </View> : null;
   return <View style={{ minWidth: 0 }}>
   <View style={{ minWidth: 0, flexDirection: "row" }}>
@@ -147,8 +191,9 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
     <View style={{ flex: 1, minWidth: 0 }}>
       {leader && !last && <View style={{ position: "absolute", left: TREE_X, top: SPACE.md + AVATAR, bottom: 0, width: 1, backgroundColor: p.guide }} />}
       <Pressable accessibilityRole="button" accessibilityLabel={`${title.trim() || heading} · ${accessibleAi} · ${expansionLabel}`}
-        accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
-        style={({ pressed }) => ({ paddingVertical: SPACE.md, paddingHorizontal: leader ? SPACE.md : SPACE.xs, paddingRight: SPACE.md, minHeight: TOUCH_TARGET + SPACE.md, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
+        accessibilityState={onSelect ? { selected, expanded: selected } : { expanded }} onPress={() => onSelect ? onSelect() : setOpen(value => !value)}
+        style={({ pressed }) => ({ paddingVertical: SPACE.md, paddingHorizontal: leader ? SPACE.md : SPACE.xs, paddingRight: SPACE.md, minHeight: TOUCH_TARGET + SPACE.md, borderRadius: RADIUS.md,
+          backgroundColor: pressed ? p.pressed : selected ? p.selected : "transparent" })}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md }}>
           <RoleAvatar leader={leader} ai={ai} p={p} />
           <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
@@ -170,24 +215,43 @@ function ProposalRole({ title, ai, instructions, permissions, staffing, leader =
             {!available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
             {adjusted.length > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>{`${t("aiAdjusted")} ${adjusted.map(field => t(field === "thinking" ? "reasoning" : field)).join(" · ")}`}</Text>}
           </View>
-          <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
+          <Icon name={onSelect ? "ChevronRight" : expanded ? "ChevronUp" : "ChevronDown"} size={16} color={selected ? p.foreground : p.muted} />
         </View>
       </Pressable>
       {/* Read-only details line up with the text column, inside the tree. */}
       {expanded && !edit && <View style={{ paddingLeft: (leader ? SPACE.md : SPACE.xs) + TEXT_X, paddingRight: SPACE.md, paddingBottom: SPACE.lg, gap: SPACE.lg }}>
-        {!!instructions.trim() && <Text selectable style={{ color: p.foreground, ...TYPE.body }}>{instructions}</Text>}
-        {ai && <Note p={p}>{profileName(catalog, ai.providerId)}</Note>}
-        <Note p={p}>{`${t("reasoning")} · ${reasoning ?? t("providerDefault")}`}</Note>
-        <Note p={p}>{`${t("mode")} · ${mode ?? t("providerDefault")}`}</Note>
-        {permissions && <>
-          <Note p={p}>{`${t("subwork")} · ${subworkLabel[roleSubwork(permissions)]}`}</Note>
-          <Note p={p}>{`${t("canCreateWorktree")} · ${t(permissions.canCreateWorktree ? "permissionAllowed" : "permissionDenied")}`}</Note>
-          <Note p={p}>{`${t("staffing")} · ${t(staffing === "single" ? "staffingSingle" : "staffingPool")}`}</Note>
-        </>}
+        {roleDetails(props, view, t)}
       </View>}
     </View>
   </View>
   {editor}
+  </View>;
+}
+
+/** The selected role beside the roster, as tall as the roster. On the web its content stays in view while the page scrolls. */
+function RoleDetailPane({ role, onClose }: { role: RoleProps; onClose(): void }) {
+  const { t } = useTranslation(teamText);
+  const { p, edit, leader = false } = role;
+  const view = roleView(role, t);
+  const sticky = Platform.OS === "web" ? { position: "sticky", top: 0 } as object : {};
+  return <View testID="team-role-detail-pane" accessibilityLabel={view.heading}
+    style={{ width: ROLE_PANE_WIDTH, flexShrink: 0, alignSelf: "stretch", borderLeftWidth: 1, borderLeftColor: p.guide }}>
+    <View style={{ ...sticky, padding: SPACE.lg, gap: SPACE.lg }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md }}>
+        <RoleAvatar leader={leader} ai={role.ai} p={p} />
+        <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
+          <Text accessibilityRole="header" numberOfLines={2} style={{ color: p.foreground, ...TYPE.heading }}>{view.heading}</Text>
+          {view.note && <Text style={{ color: p.muted, ...TYPE.meta }}>{view.note}</Text>}
+          <Text numberOfLines={2} style={{ color: p.muted, ...TYPE.meta }}>{view.summary.join(" · ")}</Text>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("closeDetails")} onPress={onClose} hitSlop={SPACE.sm}
+          style={({ pressed }) => ({ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
+          <Icon name="X" size={16} color={p.muted} />
+        </Pressable>
+      </View>
+      {!view.available && <Note error p={p}>{t("selectedUnavailable")}</Note>}
+      {edit ? <View style={{ gap: SPACE.lg }}>{roleEditor(role, edit, t)}</View> : <View style={{ gap: SPACE.lg }}>{roleDetails(role, view, t)}</View>}
+    </View>
   </View>;
 }
 
@@ -207,6 +271,8 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
   const { t } = useTranslation(teamText);
   const [goalExpanded, setGoalExpanded] = useState(false);
   const [limitsExpanded, setLimitsExpanded] = useState(false);
+  const [width, setWidth] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
   const shown = editor?.form ?? composition;
   const ais = [shown.leaderAi, ...shown.roles.map(role => role.ai)].filter((ai): ai is AiSelection => !!ai);
   // A profile without its own mark shows the generic bot, which says nothing: name it always.
@@ -227,7 +293,40 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
     concurrent: n => t("limitConcurrentShort", { n }), total: n => t("limitTotalShort", { n }), depth: n => t("limitDepthShort", { n }), unlimited: t("unlimited"),
   });
   const canAdd = !!editor && !editor.disabled;
-  return <View testID="team-proposal-overview" style={{ gap: 20, minWidth: 0 }}>
+  const rows: { key: string; role: RoleProps }[] = [
+    { key: LEADER_SELECTION, role: { leader: true, last: shown.roles.length === 0 && !canAdd, showProfile: !!shown.leaderAi && named.has(shown.leaderAi.providerId),
+      title: t("leader"), adjusted: aiAdjustmentFields(composition, null), ai: shown.leaderAi, instructions: shown.leaderInstructions, catalog, p,
+      edit: editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) } } },
+    ...shown.roles.map((role, index) => ({ key: role.id, role: { last: index === shown.roles.length - 1 && !canAdd, showProfile: !!role.ai && named.has(role.ai.providerId),
+      title: role.name, adjusted: aiAdjustmentFields(composition, role.id), ai: role.ai, instructions: role.instructions, permissions: role.permissions, staffing: role.staffing, catalog, p,
+      edit: editor && { disabled: editor.disabled, onAiChange: (ai: AiSelection) => editor.onRolePatch(role.id, { ai }),
+        onNameChange: (name: string) => editor.onRolePatch(role.id, { name }), onInstructionsChange: (instructions: string) => editor.onRolePatch(role.id, { instructions }),
+        onPermissionsChange: (permissions: TeamRolePermissions) => editor.onRolePatch(role.id, { permissions }),
+        // "pool" is stored as no value, so switching back matches a role that never had one.
+        onStaffingChange: (staffing: TeamRoleStaffing) => editor.onRolePatch(role.id, { staffing: staffing === "single" ? "single" : undefined }),
+        onRemove: () => editor.onRemoveRole(role.id),
+        removeDisabled: editor.canRemoveRole ? !editor.canRemoveRole(role.id) : false } } as RoleProps })),
+  ];
+  const roleIds = shown.roles.map(role => role.id);
+  const pane = roleDetailLayout(width) === "pane";
+  const selection = resolveRoleSelection(selected, roleIds);
+  const selectedRole = rows.find(row => row.key === selection);
+  // A role just added with no name opens for editing: under its row inline, in the pane beside the roster.
+  const knownRoles = useRef(roleIds);
+  useEffect(() => {
+    const added = newUnnamedRole(knownRoles.current, shown.roles);
+    knownRoles.current = roleIds;
+    if (added) setSelected(added);
+  });
+  // Escape closes the pane, never in the middle of composing (Korean, Japanese and Chinese input).
+  const onKeyDown = (event: { key?: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number }; preventDefault?(): void; stopPropagation?(): void }) => {
+    if (event.key !== "Escape" || selection === null || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229) return;
+    setSelected(null);
+    event.preventDefault?.();
+    event.stopPropagation?.();
+  };
+  return <View testID="team-proposal-overview" onLayout={event => { const next = Math.floor(event.nativeEvent.layout.width); if (next > 0 && next !== width) setWidth(next); }}
+    {...(Platform.OS === "web" && pane && selection !== null ? { onKeyDown } as object : {})} style={{ gap: 20, minWidth: 0 }}>
     {includeGoal && <View style={{ borderRadius: RADIUS.lg, backgroundColor: p.hover, padding: SPACE.lg, gap: SPACE.sm }}>
       <Pressable accessibilityRole="button" accessibilityLabel={t(goalExpanded ? "directoryHideDetails" : editor ? "manualEdit" : "directoryDetails")}
         accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: SPACE.xs, minHeight: TOUCH_TARGET }}>
@@ -253,19 +352,12 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
           <Text style={{ color: p.muted, ...TYPE.meta }}>{String(count)}</Text>
         </View>)}
       </View>
-      <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, overflow: "hidden", paddingVertical: SPACE.xs }}>
-        <ProposalRole leader last={shown.roles.length === 0 && !canAdd} showProfile={!!shown.leaderAi && named.has(shown.leaderAi.providerId)}
-          title={t("leader")} adjusted={aiAdjustmentFields(composition, null)} ai={shown.leaderAi} instructions={shown.leaderInstructions} catalog={catalog} p={p}
-          edit={editor && { disabled: editor.disabled, onAiChange: leaderAi => editor.onPatch({ leaderAi, leaderAiSource: "user" }), onInstructionsChange: leaderInstructions => editor.onPatch({ leaderInstructions }) }} />
-        {shown.roles.map((role, index) => <ProposalRole key={role.id} last={index === shown.roles.length - 1 && !canAdd} showProfile={!!role.ai && named.has(role.ai.providerId)}
-          title={role.name} adjusted={aiAdjustmentFields(composition, role.id)} ai={role.ai} instructions={role.instructions} permissions={role.permissions} staffing={role.staffing} catalog={catalog} p={p}
-          edit={editor && { disabled: editor.disabled, onAiChange: ai => editor.onRolePatch(role.id, { ai }),
-            onNameChange: name => editor.onRolePatch(role.id, { name }), onInstructionsChange: instructions => editor.onRolePatch(role.id, { instructions }),
-            onPermissionsChange: permissions => editor.onRolePatch(role.id, { permissions }),
-            // "pool" is stored as no value, so switching back matches a role that never had one.
-            onStaffingChange: staffing => editor.onRolePatch(role.id, { staffing: staffing === "single" ? "single" : undefined }),
-            onRemove: () => editor.onRemoveRole(role.id),
-            removeDisabled: editor.canRemoveRole ? !editor.canRemoveRole(role.id) : false }} />)}
+      {/* Wide enough, the roster and the selected role sit side by side in one box, the pane as tall as the roster.
+          No overflow clip here: it would stop the pane's content from staying in view on the web. */}
+      <View style={{ borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, flexDirection: "row", minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 0, paddingVertical: SPACE.xs }}>
+        {rows.map(({ key, role }) => <ProposalRole key={key} {...role}
+          {...(pane ? { selected: selection === key, onSelect: () => setSelected(current => current === key ? null : key) } : {})} />)}
         {shown.roles.length === 0 && <View style={{ paddingVertical: SPACE.sm, paddingLeft: SPACE.md + TEXT_X, paddingRight: SPACE.md }}><Note p={p}>{t("noRoles")}</Note></View>}
         {/* Adding a role is the tree's last branch, so it reads as "another member under the lead". */}
         {canAdd && <View style={{ flexDirection: "row" }}>
@@ -281,6 +373,8 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
             <Text style={{ color: p.muted, ...TYPE.control }}>{t("addRole")}</Text>
           </Pressable>
         </View>}
+      </View>
+      {pane && selectedRole && <RoleDetailPane role={selectedRole.role} onClose={() => setSelected(null)} />}
       </View>
     </View>
     <View style={{ gap: 12, borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 12 }}>

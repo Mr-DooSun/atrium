@@ -110,3 +110,26 @@ export function launchFacts(composition: Pick<TeamComposition, "roles" | "limits
     limits,
   };
 }
+
+/** The lead's key in a roster selection. Role IDs are planner-made, so the lead's key is one no ID can be. */
+export const LEADER_SELECTION = "\u0000leader";
+
+/** The narrowest overview that keeps the side pane: the pane, and a roster at least as wide as it. */
+export const ROLE_PANE_MIN_OVERVIEW = 720;
+
+/** Where a role's details open: beside the roster where both fit, under the row otherwise (and before the first layout). */
+export function roleDetailLayout(width: number): "pane" | "inline" {
+  return width >= ROLE_PANE_MIN_OVERVIEW ? "pane" : "inline";
+}
+
+/** The selection still on the roster, or none: a removed role closes its pane. */
+export function resolveRoleSelection(selection: string | null, roleIds: readonly string[]): string | null {
+  if (selection === null) return null;
+  return selection === LEADER_SELECTION || roleIds.includes(selection) ? selection : null;
+}
+
+/** A role added since the last roster with no name yet: the one to open for editing. */
+export function newUnnamedRole(previous: readonly string[], roles: readonly { id: string; name: string }[]): string | null {
+  const known = new Set(previous);
+  return [...roles].reverse().find(role => !known.has(role.id) && !role.name.trim())?.id ?? null;
+}
