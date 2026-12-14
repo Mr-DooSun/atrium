@@ -663,6 +663,8 @@ export async function cleanRecordedWorktree(options: TeamClosureOptions, team: T
   return markDeleted(current);
 }
 
+// This check must be read-only. The store removes goal images under its write lock
+// after this check passes and the replacement collection has been staged.
 export async function canDeleteRecordedTeam(options: TeamClosureOptions, team: TeamRecord): Promise<boolean> {
   if (!terminalTeam(team) || !sessions(team).every(entry => terminalSession(entry.session))) return false;
   try {

@@ -1,8 +1,8 @@
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createTeamOperations, findTeamActor, type TeamActor } from "../server/team/operations.ts";
 import {
@@ -10,6 +10,8 @@ import {
   type TeamSessionObservation, type TeamSessionCreate, type TeamSessionTarget,
   type TeamWorktreeCreate, type TeamWorktreeTarget, type TeamWorktreeObservation,
 } from "../server/team/sessions.ts";
+import type { DecodedGoalImage } from "../server/team/attachments.ts";
+import { splitTeamLaunchPrompt } from "../shared/team/launch-prompt.ts";
 import { createTeamStore } from "../server/team/store.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
 import { projectProviderCatalog, type CatalogProvider } from "../server/team/provider-catalog.ts";
@@ -37,11 +39,11 @@ function saved(result: TeamOperationResult): TeamRecord {
 }
 
 async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>) => Promise<TeamRecord>,
-  options: { origin?: TeamRecord["origin"]; workspaceId?: string; catalog?: CatalogProvider[] } = {}) {
+  options: { images?: DecodedGoalImage[]; origin?: TeamRecord["origin"]; workspaceId?: string; catalog?: CatalogProvider[] } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-operations-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const store = createTeamStore(join(folder, "teams.json"), hostId);
-  await store.create({ id: teamId, projectId, workspaceId: options.workspaceId ?? null, composition: config, ...(options.origin ? { origin: options.origin } : {}) });
+  await store.create({ id: teamId, projectId, workspaceId: options.workspaceId ?? null, composition: config, ...(options.origin ? { origin: options.origin } : {}) }, options.images);
   const agents = new Map<string, TeamSessionObservation>();
   const worktrees = new Map<string, TeamWorktreeObservation>();
   const launched: TeamSessionCreate[] = [];
@@ -138,7 +140,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   const read = async () => (await store.get(teamId))!;
   const start = async () => saved(await operations.approve(teamId, (await read()).revision));
   const idle = (id: string) => agents.set(id, { ...agents.get(id)!, status: "idle" });
-  return { store, operations, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
+  return { store, file: join(folder, "teams.json"), operations, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
     workspaceCreates: () => workspaceCreates,
     failWorkspace: (value: boolean) => { failWorkspace = value; },
     failCreate: (value: boolean) => { failCreate = value; },
@@ -151,6 +153,55 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     completedMessage: (sessionId: string, turnId: string, messageId: string) => completedMessages.set(JSON.stringify([sessionId, turnId]), messageId),
   };
 }
+
+test("planner receives file contents once and all launch and revision prompts reference the images", async t => {
+  const images: DecodedGoalImage[] = [
+    { name: "screen.webp", mimeType: "image/webp", content: Buffer.from("RIFF mock WEBP") },
+    { name: "detail.gif", mimeType: "image/gif", content: Buffer.from("GIF89a") },
+  ];
+  const f = await fixture(t, composition, undefined, { images });
+  const draft = saved(await f.operations.startPlanner(teamId, 0));
+  const paths = draft.goalImages!.map(image => image.path);
+  assert.equal(paths.length, images.length);
+  const sent = images.map(({ content, mimeType }) => ({ data: content.toString("base64"), mimeType }));
+  assert.deepEqual(f.launched[0].images, sent);
+  assert.match(draft.planner!.launchPrompt!, /The attached images are part of the goal/);
+  const message = "Change the proposed roles.";
+  saved(await f.operations.send(teamId, draft.planner!.id, message, "revise"));
+  assert.ok(f.dispatched[0].message.startsWith(message));
+  f.idle(draft.planner!.id);
+  const active = await f.start();
+  const team = saved(await f.operations.requestMember(f.actor(active, "leader"), {
+    requestId: "build", roleId: role.id, task: "Implement the design", placement: { kind: "team" },
+  }));
+  const json = await readFile(f.file, "utf8");
+  for (const { data } of sent) {
+    assert.ok(!json.includes(data));
+    assert.ok(!f.dispatched[0].message.includes(data));
+  }
+  for (const path of paths) {
+    assert.ok(isAbsolute(path));
+    assert.ok(draft.planner!.launchPrompt!.includes(path));
+    assert.ok(f.dispatched[0].message.includes(path));
+    for (const session of [team.leader!, team.members[0]]) {
+      const prompt = splitTeamLaunchPrompt(session.launchPrompt!)!;
+      assert.ok(prompt.assignment.includes(path));
+      assert.match(prompt.assignment, /Open each image directly/);
+      assert.ok(!prompt.common.includes(path));
+      assert.equal(f.launched.find(request => request.sessionId === session.id)!.images, undefined);
+    }
+  }
+});
+
+test("missing goal images fail planner creation without sending an incomplete goal", async t => {
+  const f = await fixture(t, composition, undefined, {
+    images: [{ name: "goal.png", mimeType: "image/png", content: Buffer.from("mock PNG") }],
+  });
+  await rm((await f.read()).goalImages![0].path);
+  assert.deepEqual(await f.operations.startPlanner(teamId, 0), { status: "error", code: "storage-unavailable" });
+  assert.equal(f.launched.length, 0);
+  assert.equal((await f.read()).planner?.status, "creation-failed");
+});
 
 test("planner proposes only a draft, approval archives planner and starts only leader", async t => {
   const f = await fixture(t);
