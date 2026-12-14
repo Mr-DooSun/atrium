@@ -1,0 +1,208 @@
+// Goal images on the team creation screen: pick, paste or drop images under the goal, see them as
+// thumbnails and remove them one by one. Picking, pasting and dropping use the page's DOM, so they
+// exist on the web and in the desktop app (Electron); the native apps show saved images only.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Image, Platform, Pressable, Text, View } from "react-native";
+import { useTranslation } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { TEAM_GOAL_IMAGE_MAX_BYTES, TEAM_GOAL_IMAGE_MAX_COUNT, TEAM_GOAL_IMAGE_MIME_TYPES, TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES, type TeamGoalImage, type TeamGoalImageMimeType } from "../../shared/team/attachments";
+import type { Palette } from "../theme";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
+import { addGoalImages, base64FromDataUrl, goalImageNoticeKey, goalImageSize, goalImageUri, planGoalImageFiles, removeGoalImage, withGoalImageNotices, type GoalImageFileInfo, type GoalImageNotice, type GoalImagesState } from "./form";
+import { Note } from "./controls";
+import { teamText } from "./strings";
+
+/** Two tiles fit side by side in a 375px window with the screen's 24px insets. */
+const TILE_WIDTH = 136;
+const THUMB_HEIGHT = 96;
+
+/** Placeholder values every limit phrase uses, so the hint and the notices always agree. */
+export const GOAL_IMAGE_LIMITS = {
+  max: String(TEAM_GOAL_IMAGE_MAX_COUNT),
+  size: goalImageSize(TEAM_GOAL_IMAGE_MAX_BYTES),
+  total: goalImageSize(TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES),
+};
+
+interface DomFile extends GoalImageFileInfo { readonly __file?: never }
+interface DomTransfer { readonly files?: ArrayLike<DomFile>; readonly types?: ArrayLike<string> }
+interface DomEvent { readonly clipboardData?: DomTransfer | null; readonly dataTransfer?: DomTransfer | null; readonly relatedTarget?: unknown; preventDefault(): void; stopPropagation(): void }
+interface DomNode { addEventListener(type: string, listener: (event: DomEvent) => void): void; removeEventListener(type: string, listener: (event: DomEvent) => void): void; contains(node: unknown): boolean }
+interface DomInput { type: string; accept: string; multiple: boolean; files: ArrayLike<DomFile> | null; onchange: (() => void) | null; click(): void }
+interface DomReader { result: unknown; onload: (() => void) | null; onerror: (() => void) | null; readAsDataURL(file: DomFile): void }
+interface DomGlobals { document?: { createElement(tag: "input"): DomInput }; FileReader?: new () => DomReader }
+
+const dom = (): DomGlobals | null => {
+  if (Platform.OS !== "web") return null;
+  const globals = globalThis as unknown as DomGlobals;
+  return globals.document && globals.FileReader ? globals : null;
+};
+
+/** True where images can be picked, pasted or dropped. */
+export function canAttachGoalImages(): boolean {
+  return dom() !== null;
+}
+
+function readImage(globals: DomGlobals, file: DomFile): Promise<TeamGoalImage> {
+  // An unreadable file comes back with no data, which addGoalImages reports as "invalid-data".
+  const unread = { name: file.name, mimeType: file.type as TeamGoalImageMimeType, data: "" };
+  return new Promise(resolve => {
+    try {
+      const reader = new globals.FileReader!();
+      reader.onload = () => resolve({ ...unread, data: typeof reader.result === "string" ? base64FromDataUrl(reader.result) ?? "" : "" });
+      reader.onerror = () => resolve(unread);
+      reader.readAsDataURL(file);
+    } catch {
+      resolve(unread);
+    }
+  });
+}
+
+const hasFiles = (transfer: DomTransfer | null | undefined) => Array.from(transfer?.types ?? []).includes("Files");
+
+export function GoalImagePicker({ p, state, onUpdate, disabled, children }: {
+  p: Palette;
+  state: GoalImagesState;
+  /** Applied to the latest state: reads finish after later picks or removals. */
+  onUpdate(update: (current: GoalImagesState) => GoalImagesState): void;
+  disabled: boolean;
+  /** The goal field: pasting or dropping an image on it attaches the image. */
+  children: ReactNode;
+}) {
+  const { t } = useTranslation(teamText);
+  const globals = dom();
+  const area = useRef<View>(null);
+  const latest = useRef(state);
+  latest.current = state;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  const [dragging, setDragging] = useState(false);
+  const [focused, setFocused] = useState(false);
+
+  const ingest = (files: readonly DomFile[]) => {
+    if (!globals || disabledRef.current || !files.length) return;
+    const plan = planGoalImageFiles(latest.current, files);
+    if (!plan.accept.length) { onUpdate(current => withGoalImageNotices(current, plan.notices)); return; }
+    void Promise.all(plan.accept.map(file => readImage(globals, file)))
+      .then(read => onUpdate(current => addGoalImages(current, read, plan.notices)));
+  };
+  const ingestRef = useRef(ingest);
+  ingestRef.current = ingest;
+
+  useEffect(() => {
+    const node = area.current as unknown as DomNode | null;
+    if (!globals || !node?.addEventListener) return;
+    const onPaste = (event: DomEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith("image/"));
+      if (!files.length) return; // Text pastes into the goal as usual.
+      event.preventDefault();
+      ingestRef.current(files);
+    };
+    const onDragOver = (event: DomEvent) => {
+      if (!hasFiles(event.dataTransfer) || disabledRef.current) return;
+      event.preventDefault(); // Allows the drop.
+      setDragging(true);
+    };
+    const onDragLeave = (event: DomEvent) => {
+      if (!node.contains(event.relatedTarget)) setDragging(false);
+    };
+    const onDrop = (event: DomEvent) => {
+      setDragging(false);
+      if (!hasFiles(event.dataTransfer)) return;
+      // Kept from the page and from Paseo's own drop targets (opening the file, pane drops).
+      event.preventDefault();
+      event.stopPropagation();
+      ingestRef.current(Array.from(event.dataTransfer?.files ?? []));
+    };
+    node.addEventListener("paste", onPaste);
+    node.addEventListener("dragover", onDragOver);
+    node.addEventListener("dragleave", onDragLeave);
+    node.addEventListener("drop", onDrop);
+    return () => {
+      node.removeEventListener("paste", onPaste);
+      node.removeEventListener("dragover", onDragOver);
+      node.removeEventListener("dragleave", onDragLeave);
+      node.removeEventListener("drop", onDrop);
+    };
+  }, [globals]);
+
+  const pick = () => {
+    if (!globals?.document || disabled) return;
+    const input = globals.document.createElement("input");
+    input.type = "file";
+    input.accept = TEAM_GOAL_IMAGE_MIME_TYPES.join(",");
+    input.multiple = true;
+    input.onchange = () => ingestRef.current(Array.from(input.files ?? []));
+    input.click();
+  };
+
+  const full = state.images.length >= TEAM_GOAL_IMAGE_MAX_COUNT;
+  return <View ref={area} testID="team-goal-images" style={{ gap: SPACE.sm, minWidth: 0, borderRadius: RADIUS.lg,
+    ...(dragging ? { borderWidth: 1, borderStyle: "dashed", borderColor: p.running, backgroundColor: p.hover } : {}) }}>
+    {children}
+    {globals && <View style={{ gap: SPACE.sm, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+        <Pressable testID="team-goal-images-attach" accessibilityRole="button" accessibilityLabel={t("goalImageAttach")}
+          accessibilityState={{ disabled: disabled || full }} disabled={disabled || full} onPress={pick}
+          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minHeight: TOUCH_TARGET, paddingHorizontal: SPACE.lg,
+            borderRadius: RADIUS.md, borderWidth: 1, borderColor: focused ? p.running : p.guide, backgroundColor: pressed ? p.pressed : "transparent",
+            opacity: disabled || full ? DISABLED_OPACITY : 1 })}>
+          <Icon name="ImagePlus" size={16} color={p.foreground} />
+          <Text style={{ color: p.foreground, ...TYPE.control }}>{t("goalImageAttach")}</Text>
+        </Pressable>
+        {state.images.length > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>
+          {t("goalImageCount", { n: String(state.images.length), max: GOAL_IMAGE_LIMITS.max })}</Text>}
+      </View>
+      <Note p={p}>{t(dragging ? "goalImageDrop" : "goalImageHint", GOAL_IMAGE_LIMITS)}</Note>
+      {state.images.length > 0 && <View testID="team-goal-images-list" style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.sm, minWidth: 0 }}>
+        {state.images.map(image => <GoalImageTile key={image.id} p={p} name={image.name} bytes={image.bytes} uri={goalImageUri(image)}
+          removeLabel={t("goalImageRemove", { name: image.name })} disabled={disabled}
+          onRemove={() => onUpdate(current => removeGoalImage(current, image.id))} />)}
+      </View>}
+      {state.notices.map((notice, index) => <Note key={`${index}:${notice.problem}:${notice.name ?? ""}`} p={p} error>{t(goalImageNoticeKey(notice.problem), goalImageNoticeParams(notice))}</Note>)}
+    </View>}
+  </View>;
+}
+
+/** Every notice phrase takes the limits and the file's name. */
+export function goalImageNoticeParams(notice: GoalImageNotice): typeof GOAL_IMAGE_LIMITS & { name: string } {
+  return { ...GOAL_IMAGE_LIMITS, name: notice.name ?? "" };
+}
+
+function GoalImageTile({ p, name, bytes, uri, removeLabel, disabled, onRemove }: {
+  p: Palette; name: string; bytes: number; uri: string | null; removeLabel?: string; disabled?: boolean; onRemove?: () => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  return <View style={{ width: TILE_WIDTH, maxWidth: "100%", minWidth: 0, borderWidth: 1, borderColor: p.guide, borderRadius: RADIUS.md, overflow: "hidden", backgroundColor: p.background }}>
+    {uri ? <Image source={{ uri }} accessibilityLabel={name} resizeMode="cover" style={{ width: "100%", height: THUMB_HEIGHT, backgroundColor: p.hover }} />
+      : <View style={{ height: THUMB_HEIGHT, alignItems: "center", justifyContent: "center", backgroundColor: p.hover }}>
+        <Icon name="Image" size={24} color={p.muted} />
+      </View>}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingStart: SPACE.sm, minHeight: onRemove ? TOUCH_TARGET : 36, minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.meta }}>{name}</Text>
+        <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.caption }}>{goalImageSize(bytes)}</Text>
+      </View>
+      {onRemove && <Pressable accessibilityRole="button" accessibilityLabel={removeLabel} accessibilityState={{ disabled: !!disabled }} disabled={disabled}
+        onPress={onRemove} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={({ pressed }) => ({ width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.md,
+          borderWidth: 1, borderColor: focused ? p.running : "transparent", backgroundColor: pressed ? p.pressed : "transparent", opacity: disabled ? DISABLED_OPACITY : 1 })}>
+        <Icon name="X" size={16} color={p.muted} />
+      </Pressable>}
+    </View>
+  </View>;
+}
+
+/** The images saved with the team (review, refinement, a running team): names and sizes from the
+ * record, with the picture when this screen still holds it. */
+export function SavedGoalImages({ p, items }: { p: Palette; items: readonly { key: string; name: string; bytes: number; uri: string | null }[] }) {
+  const { t } = useTranslation(teamText);
+  if (!items.length) return null;
+  return <View testID="team-goal-images-saved" style={{ gap: SPACE.sm, minWidth: 0 }}>
+    <Text style={{ color: p.foreground, ...TYPE.control }}>{t("goalImagesSaved", { n: String(items.length) })}</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.sm, minWidth: 0 }}>
+      {items.map(item => <GoalImageTile key={item.key} p={p} name={item.name} bytes={item.bytes} uri={item.uri} />)}
+    </View>
+    <Note p={p}>{t("goalImagesSavedHint")}</Note>
+  </View>;
+}

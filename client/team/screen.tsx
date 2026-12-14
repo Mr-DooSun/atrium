@@ -10,8 +10,9 @@ import { palette, type Palette } from "../theme";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
 import { ActionMenu, TeamCompactContext, useTeamTouch } from "./menu";
 import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
-import { blankTeamForm, buildTeamComposition, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
+import { blankGoalImages, blankTeamForm, buildTeamComposition, goalImagesForRpc, goalImagesSendable, savedGoalImages, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings } from "./settings";
+import { GoalImagePicker, SavedGoalImages } from "./goal-images";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
 
@@ -282,7 +283,11 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const updateComposition = useRpc(updateTeamComposition);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | null>(null);
+  const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | null>(null);
+  // Goal images live only here until the team is created; the record then keeps file references.
+  const [goalImages, setGoalImages] = useState(blankGoalImages);
+  const images = record === null ? goalImagesForRpc(goalImages) : undefined;
+  const imagesSendable = record !== null || goalImagesSendable(goalImages);
   const [message, setMessage] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [manualFallback, setManualFallback] = useState(false);
@@ -296,6 +301,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const canEditActive = record !== null && canEditTeamConfiguration(record.status);
   const configurable = draft || canEditActive;
   const dirty = (baseline ? JSON.stringify(editTeamForm(baseline)) !== JSON.stringify(form) : initialForm.current !== JSON.stringify(form)) ||
+    (record === null && goalImages.images.length > 0) ||
     (!!originAgentId && originPreview.state === "ready" && (originPreview.include || originPreview.original !== originPreview.text));
   const changedRemotely = baseline !== null && record !== null && !sameComposition(baseline, record.composition);
   const conflict = dirty && changedRemotely;
@@ -346,6 +352,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         if (result.status === "saved" || replay) { onSaved?.(result.team); return; }
         setError("conflict");
       } else if (result.status === "not-found") setError("teamMissing");
+      else if (result.status === "error" && result.code === "invalid-attachment") setError("invalidAttachment");
       else setError("operationFailed");
     } catch {
       setError("operationFailed");
@@ -360,7 +367,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     const values = composition;
     void perform(
       () => record === null
-        ? create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}) })
+        ? create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}), ...(images ? { images } : {}) })
         : save({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, composition: values }),
       (team) => { setBaseline(team.composition); setForm(editTeamForm(team.composition)); onRemember(team.composition); },
       record === null ? values : undefined,
@@ -371,7 +378,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     const values = composition;
     setRequestingProposal(true);
     void perform(async () => {
-      const created = await create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}) });
+      const created = await create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}), ...(images ? { images } : {}) });
       if ((created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
           created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
       onRecord(created.team);
@@ -464,8 +471,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     setError(null);
   };
   const showGoalForm = draft && !hasPlanner && !proposalInProgress;
-  const canGenerate = showGoalForm && !!composition && !!executionPath && plannerAvailable && !originLoading && !conflict;
-  const canSave = !!composition && !proposalInProgress && !conflict && (record ? dirty : plannerAvailable && !originLoading);
+  const canGenerate = showGoalForm && !!composition && !!executionPath && plannerAvailable && !originLoading && !conflict && imagesSendable;
+  const canSave = !!composition && !proposalInProgress && !conflict && (record ? dirty : plannerAvailable && !originLoading && imagesSendable);
+  const savedImages = <SavedGoalImages p={p} items={savedGoalImages(record, goalImages.images)} />;
   const editor = {
     form: shownForm,
     disabled: !editable || conflict,
@@ -541,8 +549,14 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {showGoalForm && <>
       <View style={{ gap: 8 }}>
         <Note p={p}>{t("creationGoalHint")}</Note>
-        <Field label={t("goal")} placeholder={t("goalRequired")} requiredMessage={t("goalRequired")} p={p} value={shownForm.goal}
-          onChange={(goal) => patch({ goal })} disabled={!editable} multiline large />
+        {record === null ? <GoalImagePicker p={p} state={goalImages} onUpdate={setGoalImages} disabled={!editable}>
+          <Field label={t("goal")} placeholder={t("goalRequired")} requiredMessage={t("goalRequired")} p={p} value={shownForm.goal}
+            onChange={(goal) => patch({ goal })} disabled={!editable} multiline large />
+        </GoalImagePicker> : <>
+          <Field label={t("goal")} placeholder={t("goalRequired")} requiredMessage={t("goalRequired")} p={p} value={shownForm.goal}
+            onChange={(goal) => patch({ goal })} disabled={!editable} multiline large />
+          {savedImages}
+        </>}
       </View>
       <TeamSection p={p} title={t("planner")}>
         <Note p={p}>{t("creationPlanIntro")}</Note>
@@ -587,6 +601,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       </View>
       {proposalInProgress && <Note p={p}>{t("proposalProgressHint")}</Note>}
       {record && !reviewable && <Text numberOfLines={3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{record.composition.goal}</Text>}
+      {record && !reviewable && savedImages}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         {isRetryable && <Action label={t("retry")} p={p} primary={!reviewable && !showFallback && !dirty} disabled={locked || dirty || changedRemotely || conflict} onPress={retryProposal} />}
         {openPlanner && <Action label={t("openConversation")} p={p} primary={!isRetryable && proposal === "proposalBlocked"} quiet={proposal !== "proposalBlocked"} onPress={openPlanner} />}
@@ -600,6 +615,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {showFallback && record && <>
       <Note p={p}>{t("inlineProposalEditHint")}</Note>
       {participantOverview(record)}
+      {savedImages}
       {originSection}
     </>}
     {reviewable && record && <>
@@ -611,6 +627,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         <Note p={p}>{t("creationReviewIntro")}</Note>
       </View>
       {participantOverview(record)}
+      {savedImages}
       {originSection}
     </>}
     {showRefinement && refinementOpen && <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
@@ -622,6 +639,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         <Field label={t("goal")} p={p} value={shownForm.goal} onChange={(goal) => patch({ goal })} disabled={!editable} multiline />
         <Field label={t("teamName")} p={p} value={shownForm.name} onChange={(name) => patch({ name })} disabled={!editable} />
       </View>
+      {savedImages}
       {participantOverview(record, false)}
       {originSection}
       {canEditActive ? <Note p={p}>{t("futureSettingsHint")}</Note> : <Note p={p}>{t(TEAM_STATUS[record.status])}</Note>}
