@@ -101,9 +101,12 @@ import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet,
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentFeed } from "./subagent-feed";
-import { SubagentRows } from "./subagent-rows";
+import { SidebarMotion, SubagentRows } from "./subagent-rows";
 import {
   applySubagentEvent,
+  soloActivityByParent,
+  soloActivityGroups,
+  type SoloNode,
   countSubagentsUnder,
   descendantAgents,
   hasRunningSubagents,
@@ -224,7 +227,8 @@ interface Ctx {
   setPayload(key: string, payload: SessionDragPayload | null): void;
   /** The subagents of an agent (by its sidebar key) on the plugin's own host; null when none show. */
   subagents(agentKey: string): SubagentSummary | null;
-  /** Whether that agent has subagents running right now. */
+  solo: ReadonlyMap<string, readonly SoloNode[]>;
+  /** Activity hidden by a fold, including solo work that outlives a turn. */
   subagentRunning(agentKey: string): boolean;
   /** Opens the dialog that puts a session (by node key) in a group. */
   pickGroup(key: string, name: string): void;
@@ -919,7 +923,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     (agentKey: string) => showSubagents ? summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost) : null,
     [showSubagents, subagentMap, agentRefs, ownHost],
   );
-  const subagentRunning = useCallback((agentKey: string) => hasRunningSubagents(subagentsOf(agentKey)), [subagentsOf]);
+  const activityGroups = useAgents({ groupBy: a => soloActivityGroups(a, isAgentTurnActive(a.status)) });
+  const solo = useMemo(() => soloActivityByParent(
+    agentOrder, activityGroups, subagentMap, showSubagents ? ownHost : null,
+    ref => !!teamViews.byAgent(ref.hostId, ref.id),
+  ), [agentOrder, activityGroups, subagentMap, showSubagents, ownHost, teamViews]);
+  const subagentRunning = useCallback((agentKey: string) =>
+    solo.has(agentKey) || hasRunningSubagents(subagentsOf(agentKey)), [solo, subagentsOf]);
   const chatSubagents = useCallback(
     (agent: AgentRef) => showSubagents ? summaryForAgent(subagentMap, agent, ownHost) : null,
     [showSubagents, subagentMap, ownHost],
@@ -941,9 +951,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       if (agentKey === null) return false;
       const reference = agentRefs.get(agentKey);
       const membership = reference && teamViews.byAgent(reference.hostId, reference.id);
-      return hasSubagentRows(subagentsOf(agentKey)) || (membership?.kind === "leader" && waitingRoles(membership.team).length > 0);
+      return solo.has(agentKey) || hasSubagentRows(subagentsOf(agentKey)) || (membership?.kind === "leader" && waitingRoles(membership.team).length > 0);
     },
-    [subagentsOf, agentRefs, teamViews, teamWaitingHeaders],
+    [solo, subagentsOf, agentRefs, teamViews, teamWaitingHeaders],
   );
   // Every tree drawn: the projects' and the session groups'.
   const allRoots = useMemo(
@@ -1069,6 +1079,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     paneDrag,
     showPanes,
     setPayload,
+    solo,
     subagents: subagentsOf,
     subagentRunning,
     pickGroup,
@@ -1096,6 +1107,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   return (
     <View style={{ flex: 1 }}>
+    <SidebarMotion>
     {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
     {showSubagents && ownHost !== null ? <SubagentFeed onEvent={onSubagentEvent} onLost={clearSubagents} /> : null}
     {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
@@ -1193,7 +1205,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </ScrollView>
     </View>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} showPanes={showPanes} />
+    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
+    </SidebarMotion>
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}
@@ -1799,6 +1812,7 @@ function Node({
   const agentKey = nodeAgentKey(node);
   const parentRef = agentKey ? ctx.agentRefs.get(agentKey) : undefined;
   const subagents = agentKey ? ctx.subagents(agentKey) : null;
+  const solo = agentKey ? ctx.solo.get(agentKey) : undefined;
   const teamMembership = parentRef ? ctx.teams.byAgent(parentRef.hostId, parentRef.id) : undefined;
   if (ctx.hideTeamRow(node)) return null;
   // Filter only the drawing, not the node passed to destructive actions or traversal.
@@ -1829,8 +1843,9 @@ function Node({
       ) : null}
       {/* The agent's own subagents first, then its Paseo child sessions. Not tree nodes: no drag,
           menu or fold of their own, and nothing counts them as sessions. */}
-      {open && parentRef && subagents && hasSubagentRows(subagents) ? (
+      {open && parentRef && (solo || hasSubagentRows(subagents)) ? (
         <SubagentRows
+          solo={solo}
           summary={subagents}
           parent={parentRef}
           onOpenParent={ctx.showPanes ? undefined : () => ctx.view.navigation.openAgent(parentRef)}
@@ -2171,7 +2186,7 @@ function foldable(node: TreeNode, ctx: Ctx): boolean {
   if (agentKey === null) return false;
   const reference = ctx.agentRefs.get(agentKey);
   const membership = reference && ctx.teams.byAgent(reference.hostId, reference.id);
-  return hasSubagentRows(ctx.subagents(agentKey)) || (membership?.kind === "leader" && waitingRoles(membership.team).length > 0);
+  return ctx.solo.has(agentKey) || hasSubagentRows(ctx.subagents(agentKey)) || (membership?.kind === "leader" && waitingRoles(membership.team).length > 0);
 }
 
 function countDescendants(node: TreeNode): number {
@@ -2297,6 +2312,8 @@ function WorkspaceRow({
   const below = useUrgentBelow(foldNode, !open, ctx);
   // The workspace row represents one root session, not the most recently active unrelated root.
   const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
+  // Keep the descendant total when folded or when it includes more than the map's direct children.
+  const shownChildren = open && rootAgent ? ctx.solo.get(rootAgent.key)?.find(n => n.kind === "soloChildren")?.count : undefined;
   const activeAgent = ctx.view.active.agent?.key ?? null;
   const inWorkspace = ctx.view.active.workspace?.key === node.key;
   const active = rootAgent
@@ -2472,7 +2489,7 @@ function WorkspaceRow({
               <MetaLine items={[
                 membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
                   : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
-                !mergedLeader && running > 0 ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
+                !mergedLeader && running > 0 && running !== shownChildren ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
                 origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
                 showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
                 branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,

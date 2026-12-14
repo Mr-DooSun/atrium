@@ -38,7 +38,7 @@ import { openInPanes } from "./panes/drop-bus";
 import { useCollapsed } from "./collapsed-store";
 import type { SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentRows } from "./subagent-rows";
-import { hasRunningSubagents, hasSubagentRows } from "./subagent-rows-logic";
+import { hasRunningSubagents, hasSubagentRows, type SoloNode } from "./subagent-rows-logic";
 
 /** The General section's key in the folded set; never a ref key. */
 const GENERAL_KEY = "atrium:general";
@@ -61,11 +61,13 @@ export function ChatSection({
   p,
   chatDir,
   subagents,
+  solo,
   showPanes,
 }: {
   view: PluginSidebarViewProps;
   p: Palette;
   chatDir: string | null;
+  solo?: ReadonlyMap<string, readonly SoloNode[]>;
   /** A chat's subagents (own host only), from the sidebar's one stream; null when none show. */
   subagents?: (agent: AgentRef) => SubagentSummary | null;
   showPanes: boolean;
@@ -186,7 +188,7 @@ export function ChatSection({
   // Subagents run while their chat sits idle, so they count on their own, as in the tree.
   const folded = mostUrgent(
     URGENT[urgentCounts.findIndex((n) => n > 0)],
-    !open && filteredChats.some((chat) => hasRunningSubagents(subagents?.(chat))) ? "running" : null,
+    !open && filteredChats.some((chat) => solo?.has(chat.key) || hasRunningSubagents(subagents?.(chat))) ? "running" : null,
   );
 
   const selectLimit = async (visibleChats: number) => {
@@ -364,6 +366,7 @@ export function ChatSection({
                       key={ref.key}
                       reference={ref}
                       family={family}
+                      solo={solo?.get(ref.key)}
                       subagents={subagents?.(ref) ?? null}
                       showPanes={showPanes}
                       folded={collapsed.has(ref.key)}
@@ -443,6 +446,7 @@ function ChatRow({
   reference,
   family,
   subagents,
+  solo,
   showPanes,
   folded,
   onToggle,
@@ -452,6 +456,7 @@ function ChatRow({
   reference: AgentRef;
   family: (root: AgentRef, workspaceKey: string) => ChatFamily;
   subagents: SubagentSummary | null;
+  solo?: readonly SoloNode[];
   showPanes: boolean;
   /** The chat's subagent lines are folded away (same folded set as the tree's rows). */
   folded: boolean;
@@ -490,8 +495,8 @@ function ChatRow({
   if (!agent) return null;
   const active = view.active.agent?.key === reference.key;
   // Like a tree row: a chat with subagent lines folds them, and folded it shows their running state.
-  const foldable = hasSubagentRows(subagents);
-  const bucket = mostUrgent(agentBucket(agent), folded && hasRunningSubagents(subagents) ? "running" : null);
+  const foldable = !!solo?.length || hasSubagentRows(subagents);
+  const bucket = mostUrgent(agentBucket(agent), folded && foldable ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
   const canArchive = !isAgentTurnActive(agent.status);
   const below = family(reference, agent.workspace.key);
@@ -595,9 +600,9 @@ function ChatRow({
           </Pressable>
         ) : null}
       </Pressable>
-      {foldable && !folded && subagents ? (
+      {foldable && !folded ? (
         // One level in from the chat's provider mark (at 30); General draws no tree lines or lanes.
-        <SubagentRows summary={subagents} parent={reference} placement={{ indent: 30 + 24, guides: [], laneColor: null }} p={p}
+        <SubagentRows solo={solo} summary={subagents} parent={reference} placement={{ indent: 30 + 24, guides: [], laneColor: null }} p={p}
           onOpenParent={showPanes ? undefined : () => view.navigation.openAgent(reference)} />
       ) : null}
     </>
