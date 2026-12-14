@@ -199,7 +199,7 @@ function GoalImageTile({ p, name, bytes, uri, removeLabel, disabled, onRemove }:
 }) {
   const [focused, setFocused] = useState(false);
   return <View style={{ width: TILE_WIDTH, maxWidth: "100%", minWidth: 0, borderWidth: 1, borderColor: p.guide, borderRadius: RADIUS.md, overflow: "hidden", backgroundColor: p.background }}>
-    {uri ? <Image source={{ uri }} accessibilityLabel={name} resizeMode="cover" style={{ width: "100%", height: THUMB_HEIGHT, backgroundColor: p.hover }} />
+    {uri ? <Image source={{ uri }} accessibilityLabel={name} resizeMode="contain" style={{ width: "100%", height: THUMB_HEIGHT, backgroundColor: p.hover }} />
       : <View style={{ height: THUMB_HEIGHT, alignItems: "center", justifyContent: "center", backgroundColor: p.hover }}>
         <Icon name="Image" size={24} color={p.muted} />
       </View>}

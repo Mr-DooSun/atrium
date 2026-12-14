@@ -210,3 +210,16 @@ test("native apps without a page DOM show the goal field only", () => {
   assert.equal(findAll(view.tree(), el => el.props.testID === "team-goal-images-attach").length, 0);
   assert.match(JSON.stringify(view.tree()), /goal-field/);
 });
+
+test("thumbnails show the whole picture: screenshots and mockups are not cropped", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ GoalImageTile: (props: Record<string, unknown>) => unknown }>("client/team/goal-images.tsx", ["GoalImageTile"], {
+    react, modules: { "../../shared/team/attachments": attachments, "./form": form },
+  });
+  for (const onRemove of [() => {}, undefined]) {
+    const tree = mount(mod.GoalImageTile, { p, name: "wide.png", bytes: 3, uri: "data:image/png;base64,AAAA", onRemove, removeLabel: "remove" }).tree();
+    const image = findAll(tree, el => typeName(el) === "Image")[0];
+    assert.equal(image.props.resizeMode, "contain");
+    assert.equal(image.props.style.backgroundColor, p.hover);
+  }
+});
