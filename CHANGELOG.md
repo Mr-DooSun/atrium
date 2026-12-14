@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-15
+
 ### Changed
 
 - On mobile, show the configured number of General chats per host and let each host expand independently in one scrollable list.
@@ -541,7 +543,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.34.0
 [0.33.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.33.0
 [0.32.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.32.0
 [0.31.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.31.0
