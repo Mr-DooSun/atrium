@@ -5,10 +5,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Platform, Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { TEAM_GOAL_IMAGE_MAX_BYTES, TEAM_GOAL_IMAGE_MAX_COUNT, TEAM_GOAL_IMAGE_MIME_TYPES, TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES, type TeamGoalImage, type TeamGoalImageMimeType } from "../../shared/team/attachments";
+import { isTeamGoalImageMimeType, TEAM_GOAL_IMAGE_MAX_BYTES, TEAM_GOAL_IMAGE_MAX_COUNT, TEAM_GOAL_IMAGE_MIME_TYPES, TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES, type TeamGoalImage, type TeamGoalImageMimeType } from "../../shared/team/attachments";
 import type { Palette } from "../theme";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
-import { addGoalImages, base64FromDataUrl, goalImageNoticeKey, goalImageSize, goalImageUri, planGoalImageFiles, removeGoalImage, withGoalImageNotices, type GoalImageFileInfo, type GoalImageNotice, type GoalImagesState } from "./form";
+import { addGoalImages, base64FromDataUrl, GOAL_IMAGE_SHRINK_STEPS, goalImageNoticeKey, goalImageShrinkSize, shrunkGoalImageName, goalImageSize, goalImageUri, planGoalImageFiles, removeGoalImage, withGoalImageNotices, type GoalImageFileInfo, type GoalImageNotice, type GoalImagesState } from "./form";
 import { Note } from "./controls";
 import { teamText } from "./strings";
 
@@ -31,8 +31,13 @@ interface DomInput {
   type: string; accept: string; multiple: boolean; value: string; tabIndex: number; files: ArrayLike<DomFile> | null; onchange: (() => void) | null;
   style?: Record<string, string>; setAttribute?(name: string, value: string): void; remove?(): void; click(): void;
 }
-interface DomReader { result: unknown; onload: (() => void) | null; onerror: (() => void) | null; readAsDataURL(file: DomFile): void }
-interface DomGlobals { document?: { createElement(tag: "input"): DomInput; body?: { appendChild(node: DomInput): unknown } }; FileReader?: new () => DomReader }
+interface DomBlob { readonly size: number; readonly type: string }
+interface DomReader { result: unknown; onload: (() => void) | null; onerror: (() => void) | null; readAsDataURL(file: DomFile | DomBlob): void }
+interface DomBitmap { readonly width: number; readonly height: number; close?(): void }
+interface DomContext2d { fillStyle: string; fillRect(x: number, y: number, width: number, height: number): void; drawImage(image: DomBitmap, x: number, y: number, width: number, height: number): void }
+interface DomCanvas { width: number; height: number; getContext(type: "2d"): DomContext2d | null; toBlob(done: (blob: DomBlob | null) => void, type: string, quality: number): void }
+interface DomDocument { createElement(tag: "input"): DomInput; createElement(tag: "canvas"): DomCanvas; body?: { appendChild(node: DomInput): unknown } }
+interface DomGlobals { document?: DomDocument; FileReader?: new () => DomReader; createImageBitmap?: (file: DomFile) => Promise<DomBitmap> }
 
 const dom = (): DomGlobals | null => {
   if (Platform.OS !== "web") return null;
@@ -45,19 +50,65 @@ export function canAttachGoalImages(): boolean {
   return dom() !== null;
 }
 
-function readImage(globals: DomGlobals, file: DomFile): Promise<TeamGoalImage> {
-  // An unreadable file comes back with no data, which addGoalImages reports as "invalid-data".
-  const unread = { name: file.name, mimeType: file.type as TeamGoalImageMimeType, data: "" };
+function readBase64(globals: DomGlobals, blob: DomFile | DomBlob): Promise<string> {
   return new Promise(resolve => {
     try {
       const reader = new globals.FileReader!();
-      reader.onload = () => resolve({ ...unread, data: typeof reader.result === "string" ? base64FromDataUrl(reader.result) ?? "" : "" });
-      reader.onerror = () => resolve(unread);
-      reader.readAsDataURL(file);
+      reader.onload = () => resolve(typeof reader.result === "string" ? base64FromDataUrl(reader.result) ?? "" : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
     } catch {
-      resolve(unread);
+      resolve("");
     }
   });
+}
+
+const canShrink = (globals: DomGlobals) => typeof globals.createImageBitmap === "function";
+
+function encode(canvas: DomCanvas, type: string, quality: number): Promise<DomBlob | null> {
+  return new Promise(resolve => {
+    try { canvas.toBlob(resolve, type, quality); } catch { resolve(null); }
+  });
+}
+
+/** Scales a large image down in the page (WebP, or JPEG where the browser cannot write WebP) until
+ * it fits the per-image cap. An image that cannot be decoded or still does not fit comes back as
+ * read, so addGoalImages reports it as before. An animated GIF keeps only its first frame. */
+async function shrinkImage(globals: DomGlobals, file: DomFile): Promise<TeamGoalImage & { resized?: boolean }> {
+  let bitmap: DomBitmap | null = null;
+  try {
+    bitmap = await globals.createImageBitmap!(file);
+    for (const step of GOAL_IMAGE_SHRINK_STEPS) {
+      const { width, height } = goalImageShrinkSize(bitmap.width, bitmap.height, step.edge);
+      const canvas = globals.document!.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) break;
+      context.drawImage(bitmap, 0, 0, width, height);
+      let blob = await encode(canvas, "image/webp", step.quality);
+      if (blob?.type !== "image/webp") {
+        // JPEG has no transparency: paint the page's light background under the image first.
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, width, height);
+        context.drawImage(bitmap, 0, 0, width, height);
+        blob = await encode(canvas, "image/jpeg", step.quality);
+      }
+      if (!blob || !isTeamGoalImageMimeType(blob.type) || blob.size > TEAM_GOAL_IMAGE_MAX_BYTES) continue;
+      const data = await readBase64(globals, blob);
+      if (data) return { name: shrunkGoalImageName(file.name, blob.type), mimeType: blob.type, data, resized: true };
+    }
+  } catch {
+    // Not decodable here: fall through to the original, which is checked as usual.
+  } finally {
+    bitmap?.close?.();
+  }
+  return readImage(globals, file);
+}
+
+function readImage(globals: DomGlobals, file: DomFile): Promise<TeamGoalImage> {
+  // An unreadable file comes back with no data, which addGoalImages reports as "invalid-data".
+  return readBase64(globals, file).then(data => ({ name: file.name, mimeType: file.type as TeamGoalImageMimeType, data }));
 }
 
 const hasFiles = (transfer: DomTransfer | null | undefined) => Array.from(transfer?.types ?? []).includes("Files");
@@ -83,9 +134,9 @@ export function GoalImagePicker({ p, state, onUpdate, disabled, children }: {
 
   const ingest = (files: readonly DomFile[]) => {
     if (!globals || disabledRef.current || !files.length) return;
-    const plan = planGoalImageFiles(latest.current, files);
+    const plan = planGoalImageFiles(latest.current, files, { canShrink: canShrink(globals) });
     if (!plan.accept.length) { onUpdate(current => withGoalImageNotices(current, plan.notices)); return; }
-    void Promise.all(plan.accept.map(file => readImage(globals, file)))
+    void Promise.all(plan.accept.map(file => plan.shrink.includes(file) ? shrinkImage(globals, file) : readImage(globals, file)))
       .then(read => onUpdate(current => addGoalImages(current, read, plan.notices)));
   };
   const ingestRef = useRef(ingest);
@@ -184,7 +235,7 @@ export function GoalImagePicker({ p, state, onUpdate, disabled, children }: {
           removeLabel={t("goalImageRemove", { name: image.name })} disabled={disabled}
           onRemove={() => onUpdate(current => removeGoalImage(current, image.id))} />)}
       </View>}
-      {state.notices.map((notice, index) => <Note key={`${index}:${notice.problem}:${notice.name ?? ""}`} p={p} error>{t(goalImageNoticeKey(notice.problem), goalImageNoticeParams(notice))}</Note>)}
+      {state.notices.map((notice, index) => <Note key={`${index}:${notice.problem}:${notice.name ?? ""}`} p={p} error={notice.problem !== "resized"}>{t(goalImageNoticeKey(notice.problem), goalImageNoticeParams(notice))}</Note>)}
     </View>}
   </View>;
 }

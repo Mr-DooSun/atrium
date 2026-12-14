@@ -34,7 +34,54 @@ test("the count limit keeps the first images and says why the rest were left out
   assert.deepEqual(state.notices, [{ problem: "too-many" }]);
   // Planning before reading stops at the room left too, so a full list reads nothing.
   const plan = form.planGoalImageFiles(state, [{ name: "late.png", type: "image/png", size: 10 }]);
-  assert.deepEqual(plan, { accept: [], notices: [{ problem: "too-many" }] });
+  assert.deepEqual(plan, { accept: [], shrink: [], notices: [{ problem: "too-many" }] });
+});
+
+test("where the page can scale images, oversized and over-total files are read as scaled-down copies", () => {
+  const files = [
+    { name: "retina.png", type: "image/png", size: 9 * MB },
+    { name: "gigantic.png", type: "image/png", size: form.GOAL_IMAGE_SHRINK_SOURCE_MAX_BYTES + 1 },
+    { name: "doc.pdf", type: "application/pdf", size: 10 },
+    { name: "small.png", type: "image/png", size: 10 },
+  ];
+  const plan = form.planGoalImageFiles(form.blankGoalImages(), files, { canShrink: true });
+  assert.deepEqual(plan.accept.map(file => file.name), ["retina.png", "small.png"]);
+  assert.deepEqual(plan.shrink.map(file => file.name), ["retina.png"]);
+  assert.deepEqual(plan.notices, [{ problem: "too-large", name: "gigantic.png" }, { problem: "unsupported-type", name: "doc.pdf" }]);
+  // Without scaling (native apps, no createImageBitmap) the same files are refused as before.
+  assert.deepEqual(form.planGoalImageFiles(form.blankGoalImages(), files).shrink, []);
+  // Four 4.5 MB files pass the 16 MB total: the fourth is scaled down instead of being refused.
+  const four = ["1", "2", "3", "4"].map(name => ({ name: `${name}.png`, type: "image/png", size: 4.5 * MB }));
+  const total = form.planGoalImageFiles(form.blankGoalImages(), four, { canShrink: true });
+  assert.deepEqual(total.accept.map(file => file.name), ["1.png", "2.png", "3.png", "4.png"]);
+  assert.deepEqual(total.shrink.map(file => file.name), ["4.png"]);
+  assert.deepEqual(total.notices, []);
+  // The count limit still applies to scaled-down files.
+  const six = ["1", "2", "3", "4", "5", "6"].map(name => ({ name: `${name}.png`, type: "image/png", size: 9 * MB }));
+  const many = form.planGoalImageFiles(form.blankGoalImages(), six, { canShrink: true });
+  assert.equal(many.accept.length, TEAM_GOAL_IMAGE_MAX_COUNT);
+  assert.deepEqual(many.notices, [{ problem: "too-many" }]);
+});
+
+test("scaled-down copies keep the aspect ratio, never grow, and take the new format's extension", () => {
+  assert.deepEqual(form.goalImageShrinkSize(5120, 2880, 2048), { width: 2048, height: 1152 });
+  assert.deepEqual(form.goalImageShrinkSize(1170, 2532, 1600), { width: 739, height: 1600 });
+  assert.deepEqual(form.goalImageShrinkSize(800, 600, 2048), { width: 800, height: 600 });
+  assert.deepEqual(form.GOAL_IMAGE_SHRINK_STEPS.map(step => step.edge), [2048, 1600, 1280]);
+  assert.equal(form.shrunkGoalImageName("Screen Shot 2026-12-14.png", "image/webp"), "Screen Shot 2026-12-14.webp");
+  assert.equal(form.shrunkGoalImageName("mockup", "image/jpeg"), "mockup.jpg");
+  assert.equal(form.shrunkGoalImageName("  ", "image/webp"), "image.webp");
+});
+
+test("a scaled-down image is added with an informational notice; one that still does not fit is refused", () => {
+  const state = form.addGoalImages(form.blankGoalImages(), [
+    { name: "retina.webp", mimeType: "image/webp", data: base64Of(3 * 400_000), resized: true },
+    { name: "still-big.png", mimeType: "image/png", data: base64Of(TEAM_GOAL_IMAGE_MAX_BYTES + 3) },
+  ]);
+  assert.deepEqual(state.images.map(image => image.name), ["retina.webp"]);
+  assert.deepEqual(state.notices, [{ problem: "resized", name: "retina.webp" }, { problem: "too-large", name: "still-big.png" }]);
+  assert.equal(form.goalImageNoticeKey("resized"), "goalImageResized");
+  assert.equal(attachments.checkTeamGoalImages(form.goalImagesForRpc(state)!), null);
 });
 
 test("type, per-image size, total size and unreadable data are refused with the file's name", () => {

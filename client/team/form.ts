@@ -184,7 +184,7 @@ export interface GoalImageDraft extends TeamGoalImage {
   bytes: number;
 }
 /** Why a picked, pasted or dropped file was left out; `name` is the file's (absent for "too-many"). */
-export interface GoalImageNotice { problem: TeamGoalImageProblem; name?: string }
+export interface GoalImageNotice { problem: TeamGoalImageProblem | "resized"; name?: string }
 export interface GoalImagesState { images: GoalImageDraft[]; notices: GoalImageNotice[] }
 /** The browser's view of a file before it is read. */
 export interface GoalImageFileInfo { name: string; type: string; size: number }
@@ -206,22 +206,54 @@ export function goalImageName(name: string, mimeType: TeamGoalImageMimeType, ind
   return `image-${index + 1}.${GOAL_IMAGE_EXTENSIONS[mimeType]}`;
 }
 
-/** Splits files before reading them: which ones fit (type, size, the room left), and notices for the rest. */
-export function planGoalImageFiles<T extends GoalImageFileInfo>(state: Pick<GoalImagesState, "images">, files: readonly T[]): { accept: T[]; notices: GoalImageNotice[] } {
+/** Largest file the screen will try to scale down; bigger ones are refused without decoding. */
+export const GOAL_IMAGE_SHRINK_SOURCE_MAX_BYTES = 50 * 1024 * 1024;
+/** Tried in order until the image fits. Vision models scale large images down anyway (Claude to
+ * about 1568px on the long edge), so 2048px keeps everything they would see. */
+export const GOAL_IMAGE_SHRINK_STEPS = [
+  { edge: 2048, quality: 0.85 },
+  { edge: 1600, quality: 0.8 },
+  { edge: 1280, quality: 0.72 },
+] as const;
+
+/** Splits files before reading them: which ones fit (type, size, the room left), and notices for the rest.
+ * With `canShrink`, a file over the per-image cap (up to GOAL_IMAGE_SHRINK_SOURCE_MAX_BYTES) or one
+ * that would pass the total is accepted and listed in `shrink`; its real size is checked after
+ * scaling down. */
+export function planGoalImageFiles<T extends GoalImageFileInfo>(state: Pick<GoalImagesState, "images">, files: readonly T[], options: { canShrink?: boolean } = {}): { accept: T[]; shrink: T[]; notices: GoalImageNotice[] } {
   const accept: T[] = [];
+  const shrink: T[] = [];
   const notices: GoalImageNotice[] = [];
   let overflow = false;
   let total = goalImagesTotalBytes(state.images);
   for (const file of files) {
     const problem = checkTeamGoalImageFile(file);
-    if (problem) { notices.push({ problem, name: file.name }); continue; }
+    const oversized = problem === "too-large" && !!options.canShrink && file.size <= GOAL_IMAGE_SHRINK_SOURCE_MAX_BYTES;
+    if (problem && !oversized) { notices.push({ problem, name: file.name }); continue; }
     if (state.images.length + accept.length >= TEAM_GOAL_IMAGE_MAX_COUNT) { overflow = true; continue; }
-    if (total + file.size > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) { notices.push({ problem: "total-too-large", name: file.name }); continue; }
+    if (oversized || total + file.size > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) {
+      if (!options.canShrink) { notices.push({ problem: "total-too-large", name: file.name }); continue; }
+      shrink.push(file);
+      accept.push(file);
+      continue;
+    }
     total += file.size;
     accept.push(file);
   }
   if (overflow) notices.push({ problem: "too-many" });
-  return { accept, notices };
+  return { accept, shrink, notices };
+}
+
+/** Size of a scaled-down copy whose long edge is at most `edge`; never enlarges. */
+export function goalImageShrinkSize(width: number, height: number, edge: number): { width: number; height: number } {
+  const scale = Math.min(1, edge / Math.max(width, height, 1));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/** A scaled-down copy keeps the file's name with the new format's extension. */
+export function shrunkGoalImageName(name: string, mimeType: TeamGoalImageMimeType): string {
+  const stem = name.trim().replace(/\.[A-Za-z0-9]{1,5}$/, "") || "image";
+  return `${stem}.${GOAL_IMAGE_EXTENSIONS[mimeType]}`.slice(-TEAM_GOAL_IMAGE_NAME_MAX);
 }
 
 /** Strips a `data:<type>;base64,` prefix (FileReader output); anything else is not base64 image data. */
@@ -233,7 +265,7 @@ export function base64FromDataUrl(dataUrl: string): string | null {
 /** Adds read images, checking them as the server will. Earlier notices (from planning) are kept;
  * the newest batch's notices replace older ones. Applies to the latest state, so batches read in
  * parallel still stop at the limit. */
-export function addGoalImages(state: GoalImagesState, read: readonly TeamGoalImage[], planned: readonly GoalImageNotice[] = []): GoalImagesState {
+export function addGoalImages(state: GoalImagesState, read: readonly (TeamGoalImage & { resized?: boolean })[], planned: readonly GoalImageNotice[] = []): GoalImagesState {
   const images = [...state.images];
   const notices: GoalImageNotice[] = planned.filter(notice => notice.problem !== "too-many");
   let overflow = planned.some(notice => notice.problem === "too-many");
@@ -248,6 +280,7 @@ export function addGoalImages(state: GoalImagesState, read: readonly TeamGoalIma
     if (total + bytes > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) { notices.push({ problem: "total-too-large", name }); continue; }
     total += bytes;
     images.push({ id: newTeamId(), name, mimeType: image.mimeType, data: image.data, bytes });
+    if (image.resized) notices.push({ problem: "resized", name });
   }
   if (overflow) notices.push({ problem: "too-many" });
   return { images, notices };
@@ -281,9 +314,10 @@ export const GOAL_IMAGE_NOTICE_KEYS = {
   "total-too-large": "goalImageTotalTooLarge",
   "unsupported-type": "goalImageUnsupported",
   "invalid-data": "goalImageUnreadable",
-} as const satisfies Record<TeamGoalImageProblem, string>;
+  "resized": "goalImageResized",
+} as const satisfies Record<GoalImageNotice["problem"], string>;
 
-export function goalImageNoticeKey(problem: TeamGoalImageProblem): typeof GOAL_IMAGE_NOTICE_KEYS[TeamGoalImageProblem] {
+export function goalImageNoticeKey(problem: GoalImageNotice["problem"]): typeof GOAL_IMAGE_NOTICE_KEYS[GoalImageNotice["problem"]] {
   return GOAL_IMAGE_NOTICE_KEYS[problem];
 }
 
