@@ -203,6 +203,8 @@ function Directory(props: PluginScreenProps) {
       const card = row.team ? ended ? null : summarizeTeamCard(row.team) : row.card;
       const running = team ? activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0) : card?.runningCount ?? 0;
       const at = team ? teamClosedAt(team) ?? team.updatedAt ?? team.createdAt : row.updatedAt;
+      const timestamp = Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(locale) : "";
+      const timeLabel = auto && timestamp ? t("autoLeaderUpdated", { time: timestamp }) : timestamp;
       const open = () => team ? viewTeam(team) : setAutoId(id);
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
       const meta = [...directoryMeta(project, relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
@@ -216,7 +218,7 @@ function Directory(props: PluginScreenProps) {
       return <View key={id} testID="team-directory-row" accessibilityRole="none" style={ended ? { borderBottomWidth: 1, borderBottomColor: p.guide }
         : { borderWidth: 1, borderColor: p.guide, borderRadius: RADIUS.lg, backgroundColor: p.background, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={[name, auto && t("directoryAuto"), project, statusLabel, warning, dotLabel, work, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, new Date(at).toLocaleString(locale)].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !canOpen || busy }} disabled={!canOpen || busy}
+          <Pressable accessibilityRole="button" accessibilityLabel={[name, auto && t("directoryAuto"), project, statusLabel, warning, dotLabel, work, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, timeLabel].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !canOpen || busy }} disabled={!canOpen || busy}
             onPress={open} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>

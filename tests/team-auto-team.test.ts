@@ -23,6 +23,25 @@ test("a visible child creates a team even at rest, but unlabelled peers and ordi
   assert.equal(summarizeAutoCard(teams[0]!).activity, "idle");
 });
 
+test("an idle child keeps the team visible until the session closes, even before archival", () => {
+  assert.equal(detect(root, child).length, 1);
+  const closed = agent("one", "root", { status: "closed" });
+  assert.deepEqual(detect(root, closed), []);
+  assert.deepEqual(detect(root, closed, agent("two", "root"))[0]!.members.map(m => m.id), ["two"]);
+});
+
+test("a closed root cannot lead even with a live child and background work", () => {
+  const closed = agent("root", null, { status: "closed", backgroundWork: { count: 1 } });
+  assert.deepEqual(detect(closed, child), []);
+});
+
+test("a closed intermediate session cuts off its entire branch without promoting descendants", () => {
+  const branch = [agent("middle", "root", { status: "closed" }),
+    agent("deep", "middle", { status: "running" }), agent("leaf", "deep")];
+  assert.deepEqual(detect(root, ...branch), []);
+  assert.deepEqual(detect(root, child, ...branch)[0]!.members.map(m => m.id), ["one"]);
+});
+
 test("three direct children and nested sessions keep their parent, depth and role across workspaces", () => {
   const teams = detect(root, agent("deep", "grandchild"), agent("grandchild", "two"), child,
     agent("two", "root", { labels: { role: " Review " }, workspaceId: "elsewhere", status: "running" }),

@@ -10,7 +10,7 @@ type Snapshot = Pick<PluginAgentSnapshot, "id" | "hostId" | "workspaceId" | "tit
 /** Project only fields that affect the directory. A changed group key updates even stable refs. */
 export function autoAgentSnapshot(agent: Snapshot) {
   const { hostId, id, workspaceId, labels, metadata, parentAgent, updatedAt } = agent;
-  if (agent.background || agent.archivedAt || "atrium.team.session" in labels ||
+  if (agent.status === "closed" || agent.background || agent.archivedAt || "atrium.team.session" in labels ||
       "atrium.team-session-id" in labels || "atrium.team.session" in metadata) return null;
   // An unresolved parent is not a root. Never infer a link from a bare id, role or workspace.
   if (parentAgent ? parentAgent.hostId !== hostId : agent.parentAgentId || labels["paseo.parent-agent-id"]) return null;

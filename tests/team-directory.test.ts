@@ -347,7 +347,7 @@ test("relative time follows the app's language, not the system's (QA-2-03)", () 
 test("auto cards share search, current count and dots, with no team controls, history or internal ids", () => {
   const root = { id: "internal-agent", hostId: "host", workspaceId: "internal-workspace", title: "Design system", labels: {}, metadata: {},
     parentAgent: null, updatedAt: now, status: "idle", backgroundWork: { count: 0 } };
-  const child = { ...root, id: "private-child", parentAgent: root, status: "running" };
+  const child = { ...root, id: "private-child", parentAgent: root, status: "running", updatedAt: "2026-12-14T00:00:00Z" };
   const h = setup("en", [root, child, { ...root, hostId: "other", backgroundWork: { count: 1 } }]);
   assert.deepEqual(h.titles(), ["alpha", "beta", "Design system"]);
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel === "directoryCurrent (3)"));
@@ -361,6 +361,7 @@ test("auto cards share search, current count and dots, with no team controls, hi
   assert.ok(h.elements("Text").some(el => el.props.children === "directoryAuto"));
   assert.ok(h.elements("Text").some(el => String(el.props.children).includes('directoryMembers:{"n":2}')));
   const open = h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("Design system"))!;
+  assert.ok(open.props.accessibilityLabel.includes("autoLeaderUpdated:" + JSON.stringify({ time: new Date(root.updatedAt).toLocaleString("en") })));
   assert.doesNotMatch(JSON.stringify(open.props), /internal-|private-child|directoryTasksProgress/);
   open.props.onPress();
   assert.equal(h.calls.length, 0);
