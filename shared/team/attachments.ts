@@ -7,6 +7,11 @@ export type TeamGoalImageMimeType = typeof TEAM_GOAL_IMAGE_MIME_TYPES[number];
 export const TEAM_GOAL_IMAGE_MAX_COUNT = 5;
 /** Per image, decoded bytes. */
 export const TEAM_GOAL_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** All images together, decoded bytes. The images travel in one plugin RPC message as JSON; a relay
+ * connection without chunking (e.g. a native WebSocket, supportsDrain=false) carries at most a
+ * 32 MiB frame, and 5 x 5 MB as base64 (~35 MB) would not fit. 20 MiB is ~26.7 MB of base64, which
+ * leaves room for the rest of the request. */
+export const TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 export const TEAM_GOAL_IMAGE_NAME_MAX = 200;
 /** Base64 length of the largest allowed image; anything longer is rejected before decoding. */
 const MAX_BASE64_LENGTH = Math.ceil(TEAM_GOAL_IMAGE_MAX_BYTES / 3) * 4;
@@ -31,7 +36,7 @@ export const TeamGoalImageRefSchema = z.strictObject({
 });
 export type TeamGoalImageRef = z.infer<typeof TeamGoalImageRefSchema>;
 
-export type TeamGoalImageProblem = "too-many" | "too-large" | "unsupported-type" | "invalid-data";
+export type TeamGoalImageProblem = "too-many" | "too-large" | "total-too-large" | "unsupported-type" | "invalid-data";
 
 export function isTeamGoalImageMimeType(value: string): value is TeamGoalImageMimeType {
   return (TEAM_GOAL_IMAGE_MIME_TYPES as readonly string[]).includes(value);
@@ -57,11 +62,14 @@ export function checkTeamGoalImageFile(file: { type: string; size: number }): Te
 /** Checks a whole list (client before send, server again on receipt). First problem wins. */
 export function checkTeamGoalImages(images: readonly { mimeType: string; data: string }[]): { problem: TeamGoalImageProblem; index: number } | null {
   if (images.length > TEAM_GOAL_IMAGE_MAX_COUNT) return { problem: "too-many", index: TEAM_GOAL_IMAGE_MAX_COUNT };
+  let total = 0;
   for (const [index, image] of images.entries()) {
     if (!isTeamGoalImageMimeType(image.mimeType)) return { problem: "unsupported-type", index };
     const bytes = base64ByteLength(image.data);
     if (bytes === null || bytes === 0) return { problem: "invalid-data", index };
     if (bytes > TEAM_GOAL_IMAGE_MAX_BYTES) return { problem: "too-large", index };
+    total += bytes;
+    if (total > TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) return { problem: "total-too-large", index };
   }
   return null;
 }
