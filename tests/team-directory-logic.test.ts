@@ -65,3 +65,76 @@ test("every status a list row can show is short in every language (QA-2-04, stan
   }
   assert.deepEqual(long, []);
 });
+
+// ── Team cards ──
+import { DIRECTORY_DOT_CAP, animatedTeamIds, summarizeTeamCard } from "../client/team/directory-logic.ts";
+import { createTeamDraft } from "../shared/team/lifecycle.ts";
+import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession, type TeamTask } from "../shared/team/model.ts";
+
+const cardAi = { providerId: "codex", modelId: "model", thinkingOptionId: null, modeId: null };
+const stamp = (minute: number) => new Date(Date.UTC(2026, 11, 9, 0, minute)).toISOString();
+const cardRole = { id: "review", name: "Reviewer", instructions: "Review", ai: cardAi, permissions: { canDelegate: false, canCreateWorktree: false } };
+const cardSession = (id: string, status: TeamSession["status"] = "idle"): TeamSession => ({ id, workspaceId: "w", agentId: "a-" + id, status, ai: cardAi, createdAt: stamp(0) });
+const cardMember = (id: string, status: TeamMember["status"] = "idle", task = "Do " + id): TeamMember => ({
+  ...cardSession(id), roleId: "review", parentMemberId: null, task, status,
+  ...(status === "queued" ? { agentId: null, workspaceId: null } : {}),
+});
+const cardTask = (id: string, patch: Partial<TeamTask> = {}): TeamTask => ({
+  id, title: "Task " + id, assigneeId: null, createdBy: "lead", status: "todo", doneCriteria: "", notes: [], artifacts: [],
+  createdAt: stamp(0), updatedAt: stamp(0), ...patch,
+});
+const cardTeam = (members: TeamMember[], tasks: TeamTask[] = [], leader: TeamSession | null = cardSession("lead", "running")): TeamRecord => ({
+  ...createTeamDraft({ id: "t", hostId: "h", workspaceId: "w", projectId: "p", createdAt: stamp(0),
+    composition: { name: "T", goal: "g", plannerAi: cardAi, leaderAi: cardAi, leaderInstructions: "c", limits: { ...DEFAULT_TEAM_LIMITS }, roles: [cardRole] } }),
+  status: "active", leader, members, tasks,
+});
+
+test("dots: the cap folds the quiet ones into +N and never hides a failure", () => {
+  const eight = cardTeam(Array.from({ length: 7 }, (_, i) => cardMember("m" + i)));
+  assert.equal(summarizeTeamCard(eight).dots.length, DIRECTORY_DOT_CAP);
+  assert.equal(summarizeTeamCard(eight).hidden, 0);
+  const many = cardTeam([...Array.from({ length: 12 }, (_, i) => cardMember("m" + i)), cardMember("bad", "failed"), cardMember("wait", "blocked")]);
+  const summary = summarizeTeamCard(many);
+  assert.equal(summary.memberCount, 15);
+  assert.deepEqual(summary.dots.slice(0, 3), ["error", "blocked", "running"]);
+  assert.equal(summary.dots.length, DIRECTORY_DOT_CAP - 1);
+  assert.equal(summary.hidden, 15 - (DIRECTORY_DOT_CAP - 1));
+  assert.deepEqual(summary.counts, { error: 1, blocked: 1, running: 1, idle: 12 });
+});
+
+test("dots: queued, ended and missing sessions are not members; no members means no dots", () => {
+  const summary = summarizeTeamCard(cardTeam([cardMember("a", "queued"), cardMember("b", "archived"), cardMember("c", "missing"), cardMember("d", "running")]));
+  assert.deepEqual(summary.dots, ["running", "running"]);
+  assert.equal(summarizeTeamCard(cardTeam([], [], null)).dots.length, 0);
+  assert.equal(summarizeTeamCard(cardTeam([], [], null)).memberCount, 0);
+});
+
+test("recent activity: newest ledger entry, its last note if newer, else a running member's task, else nothing", () => {
+  const members = [cardMember("a", "running", "Build\nthe   screen")];
+  const noted = cardTeam(members, [
+    cardTask("1", { updatedAt: stamp(5), title: "Old" }),
+    cardTask("2", { updatedAt: stamp(9), title: "Fix login", assigneeId: "a" }),
+  ]);
+  assert.deepEqual(summarizeTeamCard(noted).recent, { role: "Reviewer", text: "Fix login", kind: "task", at: stamp(9) });
+  const withNote = cardTeam(members, [cardTask("2", { updatedAt: stamp(9), notes: [{ at: stamp(9), by: "a", text: "Added two tests" }] })]);
+  assert.deepEqual(summarizeTeamCard(withNote).recent, { role: "Reviewer", text: "Added two tests", kind: "note", at: stamp(9) });
+  assert.deepEqual(summarizeTeamCard(cardTeam(members)).recent, { role: "Reviewer", text: "Build the screen", kind: "assignment", at: stamp(0) });
+  assert.equal(summarizeTeamCard(cardTeam([cardMember("a", "idle")])).recent, null);
+  // An assignee whose session is gone leaves the line without a name, not without text.
+  assert.equal(summarizeTeamCard(cardTeam([], [cardTask("1", { assigneeId: "gone", updatedAt: stamp(1) })])).recent?.role, null);
+  assert.ok((summarizeTeamCard(cardTeam([], [cardTask("1", { title: "x".repeat(500), updatedAt: stamp(1) })])).recent?.text.length ?? 999) <= 120);
+});
+
+test("progress counts real ledger work only: dropped tasks are left out, no ledger shows nothing", () => {
+  assert.equal(summarizeTeamCard(cardTeam([])).progress, null);
+  assert.equal(summarizeTeamCard(cardTeam([], [cardTask("1", { status: "dropped", dropReason: "no" })])).progress, null);
+  const tasks = [cardTask("1", { status: "done" }), cardTask("2", { status: "done" }), cardTask("3"), cardTask("4", { status: "blocked" }), cardTask("5", { status: "dropped", dropReason: "no" })];
+  assert.deepEqual(summarizeTeamCard(cardTeam([], tasks)).progress, { done: 2, total: 4 });
+});
+
+test("animatedTeamIds gives the first running teams the budget in list order", () => {
+  const teams = [{ id: "a", animates: true }, { id: "b", animates: false }, { id: "c", animates: true }, { id: "d", animates: true }];
+  assert.deepEqual([...animatedTeamIds(teams, 2)], ["a", "c"]);
+  assert.deepEqual([...animatedTeamIds(teams, 0)], []);
+  assert.deepEqual([...animatedTeamIds(teams, 10)], ["a", "c", "d"]);
+});
