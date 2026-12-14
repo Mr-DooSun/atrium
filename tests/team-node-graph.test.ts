@@ -186,11 +186,22 @@ test(`below ${MAP_DOWN_WIDTH}px the map runs top to bottom, pills as wide as the
   assert.equal(tall.boxHeight, tall.layout.height);
 });
 
-test("too narrow even top to bottom: fall back to the compact rows", () => {
-  const deep = [item("lead", null, null), item("a", "lead", "a"), item("b", "a", "b"), item("c", "b", "c"), item("d", "c", "d")];
-  assert.equal(fitMap(groupMapItems(deep), { width: 240, height: 600 }).fallback, false);
-  assert.equal(fitMap(groupMapItems(deep), { width: 150, height: 600 }).fallback, true);
-  assert.equal(fitMap(groupMapItems(deep), { width: 0, height: 600 }).fallback, true, "unmeasured");
+test("top to bottom never shrinks labels: a tree too deep for the width falls back to the compact rows", () => {
+  // A phone (390px screen, 358px map): depth 3 at full size, pills no narrower than their least width.
+  const items = [item("lead", null, null), item("a", "lead", "a"), item("b", "a", "b"), item("c", "b", "c")];
+  const phone = fitMap(groupMapItems(items), { width: 358, height: 600 });
+  assert.equal(phone.fallback, false);
+  assert.equal(phone.fitScale, 1);
+  assert.equal(phone.camera.scale, 1);
+  assert.ok(phone.layout.placements.every(p => p.width >= MAP_NODE.minWidth));
+  // Each level takes 24px; at 358px the eighth level still fits, the ninth does not.
+  const chain = (depth: number) => groupMapItems([item("n0", null, null), ...Array.from({ length: depth }, (_, i) => item("n" + (i + 1), "n" + i, "r" + i))]);
+  assert.equal(fitMap(chain(8), { width: 358, height: 600 }).fallback, false);
+  const deep = fitMap(chain(9), { width: 358, height: 600 });
+  assert.equal(deep.fallback, true);
+  assert.equal(deep.fitScale, 1, "never scaled below full size");
+  assert.equal(fitMap(chain(4), { width: 150, height: 600 }).fallback, true);
+  assert.equal(fitMap(chain(1), { width: 0, height: 600 }).fallback, true, "unmeasured");
 });
 
 test("the arrangement follows modeWidth, so opening the details panel only rescales", () => {
@@ -350,4 +361,14 @@ test("team role colors follow the composition, so they hold as sessions come and
   assert.equal(teamRoleColorSlots(fewer).get("review"), 1);
   const stray = { ...team, members: [...team.members, member("s", "gone")] };
   assert.equal(teamRoleColorSlots(stray).get("gone"), 4);
+});
+
+test("status changes never move or resize nodes", () => {
+  const items = [item("lead", null, null), item("a", "lead", "x"), item("b", "lead", "x"), item("c", "lead", "y", { subagents: 1 }), item("c1", "c", "z")];
+  const shape = (status: string) => {
+    const fit = fitMap(groupMapItems(items.map(entry => ({ ...entry, status }))), DESKTOP);
+    return fit.layout.placements.map(p => [p.node.id, p.x, p.y, p.width, p.height]);
+  };
+  const running = shape("running");
+  for (const status of ["failed", "blocked", "idle", "queued", "creating"]) assert.deepEqual(shape(status), running);
 });

@@ -273,7 +273,7 @@ export type MapFit<N extends MapNode = MapNode> = {
   fitScale: number;
   /** Fitting needs a scale below `MIN_READABLE_SCALE`: zoom and pan are on, and "Show all" returns to `camera`. */
   zoomable: boolean;
-  /** Even top to bottom the map cannot be read at this width: show the compact rows instead. */
+  /** Even top to bottom the map does not fit this width at full size: show the compact rows instead. */
   fallback: boolean;
   /** How tall the map's box should be: the box height when zoomable, otherwise the map's own fitted height. */
   boxHeight: number;
@@ -291,18 +291,18 @@ const scaleFor = (layout: MapLayout, box: MapBox) => Math.min(1,
  * - The arrangement (direction, columns) is chosen for `modeWidth` when given, the width the map has
  *   beside an open details panel, so opening the panel never rearranges nodes; only the scale follows
  *   the real width.
- * - Below `MAP_DOWN_WIDTH` the map runs top to bottom, its pills as wide as the box, and grows
- *   downward (the page scrolls); if even then it does not fit the width readably (a deep tree in a
- *   very narrow box), `fallback` asks for the compact rows. */
+ * - Below `MAP_DOWN_WIDTH` the map runs top to bottom at full size (never scaled), its pills as wide
+ *   as the box, and grows downward (the page scrolls); if a pill cannot keep `MAP_NODE.minWidth` in
+ *   the box (a deep tree in a very narrow box), `fallback` asks for the compact rows. */
 export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, modeWidth: number = box.width): MapFit<N> {
   const width = Math.max(0, box.width);
   const arrangeWidth = Math.max(0, Math.min(width, modeWidth));
   if (arrangeWidth < MAP_DOWN_WIDTH) {
+    // Never scaled: on a phone the labels stay full size. Pills that cannot keep their least width
+    // in the box mean the compact rows instead.
     const layout = layoutMap(nodes, "down", width);
-    const fitScale = scaleFor(layout, { width, height: Infinity });
-    const fallback = fitScale < MIN_READABLE_SCALE;
-    const boxHeight = Math.ceil(layout.height * fitScale);
-    return { layout, fitScale, zoomable: false, fallback, boxHeight, camera: { scale: fitScale, x: 0, y: 0 } };
+    const fallback = width <= 0 || layout.placements.some(p => p.x + MAP_NODE.minWidth + MAP_NODE.mark > width);
+    return { layout, fitScale: 1, zoomable: false, fallback, boxHeight: layout.height, camera: { scale: 1, x: 0, y: 0 } };
   }
   const leafRun = longestLeafRun(nodes);
   let best: { layout: MapLayout<N>; scale: number } | null = null;
