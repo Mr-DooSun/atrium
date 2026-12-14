@@ -80,9 +80,9 @@ test("names, data URLs and sizes are normalized for display and the wire", () =>
   assert.equal(form.goalImageName("x".repeat(300), "image/png", 0).length, attachments.TEAM_GOAL_IMAGE_NAME_MAX);
   assert.equal(form.base64FromDataUrl("data:image/png;base64,iVBORw0KGgo="), "iVBORw0KGgo=");
   assert.equal(form.base64FromDataUrl("data:text/plain,hello"), null);
-  assert.equal(form.goalImageSize(5 * MB), "5 MB");
-  assert.equal(form.goalImageSize(16 * MB), "16 MB");
-  assert.equal(form.goalImageSize(1500), "1 KB");
+  assert.equal(form.goalImageSize(5 * MB), "5\u00a0MB");
+  assert.equal(form.goalImageSize(16 * MB), "16\u00a0MB");
+  assert.equal(form.goalImageSize(1500), "1\u00a0KB");
   assert.equal(form.goalImageUri({ mimeType: "image/gif", data: "R0lG" }), "data:image/gif;base64,R0lG");
 });
 
@@ -188,7 +188,7 @@ test("the attach button is a labelled button that opens a file picker for the fo
 test("the hint states the limits from the shared constants", () => {
   const { view } = picker();
   const hint = findAll(view.tree(), (el: El) => typeName(el) === "Note")[0];
-  assert.equal(hint.props.children, `goalImageHint:${JSON.stringify({ max: "5", size: "5 MB", total: form.goalImageSize(TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) })}`);
+  assert.equal(hint.props.children, `goalImageHint:${JSON.stringify({ max: "5", size: "5\u00a0MB", total: form.goalImageSize(TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES) })}`);
 });
 
 test("native apps without a page DOM show the goal field only", () => {

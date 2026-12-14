@@ -287,10 +287,11 @@ export function goalImageNoticeKey(problem: TeamGoalImageProblem): typeof GOAL_I
   return GOAL_IMAGE_NOTICE_KEYS[problem];
 }
 
-/** "5 MB" style size, rounded to one decimal for MB and whole KB below. */
+/** "5 MB" style size, rounded to one decimal for MB and whole KB below. A no-break space keeps
+ * the number and unit on one line in wrapped hints. */
 export function goalImageSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024) * 10) / 10} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024) * 10) / 10}\u00a0MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))}\u00a0KB`;
 }
 
 /** Thumbnail URL of an in-memory image. */
