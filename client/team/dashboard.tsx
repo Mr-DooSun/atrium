@@ -3,6 +3,7 @@ import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useAgents, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { TeamMember, TeamRecord, TeamRole, TeamSession } from "../../shared/team/model";
+import { supersededMemberFailures } from "../../shared/team/view";
 import type { Palette } from "../theme";
 import { providerMark } from "../provider-icons";
 import { compactBucket, compactRows, compactRowTarget, graphLayout, pickAnimated, resolveMapView, statusDots, teamGraph, sessionTone, COMPACT_MAP_WIDTH, COMPACT_NODE_HEIGHT,
@@ -229,7 +230,8 @@ function CompactMap({ team, model, p, wide, subagents, onSelect }: {
   subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null; onSelect(selection: MapSelection): void;
 }) {
   const reduced = useReducedMotion();
-  const rows = compactRows(team, model);
+  // A failed session another took over is left out, as the team's partial failure count leaves it out.
+  const rows = compactRows(team, model, supersededMemberFailures(team));
   const animatedRef = useRef<Set<string>>(new Set());
   const animated = pickAnimated(rows.map(row => ({ id: row.key, running: row.top === "running", depth: row.kind === "leader" ? 0 : 1 })),
     { budget: MOTION_BUDGET.map, keep: animatedRef.current, reduced });

@@ -7,6 +7,7 @@ import {
   compactRows, compactRowTarget, edgePath, graphLayout, MOTION_BUDGET, pathStops, pickAnimated, resolveMapView, statusDots, teamGraph,
 } from "../client/team/dashboard-logic.ts";
 import * as status from "../client/team/status.ts";
+import * as teamView from "../shared/team/view.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
 import type { Palette } from "../client/theme.ts";
@@ -84,6 +85,17 @@ test("compact rows leave out failed sessions another session took over, and end 
   assert.deepEqual(compactRows(leaderless, teamGraph(leaderless)).map(row => [row.key, row.top]), [["role:review", "queued"], ["waiting:build", null], ["waiting:docs", null]]);
 });
 
+test("the compact map leaves out a failed session another took over, like the team's failure count", () => {
+  const { react, mount } = createReact();
+  const { CompactMap } = loadClient<any>("client/team/dashboard.tsx", ["CompactMap"], { react, modules: mapModules({ status: "loading" }) });
+  const team = record([{ ...member("r-old", "review", null, "failed"), createdAt: now }, { ...member("r-new", "review"), createdAt: "2026-12-14T00:05:00.000Z" }]);
+  team.composition = { ...team.composition, roles: team.composition.roles.map(role => ({ ...role, staffing: "single" as const })) };
+  const map = mount(CompactMap, { team, model: teamGraph(team), p, wide: true, onSelect() {} });
+  const review = findAll(map.tree(), el => typeName(el) === "CompactRoleRow").find(el => el.props.row.key === "role:review")!;
+  assert.deepEqual(review.props.row.sessions.map(({ session }: { session: TeamSession }) => session.id), ["r-new"]);
+  assert.equal(review.props.row.top, "running");
+});
+
 test("pressing a compact row shows its only session, otherwise the role", () => {
   const team = record([member("r1", "review"), member("r2", "review"), member("b1", "build")]);
   const rows = compactRows(team, teamGraph(team));
@@ -156,7 +168,7 @@ function mapModules(settings: Record<string, unknown>, saved: unknown[] = []) {
       useSettings: () => ({ ...settings, save: async (values: unknown) => { saved.push(plain(values)); return true; } }),
     },
     "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
-    "./dashboard-logic": graphLogic, "./status": status, "./activity-indicator": { LiveDot: "LiveDot", useReducedMotion: () => false },
+    "./dashboard-logic": graphLogic, "./status": status, "../../shared/team/view": teamView, "./activity-indicator": { LiveDot: "LiveDot", useReducedMotion: () => false },
     "../provider-icons": { providerMark: () => null }, "./strings": {},
   };
 }
@@ -234,7 +246,7 @@ test("a compact row reads its counts in words and shows session dots only on wid
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "ScrollView" },
-      "./dashboard-logic": graphLogic, "./status": status, "./activity-indicator": { LiveDot: "LiveDot" }, "./strings": {},
+      "./dashboard-logic": graphLogic, "./status": status, "../../shared/team/view": teamView, "./activity-indicator": { LiveDot: "LiveDot" }, "./strings": {},
     },
   });
   const team = record(Array.from({ length: 7 }, (_, index) => member("r" + index, "review", null, index < 2 ? "failed" : "running")));

@@ -56,22 +56,33 @@ function teamFailed(team: TeamRecord): boolean {
   return !(team.leader && live(team.leader)) && !team.members.some(live);
 }
 
-/** Partial warnings count sessions, not roles. Only a later live holder of a single
- * role supersedes a failed holder. Pool members and same-role helpers run independently. */
-export function teamMemberFailures(team: TeamRecord): number {
-  if ((team.status !== "active" && team.status !== "starting") || teamFailed(team)) return 0;
-  const failures = team.members.filter(failed);
-  if (!failures.length) return 0;
+/** Failed members another session took over: a later live holder of the same single role. Pool
+ * members and same-role helpers run independently, so their failures are never taken over. */
+export function supersededMemberFailures(team: TeamRecord): Set<string> {
   const single = new Set(team.composition.roles.filter(role => roleStaffing(role) === "single").map(role => role.id));
   const latest = new Map<string, number>();
   for (const member of team.members) {
     if (!live(member) || !single.has(member.roleId) || isRoleHelper(team, member)) continue;
     latest.set(member.roleId, Math.max(latest.get(member.roleId) ?? -Infinity, Date.parse(member.createdAt)));
   }
-  return failures.filter(member => {
+  return new Set(team.members.filter(member => {
+    if (!failed(member) || isRoleHelper(team, member)) return false;
     const replacement = latest.get(member.roleId);
-    return replacement === undefined || isRoleHelper(team, member) || replacement <= Date.parse(member.createdAt);
-  }).length;
+    return replacement !== undefined && replacement > Date.parse(member.createdAt);
+  }).map(member => member.id));
+}
+
+/** The failed members a partial warning counts: sessions, not roles, leaving out the ones another
+ * session took over. None unless the team is starting or active and has not failed as a whole. */
+export function countedMemberFailures(team: TeamRecord): TeamMember[] {
+  if ((team.status !== "active" && team.status !== "starting") || teamFailed(team)) return [];
+  const superseded = supersededMemberFailures(team);
+  return team.members.filter(member => failed(member) && !superseded.has(member.id));
+}
+
+/** How many members a partial warning counts as failed (countedMemberFailures). */
+export function teamMemberFailures(team: TeamRecord): number {
+  return countedMemberFailures(team).length;
 }
 
 export function teamDisplayState(team: TeamRecord): TeamDisplayState {
