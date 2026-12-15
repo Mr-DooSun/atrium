@@ -479,3 +479,21 @@ test("areas widen to the room they are shown in", () => {
   assert.equal(layout.width, 900);
   assert.equal(mapLogic.regionLayout(plain, () => "one", 10).regions[0]!.rect.width, plain.width + 2 * mapLogic.MAP_REGION.pad);
 });
+
+test("on a free canvas the map can be dragged off centre, but some of it always stays in view", () => {
+  const content = { width: 400, height: 100 };
+  const box = { width: 800, height: 300 };
+  // Not free: a map smaller than the box stays centred whatever the drag.
+  assert.deepEqual(mapLogic.panCamera({ scale: 1, x: 200, y: 100 }, 150, 50, content, box, 0.5, 1.5), { scale: 1, x: 200, y: 100 });
+  // Free: it follows the drag.
+  assert.deepEqual(mapLogic.panCamera({ scale: 1, x: 200, y: 100 }, 150, 50, content, box, 0.5, 1.5, true), { scale: 1, x: 350, y: 150 });
+  // Pushed far out, the last `MAP_KEEP_IN_VIEW` pixels stay inside, on every side.
+  const keep = mapLogic.MAP_KEEP_IN_VIEW;
+  assert.deepEqual(mapLogic.panCamera({ scale: 1, x: 0, y: 0 }, 5000, 5000, content, box, 0.5, 1.5, true), { scale: 1, x: 800 - keep, y: 300 - keep });
+  assert.deepEqual(mapLogic.panCamera({ scale: 1, x: 0, y: 0 }, -5000, -5000, content, box, 0.5, 1.5, true), { scale: 1, x: keep - 400, y: keep - 100 });
+  // A canvas fit is free; a plain fit is not.
+  const nodes = mapLogic.groupMapItems([{ id: "a", parentId: null, groupKey: null, status: "idle" }]);
+  const base = mapLogic.fitMap(nodes, { width: 800, height: 600 });
+  assert.equal(mapLogic.canvasFit(base, 800, 600).free, true);
+  assert.equal(mapLogic.plainFit(base).free, false);
+});

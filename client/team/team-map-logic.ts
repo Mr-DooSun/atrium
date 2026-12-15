@@ -346,13 +346,21 @@ function rowCandidates(leafRun: number): number[] {
 
 const center = (layout: MapLayout, scale: number, box: MapBox): MapCamera => clampCamera({ scale, x: 0, y: 0 }, layout, box, scale, scale);
 
+/** On a free canvas, at least this much of the map stays in the box. */
+export const MAP_KEEP_IN_VIEW = 48;
+
 /** Keeps the camera within bounds: the scale within [minScale, maxScale]; along each axis the map is
- * centred while it is smaller than the box, and otherwise can move only until its edge meets the box's. */
-export function clampCamera(camera: MapCamera, content: MapBox, box: MapBox, minScale: number, maxScale: number = MAX_MAP_SCALE): MapCamera {
+ * centred while it is smaller than the box, and otherwise can move only until its edge meets the box's.
+ * `free` (a canvas): the map moves anywhere as long as `MAP_KEEP_IN_VIEW` of it stays in the box. */
+export function clampCamera(camera: MapCamera, content: MapBox, box: MapBox, minScale: number, maxScale: number = MAX_MAP_SCALE, free = false): MapCamera {
   const low = Math.min(minScale, maxScale);
   const scale = Math.min(Math.max(low, maxScale), Math.max(low, Number.isFinite(camera.scale) ? camera.scale : low));
   const axis = (offset: number, size: number, room: number) => {
     const extent = size * scale;
+    if (free && Number.isFinite(room)) {
+      const keep = Math.min(MAP_KEEP_IN_VIEW, extent, room);
+      return Math.round(Math.min(room - keep, Math.max(keep - extent, Number.isFinite(offset) ? offset : 0)));
+    }
     if (!Number.isFinite(room) || extent <= room) return Number.isFinite(room) ? Math.round((room - extent) / 2) : 0;
     return Math.round(Math.min(0, Math.max(room - extent, Number.isFinite(offset) ? offset : 0)));
   };
@@ -361,21 +369,21 @@ export function clampCamera(camera: MapCamera, content: MapBox, box: MapBox, min
 
 /** Zooms by `factor` keeping the box point `anchor` over the same spot of the map. */
 export function zoomCamera(camera: MapCamera, factor: number, anchor: { x: number; y: number }, content: MapBox, box: MapBox,
-  minScale: number, maxScale: number = MAX_MAP_SCALE): MapCamera {
-  const next = clampCamera({ ...camera, scale: camera.scale * (factor > 0 ? factor : 1) }, content, box, minScale, maxScale).scale;
+  minScale: number, maxScale: number = MAX_MAP_SCALE, free = false): MapCamera {
+  const next = clampCamera({ ...camera, scale: camera.scale * (factor > 0 ? factor : 1) }, content, box, minScale, maxScale, free).scale;
   const ratio = camera.scale > 0 ? next / camera.scale : 1;
-  return clampCamera({ scale: next, x: anchor.x - (anchor.x - camera.x) * ratio, y: anchor.y - (anchor.y - camera.y) * ratio }, content, box, minScale, maxScale);
+  return clampCamera({ scale: next, x: anchor.x - (anchor.x - camera.x) * ratio, y: anchor.y - (anchor.y - camera.y) * ratio }, content, box, minScale, maxScale, free);
 }
 
 /** Moves the map by a drag of (dx, dy) box pixels. */
-export function panCamera(camera: MapCamera, dx: number, dy: number, content: MapBox, box: MapBox, minScale: number, maxScale: number = MAX_MAP_SCALE): MapCamera {
-  return clampCamera({ ...camera, x: camera.x + dx, y: camera.y + dy }, content, box, minScale, maxScale);
+export function panCamera(camera: MapCamera, dx: number, dy: number, content: MapBox, box: MapBox, minScale: number, maxScale: number = MAX_MAP_SCALE, free = false): MapCamera {
+  return clampCamera({ ...camera, x: camera.x + dx, y: camera.y + dy }, content, box, minScale, maxScale, free);
 }
 
 /** The least movement that brings `rect` (map coordinates) fully into the box, with `margin` around
  * it, as keyboard focus moves to a node off screen. */
 export function revealInCamera(camera: MapCamera, rect: MapRect, content: MapBox, box: MapBox, minScale: number,
-  maxScale: number = MAX_MAP_SCALE, margin = 8): MapCamera {
+  maxScale: number = MAX_MAP_SCALE, margin = 8, free = false): MapCamera {
   const axis = (offset: number, start: number, size: number, room: number) => {
     const a = offset + start * camera.scale - margin;
     const b = offset + (start + size) * camera.scale + margin;
@@ -384,7 +392,7 @@ export function revealInCamera(camera: MapCamera, rect: MapRect, content: MapBox
     return offset;
   };
   return clampCamera({ scale: camera.scale, x: axis(camera.x, rect.x, rect.width, box.width), y: axis(camera.y, rect.y, rect.height, box.height) },
-    content, box, minScale, maxScale);
+    content, box, minScale, maxScale, free);
 }
 
 // ── Keyboard order ───────────────────────────────────────────────────
@@ -427,10 +435,12 @@ export const MAP_CANVAS = { pad: 24, minHeight: 160, minShare: 0.5, controls: 40
 export type CanvasFit<N extends MapNode = MapNode> = MapFit<N> & {
   /** The least scale zoom may reach (below `fitScale` on a canvas, `fitScale` otherwise). */
   minScale: number;
+  /** A canvas: the map may be dragged anywhere that keeps some of it in view (see `clampCamera`). */
+  free: boolean;
 };
 
 /** The fit as it is, with its least scale: zoom never goes below showing everything. */
-export const plainFit = <N extends MapNode>(fit: MapFit<N>): CanvasFit<N> => ({ ...fit, minScale: fit.fitScale });
+export const plainFit = <N extends MapNode>(fit: MapFit<N>): CanvasFit<N> => ({ ...fit, minScale: fit.fitScale, free: false });
 
 /** A canvas over a fitted map: zoom and drag are always on, the whole map shows centred with room
  * around it, the box is as tall as that needs (between `MAP_CANVAS.minHeight` and `maxHeight`), and
@@ -445,7 +455,7 @@ export function canvasFit<N extends MapNode>(fit: MapFit<N>, width: number, maxH
   const boxHeight = Math.min(roomHeight, Math.max(minHeight, Math.ceil(layout.height * fitScale) + 2 * pad + controls));
   // "Show all" centres the map in the box above the controls' band.
   const box = { width, height: boxHeight - controls };
-  return { ...fit, zoomable: true, fitScale, minScale: fitScale * minShare, maxScale: MAX_MAP_SCALE, boxHeight,
+  return { ...fit, zoomable: true, free: true, fitScale, minScale: fitScale * minShare, maxScale: MAX_MAP_SCALE, boxHeight,
     camera: clampCamera({ scale: fitScale, x: 0, y: 0 }, layout, box, fitScale, fitScale) };
 }
 
