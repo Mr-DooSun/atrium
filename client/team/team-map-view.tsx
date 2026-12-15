@@ -75,8 +75,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   items: readonly T[]; p: Palette;
   /** No frame of its own: the map sits straight in a panel that already has one. */
   bare?: boolean;
-  /** A canvas: a grid behind the map, zoom and drag always on (Ctrl or pinch with the wheel zooms on
-   * the web), and every role group starts open. */
+  /** A canvas: a grid behind the map, zoom and drag always on (the wheel or a pinch zooms on the web,
+   * dragging moves the map anywhere that keeps some of it in view), and every role group starts open. */
   canvas?: boolean;
   /** Areas of one map: each item's area, and what an area shows in its name band and its color.
    * Items of one area should come together in `items`. */
@@ -117,7 +117,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const fit: CanvasFit<MapNode<T>> = canvas ? canvasFit(base, inner, room) : plainFit(base);
   const { layout } = fit;
   const box: MapBox = { width: inner, height: fit.boxHeight };
-  const view = fit.zoomable && camera ? clampCamera(camera, layout, box, fit.minScale, fit.maxScale) : fit.camera;
+  const view = fit.zoomable && camera ? clampCamera(camera, layout, box, fit.minScale, fit.maxScale, fit.free) : fit.camera;
 
   // Dragging moves the map (only while it can be zoomed). A press without movement still reaches the node.
   const live = useRef({ fit, view, box });
@@ -133,27 +133,25 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
         const from = dragFrom.current;
         if (!from) return;
         const { fit: current, box: frame } = live.current;
-        setCamera(panCamera(from, g.dx, g.dy, current.layout, frame, current.minScale, current.maxScale));
+        setCamera(panCamera(from, g.dx, g.dy, current.layout, frame, current.minScale, current.maxScale, current.free));
       },
       onPanResponderRelease: () => { dragFrom.current = null; },
       onPanResponderTerminate: () => { dragFrom.current = null; },
     });
   }
-  const zoom = (factor: number) => setCamera(zoomCamera(view, factor, { x: box.width / 2, y: box.height / 2 }, layout, box, fit.minScale, fit.maxScale));
-  // Web: Ctrl (or a trackpad pinch, which arrives as Ctrl) with the wheel zooms the canvas at the pointer;
-  // the plain wheel still scrolls the page.
+  const zoom = (factor: number) => setCamera(zoomCamera(view, factor, { x: box.width / 2, y: box.height / 2 }, layout, box, fit.minScale, fit.maxScale, fit.free));
+  // Web: the wheel (and a trackpad pinch) over the canvas zooms it at the pointer instead of scrolling the page.
   const wheelTarget = useRef<View>(null);
   useEffect(() => {
     const element = wheelTarget.current as unknown as WheelHost | null;
     if (!canvas || Platform.OS !== "web" || !element?.addEventListener) return;
     const onWheel = (event: WheelInput) => {
-      if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const { fit: current, view: at, box: frame } = live.current;
       if (!current.zoomable) return;
       const rect = element.getBoundingClientRect();
-      setCamera(zoomCamera(at, Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top },
-        current.layout, frame, current.minScale, current.maxScale));
+      setCamera(zoomCamera(at, Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)), { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        current.layout, frame, current.minScale, current.maxScale, current.free));
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
@@ -162,7 +160,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const reveal = (placement: MapPlacement) => {
     if (!fit.zoomable) return;
     const rect = { x: placement.x, y: placement.y, width: placement.width + (placement.mark?.width ?? 0), height: placement.height };
-    const next = revealInCamera(view, rect, layout, box, fit.minScale, fit.maxScale);
+    const next = revealInCamera(view, rect, layout, box, fit.minScale, fit.maxScale, 8, fit.free);
     if (next.x !== view.x || next.y !== view.y) setCamera(next);
   };
 
