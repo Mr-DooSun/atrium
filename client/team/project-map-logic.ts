@@ -1,0 +1,84 @@
+// One map per project in the Agent Teams list: every current team of the project, each as its own
+// tree (its lead, then its members), stacked in the project's one node graph. Pure, so it can be
+// unit tested; the list draws it with `NodeGraph`.
+import type { TeamRecord } from "../../shared/team/model";
+import type { AutoTeam } from "./auto-team-logic";
+import { teamGraph, teamMapItems, teamRoleColorSlots } from "./dashboard-logic";
+import { roleColorSlots } from "./team-map-logic";
+import type { NodeGraphItem } from "./team-map-view";
+
+/** Which team a node belongs to, so pressing it opens that team. */
+export type ProjectMapTeam = { kind: "team"; id: string } | { kind: "auto"; id: string };
+
+export type ProjectMapItem = NodeGraphItem & { team: ProjectMapTeam };
+
+/** The words a node needs; the list passes its translations. */
+export interface ProjectMapWords {
+  /** A lead's line: the team's name. */
+  teamName(team: { name: string }): string;
+  /** A member's line when its role has no name. */
+  role: string;
+  /** A state in words, for the accessibility label. */
+  status(status: string): string;
+  waiting: string;
+}
+
+/** Node ids are kept apart per team: two teams can hold sessions with the same id. */
+const scoped = (teamId: string, id: string) => JSON.stringify([teamId, id]);
+
+/**
+ * The project's map: each team's tree, in the order given. A lead (or the root of an automatic
+ * team) is labeled with its team's name, since several leads share the map. Roles keep the color
+ * they have on the team's own map. Ended ancestors stay only where a live session hangs from them,
+ * as on the team's own map.
+ */
+export function projectMapItems(
+  teams: readonly { team: TeamRecord; name: string }[],
+  autos: readonly { auto: AutoTeam; name: string }[],
+  colors: readonly string[],
+  words: ProjectMapWords,
+): ProjectMapItem[] {
+  const items: ProjectMapItem[] = [];
+  for (const { team, name } of teams) {
+    const slots = teamRoleColorSlots(team);
+    const owner: ProjectMapTeam = { kind: "team", id: team.id };
+    for (const item of teamMapItems(team, teamGraph(team))) {
+      const slot = item.kind === "leader" ? undefined : item.role ? slots.get(item.role.id) : undefined;
+      items.push({
+        ...item,
+        id: scoped(team.id, item.id),
+        parentId: item.parentId === null ? null : scoped(team.id, item.parentId),
+        groupKey: item.groupKey === null ? null : scoped(team.id, item.groupKey),
+        label: item.kind === "leader" ? words.teamName({ name }) : item.role?.name ?? words.role,
+        statusLabel: item.kind === "waiting" ? words.waiting : words.status(item.status),
+        roleColor: slot === undefined ? null : colors[slot % colors.length] ?? null,
+        team: owner,
+      });
+    }
+  }
+  for (const { auto, name } of autos) {
+    const slots = roleColorSlots(auto.members.map(member => member.role));
+    const owner: ProjectMapTeam = { kind: "auto", id: auto.id };
+    for (const session of [auto.leader, ...auto.members]) {
+      const role = session.depth ? session.role || null : null;
+      const slot = role ? slots.get(role) : undefined;
+      items.push({
+        id: scoped(auto.id, session.id),
+        parentId: session === auto.leader || session.parentId === null ? null : scoped(auto.id, session.parentId),
+        groupKey: role === null ? null : scoped(auto.id, role),
+        status: session.status,
+        subagents: session.subagentCount,
+        label: session === auto.leader ? words.teamName({ name }) : role ?? words.role,
+        statusLabel: words.status(session.status),
+        roleColor: slot === undefined ? null : colors[slot % colors.length] ?? null,
+        team: owner,
+      });
+    }
+  }
+  return items;
+}
+
+/** The team a pressed node (or a "role ×N" group of one team's members) belongs to. */
+export function projectMapTeamOf(node: { kind: "item"; item: ProjectMapItem } | { kind: "group"; members: readonly ProjectMapItem[] }): ProjectMapTeam | null {
+  return node.kind === "item" ? node.item.team : node.members[0]?.team ?? null;
+}

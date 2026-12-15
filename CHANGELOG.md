@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Group current teams by project in the Agent Teams list, with one team map per project: every team of the project, automatic teams included, as its own tree with its lead labeled by the team name. Select a node to open that team. Cards under the map leave out the project name and the member dots the map already shows.
+
+### Added
+
+- A team screen starts with "‹ Agent team" to go back to the team list, followed by the team's project.
+
 ## [0.36.0] - 2026-12-15
 
 ### Added

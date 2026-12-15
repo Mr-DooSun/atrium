@@ -8,6 +8,7 @@ import * as view from "../shared/team/view";
 import * as operations from "../shared/team/operations-rpc";
 import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as dashboardLogic from "../client/team/dashboard-logic";
+import * as projectMapLogic from "../client/team/project-map-logic.ts";
 import * as status from "../client/team/status";
 import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
@@ -48,7 +49,8 @@ function setup(locale?: string, agents: any[] = []) {
       "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
       "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map() },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
-      "../theme": { palette: () => ({}) },
+      "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
+      "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
     },
   });
   const screen = mount(mod.Directory, { navigation: { openAgent: (input: unknown) => calls.push(plain(input)) }, host: { id: "host" }, theme: { colors: {} }, params: { projectId: "p2" } });
@@ -330,15 +332,16 @@ test("the list renders on a runtime without Intl.RelativeTimeFormat (React Nativ
   try {
     const h = setup();
     assert.equal(h.titles().join(","), "alpha,beta");
-    // The meta line still has a time: the short date.
-    assert.ok(h.elements("Text").some(el => /One/.test(JSON.stringify(el.props.children)) && /\d/.test(JSON.stringify(el.props.children))));
+    // The meta line still has a time: the short date. (A current card leaves out its project, which
+    // heads its group, so the line is the time alone.)
+    assert.ok(h.elements("Text").some(el => Array.isArray(el.props.children) && /Dec \d+/.test(String(el.props.children.at(-1)))));
   } finally {
     (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat = original;
   }
 });
 
 test("relative time follows the app's language, not the system's (QA-2-03)", () => {
-  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).filter(text => text.includes("Two")).join(" ");
+  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).join(" ");
   // The fixture teams were made on 2026-12-09: Korean says "…전" (ago), English "… ago".
   assert.match(meta("ko"), /전/);
   assert.match(meta("en"), /ago/);

@@ -9,7 +9,7 @@ import { TeamGeneratingIndicator } from "./activity-indicator";
 import { StatusRing } from "../marks";
 import { useTeamRecords } from "./use-team-records";
 import { TeamDirectoryScreen } from "./directory";
-import { onOpenTeamScreen } from "./open-bus";
+import { onOpenTeamDirectory, onOpenTeamScreen } from "./open-bus";
 import { onOpenTeamPanel } from "./panel-bus";
 import { listTeams } from "../../shared/team/rpc";
 import { findManagementTeam } from "./management-logic";
@@ -64,6 +64,7 @@ export function registerTeam(client: PluginClientContext): () => void {
       ...(clone ? { clone: "true" } : {}),
     } });
   });
+  const removeOpenDirectory = onOpenTeamDirectory(() => client.openScreen({ screenId: TEAM_DIRECTORY_SCREEN }));
   const removeWorkspacePanel = client.addWorkspacePanel({ id: TEAM_WORKSPACE_PANEL, title: teamText.message("agentTeam"), icon: "Users", locations: ["workspace"], Component: avoidKeyboard(TeamWorkspacePanel) });
   const removePanel = client.addAgentPanel({ id: TEAM_PANEL, title: teamText.message("manageTeam"), icon: "Users", Component: avoidKeyboard(TeamManagementPanel) });
   let alive = true;
@@ -86,5 +87,5 @@ export function registerTeam(client: PluginClientContext): () => void {
       } else openFallback();
     }).catch(openFallback);
   });
-  return () => { alive = false; removeOpenPanel(); removeOpen(); void removePanel(); void removeWorkspacePanel(); void removeScreen(); void removeDirectoryItem(); void removeDirectory(); };
+  return () => { alive = false; removeOpenPanel(); removeOpen(); removeOpenDirectory(); void removePanel(); void removeWorkspacePanel(); void removeScreen(); void removeDirectoryItem(); void removeDirectory(); };
 }

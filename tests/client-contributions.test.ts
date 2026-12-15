@@ -24,7 +24,7 @@ function loadEntry(warnings: unknown[][] = []) {
   const badge = loadClient<Any>("client/worktree-badge-item.tsx", [], { react, globals, modules: { "./sidebar-strings": { sidebarText: message } } });
   const team = loadClient<Any>("client/team/index.tsx", [], {
     react, globals,
-    modules: { "./strings": { teamText: message }, "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null }, "./open-bus": { onOpenTeamScreen: () => () => undefined },
+    modules: { "./strings": { teamText: message }, "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null }, "./open-bus": { onOpenTeamScreen: () => () => undefined, onOpenTeamDirectory: () => () => undefined },
       "./directory": { TeamDirectoryScreen: () => null }, "./management-panel": { TeamManagementPanel: () => null }, "./panel-bus": { onOpenTeamPanel: () => () => undefined } },
   });
   const entry = loadClient<Any>("index.client.tsx", [], {
@@ -136,6 +136,7 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
 test("team menu opens its directory without a selected project or workspace, and clone routing preserves scope", () => {
   const { react } = createReact();
   let listener: ((target: Any) => void) | undefined;
+  let backListener: (() => void) | undefined;
   const team = loadClient<Any>("client/team/index.tsx", [], {
     react,
     modules: {
@@ -148,7 +149,10 @@ test("team menu opens its directory without a selected project or workspace, and
       "./strings": { teamText: message },
       "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
       "./directory": { TeamDirectoryScreen: () => null },
-      "./open-bus": { onOpenTeamScreen: (fn: Any) => { listener = fn; return () => { listener = undefined; }; } },
+      "./open-bus": {
+        onOpenTeamScreen: (fn: Any) => { listener = fn; return () => { listener = undefined; }; },
+        onOpenTeamDirectory: (fn: Any) => { backListener = fn; return () => { backListener = undefined; }; },
+      },
       "./management-panel": { TeamManagementPanel: () => null },
       "./panel-bus": { onOpenTeamPanel: () => () => undefined },
     },
@@ -165,8 +169,12 @@ test("team menu opens its directory without a selected project or workspace, and
   const cleanup = team.registerTeam(new Proxy(client, { get(target, key) {
     return key === "openScreen" ? (screen: Any) => opens.push(screen) : Reflect.get(target, key);
   } }));
+  // A team screen's back button opens the list.
+  backListener!();
+  assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory" }));
   listener!({ hostId: "host", projectId: "project", teamId: "source", clone: true });
   assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-create", params: { hostId: "host", projectId: "project", teamId: "source", clone: "true" } }));
   cleanup();
   assert.equal(listener, undefined);
+  assert.equal(backListener, undefined);
 });
