@@ -143,3 +143,33 @@ export function summarizeAutoCard(team: AutoTeam): { card: TeamCardSummary; acti
   return { card: { ...summary, recent: null, progress: null }, activity,
     failures: team.members.filter(s => s.status === "failed").length };
 }
+
+// ── Waiting for an answer ───────────────────────────────────────────────────────────────────────
+// A session is waiting for the user when Paseo says it has a permission request or a question
+// open ("blocked"); a planner that asked something counts too. Queued work is not waiting on anyone.
+
+/** Sessions of a team that wait for the user's answer now. */
+export function teamWaitingCount(team: { status: string; leader: { status: string } | null; planner: { status: string } | null; members: readonly { status: string }[] }): number {
+  if (["closed", "cancelled"].includes(team.status)) return 0;
+  return [team.planner, team.leader, ...team.members].filter(session => session?.status === "blocked").length;
+}
+
+/** The same for an automatic team. */
+export function autoWaitingCount(team: { leader: { status: string }; members: readonly { status: string }[] }): number {
+  return [team.leader, ...team.members].filter(session => session.status === "blocked").length;
+}
+
+export interface DirectoryTotals {
+  /** Sessions running now. */
+  running: number;
+  /** Sessions waiting for the user's answer. */
+  waiting: number;
+  /** Teams whose lead reported done. */
+  done: number;
+}
+
+/** What the summary at the top of the list counts, over the current teams. */
+export function directoryTotals(rows: readonly { running: number; waiting: number; done: boolean }[]): DirectoryTotals {
+  return rows.reduce((sum, row) => ({ running: sum.running + row.running, waiting: sum.waiting + row.waiting, done: sum.done + (row.done ? 1 : 0) }),
+    { running: 0, waiting: 0, done: 0 });
+}

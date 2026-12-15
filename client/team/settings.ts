@@ -27,3 +27,13 @@ export const teamMapSettings = defineSettings({
     view: z.enum(["auto", "compact", "detailed"]).default("auto"),
   }),
 });
+
+/** How the Agent Teams list shows current teams on this device: one map per project, or cards. */
+export const teamDirectorySettings = defineSettings({
+  id: "team-directory-preferences",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    view: z.enum(["map", "list"]).default("map"),
+  }),
+});
