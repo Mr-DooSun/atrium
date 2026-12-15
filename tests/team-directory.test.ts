@@ -396,21 +396,21 @@ test("map view: a panel per project with its map and a chip per team; waiting te
     const lead = { id: "lead", workspaceId: null, agentId: "agent-lead", status: "blocked" as const, ai, createdAt: now };
     h.setRecords([fixture("alpha", "p1", "active"), { ...fixture("beta", "p2", "active"), leader: lead }]);
     h.search(" "); // a blank search changes state, so the screen reads the new records
-    // No cards in map view: one panel per project, a chip per team.
+    // No cards in map view: one section per project, a row per team.
     assert.deepEqual(h.titles(), []);
     const panels = h.elements("ProjectPanel");
     assert.deepEqual(panels.map(panel => panel.props.name), ["One", "Two"]);
-    const chips = h.elements("TeamChip");
+    const chips = h.elements("TeamLine");
     assert.deepEqual(chips.map(chip => [chip.props.name, chip.props.waiting]), [["alpha", 0], ["beta", 1]]);
     // The summary counts the waiting session; its chip keeps only the teams that wait.
     const summary = h.elements("DirectorySummary")[0]!;
     assert.equal(summary.props.totals.waiting, 1);
     summary.props.onWaitingOnly(true);
-    assert.deepEqual(h.elements("TeamChip").map(chip => chip.props.name), ["beta"]);
-    // A chip opens its team.
+    assert.deepEqual(h.elements("TeamLine").map(chip => chip.props.name), ["beta"]);
+    // A row opens its team.
     const opened: unknown[] = [];
     const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
-    h.elements("TeamChip")[0]!.props.onPress();
+    h.elements("TeamLine")[0]!.props.onPress();
     stop();
     assert.equal((opened[0] as { teamId: string }).teamId, "beta");
     // The switch goes back to the cards.

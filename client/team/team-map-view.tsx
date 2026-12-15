@@ -15,7 +15,7 @@ import {
 } from "./team-map-logic";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
 import { teamText } from "./strings";
-import { ProviderGlyph } from "./map-look";
+import { MONO, ProviderGlyph } from "./map-look";
 
 /** One session (or unheld role) as the map shows it. */
 export type NodeGraphItem = MapItem & {
@@ -171,7 +171,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
           const lit = running.has(edge.childId);
           return <Appear key={"edge:" + edge.childId} fresh={changes.appear.has(edge.childId)} rise={false} passThrough
             style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
-            <LiveEdge segments={edge.segments} color={p.muted} endColor={child ? colorOf(child.node) : undefined} running={lit} animate={motion.flows.has(edge.childId)} />
+            <LiveEdge segments={edge.segments} color={lit ? p.running : p.muted} running={lit} animate={motion.flows.has(edge.childId)} />
           </Appear>;
         })}
         {/* Drawn in Tab order: branch by branch, parents first. */}
@@ -246,30 +246,34 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
   // One provider for the node: the item's, or the group's when all its members share it.
   const providers = new Set((group ? group.members : [item!]).map(member => member.provider ?? ""));
   const provider = providers.size === 1 ? [...providers][0] : "";
-  // The lead reads by weight, not by color: a heavier label on the selected surface.
+  // The lead is the tree's anchor: drawn inverted, foreground on background.
   const lead = !!item && item.parentId === null && !quiet;
+  const ink = lead ? p.background : quiet ? p.muted : p.foreground;
   return <Pressable testID="team-node" accessibilityRole="button" accessibilityLabel={words}
     accessibilityState={{ selected, ...(group ? { expanded: group.expanded } : {}) }} {...webState(selected, group ? group.expanded : undefined)}
     onPress={onPress} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: placement.height / 2, borderWidth: 1.5,
+    style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: RADIUS.sm, borderWidth: 1, overflow: "hidden",
       borderStyle: quiet && !selected ? "dashed" : "solid",
-      borderColor: selected ? p.foreground : focused ? p.running : quiet ? p.muted : lead ? p.muted : borderColor,
-      backgroundColor: pressed ? p.pressed : selected || hovered ? p.selected : quiet ? p.background : lead ? p.selected : p.hover,
-      flexDirection: "row", alignItems: "center", gap: SPACE.xs + 1, paddingLeft: SPACE.sm - 2, paddingRight: SPACE.sm,
+      borderColor: selected ? (lead ? p.running : p.foreground) : focused ? p.running : lead ? p.foreground : hovered ? p.muted : p.guide,
+      backgroundColor: lead ? p.foreground : pressed ? p.pressed : selected || hovered ? p.selected : quiet ? "transparent" : p.hover,
+      opacity: lead && (pressed || hovered) ? 0.88 : 1,
+      flexDirection: "row", alignItems: "center", gap: SPACE.xs + 2, paddingLeft: SPACE.sm + 2, paddingRight: SPACE.sm,
       ...(transition ? COLOR_TRANSITION : null) })}>
-    {group ? <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
-      {dots!.shown.map(member => <View key={member.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sessionTone(member.status, p) }} />)}
-      {dots!.more > 0 && <Text maxFontSizeMultiplier={1.2} style={{ color: p.muted, ...TYPE.caption }}>{"+" + dots!.more}</Text>}
+    {/* The role's color, as a bar down the left edge. */}
+    {!lead && !quiet && <View testID="team-node-role" pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, backgroundColor: borderColor }} />}
+    {group ? <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+      {dots!.shown.map(member => <View key={member.id} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: sessionTone(member.status, p) }} />)}
+      {dots!.more > 0 && <Text maxFontSizeMultiplier={1.2} style={{ color: p.muted, ...TYPE.caption, fontFamily: MONO }}>{"+" + dots!.more}</Text>}
     </View>
-      : item!.waiting ? <Icon name="CircleDashed" size={13} color={p.muted} />
+      : item!.waiting ? <Icon name="CircleDashed" size={12} color={p.muted} />
         : <LivePulse animate={false} flash={flash} flashKey={item!.status}>
-          <LiveDot color={item!.historical ? p.muted : sessionTone(item!.status, p)} running={item!.status === "running"} animate={spin} />
+          <LiveDot color={item!.historical ? p.muted : sessionTone(item!.status, p)} running={item!.status === "running"} animate={spin} size={12} />
         </LivePulse>}
-    {provider ? <ProviderGlyph provider={provider} p={p} size={12} /> : null}
-    <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: quiet ? p.muted : p.foreground, ...TYPE.meta, fontWeight: lead ? "700" : "600" }}>{label}</Text>
-    {group && <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flexShrink: 0, color: p.muted, ...TYPE.meta }}>{"×" + group.members.length}</Text>}
+    <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: ink, ...TYPE.meta, fontWeight: "600" }}>{label}</Text>
+    {group && <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flexShrink: 0, color: p.muted, ...TYPE.caption, fontFamily: MONO }}>{"×" + group.members.length}</Text>}
     {accessory}
+    {provider ? <ProviderGlyph provider={provider} p={p} size={12} color={lead ? p.background : undefined} /> : null}
     {group && <Icon name={group.expanded ? "ChevronLeft" : "ChevronRight"} size={12} color={p.muted} />}
   </Pressable>;
 }

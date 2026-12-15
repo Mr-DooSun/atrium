@@ -8,7 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette, roleColors } from "../theme";
 import { projectColor } from "../look";
 import { teamDirectorySettings } from "./settings";
-import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectPanel, TeamChip, tint, type DirectoryView } from "./directory-views";
+import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectPanel, TeamLine, tint, type DirectoryView } from "./directory-views";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
@@ -337,14 +337,14 @@ function Directory(props: PluginScreenProps) {
       {visible.map(renderRow)}
     </View>}
     {/* Map view: a panel per project with the one map of all its teams, then a chip per team. */}
-    {visible.length > 0 && filter !== "ended" && dirView === "map" && <View style={{ gap: SPACE.lg }}>
+    {visible.length > 0 && filter !== "ended" && dirView === "map" && <View style={{ gap: SPACE.xxl }}>
       {projectGroups.map(group => {
         const running = group.rows.reduce((n, row) => n + row.running, 0);
         const waiting = group.rows.reduce((n, row) => n + row.waiting, 0);
         return <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p} counts={<>
-          {waiting > 0 && <PanelCount label={t("waitingCount", { n: waiting })} color={p.warning} icon="MessageCircleQuestion" />}
-          {running > 0 && <PanelCount label={t("runningCount", { n: running })} color={p.muted} />}
-          <PanelCount label={t("projectTeamCount", { n: group.rows.length })} color={p.muted} />
+          {waiting > 0 && <PanelCount n={waiting} label={t("summaryWaiting")} color={p.warning} p={p} icon="MessageCircleQuestion" />}
+          {running > 0 && <PanelCount n={running} label={t("summaryRunning")} color={p.muted} p={p} />}
+          <PanelCount n={group.rows.length} label={t("projectTeams")} color={p.muted} p={p} />
           <ProviderStack counts={providerCounts(group.items)} p={p} />
         </>}>
           {group.items.length > 0 && <View testID="team-project-map">
@@ -356,11 +356,14 @@ function Directory(props: PluginScreenProps) {
                 if (row && !busy) openRow(row);
               }} />
           </View>}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.sm }}>
+          <View>
             {group.rows.map(row => {
               const tone = row.waiting ? p.warning : row.activity ? p[TEAM_ACTIVITY[row.activity].tone] : p.muted;
               const canOpen = !row.team || options.some(option => option.id === row.team!.projectId);
-              return <TeamChip key={row.id} name={row.name} tone={tone} waiting={row.waiting} done={row.done} p={p}
+              const own = group.items.filter(item => item.team.id === row.id);
+              return <TeamLine key={row.id} name={row.name} tone={tone} waiting={row.waiting} done={row.done} p={p}
+                members={own.filter(item => !item.waiting && !item.historical).length}
+                providers={<ProviderStack counts={providerCounts(own)} p={p} />}
                 disabled={!canOpen || busy} onPress={() => openRow(row)} />;
             })}
           </View>
