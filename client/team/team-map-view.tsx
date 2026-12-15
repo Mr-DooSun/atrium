@@ -62,8 +62,10 @@ function stateCounts(members: readonly NodeGraphItem[]): string {
  * when that would make the nodes too small to read. Below 520px it runs top to bottom, and where even
  * that does not fit it shows `fallback` (the compact rows). Same-role siblings are one "role ×N" node;
  * pressing it opens or closes it and calls `onOpen` with it. */
-export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback }: {
+export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, leadColor }: {
   items: readonly T[]; p: Palette;
+  /** The leads' hue (the project's color on the Agent Teams list); the foreground when absent. */
+  leadColor?: string;
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
   /** A node was pressed (or Enter on it): show its details. */
@@ -169,7 +171,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
           const lit = running.has(edge.childId);
           return <Appear key={"edge:" + edge.childId} fresh={changes.appear.has(edge.childId)} rise={false} passThrough
             style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
-            <LiveEdge segments={edge.segments} color={alpha(p.foreground, 0.5)} endColor={child ? colorOf(child.node) : undefined} running={lit} animate={motion.flows.has(edge.childId)} />
+            <LiveEdge segments={edge.segments} color={alpha(leadColor ?? p.foreground, 0.85)} endColor={child ? colorOf(child.node) : undefined} running={lit} animate={motion.flows.has(edge.childId)} />
           </Appear>;
         })}
         {/* Drawn in Tab order: branch by branch, parents first. */}
@@ -178,7 +180,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
           return <Appear key={node.id} fresh={changes.appear.has(node.id)}
             style={{ position: "absolute", left: placement.x, top: placement.y, width: placement.width + (placement.mark?.width ?? 0), height: placement.height }}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <GraphPill node={node} placement={placement} p={p} borderColor={colorOf(node)} selected={isSelected(node)}
+              <GraphPill node={node} placement={placement} p={p} borderColor={colorOf(node)} leadColor={leadColor} selected={isSelected(node)}
                 spin={motion.pulses.has(node.id)} flash={changes.flash.has(node.id)} transition={!reduced}
                 accessory={node.kind === "item" ? accessory?.(node.item) : null}
                 onFocus={() => reveal(placement)}
@@ -221,9 +223,9 @@ function SubagentMark({ count, p, width }: { count: number; p: Palette; width: n
 /** A pill: the state dot (or dots, for a role group), the label on one line, and for a group "×N" and
  * a chevron. Its size never changes with its state: the border is always 2px and only colors change.
  * Selected: foreground border and the selected background, never the running color. */
-function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, selected, spin, flash, transition, accessory, onFocus, onPress }: {
+function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, leadColor, selected, spin, flash, transition, accessory, onFocus, onPress }: {
   node: MapNode<T>; placement: MapPlacement; p: Palette;
-  borderColor: string; selected: boolean;
+  borderColor: string; leadColor?: string; selected: boolean;
   /** Its running ring turns (within the map's motion budget). */
   spin: boolean;
   /** It just arrived in a state that needs attention: the dot brightens twice. */
@@ -247,9 +249,9 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
   const lead = !!item && item.parentId === null && !quiet;
   const running = item ? item.status === "running" : group!.members.some(member => member.status === "running");
   // The role's color tints the glass; the lead is drawn in the foreground, a step brighter.
-  const hue = lead ? p.foreground : borderColor;
-  const edge = selected ? p.foreground : focused ? p.running : quiet ? alpha(p.muted, 0.6) : alpha(hue, hovered ? 0.95 : lead ? 0.55 : 0.7);
-  const fill = quiet ? alpha(p.background, 0.6) : alpha(hue, lead ? 0.1 : 0.12);
+  const hue = lead ? leadColor ?? p.foreground : borderColor;
+  const edge = selected ? p.foreground : focused ? p.running : quiet ? alpha(p.muted, 0.6) : alpha(hue, hovered ? 1 : lead && !leadColor ? 0.55 : 0.8);
+  const fill = quiet ? alpha(p.background, 0.6) : alpha(hue, lead ? 0.16 : 0.14);
   return <Pressable testID="team-node" accessibilityRole="button" accessibilityLabel={words}
     accessibilityState={{ selected, ...(group ? { expanded: group.expanded } : {}) }} {...webState(selected, group ? group.expanded : undefined)}
     onPress={onPress} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
