@@ -1,7 +1,7 @@
 // One map per project in the Agent Teams list (client/team/project-map-logic.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectMapItems, projectMapTeamOf } from "../client/team/project-map-logic.ts";
+import { projectMapItems, projectMapTeamOf, providerCounts, providerFamily } from "../client/team/project-map-logic.ts";
 import { groupMapItems, layoutMap } from "../client/team/team-map-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
@@ -55,4 +55,15 @@ test("a pressed node opens its own team; roles keep their team's color", () => {
   assert.deepEqual(projectMapTeamOf({ kind: "item", item: reviewer }), { kind: "team", id: "alpha" });
   assert.equal(items.find(item => item.parentId === null)!.roleColor, null, "a lead draws the neutral color");
   assert.deepEqual(projectMapItems([], [], [], words), []);
+});
+
+test("nodes carry their provider, and a project counts its live sessions per provider family", () => {
+  const withProvider = (id: string) => ({ ...auto(id), leader: { ...auto(id).leader, provider: "claude-pb1" } as AutoSession });
+  const items = projectMapItems([{ team: team("alpha", [member("a")]), name: "Alpha" }], [{ auto: withProvider("auto-1"), name: "Auto" }], ["red"], words);
+  assert.deepEqual(items.map(item => item.provider ?? null), ["codex", "codex", "claude-pb1", null]);
+  assert.equal(providerFamily("claude-pb1"), "claude");
+  assert.equal(providerFamily("my-custom"), "my-custom", "an unknown profile keeps its whole name");
+  // Roles nobody holds and ended ancestors are not running anywhere.
+  assert.deepEqual(providerCounts([...items, { provider: "codex", waiting: true }, { provider: "claude", historical: true }]),
+    [{ provider: "codex", n: 2 }, { provider: "claude", n: 1 }]);
 });

@@ -284,7 +284,8 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
   }).map(item => ({ ...item,
     label: item.kind === "leader" ? t("leader") : item.role?.name ?? t("role"),
     statusLabel: item.entry ? t(TEAM_SESSION_STATUS[item.entry.session.status]) : t("waitingRole"),
-    roleColor: item.kind === "leader" ? null : roleColor(item.role?.id) }));
+    roleColor: item.kind === "leader" ? null : roleColor(item.role?.id),
+    provider: item.entry?.session.ai.providerId ?? item.role?.ai.providerId ?? null }));
   const isSelected = (node: MapNode<TeamGraphItem>) => {
     if (!selected) return false;
     if (node.kind === "group") return selected.kind === "role" ? node.groupKey === selected.id

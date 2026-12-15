@@ -2,7 +2,7 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { backgroundCount, runningSubagentCount, summaryForAgent, type SubagentMap } from "../subagent-rows-logic";
 
 type Snapshot = Pick<PluginAgentSnapshot, "id" | "hostId" | "workspaceId" | "title" | "labels" | "metadata" |
-  "status" | "attentionReason" | "background" | "backgroundWork" | "updatedAt" | "parentAgentId"> & {
+  "status" | "attentionReason" | "background" | "backgroundWork" | "updatedAt" | "parentAgentId"> & Partial<Pick<PluginAgentSnapshot, "provider">> & {
     parentAgent: { hostId: string; id: string } | null;
     archivedAt?: string | null; // useAgents already omits archived sessions.
   };
@@ -17,8 +17,10 @@ export function autoAgentSnapshot(agent: Snapshot) {
   const title = agent.title?.trim() || "";
   const status = agent.attentionReason === "permission" ? "blocked" : agent.status === "error" ? "failed" :
     agent.status === "running" || agent.status === "initializing" ? "running" : "idle";
+  // The provider profile, for its mark on the map; absent on snapshots that do not say.
+  const provider: string | undefined = agent.provider || undefined;
   return { hostId, id, workspaceId, title, role: labels.role?.trim() || title, parentId: parentAgent?.id ?? null,
-    status, updatedAt, backgroundCount: backgroundCount(agent) } as const;
+    status, updatedAt, backgroundCount: backgroundCount(agent), ...(provider ? { provider } : {}) } as const;
 }
 
 export type AutoAgent = NonNullable<ReturnType<typeof autoAgentSnapshot>>;

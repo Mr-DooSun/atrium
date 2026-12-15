@@ -27,6 +27,7 @@ import { TeamBackgroundWorkCount, useShownBackgroundCounts } from "./background-
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
+import { providerCounts, ProviderStack } from "./map-look";
 
 const categories = ["all", "ended"] as const;
 type Filter = typeof categories[number];
@@ -356,6 +357,7 @@ function Directory(props: PluginScreenProps) {
           {waiting > 0 && <CountPill label={t("waitingCount", { n: waiting })} color={p.warning} p={p} icon="MessageCircleQuestion" />}
           {running > 0 && <CountPill label={t("runningCount", { n: running })} color={p.running} p={p} />}
           <CountPill label={t("projectTeamCount", { n: group.rows.length })} color={p.muted} p={p} icon="Users" />
+          <ProviderStack counts={providerCounts(group.items)} p={p} />
         </>}>
           {group.items.length > 0 && <View testID="team-project-map">
             <NodeGraph<ProjectMapItem> items={group.items} p={p} isSelected={() => false} fallback={null}

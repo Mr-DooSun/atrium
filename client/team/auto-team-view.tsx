@@ -50,7 +50,7 @@ function AutoOperations({ team, p, navigation }: Pick<Props, "p" | "navigation">
     return { id: session.id, parentId: session.parentId, groupKey: role, status: session.status, session,
       label: session.depth ? session.role || t("archiveUntitledSession") : t("leader"),
       statusLabel: t(TEAM_SESSION_STATUS[session.status]), roleColor: slot === undefined ? null : colors[slot] ?? null,
-      subagents: session.subagentCount };
+      subagents: session.subagentCount, provider: session.provider };
   });
   const { view, chooseView } = useMapView(items.length);
   const { activity } = summarizeAutoCard(team);

@@ -6,6 +6,7 @@ import type { AutoTeam } from "./auto-team-logic";
 import { teamGraph, teamMapItems, teamRoleColorSlots } from "./dashboard-logic";
 import { roleColorSlots } from "./team-map-logic";
 import type { NodeGraphItem } from "./team-map-view";
+import { providerMark } from "../provider-icons";
 
 /** Which team a node belongs to, so pressing it opens that team. */
 export type ProjectMapTeam = { kind: "team"; id: string } | { kind: "auto"; id: string };
@@ -52,6 +53,7 @@ export function projectMapItems(
         label: item.kind === "leader" ? words.teamName({ name }) : item.role?.name ?? words.role,
         statusLabel: item.kind === "waiting" ? words.waiting : words.status(item.status),
         roleColor: slot === undefined ? null : colors[slot % colors.length] ?? null,
+        provider: item.entry?.session.ai.providerId ?? item.role?.ai.providerId ?? null,
         team: owner,
       });
     }
@@ -71,6 +73,7 @@ export function projectMapItems(
         label: session === auto.leader ? words.teamName({ name }) : role ?? words.role,
         statusLabel: words.status(session.status),
         roleColor: slot === undefined ? null : colors[slot % colors.length] ?? null,
+        provider: session.provider,
         team: owner,
       });
     }
@@ -81,4 +84,21 @@ export function projectMapItems(
 /** The team a pressed node (or a "role ×N" group of one team's members) belongs to. */
 export function projectMapTeamOf(node: { kind: "item"; item: ProjectMapItem } | { kind: "group"; members: readonly ProjectMapItem[] }): ProjectMapTeam | null {
   return node.kind === "item" ? node.item.team : node.members[0]?.team ?? null;
+}
+
+/** The short name of a provider profile for counts: "claude-pb1" reads "claude". */
+export function providerFamily(provider: string): string {
+  const id = provider.toLowerCase();
+  return providerMark(id) ? id.split(/[-_/.:\s]/)[0] : id;
+}
+
+/** How many live sessions run on each provider family, most first. */
+export function providerCounts(items: readonly { provider?: string | null; waiting?: boolean; historical?: boolean }[]): { provider: string; n: number }[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (!item.provider || item.waiting || item.historical) continue;
+    const family = providerFamily(item.provider);
+    counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
+  return [...counts].map(([provider, n]) => ({ provider, n })).sort((a, b) => b.n - a.n || a.provider.localeCompare(b.provider));
 }
