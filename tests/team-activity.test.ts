@@ -29,7 +29,8 @@ test("team activity distinguishes generation, working, genuine input requests, a
   assert.equal(status.teamActivity(active("idle")), "idle");
   assert.equal(status.teamActivity({ ...active("running"), status: "completion-pending" }), "working");
   assert.equal(status.teamActivity({ ...active("blocked"), status: "completion-pending" }), "reply");
-  assert.equal(status.teamActivity({ ...active("idle"), status: "completion-pending" }), "approval");
+  // A finished report is news, not a choice the user must make: not "awaiting approval".
+  assert.equal(status.teamActivity({ ...active("idle"), status: "completion-pending" }), "done");
   assert.equal(status.teamStatusLabel({ ...active("running"), status: "completion-pending" }), "statusWorking");
   assert.equal(status.teamActivity({ ...active("running"), status: "closed" }), null);
   assert.equal(status.teamActivity({ ...active("running"), status: "cancelled" }), null);
@@ -43,8 +44,8 @@ test("sidebar counts every activity once for the selected host and omits ended t
     { ...active("idle"), status: "completion-pending" as const }, { ...active("running"), status: "closed" as const },
     { ...active("blocked"), hostId: "other" }, draft].map((record, i) => ({ ...record, id: `team-${i}` }));
   assert.deepEqual(status.summarizeTeamActivity(records, "host"), [
-    { activity: "reply", count: 1 }, { activity: "approval", count: 1 },
-    { activity: "generating", count: 1 }, { activity: "working", count: 2 },
+    { activity: "reply", count: 1 }, { activity: "generating", count: 1 },
+    { activity: "working", count: 2 }, { activity: "done", count: 1 },
   ]);
   assert.deepEqual(status.summarizeTeamActivity(records, "other"), [{ activity: "reply", count: 1 }]);
 });
@@ -135,4 +136,12 @@ test("sidebar badge and member failures read only persisted records, even when a
   records.pop();
   h.update(props);
   assert.equal(h.tree().props.trailing, undefined);
+});
+
+test("a finished team never takes the badge from a real request, and a plan waiting for a go-ahead is the only approval", () => {
+  assert.deepEqual(status.topTeamActivity([{ activity: "done", count: 1 }, { activity: "approval", count: 1 }]), { activity: "approval", count: 1 });
+  assert.deepEqual(status.topTeamActivity([{ activity: "done", count: 2 }, { activity: "working", count: 1 }]), { activity: "working", count: 1 });
+  assert.deepEqual(status.topTeamActivity([{ activity: "done", count: 2 }]), { activity: "done", count: 2 });
+  assert.equal(status.TEAM_ACTIVITY.done.label, "statusCompletionPending");
+  assert.equal(status.TEAM_ACTIVITY.done.tone, "success");
 });

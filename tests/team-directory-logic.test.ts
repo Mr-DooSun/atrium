@@ -9,7 +9,7 @@ test("quiet states keep to their mark; attention states and cancelled teams get 
   assert.equal(directoryStatusNeedsWords("idle", false, false), false);
   assert.equal(directoryStatusNeedsWords("working", false, false), false);
   assert.equal(directoryStatusNeedsWords(null, false, false), false);
-  for (const activity of ["reply", "approval", "error", "generating", "paused", "closing"] as const) {
+  for (const activity of ["reply", "approval", "done", "error", "generating", "paused", "closing"] as const) {
     assert.equal(directoryStatusNeedsWords(activity, false, false), true, activity);
   }
   assert.equal(directoryStatusNeedsWords(null, true, false), false);

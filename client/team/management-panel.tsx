@@ -41,7 +41,7 @@ function Heading({ children, p }: { children: string; p: Palette }) {
 }
 
 function Detail({ label, value, p }: { label: string; value: string; p: Palette }) {
-  return <View style={{ gap: 3, paddingVertical: 4 }}>
+  return <View style={{ gap: 4, paddingVertical: 4 }}>
     <Text style={{ color: p.muted, fontSize: 12 }}>{label}</Text>
     <Text selectable style={{ color: p.foreground, fontSize: 14, lineHeight: 20 }}>{value}</Text>
   </View>;
@@ -54,13 +54,13 @@ function Disclosure({ label, expanded, onPress, p, children, icon }: {
   return <View style={{ borderTopColor: p.guide, borderTopWidth: 1 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={onPress}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1,
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1,
         borderColor: focused ? p.running : "transparent", backgroundColor: pressed ? p.pressed : "transparent" })}>
       {icon && <Icon name={icon} size={16} color={p.muted} />}
       <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13, flex: 1 }}>{label}</Text>
       <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
     </Pressable>
-    {expanded && <View style={{ gap: 12, paddingHorizontal: 8, paddingTop: 4, paddingBottom: 14 }}>{children}</View>}
+    {expanded && <View style={{ gap: 12, paddingHorizontal: 8, paddingTop: 4, paddingBottom: 16 }}>{children}</View>}
   </View>;
 }
 
@@ -74,7 +74,7 @@ function AiSummary({ ai, p, providers }: { ai: AiSelection; p: Palette; provider
 function TeamConfigurationSummary({ team, p, providers }: { team: TeamRecord; p: Palette; providers?: readonly TeamProvider[] }) {
   const { t } = useTranslation(teamText);
   return <View style={{ gap: 12 }}>
-    <View style={{ gap: 5 }}>
+    <View style={{ gap: 4 }}>
       <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>{t("leader")}</Text>
       <AiSummary ai={team.composition.leaderAi} p={p} providers={providers} />
       {team.composition.leaderInstructions && <Detail label={t("instructions")} value={team.composition.leaderInstructions} p={p} />}
@@ -144,7 +144,7 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onO
   };
   // Its title is the details panel's or sheet's own title.
   return <View style={{ gap: 16 }}>
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 8 }}>
       <SessionStatus status={session.status} p={p} />
       <SessionAi team={team} session={session} p={p} providers={providers} />
     </View>
@@ -362,9 +362,11 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   };
   const select = (next: MapSelection) => setSelection(next);
   const openLeader = team.leader && sessionControlAvailability(team, { kind: "leader", session: team.leader }).open && navigation;
+  /** The filled button next to the lead's chat, when there is one: sign-off, retry closing, resume. */
+  const mainAction = !!(controls.close && (completion || team.status === "closing")) || !!controls.resume;
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
-  const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" ? p.success :
-    completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
+  const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" || completion ? p.success :
+    team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   const inspecting = confirm === null && (selectedSession !== undefined || selectedRole !== undefined);
   const sessionTitle = (entry: TeamSessionEntry) => entry.kind === "member"
     ? team.composition.roles.find(({ id }) => id === entry.session.roleId)?.name ?? t("role")
@@ -440,7 +442,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       {/* One line: the team's state, then how many sessions are in each state (no zero counts). */}
       <View accessible accessibilityLabel={[t("executionState"), t(teamStatusLabel(team)), ...stateSummary.map(({ status, count }) => t(TEAM_SESSION_STATUS[status]) + " " + count)].join(" · ")}
         style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE.sm, rowGap: SPACE.xxs }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {finishing === "running" ? <StatusRing color={p.running} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: titleColor }} />}
           <Text style={{ color: p.foreground, ...TYPE.meta, fontWeight: "600" }}>{t(teamStatusLabel(team))}</Text>
         </View>
@@ -454,7 +456,11 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         {controls.close && completion ? <Action label={t("confirmCompletion")} p={p} primary disabled={locked} onPress={close} />
           : controls.close && team.status === "closing" ? <Action label={t("retryClosing")} p={p} primary disabled={locked} onPress={close} />
           : controls.resume ? <Action label={t("resumeTeam")} p={p} primary disabled={locked} onPress={() => execute("resume")} />
-          : openLeader ? <Action label={t("openConversation")} p={p} primary onPress={() => {
+          : null}
+        {/* The lead's chat stays one press away whatever the main action is (a finished team's
+            report, a paused team): primary only when there is nothing else to do. */}
+        {openLeader ? <Action label={t("openLeaderConversation")} p={p} primary={!mainAction}
+          onPress={() => {
             if (team.leader?.agentId) navigation.openAgent({ agentId: team.leader.agentId, serverId: team.hostId });
           }} /> : null}
         {/* Every other team action, the dangerous one last (standards §3). */}
@@ -470,11 +476,11 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       {error && !inspecting && <Note p={p} error>{t(error)}</Note>}
       {busy && !inspecting && <Note p={p}>{t("operationPending")}</Note>}
       {team.status === "paused" && <Note p={p}>{t("pausedHint")}</Note>}
-      {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, padding: SPACE.md, gap: 6 }}>
+      {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, padding: SPACE.md, gap: 8 }}>
         <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />
       </View>}
       {finishing && <Note p={p}>{t("completionStillWorking")}</Note>}
-      {team.completionReport !== null && <View style={{ borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: RADIUS.lg, padding: SPACE.md }}>
+      {team.completionReport !== null && <View style={{ marginTop: SPACE.sm, borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: RADIUS.lg, padding: SPACE.md }}>
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}
     </View>
@@ -506,7 +512,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         {historyExpanded && map.history.map(entry => <Pressable key={entry.session.id} accessibilityRole="button"
           accessibilityLabel={(entry.session.launchTitle ?? sessionTitle(entry)) + " · " + t(TEAM_SESSION_STATUS[entry.session.status])}
           onPress={() => select({ kind: "session", id: entry.session.id })}
-          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, padding: 8, minHeight: 44,
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, padding: 8, minHeight: 44,
             borderRadius: 8, backgroundColor: pressed ? p.pressed : p.hover })}>
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={{ color: p.foreground, fontWeight: "600", fontSize: 13 }}>{entry.session.launchTitle ?? sessionTitle(entry)}</Text>

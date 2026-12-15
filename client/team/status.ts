@@ -38,13 +38,16 @@ export const TEAM_DISPLAY_STATUS = {
 } as const satisfies Record<import("../../shared/team/view").TeamDisplayState, string>;
 
 /** Compact, host-scoped activity for the directory and its sidebar entry. A genuinely
- * blocked session is waiting for input; idle sessions and unassigned roles are not. */
+ * blocked session is waiting for input; idle sessions and unassigned roles are not.
+ * "approval" is only a plan waiting for the user's go-ahead, a real choice. A lead's finished
+ * report is "done": nothing is stuck on the user, so it reads as news, not as a request. */
 export const TEAM_ACTIVITY = {
   reply: { label: "statusAwaitingReply", tone: "warning" },
   approval: { label: "statusAwaitingApproval", tone: "warning" },
   error: { label: "sessionFailed", tone: "danger" },
   generating: { label: "statusGenerating", tone: "running" },
   working: { label: "statusWorking", tone: "running" },
+  done: { label: "statusCompletionPending", tone: "success" },
   closing: { label: "statusClosing", tone: "running" },
   paused: { label: "statusPaused", tone: "muted" },
   idle: { label: "sessionIdle", tone: "muted" },
@@ -60,7 +63,7 @@ export function teamActivity(team: TeamRecord): TeamActivity | null {
   switch (teamDisplayState(team)) {
     case "blocked": return "reply";
     case "error": return "error";
-    case "completion-pending": return "approval";
+    case "completion-pending": return "done";
     case "running": return team.status === "starting" ? "generating" : "working";
     case "closing": return "closing";
     case "paused": return "paused";
@@ -92,7 +95,7 @@ type TeamBadge = keyof typeof TEAM_BADGE;
 
 /** Which activity speaks for all teams when only one fits (docs/design/ui-ux-standards.md §5.2).
  * Idle never takes the badge: a quiet sidebar means nothing needs the user. */
-export const TEAM_ACTIVITY_PRIORITY = ["error", "reply", "approval", "memberFailures", "generating", "working", "closing", "paused"] as const satisfies readonly TeamBadge[];
+export const TEAM_ACTIVITY_PRIORITY = ["error", "reply", "approval", "memberFailures", "generating", "working", "done", "closing", "paused"] as const satisfies readonly TeamBadge[];
 
 export function topTeamActivity(summary: readonly { activity: TeamActivity; count: number }[], failedMembers = 0): { activity: TeamBadge; count: number } | null {
   for (const activity of TEAM_ACTIVITY_PRIORITY) {

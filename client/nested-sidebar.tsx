@@ -1134,7 +1134,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     {devLabel && reordering ? (
       <Text
         accessibilityRole="header"
-        style={{ color: p.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 12, paddingVertical: 6 }}
+        style={{ color: p.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 12, paddingVertical: 8 }}
       >
         {devLabel}
       </Text>
@@ -1268,7 +1268,7 @@ function FoldBar({
   const quiet = ({ pressed }: { pressed: boolean }) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: 6,
+    gap: 4,
     height: 24,
     paddingHorizontal: 8,
     borderRadius: 6,
@@ -1324,9 +1324,9 @@ function FoldBar({
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
-              gap: 10,
-              paddingHorizontal: 10,
-              paddingVertical: 10,
+              gap: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 12,
               borderRadius: 8,
               backgroundColor: pressed ? p.pressed : "transparent",
               opacity: canSetDefault ? 1 : 0.4,
@@ -1447,11 +1447,11 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
             onLongPress={ctx.compact && !ctx.reordering ? onEdit : undefined}
             style={({ pressed }) => ({
               minHeight: 44, borderTopLeftRadius: 9, borderTopRightRadius: 9, borderBottomLeftRadius: open || ctx.reordering ? 0 : 9, borderBottomRightRadius: open || ctx.reordering ? 0 : 9, paddingHorizontal: 8, paddingRight: ctx.reordering ? 64 : 38,
-              flexDirection: "row", alignItems: "center", gap: 7,
+              flexDirection: "row", alignItems: "center", gap: 8,
               backgroundColor: dropping ? `${accent}65` : pressed || hovered ? `${accent}35` : `${accent}25`,
             })}>
             <Icon name={ctx.reordering && !empty ? "GripVertical" : open ? "ChevronDown" : "ChevronRight"} size={15} color={accent} />
-            <View style={{ width: 25, height: 25, borderRadius: 6, backgroundColor: `${accent}35`, alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: 24, height: 24, borderRadius: 6, backgroundColor: `${accent}35`, alignItems: "center", justifyContent: "center" }}>
               <Icon name="Folder" size={16} color={accent} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -1460,11 +1460,11 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
             </View>
             {!open && count > 0 ? <Text style={{ fontSize: 12, color: p.foreground }}>{count}</Text> : null}
             {!open && status !== "done" ? <StatusMark bucket={status} p={p} /> : null}
-            <View style={{ backgroundColor: `${accent}35`, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 2 }}>
+            <View style={{ backgroundColor: `${accent}35`, borderRadius: 6, paddingHorizontal: 4, paddingVertical: 2 }}>
               <Text style={{ color: p.foreground, fontSize: 11, fontWeight: "600" }}>{unit.blocks.length}</Text>
             </View>
           </Pressable>
-          {ctx.reordering ? <View style={{ position: "absolute", right: 5, top: 10, flexDirection: "row", gap: 2 }}>
+          {ctx.reordering ? <View style={{ position: "absolute", right: 4, top: 10, flexDirection: "row", gap: 2 }}>
             <MoveButton up disabled={empty || index === 0} onPress={() => ctx.moveProject(unit.key, -1)} p={p} />
             <MoveButton up={false} disabled={empty || index >= last} onPress={() => ctx.moveProject(unit.key, 1)} p={p} />
           </View> : <Pressable accessibilityRole="button" accessibilityLabel={t("projectGroupEdit")} onPress={ctx.guard(onEdit)} hitSlop={6}

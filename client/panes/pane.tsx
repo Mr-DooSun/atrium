@@ -216,9 +216,9 @@ export const Pane = memo(function Pane({
           overflow: "hidden",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
           {reorder ? <DragGrip agent={agent} handlers={reorder} label={first && band ? t("dragFamily") : t("drag")} p={p} /> : null}
-          <View style={{ paddingLeft: Math.min(link.depth, 4) * 6 }}>
+          <View style={{ paddingLeft: Math.min(link.depth, 4) * 8 }}>
             {gone ? (
               <View style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}>
                 <Icon name="Archive" size={13} color={p.muted} />
@@ -659,7 +659,7 @@ function LiveBody({
   return (
     <>
         {banner ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8 }}>
             <Text style={{ flex: 1, color: banner === "reconnecting" ? p.muted : p.danger, fontSize: 12 }}>{t(banner)}</Text>
             {banner === "reconnecting" ? null : <TextButton label={t("retry")} onPress={onRetry} p={p} />}
           </View>
@@ -701,7 +701,7 @@ function LiveBody({
             onEndReachedThreshold={0.5}
             initialNumToRender={20}
             windowSize={7}
-            contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 8 }}
+            contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}
             ListFooterComponent={
               loadingOlder ? (
                 <View style={{ paddingVertical: 8, alignItems: "center" }}>
@@ -730,7 +730,7 @@ function TextButton({ label, onPress, p }: { label: string; onPress(): void; p: 
       accessibilityRole="button"
       onPress={onPress}
       hitSlop={4}
-      style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}
+      style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}
     >
       <Text style={{ color: p.foreground, fontSize: 11, fontWeight: "600" }}>{label}</Text>
     </Pressable>
@@ -749,7 +749,7 @@ function PermissionBanner({ onOpen, p }: { onOpen(): void; p: Palette }) {
   return (
     <View
       accessibilityRole="alert"
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: p.guide }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}
     >
       <Icon name="CircleAlert" size={14} color={p.warning} />
       <Text style={{ flex: 1, color: p.foreground, fontSize: 12, lineHeight: 17 }}>{t("permissionWaiting")}</Text>
@@ -764,7 +764,7 @@ function HostRefusedBanner({ onOpen, onDismiss, p }: { onOpen(): void; onDismiss
   return (
     <View
       accessibilityRole="alert"
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: p.guide }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}
     >
       <Icon name="ServerOff" size={14} color={p.warning} />
       <Text style={{ flex: 1, color: p.foreground, fontSize: 12, lineHeight: 17 }}>{t("hostRefused")}</Text>
@@ -780,7 +780,7 @@ function GoneNotice({ reason, p }: { reason: UnavailableReason; p: Palette }) {
   return (
     <View
       accessibilityRole="text"
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 10, borderTopWidth: 1, borderTopColor: p.guide }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderTopWidth: 1, borderTopColor: p.guide }}
     >
       <Icon name="Archive" size={14} color={p.muted} />
       <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 17 }}>
@@ -878,7 +878,7 @@ function Composer({
   };
 
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6, padding: 8, borderTopWidth: 1, borderTopColor: p.guide }}>
+    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: p.guide }}>
       <TextInput
         testID="atrium-pane-composer"
         multiline
@@ -891,10 +891,10 @@ function Composer({
         accessibilityLabel={t("composerPlaceholder")}
         style={{
           flex: 1,
-          minHeight: 34,
+          minHeight: 36,
           maxHeight: 120,
-          paddingHorizontal: 10,
-          paddingVertical: 7,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
           borderRadius: 8,
           borderWidth: 1,
           borderColor: p.guide,

@@ -122,7 +122,7 @@ function SubagentLine({
         marginBottom: ROW.gap,
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
         backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent",
       })}
     >
