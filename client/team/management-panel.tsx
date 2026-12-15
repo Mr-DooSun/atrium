@@ -362,9 +362,11 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   };
   const select = (next: MapSelection) => setSelection(next);
   const openLeader = team.leader && sessionControlAvailability(team, { kind: "leader", session: team.leader }).open && navigation;
+  /** The filled button next to the lead's chat, when there is one: sign-off, retry closing, resume. */
+  const mainAction = !!(controls.close && (completion || team.status === "closing")) || !!controls.resume;
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
-  const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" ? p.success :
-    completion || team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
+  const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" || completion ? p.success :
+    team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   const inspecting = confirm === null && (selectedSession !== undefined || selectedRole !== undefined);
   const sessionTitle = (entry: TeamSessionEntry) => entry.kind === "member"
     ? team.composition.roles.find(({ id }) => id === entry.session.roleId)?.name ?? t("role")
@@ -454,7 +456,11 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         {controls.close && completion ? <Action label={t("confirmCompletion")} p={p} primary disabled={locked} onPress={close} />
           : controls.close && team.status === "closing" ? <Action label={t("retryClosing")} p={p} primary disabled={locked} onPress={close} />
           : controls.resume ? <Action label={t("resumeTeam")} p={p} primary disabled={locked} onPress={() => execute("resume")} />
-          : openLeader ? <Action label={t("openConversation")} p={p} primary onPress={() => {
+          : null}
+        {/* The lead's chat stays one press away whatever the main action is (a finished team's
+            report, a paused team): primary only when there is nothing else to do. */}
+        {openLeader ? <Action label={t("openLeaderConversation")} p={p} primary={!mainAction}
+          onPress={() => {
             if (team.leader?.agentId) navigation.openAgent({ agentId: team.leader.agentId, serverId: team.hostId });
           }} /> : null}
         {/* Every other team action, the dangerous one last (standards §3). */}

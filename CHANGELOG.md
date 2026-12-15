@@ -8,6 +8,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Stop counting a team whose lead reported it done as "Awaiting approval". The sidebar and team list now show it in green as "Reported done", after anything that still needs you. "Awaiting approval" is kept for a team plan waiting for your go-ahead, and "Awaiting reply" for a member waiting on a permission or question.
+- Keep "Open lead conversation" on the team screen next to the main action, so the lead's chat stays reachable when the team is done or paused.
+
 ### Added
 
 - Open a running subagent in a live, read-only panel inside its parent's pane. It has no message box, shows what the subagent says and does, and closes a few seconds after the subagent finishes unless you keep it open. A failed subagent's panel stays until you close it.
