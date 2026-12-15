@@ -10,7 +10,7 @@ import type { Palette } from "../theme";
 import { RADIUS, SPACE, TYPE } from "../tokens";
 import { mapMotion, motionChanges, sessionTone, statusDots, MOTION_MS } from "./dashboard-logic";
 import {
-  canvasFit, clampCamera, fitMap, groupMapItems, plainFit, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
+  canvasFit, clampCamera, fitMap, groupMapItems, MAP_CANVAS, MAP_REGION, plainFit, regionLayout, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
   type CanvasFit, type MapBox, type MapCamera, type MapItem, type MapNode, type MapPlacement,
 } from "./team-map-logic";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
@@ -71,13 +71,16 @@ function stateCounts(members: readonly NodeGraphItem[]): string {
  * when that would make the nodes too small to read. Below 520px it runs top to bottom, and where even
  * that does not fit it shows `fallback` (the compact rows). Same-role siblings are one "role ×N" node;
  * pressing it opens or closes it and calls `onOpen` with it. */
-export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, bare = false, canvas = false }: {
+export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, bare = false, canvas = false, regions }: {
   items: readonly T[]; p: Palette;
   /** No frame of its own: the map sits straight in a panel that already has one. */
   bare?: boolean;
   /** A canvas: a grid behind the map, zoom and drag always on (Ctrl or pinch with the wheel zooms on
    * the web), and every role group starts open. */
   canvas?: boolean;
+  /** Areas of one map: each item's area, and what an area shows in its name band and its color.
+   * Items of one area should come together in `items`. */
+  regions?: { of(item: T): string; color(key: string): string; label(key: string): ReactNode };
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
   /** A node was pressed (or Enter on it): show its details. */
@@ -104,7 +107,13 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const frame = canvas ? 0 : bare ? 0 : FRAME;
   const inner = Math.max(0, width - 2 * (frame + (canvas || !bare ? 1 : 0)));
   const room = Math.max(MIN_BOX, Math.round(window.height * BOX_SHARE));
-  const base = fitMap(nodes, { width: inner, height: room }, Math.max(0, inner - modeReserve));
+  // Areas take room around their trees, so the trees are laid out that much narrower.
+  const regionRoom = regions ? 2 * MAP_REGION.pad : 0;
+  const plain = fitMap(nodes, { width: Math.max(0, inner - regionRoom), height: room }, Math.max(0, inner - regionRoom - modeReserve));
+  // On a canvas the areas fill its width (inside the canvas's own margin) at the scale that shows all.
+  const areaWidth = plain.layout.direction === "down" ? 0 : canvas ? inner - 2 * MAP_CANVAS.pad : inner;
+  const areas = regions ? regionLayout(plain.layout, node => regions.of(node.kind === "item" ? node.item : node.members[0]!), areaWidth) : null;
+  const base = areas ? { ...plain, layout: areas.layout, boxHeight: plain.layout.direction === "down" ? areas.layout.height : plain.boxHeight } : plain;
   const fit: CanvasFit<MapNode<T>> = canvas ? canvasFit(base, inner, room) : plainFit(base);
   const { layout } = fit;
   const box: MapBox = { width: inner, height: fit.boxHeight };
@@ -213,6 +222,14 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
       style={{ height: fit.boxHeight, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null), ...grid }}>
       <View style={{ position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
         transform: [{ translateX: shift(view.x, layout.width) }, { translateY: shift(view.y, layout.height) }, { scale }] }}>
+        {/* Areas first, under everything: a tinted box in the area's color with its name on top. */}
+        {areas?.regions.map(({ key, rect }) => {
+          const color = regions!.color(key);
+          return <View key={"region:" + key} testID="team-map-region" pointerEvents="box-none" style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height,
+            borderRadius: RADIUS.lg, borderWidth: 1, borderColor: alpha(color, 0.35), backgroundColor: alpha(color, 0.04) }}>
+            <View style={{ height: MAP_REGION.header, flexDirection: "row", alignItems: "center", gap: SPACE.sm, paddingHorizontal: SPACE.md }}>{regions!.label(key)}</View>
+          </View>;
+        })}
         {edges.map(edge => {
           const child = byId.get(edge.childId);
           const lit = running.has(edge.childId);
