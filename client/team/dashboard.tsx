@@ -222,8 +222,8 @@ export function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first,
 }
 
 /** The compact map: one row per role, the lead first (docs/design/team-live-view.md §3). */
-function CompactMap({ team, model, p, wide, subagents, selected, roleColor, onSelect }: {
-  team: TeamRecord; model: TeamMapModel; p: Palette; wide: boolean;
+function CompactMap({ team, model, p, wide, subagents, selected, roleColor, onSelect, frameless = false }: {
+  team: TeamRecord; model: TeamMapModel; p: Palette; wide: boolean; frameless?: boolean;
   subagents?: (session: TeamSession | TeamMember) => SubagentSummary | null; selected?: MapSelection | null;
   /** Each role's color, the same as on the node graph. */
   roleColor?: (roleId: string | null) => string | null; onSelect(selection: MapSelection): void;
@@ -235,7 +235,7 @@ function CompactMap({ team, model, p, wide, subagents, selected, roleColor, onSe
   const animated = pickAnimated(rows.map(row => ({ id: row.key, running: row.top === "running", depth: row.kind === "leader" ? 0 : 1 })),
     { budget: MOTION_BUDGET.map, keep: animatedRef.current, reduced: !allowed });
   useEffect(() => { animatedRef.current = animated; });
-  return <View testID="team-map-compact" style={{ borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.background, overflow: "hidden" }}>
+  return <View testID="team-map-compact" style={{ borderRadius: RADIUS.lg, borderWidth: 1, borderColor: frameless ? "transparent" : p.guide, backgroundColor: frameless ? "transparent" : p.background, overflow: "hidden" }}>
     {rows.map((row, index) => {
       const running = subagents ? row.sessions.reduce((sum, { session }) => sum + (subagents(session)?.runningTotal ?? 0), 0) : 0;
       return <CompactRoleRow key={row.key} row={row} p={p} wide={wide} first={index === 0} animate={animated.has(row.key)} subagentsRunning={running}
@@ -301,7 +301,7 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
     else onSelect({ kind: "session", id: node.item.id });
   };
   const compactMap = (wide: boolean) => <CompactMap team={team} model={model} p={p} wide={wide} subagents={subagents} selected={selected}
-    roleColor={roleColor} onSelect={onSelect} />;
+    roleColor={roleColor} onSelect={onSelect} frameless={bare} />;
   // No card around the map (standards §2.2: no card in a card); a heading and the map itself.
   return <View onLayout={onLayout} style={{ gap: SPACE.md }}>
     {!bare && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm }}>
@@ -310,7 +310,7 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
     </View>}
     {items.length > 0 && view === "compact" && compactMap(width === 0 || !narrow)}
     {items.length > 0 && view === "detailed" && <NodeGraph items={items} p={p} isSelected={isSelected} onOpen={open} modeReserve={modeReserve}
-      accessory={item => item.entry ? <SwitchedMark team={team} session={item.entry.session} p={p} /> : null} fallback={compactMap(false)} />}
+      accessory={item => item.entry ? <SwitchedMark team={team} session={item.entry.session} p={p} /> : null} fallback={compactMap(false)} frameless={bare} />}
     {!bare && view === "detailed" && model.other.length > 0 && <View style={{ gap: 8 }}>
       <Text style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("teamGraphOtherSessions")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Show each current team's map right in the Agent Teams list, in the view chosen on the team screen. Select a node to open the team. The member dots are left out where the map is shown.
+
+### Added
+
+- A team screen starts with "‹ Agent team" to go back to the team list, followed by the team's project.
+
 ## [0.36.0] - 2026-12-15
 
 ### Added

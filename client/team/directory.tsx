@@ -274,7 +274,7 @@ function Directory(props: PluginScreenProps) {
           ]} />}
         </View>
         {/* A current team shows its map right here; pressing a node opens the team. */}
-        {team && showsMap && <View testID="team-card-map" style={{ paddingHorizontal: SPACE.md, paddingBottom: SPACE.md }}>
+        {team && showsMap && <View testID="team-card-map" style={{ paddingHorizontal: SPACE.xs, paddingBottom: SPACE.xs }}>
           <TeamMap bare team={team} model={teamGraph(team)} p={p} onSelect={() => { if (!busy) open(); }} />
         </View>}
         {/* Worktree cleanup: only for an ended team someone asked to inspect. */}
