@@ -84,7 +84,7 @@ async function prompt(text, servers) {
       ...(roster?.result?.leaderAi === null ? { leaderAi: { providerId: "fixture-a", modelId: "echo", thinkingOptionId: null, modeId: null } } : {}),
       leaderInstructions: "Coordinate fixture review",
       roles: [{
-        id: "reviewer", name: "Reviewer", instructions: isRevision ? "Review fixture work and report test results" : "Review fixture work",
+        id: "reviewer", name: "Reviewer", ...(uiPlan ? { staffing: "pool" } : {}), instructions: isRevision ? "Review fixture work and report test results" : "Review fixture work",
         ai: { providerId: "fixture-b", modelId: "echo", thinkingOptionId: null, modeId: null },
         permissions: { canDelegate: false, canCreateWorktree: false },
       }, ...(uiPlan ? [

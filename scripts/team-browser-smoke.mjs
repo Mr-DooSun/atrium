@@ -165,8 +165,8 @@ try {
   await row(name).getByText("승인 대기", { exact: true }).waitFor();
   assert.equal(await row(name).getByTestId("team-generating-spinner").count(), 0);
   await sidebarApproval.click();
-  await visibleTestId("team-proposal-overview").waitFor({ timeout: 45_000 });
-  await exactText("Frontend engineer").waitFor();
+  const proposalOverview = visibleTestId("team-proposal-overview");
+  await proposalOverview.getByText("Frontend engineer", { exact: true }).waitFor({ timeout: 45_000 });
   const box = await visibleTestId("team-creation-footer").boundingBox();
   assert.ok(box && box.y + box.height <= 1000.5);
   await shot("09-proposal");
@@ -175,7 +175,7 @@ try {
   const compactBox = await visibleTestId("team-creation-footer").boundingBox();
   assert.ok(compactBox && compactBox.y + compactBox.height <= 900.5);
   await shot("10-proposal-compact");
-  await btn(/Reviewer ·/).click();
+  await proposalOverview.getByRole("button", { name: /Reviewer ·/ }).click();
   await page.getByRole("textbox", { name: "지시 사항", exact: true }).fill("Review fixture work and verify the UI");
   assert.ok(!(await btn("팀 시작").count()) || !(await btn("팀 시작").isEnabled()), "Dirty proposal must not be approvable");
   await shot("11-role-edit");
@@ -195,12 +195,22 @@ try {
     await graph.getByRole("button", { name: new RegExp(role) }).waitFor({ timeout: 20_000 });
   }
   await send(/Product designer/, "fixture ui nested");
-  await graph.getByRole("button", { name: /Verify nested delegation/ }).waitFor({ timeout: 20_000 });
+  const reviewers = graph.getByRole("button", { name: /^Reviewer / });
+  await reviewers.nth(1).waitFor({ timeout: 20_000 });
+  const inspector = page.locator('[data-testid="team-session-inspector"], #overlay-root');
+  for (const reviewer of await reviewers.all()) {
+    await reviewer.click();
+    const task = inspector.getByText("Verify nested delegation", { exact: true }).filter({ visible: true });
+    if (await task.count()) break;
+    await closeModal();
+  }
+  await inspector.getByText("Verify nested delegation", { exact: true }).filter({ visible: true }).waitFor();
+  await closeModal();
   await shot("14-nested-map");
   await send(/Frontend engineer/, "fixture ui running");
-  await graph.getByRole("button", { name: /Frontend engineer · 실행 중/ }).waitFor({ timeout: 15_000 });
+  await graph.getByRole("button", { name: /Frontend engineer.*실행 중/ }).waitFor({ timeout: 15_000 });
   await shot("15-live-map");
-  await graph.getByRole("button", { name: /Frontend engineer · 대기/ }).waitFor({ timeout: 20_000 });
+  await graph.getByRole("button", { name: /Frontend engineer.*대기/ }).waitFor({ timeout: 20_000 });
   await shot("16-idle-map");
   await page.setViewportSize({ width: 420, height: 900 });
   await graph.scrollIntoViewIfNeeded();
