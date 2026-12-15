@@ -266,6 +266,28 @@ test("a draft whose planner is still starting or designing shows as generating",
 });
 
 
+test("map and list distinguish planner progress, approval, launch and failure", () => {
+  const h = setup();
+  const team = fixture("setup", "p1", "draft");
+  const session = { id: "session", ai, agentId: "agent", workspaceId: null, createdAt: now };
+  const cases: [TeamRecord, string, boolean][] = [
+    [{ ...team, planner: { ...session, status: "running" } }, "statusGenerating", true],
+    [{ ...team, planner: { ...session, status: "idle" }, composition: { ...team.composition, leaderInstructions: "Lead" } }, "statusAwaitingApproval", false],
+    [{ ...team, status: "starting", leader: { ...session, status: "creating" } }, "statusStarting", true],
+    [{ ...team, status: "starting", leader: { ...session, status: "creation-failed" } }, "sessionCreationFailed", false],
+  ];
+  for (const [record, label, generating] of cases) {
+    h.setRecords([record]);
+    h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+    const row = h.elements("TeamLine")[0]!;
+    assert.equal(row.props.creationLabel, label);
+    assert.equal(row.props.generating, generating);
+    h.elements("DirectoryViewToggle")[0]!.props.onChange("list");
+    assert.ok(h.elements("Text").some(el => el.props.children === label));
+    assert.equal(h.elements("TeamGeneratingIndicator").length, generating ? 1 : 0);
+  }
+});
+
 test("working team rows reuse the chat session running ring and waiting rows do not animate", () => {
   const h = setup();
   const team = fixture("working", "p1", "active");

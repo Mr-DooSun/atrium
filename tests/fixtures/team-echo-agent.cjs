@@ -69,6 +69,8 @@ async function prompt(text, servers) {
     text.endsWith("\n\nUser request:\n\nfixture revise"));
   const uiPlan = text.startsWith("You are a team composition planner for the user's authorized software project, not an implementation agent.") &&
     text.endsWith("\n\nGoal: Atrium UX browser fixture");
+  // Give the browser smoke time to visit the directory and fold the project during planning.
+  if (uiPlan) await new Promise(resolve => setTimeout(resolve, 12_000));
   if (text === "fixture propose" || isRevision || uiPlan) {
     const roster = await callMcp(servers, "team_roster", {});
     const groups = roster?.result?.providerCatalog?.groups;
