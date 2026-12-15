@@ -6,6 +6,7 @@
 // `View.measureInWindow`).
 import { useSyncExternalStore } from "react";
 import type { AgentRef } from "@getpaseo/plugin/client";
+import { openSubagentDock } from "./subagent-dock-store";
 
 export interface SessionDragPayload {
   kind: "atrium.session";
@@ -16,6 +17,8 @@ export interface SessionDragPayload {
    * call). Optional, so older payloads stay valid; a row that isn't loaded is simply not scrolled to.
    */
   focus?: string;
+  /** A built-in subagent of this agent to show in the pane's read-only dock (its row id and text). */
+  subagent?: { id: string; label: string };
 }
 
 export interface Rect {
@@ -244,6 +247,7 @@ export function openInPanes(p: SessionDragPayload): void {
   // whose agent is opened again) finds the row to bring into view. An open without a row is
   // recorded too: the latest action wins, so it cancels a row asked for before.
   requestPaneFocus(p.agent.key, p.focus ?? null);
+  if (p.subagent) openSubagentDock(p.agent.key, p.subagent.id, p.subagent.label);
   if (openListeners.size === 0) {
     pending.push(p);
     return;

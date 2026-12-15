@@ -2,6 +2,7 @@
 // short "done" line for what finished in the last half hour.
 import { defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { ChatItem } from "../chat/rpc";
 
 /** Running rows drawn per parent; more show as "외 N개 실행 중". */
 export const SUBAGENT_RUNNING_VISIBLE = 6;
@@ -60,5 +61,35 @@ export const sidebarSubagents = defineSubscription({
       parentId: z.string(),
       summary: SubagentSummary.nullable(),
     }),
+  ]),
+});
+
+/** A subagent's state as the read-only panel shows it; `unknown` once the server no longer tracks it. */
+export const SubagentPanelStatus = z.enum(["running", "completed", "failed", "canceled", "unknown"]);
+export type SubagentPanelStatus = z.infer<typeof SubagentPanelStatus>;
+
+/**
+ * The read-only panel of one built-in subagent: what it said and did, live. A snapshot of the rows
+ * the server kept (`fromStart` false when the beginning is not among them: it came before the
+ * server was listening, or fell off the kept window), then appended or updated rows, and status
+ * changes. A new snapshot replaces everything (the subagent's timeline started over).
+ */
+export const subagentTranscript = defineSubscription({
+  name: "subagent.transcript",
+  input: z.object({
+    /** Paseo agent id of the parent. */
+    parentId: z.string().min(1),
+    /** The subagent row's id (its tool callId). */
+    id: z.string().min(1),
+  }),
+  event: z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("snapshot"),
+      items: z.array(ChatItem),
+      fromStart: z.boolean(),
+      status: SubagentPanelStatus,
+    }),
+    z.object({ type: z.literal("append"), items: z.array(ChatItem) }),
+    z.object({ type: z.literal("status"), status: SubagentPanelStatus }),
   ]),
 });

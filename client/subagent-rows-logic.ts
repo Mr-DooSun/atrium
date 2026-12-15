@@ -206,3 +206,14 @@ export function soloActivityByParent(
   }
   return result;
 }
+
+/**
+ * The mini map's kinds that say something the rows right below it don't. Running subagents always
+ * get their own rows (or "N more running") under the map, so they are never repeated in it. Child
+ * sessions are left out where they are drawn as rows of their own (the project tree), and kept
+ * where they are not (General chats lists root chats only). Background work has no rows anywhere.
+ */
+export function soloShown(nodes: readonly SoloNode[] | undefined, childRowsBelow: boolean): SoloNode[] {
+  return (nodes ?? []).filter((node) =>
+    node.kind === "soloBackground" || (node.kind === "soloChildren" && !childRowsBelow));
+}

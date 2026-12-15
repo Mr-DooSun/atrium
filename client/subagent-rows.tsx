@@ -10,7 +10,7 @@ import { ROW, type Palette } from "./look";
 import { StatusMark } from "./marks";
 import { openInPanes } from "./panes/drop-bus";
 import { sidebarText } from "./sidebar-strings";
-import { type SoloNode, moreRunning, subagentChatRowId, subagentRowText } from "./subagent-rows-logic";
+import { type SoloNode, moreRunning, soloShown, subagentChatRowId, subagentRowText } from "./subagent-rows-logic";
 
 /** Shorter than a session row, small and faded, so a line reads as part of its parent. */
 export const SUBAGENT_ROW = { minHeight: 24, paddingVertical: 4, line: 16, fontSize: 12, opacity: 0.6 } as const;
@@ -27,7 +27,8 @@ export interface SubagentPlacement {
 
 export function SubagentRows({
   summary,
-  solo,
+  solo: allSolo,
+  childRowsBelow = false,
   parent,
   placement,
   p,
@@ -36,6 +37,8 @@ export function SubagentRows({
 }: {
   summary: SubagentSummary | null;
   solo?: readonly SoloNode[];
+  /** The parent's child sessions are drawn as rows right below (the project tree). */
+  childRowsBelow?: boolean;
   parent: AgentRef;
   placement: SubagentPlacement;
   p: Palette;
@@ -46,15 +49,19 @@ export function SubagentRows({
 }) {
   const { t } = useTranslation(sidebarText);
   const name = useAgent(parent, (a) => a.title ?? a.provider) ?? "";
-  const open = (focus?: string) =>
-    guard(onOpenParent ?? (() => openInPanes({ kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}) })));
+  // A running row also opens its subagent in the parent pane's read-only dock.
+  const open = (focus?: string, subagent?: { id: string; label: string }) =>
+    guard(onOpenParent ?? (() => openInPanes({
+      kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}), ...(subagent ? { subagent } : {}),
+    })));
   const action = t(onOpenParent ? "subagentOpenParent" : "subagentOpenParentInPanes", { name });
   const more = summary ? moreRunning(summary) : 0;
-  const activity = solo?.map(node => t(node.kind, { n: node.count })).join(" · ");
+  const solo = soloShown(allSolo, childRowsBelow);
+  const activity = solo.map(node => t(node.kind, { n: node.count })).join(" · ");
   const line = { placement, p };
   return (
     <View>
-      {activity && solo ? (
+      {activity ? (
         <SubagentLine kind="activity" text={activity} label={`${activity} · ${action}`} onPress={open()} {...line} />
       ) : null}
       {summary?.running.map((row) => {
@@ -65,7 +72,7 @@ export function SubagentRows({
             kind="running"
             text={text}
             label={t("subagentRunningRow", { label: text, action })}
-            onPress={open(subagentChatRowId(row.id))}
+            onPress={open(subagentChatRowId(row.id), { id: row.id, label: text })}
             {...line}
           />
         );
