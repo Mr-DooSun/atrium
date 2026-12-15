@@ -8,6 +8,7 @@ import * as view from "../shared/team/view";
 import * as operations from "../shared/team/operations-rpc";
 import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as dashboardLogic from "../client/team/dashboard-logic";
+import * as projectMapLogic from "../client/team/project-map-logic.ts";
 import * as status from "../client/team/status";
 import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
@@ -48,7 +49,8 @@ function setup(locale?: string, agents: any[] = []) {
       "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
       "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map() },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
-      "../theme": { palette: () => ({}) },
+      "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
+      "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
     },
   });
   const screen = mount(mod.Directory, { navigation: { openAgent: (input: unknown) => calls.push(plain(input)) }, host: { id: "host" }, theme: { colors: {} }, params: { projectId: "p2" } });

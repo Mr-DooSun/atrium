@@ -59,7 +59,7 @@ function stateCounts(members: readonly NodeGraphItem[]): string {
  * when that would make the nodes too small to read. Below 520px it runs top to bottom, and where even
  * that does not fit it shows `fallback` (the compact rows). Same-role siblings are one "role ×N" node;
  * pressing it opens or closes it and calls `onOpen` with it. */
-export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, frameless = false }: {
+export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback }: {
   items: readonly T[]; p: Palette;
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
@@ -72,8 +72,6 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   accessory?(item: T): ReactNode;
   /** What to show when the map does not fit even top to bottom. */
   fallback: ReactNode;
-  /** Inside another card (the team list): no frame line of its own. The size is the same. */
-  frameless?: boolean;
 }) {
   const { t } = useTranslation(teamText);
   const window = useWindowDimensions();
@@ -152,7 +150,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   // Transforms scale about the content's middle; move it so its top-left lands on the camera.
   const shift = (offset: number, size: number) => offset - (1 - scale) * size / 2;
   return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: FRAME, borderRadius: RADIUS.lg, borderWidth: 1,
-    borderColor: frameless ? "transparent" : p.guide, backgroundColor: frameless ? "transparent" : p.background }}>
+    borderColor: p.guide, backgroundColor: p.background }}>
     {/* Above the map, never over it: a short map's box would otherwise hide its corner node. */}
     {width > 0 && fit.zoomable && <View testID="team-node-graph-zoom" style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE.xxs, marginBottom: SPACE.xs }}>
       <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.fitScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />

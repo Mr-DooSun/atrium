@@ -5,7 +5,7 @@ import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { teamMemberFailures, teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
 import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../../shared/team/operations-rpc";
-import { palette } from "../theme";
+import { palette, roleColors } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
@@ -14,11 +14,12 @@ import { autoAgentSnapshot, autoWorkCandidates, detectAutoTeams, type AutoAgent 
 import { summarizeAutoCard, directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
+import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
-import { MOTION_BUDGET, pickAnimated, teamGraph } from "./dashboard-logic";
-import { TeamMap } from "./dashboard";
+import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
+import { NodeGraph } from "./team-map-view";
+import { projectMapItems, projectMapTeamOf, type ProjectMapItem } from "./project-map-logic";
 import { TeamBackgroundWorkCount, useShownBackgroundCounts } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
@@ -95,13 +96,13 @@ function Directory(props: PluginScreenProps) {
   const automatic = detectAutoTeams(autoAgents, summaries, hostId, work);
   const rows = [
     ...records.records.filter(team => team.hostId === hostId).map(team => ({
-      team, auto: null, id: team.id, name: team.composition.name, project: projectName(team.projectId),
+      team, auto: null, id: team.id, name: team.composition.name, project: projectName(team.projectId), projectKey: team.projectId,
       ended: teamListCategory(team) === "ended", activity: teamActivity(team), updatedAt: team.updatedAt,
     })),
     ...automatic.map(auto => {
       const project = workspaceInfo.find(workspace => workspace.id === auto.leader.workspaceId)?.projectId;
       return { team: null, auto, id: auto.id, name: auto.leader.title || auto.leader.role || t("archiveUntitledSession"),
-        project: project ? projectName(project) : "", ended: false, ...summarizeAutoCard(auto), updatedAt: auto.leader.updatedAt };
+        project: project ? projectName(project) : "", projectKey: project ?? "", ended: false, ...summarizeAutoCard(auto), updatedAt: auto.leader.updatedAt };
     }),
   ];
   const needle = query.trim().toLocaleLowerCase();
@@ -160,32 +161,29 @@ function Directory(props: PluginScreenProps) {
       onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
       style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, paddingVertical: SPACE.xs }} />
   </View>;
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: 920, width: "100%", alignSelf: "center" }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
-        <Text accessibilityRole="header" style={{ color: p.foreground, ...(compact ? TYPE.title : TYPE.display) }}>{t("agentTeam")}</Text>
-        {records.status === "ready" && !rows.length && <Note p={p}>{t("directoryIntro")}</Note>}
-      </View>
-      <Action p={p} primary label={t("newTeam")} onPress={() => { setProjectQuery(""); setCreating(true); }} disabled={locked} />
-    </View>
-    <View style={{ gap: SPACE.sm }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-        {tabs}
-        {!compact && search}
-      </View>
-      {compact && search}
-    </View>
-    {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
-    {records.status === "error" && <Note p={p} error>{t("teamsLoadFailed")}</Note>}
-    {(records.stream === "error" || records.stream === "closed") && <Note p={p}>{t("updatesUnavailable")}</Note>}
-    {error && <Note p={p} error>{t("operationFailed")}</Note>}
-    {(records.status === "error" || records.stream === "error" || records.stream === "closed") && <Action p={p} compact label={t("refreshTeams")} onPress={() => void records.refresh()} disabled={busy} />}
-    {records.status === "ready" && !visible.length && <View style={{ alignItems: "center", paddingVertical: SPACE.xl, gap: SPACE.sm }}>
-      <Text style={{ color: p.muted, textAlign: "center", ...TYPE.body }}>{t(query.trim() ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Text>
-      {query.trim() ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
-    </View>}
-    {visible.length > 0 && <View accessibilityRole="list" style={filter === "ended" ? { borderTopWidth: 1, borderTopColor: p.guide } : { gap: SPACE.md }}>
-    {visible.map(row => {
+  const openRow = (row: typeof rows[number]) => row.team ? viewTeam(row.team) : setAutoId(row.id);
+  // A team can be drawn on its project's map once its project can be opened (the team screen needs it).
+  const projectMapped = (row: typeof rows[number]) => !row.ended && (row.auto ? true : !!row.team && options.some(option => option.id === row.team!.projectId));
+  const mapColors = roleColors(p);
+  const mapWords = {
+    teamName: ({ name }: { name: string }) => name, role: t("role"), waiting: t("waitingRole"),
+    status: (status: string) => status in TEAM_SESSION_STATUS ? t(TEAM_SESSION_STATUS[status as keyof typeof TEAM_SESSION_STATUS]) : status,
+  };
+  const projectGroups: { key: string; name: string; rows: (typeof rows[number])[]; items: ProjectMapItem[] }[] = [];
+  for (const row of visible) {
+    const key = row.projectKey || "";
+    let group = projectGroups.find(candidate => candidate.key === key);
+    if (!group) projectGroups.push(group = { key, name: row.project, rows: [], items: [] });
+    group.rows.push(row);
+  }
+  for (const group of projectGroups) {
+    const mapped = group.rows.filter(projectMapped);
+    group.items = projectMapItems(
+      mapped.flatMap(row => row.team ? [{ team: row.team, name: row.name }] : []),
+      mapped.flatMap(row => row.auto ? [{ auto: row.auto, name: row.name }] : []),
+      mapColors, mapWords);
+  }
+  const renderRow = (row: typeof rows[number]) => {
       const { team, auto, id, name, project, ended, activity } = row;
       const states = team && inspection?.id === team.id && inspection.revision === team.revision ? inspection.states : null;
       const primaryRow = states?.[inspectionKey("primary", id)];
@@ -210,8 +208,8 @@ function Directory(props: PluginScreenProps) {
       const timestamp = Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(locale) : "";
       const timeLabel = auto && timestamp ? t("autoLeaderUpdated", { time: timestamp }) : timestamp;
       const open = () => team ? viewTeam(team) : setAutoId(id);
-      // A current team's map is drawn under its card; then the member dots would only repeat it.
-      const showsMap = !!team && !ended && !!card && card.memberCount > 0 && canOpen;
+      // A team on its project's map: the member dots would only repeat it.
+      const showsMap = !!projectMapped(row);
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
       const meta = [...directoryMeta(project, relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
       const solo = auto && !auto.members.length ? auto.leader : null;
@@ -273,10 +271,6 @@ function Directory(props: PluginScreenProps) {
             ended && { label: t("directoryDelete"), icon: "Trash2", danger: true, disabled: locked, onPress: () => setConfirmation({ team }) },
           ]} />}
         </View>
-        {/* A current team shows its map right here; pressing a node opens the team. */}
-        {team && showsMap && <View testID="team-card-map" style={{ paddingHorizontal: SPACE.xs, paddingBottom: SPACE.xs }}>
-          <TeamMap bare team={team} model={teamGraph(team)} p={p} onSelect={() => { if (!busy) open(); }} />
-        </View>}
         {/* Worktree cleanup: only for an ended team someone asked to inspect. */}
         {team && ended && states && <View style={{ marginLeft: 36, marginBottom: SPACE.md, padding: SPACE.md, gap: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: p.hover }}>
           <Note p={p}>{t("directoryPrimary") + ": " + (evidence ? evidence.branch + " · " + t(evidence.status === "deleted" ? "worktreeDeleted" : "inspectionUnknown")
@@ -294,7 +288,52 @@ function Directory(props: PluginScreenProps) {
           })}
         </View>}
       </View>;
-    })}
+  };
+  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: 920, width: "100%", alignSelf: "center" }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
+        <Text accessibilityRole="header" style={{ color: p.foreground, ...(compact ? TYPE.title : TYPE.display) }}>{t("agentTeam")}</Text>
+        {records.status === "ready" && !rows.length && <Note p={p}>{t("directoryIntro")}</Note>}
+      </View>
+      <Action p={p} primary label={t("newTeam")} onPress={() => { setProjectQuery(""); setCreating(true); }} disabled={locked} />
+    </View>
+    <View style={{ gap: SPACE.sm }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+        {tabs}
+        {!compact && search}
+      </View>
+      {compact && search}
+    </View>
+    {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
+    {records.status === "error" && <Note p={p} error>{t("teamsLoadFailed")}</Note>}
+    {(records.stream === "error" || records.stream === "closed") && <Note p={p}>{t("updatesUnavailable")}</Note>}
+    {error && <Note p={p} error>{t("operationFailed")}</Note>}
+    {(records.status === "error" || records.stream === "error" || records.stream === "closed") && <Action p={p} compact label={t("refreshTeams")} onPress={() => void records.refresh()} disabled={busy} />}
+    {records.status === "ready" && !visible.length && <View style={{ alignItems: "center", paddingVertical: SPACE.xl, gap: SPACE.sm }}>
+      <Text style={{ color: p.muted, textAlign: "center", ...TYPE.body }}>{t(query.trim() ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Text>
+      {query.trim() ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
+    </View>}
+    {visible.length > 0 && filter === "ended" && <View accessibilityRole="list" style={{ borderTopWidth: 1, borderTopColor: p.guide }}>
+      {visible.map(renderRow)}
+    </View>}
+    {/* Current teams by project: the project's one map of all its teams, then their cards. */}
+    {visible.length > 0 && filter !== "ended" && <View style={{ gap: SPACE.xl }}>
+      {projectGroups.map(group => <View key={group.key} testID="team-project-group" style={{ gap: SPACE.md }}>
+        <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+          <Icon name="Folder" size={14} color={p.muted} />
+          <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.heading, flexShrink: 1 }}>{group.name || t("directoryProjectUnavailable")}</Text>
+          <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 0 }}>{t("projectTeamCount", { n: group.rows.length })}</Text>
+        </View>
+        {group.items.length > 0 && <View testID="team-project-map">
+          <NodeGraph<ProjectMapItem> items={group.items} p={p} isSelected={() => false} fallback={null}
+            onOpen={node => {
+              const owner = projectMapTeamOf(node);
+              const row = owner && group.rows.find(candidate => candidate.id === owner.id);
+              if (row && !busy) openRow(row);
+            }} />
+        </View>}
+        <View accessibilityRole="list" style={{ gap: SPACE.md }}>{group.rows.map(renderRow)}</View>
+      </View>)}
     </View>}
     <Modal title={t("newTeam")} open={creating} onOpenChange={setCreating}>
       <Modal.Content>
