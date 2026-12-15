@@ -8,18 +8,19 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-15
+
 ### Added
 
-- Switch the Agent Teams list between a map view (a panel per project, in the project's color, with one map of all its teams and a chip per team) and a list view (a card per team); the choice is kept on the device.
-- Show sessions waiting for your answer (a permission request or a question): a summary at the top of the Agent Teams list that can filter to those teams, a count on each project and team, and a question mark on the node in the map. The sidebar badge now reads "Waiting for you" in Korean as "답변 대기".
-- Show which AI provider each session runs on: its mark (Claude, Codex, Antigravity) on every node of the team maps, and the count per provider on each project's panel.
+- Switch the Agent Teams list between a map view and a list view (a card per team); the choice is kept on the device.
+- The map view is one canvas for every project, each project an area of its own in its color with its name, running and waiting counts and sessions per provider. A faint grid behind it moves and scales with the map: zoom with the mouse wheel, a trackpad pinch or the corner buttons, and drag it anywhere (some of it always stays in view). Role groups start open so every member shows. Under the canvas, each project lists its teams as rows with their providers and member count.
+- Show which AI provider each session runs on: its mark (Claude, Codex, Antigravity) on every node of the team maps.
+- Show sessions waiting for your answer (a permission request or a question): a summary at the top of the Agent Teams list that can filter to those teams, a count on each project and team, and a question mark on the node in the map.
 
 ### Changed
 
-- The map view is one canvas for every project now, each project an area of its own in its color with its name and counts: a faint grid behind it that moves and scales with the map, zoom in and out with the mouse wheel, a trackpad pinch or the corner buttons, drag it anywhere (some of it always stays in view), and every role group starts open so all members show. Each project's teams follow under the canvas as rows.
-- Give the Agent Teams list a richer look: summary chips, project-colored panels and cards, and a map/list switch.
-- Redraw the map view: nodes are square-cornered cards with the role's color as a bar on the left and the provider's mark on the right, the lead is drawn inverted, and only running connections are colored. Projects are sections under a hairline instead of boxes, with counts in monospace, and their teams are rows with their providers and member count.
-- The sidebar's Agent Teams row now counts automatic teams too, so it matches what is running. It shows separate marks instead of one word: failures, sessions waiting for your answer (in a team or on their own), and the number of working teams inside a turning ring.
+- Team map nodes are cards with the role's color as a bar on the left and the provider's mark on the right; the lead is drawn inverted, and only running connections are colored.
+- The sidebar's Agent Teams row counts automatic teams too, so it matches what is running. It shows separate marks instead of one word: failures, sessions waiting for your answer (in a team or on their own), and the number of working teams inside a turning ring.
 
 ## [0.37.0] - 2026-12-15
 
@@ -600,7 +601,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.38.0
 [0.37.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.37.0
 [0.36.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.36.0
 [0.35.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.35.0
