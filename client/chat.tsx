@@ -2,7 +2,7 @@ import type { PopupAnchor } from "./project-add-position";
 // General: conversations that belong to no project. Paseo agents always run in a folder, so
 // they run in one scratch folder on each daemon (~/.paseo-chat). The section is pinned under the
 // tree and gathers every host's chat folder into one list; the tree leaves those folders out.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -56,10 +56,76 @@ export function useChatDir(): string | null {
   return query.data?.path ?? null;
 }
 
+export interface ChatLauncher {
+  startingHost: string | null;
+  start(hostId: string): Promise<void>;
+}
+
+/** Open the General composer against the requested host, even before its first project exists. */
+export function useStartChat(view: PluginSidebarViewProps, chatDir: string | null): ChatLauncher {
+  const toast = useToast();
+  const { t } = useTranslation(chatText);
+  const ensure = useRpc(ensureChatDir);
+  const ownHost = useOwnHost();
+  const hosts = useHosts();
+  const projects = useProjects({ where: (project) => isChatFolder(project.rootPath, chatDir) });
+  const [startingHost, setStartingHost] = useState<string | null>(null);
+  const [openingProject, setOpeningProject] = useState<{ hostId: string; id: string } | null>(null);
+  const busy = useRef(false);
+
+  const finish = useCallback(() => {
+    busy.current = false;
+    setOpeningProject(null);
+    setStartingHost(null);
+  }, []);
+
+  const pendingProject = openingProject && projects.find((item) =>
+    item.hostId === openingProject.hostId && item.id === openingProject.id);
+  useEffect(() => {
+    if (!openingProject) return;
+    if (pendingProject) {
+      finish();
+      view.navigation.openProject(pendingProject);
+      return;
+    }
+    const timer = setTimeout(() => {
+      finish();
+      toast.error(t("openFailed"));
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [openingProject, pendingProject, view.navigation, toast, t, finish]);
+
+  const start = async (hostId: string) => {
+    if (busy.current) return;
+    const project = projects.find((item) => item.hostId === hostId);
+    if (project) {
+      view.navigation.openProject(project);
+      return;
+    }
+    busy.current = true;
+    setStartingHost(hostId);
+    try {
+      const path = hostId === ownHost ? chatDir ?? (await ensure({})).path : `~/${CHAT_DIR_NAME}`;
+      const workspace = await getPaseoClient(hostId).workspaces.open(path);
+      if (!workspace.projectId) throw new Error(t("openFailed"));
+      setOpeningProject({ hostId, id: workspace.projectId });
+    } catch (error: unknown) {
+      finish();
+      const message = error instanceof Error ? error.message : t("openFailed");
+      const host = hosts.find((item) => item.serverId === hostId)?.label || hostId;
+      toast.error(hostId !== ownHost && message.startsWith("Directory not found:")
+        ? t("missingHostFolder", { host })
+        : message);
+    }
+  };
+  return { startingHost, start };
+}
+
 export function ChatSection({
   view,
   p,
   chatDir,
+  launcher,
   subagents,
   solo,
   showPanes,
@@ -67,15 +133,15 @@ export function ChatSection({
   view: PluginSidebarViewProps;
   p: Palette;
   chatDir: string | null;
+  launcher: ChatLauncher;
   solo?: ReadonlyMap<string, readonly SoloNode[]>;
   /** A chat's subagents (own host only), from the sidebar's one stream; null when none show. */
   subagents?: (agent: AgentRef) => SubagentSummary | null;
   showPanes: boolean;
 }) {
-  const toast = useToast();
   const { t } = useTranslation(chatText);
   const { t: tSidebar } = useTranslation(sidebarText);
-  const ensure = useRpc(ensureChatDir);
+  const { startingHost, start: newChat } = launcher;
   // Folded state kept across reloads with the tree's (web, Electron).
   const [collapsed, toggleCollapsed] = useCollapsed();
   const open = !collapsed.has(GENERAL_KEY);
@@ -85,13 +151,10 @@ export function ChatSection({
   const [limitOpen, setLimitOpen] = useState(false);
   const settings = useSettings(chatSettings);
   const limit = settings.status === "ready" ? settings.values.visibleChats : DEFAULT_CHAT_LIMIT;
-  const [startingHost, setStartingHost] = useState<string | null>(null);
-  const [openingProject, setOpeningProject] = useState<{ hostId: string; id: string } | null>(null);
   const [selectedHost, setSelectedHost] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
 
   const ownHost = useOwnHost();
-  const projects = useProjects({ where: (pr) => isChatFolder(pr.rootPath, chatDir) });
   const workspaces = useWorkspaces({
     where: (w) => isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt,
   });
@@ -139,46 +202,6 @@ export function ChatSection({
     where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !a.parentAgent,
     orderBy: ["lastActivityAt", "desc"],
   });
-
-  // The first chat registers the folder as a project; wait for its host-scoped ref.
-  useEffect(() => {
-    if (!openingProject) return;
-    const project = projects.find((pr) => pr.hostId === openingProject.hostId && pr.id === openingProject.id);
-    if (project) {
-      setOpeningProject(null);
-      setStartingHost(null);
-      view.navigation.openProject(project);
-      return;
-    }
-    const timer = setTimeout(() => {
-      setOpeningProject(null);
-      setStartingHost(null);
-      toast.error(t("openFailed"));
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [openingProject, projects, view.navigation, toast, t]);
-
-  const newChat = async (hostId: string) => {
-    if (startingHost !== null) return;
-    const project = projects.find((pr) => pr.hostId === hostId);
-    if (project) {
-      view.navigation.openProject(project);
-      return;
-    }
-    setStartingHost(hostId);
-    try {
-      const path = hostId === ownHost ? chatDir ?? (await ensure({})).path : `~/${CHAT_DIR_NAME}`;
-      const workspace = await getPaseoClient(hostId).workspaces.open(path);
-      if (!workspace.projectId) throw new Error(t("openFailed"));
-      setOpeningProject({ hostId, id: workspace.projectId });
-    } catch (error: unknown) {
-      setStartingHost(null);
-      const message = error instanceof Error ? error.message : t("openFailed");
-      toast.error(hostId !== ownHost && message.startsWith("Directory not found:")
-        ? t("missingHostFolder", { host: hostLabel(hostId) })
-        : message);
-    }
-  };
 
   const defaultHost = filterHost ?? ownHost;
   const visibleHosts = hosts.filter((host) => filterHost === null || host.serverId === filterHost);

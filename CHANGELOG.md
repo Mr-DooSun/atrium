@@ -8,6 +8,18 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Show connected hosts in the sidebar even when they have no workspaces. Give host headers more space and add a New chat button below each empty host.
+
+### Fixed
+
+- Preserve project groups and nested session rows when host sections change. Keep live subagent rows visible during brief reconnections.
+
+### Removed
+
+- Remove the Recently archived section and its sidebar setting.
+
 ## [0.34.0] - 2026-12-15
 
 ### Changed

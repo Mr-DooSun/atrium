@@ -5,7 +5,7 @@ import { sidebarSettings } from "../shared/sidebar/settings";
 import { sidebarFeatures, type SidebarFeature } from "../shared/sidebar/settings-logic";
 import { sidebarText } from "./sidebar-strings";
 
-const features: readonly SidebarFeature[] = ["showSubagents", "showWorktreeBadges", "showRecentlyArchived", "showPanes"];
+const features: readonly SidebarFeature[] = ["showSubagents", "showWorktreeBadges", "showPanes"];
 type SettingKey = SidebarFeature | "collapseParentsByDefault";
 
 export function SidebarSettings() {

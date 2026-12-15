@@ -1,7 +1,6 @@
 export const sidebarFeatureDefaults = {
   showSubagents: true,
   showWorktreeBadges: true,
-  showRecentlyArchived: true,
   showPanes: true,
 } satisfies Record<string, boolean>;
 
@@ -18,7 +17,6 @@ export function sidebarFeatures(settings: SidebarFeatureSettings): SidebarFeatur
   return {
     showSubagents: values?.showSubagents ?? sidebarFeatureDefaults.showSubagents,
     showWorktreeBadges: values?.showWorktreeBadges ?? sidebarFeatureDefaults.showWorktreeBadges,
-    showRecentlyArchived: values?.showRecentlyArchived ?? sidebarFeatureDefaults.showRecentlyArchived,
     showPanes: values?.showPanes ?? sidebarFeatureDefaults.showPanes,
   };
 }

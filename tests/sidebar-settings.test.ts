@@ -5,14 +5,14 @@ import { sidebarFeatures, type SidebarFeature } from "../shared/sidebar/settings
 import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox.ts";
 import { message } from "./helpers/contributions.ts";
 
-const toggles: readonly SidebarFeature[] = ["showSubagents", "showWorktreeBadges", "showRecentlyArchived", "showPanes"];
-const allOn = { showSubagents: true, showWorktreeBadges: true, showRecentlyArchived: true, showPanes: true };
+const toggles: readonly SidebarFeature[] = ["showSubagents", "showWorktreeBadges", "showPanes"];
+const allOn = { showSubagents: true, showWorktreeBadges: true, showPanes: true };
 
-test("empty and legacy version 1 settings enable all four features", () => {
+test("empty and legacy version 1 settings enable all current features", () => {
   assert.deepEqual(sidebarFeatures({ status: "ready", values: {} }), allOn);
   assert.deepEqual(sidebarSettings.schema.parse({}), { collapseParentsByDefault: false, ...allOn });
-  // A version 1 document saved by an earlier Atrium may still carry the retired toolboxMovedDismissed key.
-  assert.deepEqual(sidebarSettings.schema.parse({ toolboxMovedDismissed: true, collapseParentsByDefault: true }), {
+  // Version 1 settings may still carry retired flags.
+  assert.deepEqual(sidebarSettings.schema.parse({ toolboxMovedDismissed: true, showRecentlyArchived: false, collapseParentsByDefault: true }), {
     collapseParentsByDefault: true, ...allOn,
   });
 });
@@ -63,7 +63,7 @@ test("each switch controls only its feature and saves the rest of the device set
   assert.deepEqual(values, { ...original, collapseParentsByDefault: false });
 });
 
-test("loading and unreadable settings keep all four features on while showing any error once", () => {
+test("loading and unreadable settings keep all current features on while showing any error once", () => {
   let status: "loading" | "error" | "invalid" | "ready" = "loading";
   const { react, mount } = createReact();
   const { SidebarSettings } = loadClient("client/sidebar-settings.tsx", [], {
@@ -86,7 +86,7 @@ test("loading and unreadable settings keep all four features on while showing an
     status = next;
     screen.update({});
     const switches = findAll(screen.tree(), (el) => typeName(el) === "SettingsSwitch");
-    assert.deepEqual(switches.map((el) => el.props.value), [true, true, true, true, false]);
+    assert.deepEqual(switches.map((el) => el.props.value), [...toggles.map(() => true), false]);
     assert.ok(switches.every((el) => el.props.error === undefined));
     const alerts = findAll(screen.tree(), (el) => el.props.accessibilityRole === "alert");
     assert.equal(alerts.length, next === "loading" ? 0 : 1);

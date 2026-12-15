@@ -451,7 +451,7 @@ function loadGeneral(options: { indicators: string[]; collapsed: boolean; runnin
   });
   const summary = options.running ? { parentId: "c1", running: [], runningTotal: 1, failed: [], done: null } : null;
   const solo = options.work ? new Map([["h:c1", [{ kind: "soloBackground", count: 2 }]]]) : undefined;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents: () => summary, solo };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents: () => summary, solo };
   const header = mount(ChatSection, props).tree();
   return findAll(header, (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
 }
@@ -613,14 +613,15 @@ test("a folded General header follows the host filter, like its count (R3-S1)", 
   // Host a: a failed chat. Host b: idle, but its chat's subagents run.
   const subagents = (chat: { hostId: string }) =>
     chat.hostId === "b" ? { parentId: "cb", running: [], runningTotal: 1, failed: [], done: null } : null;
-  const section = mount(ChatSection, { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents };
+  const section = mount(ChatSection, props);
   const marks = () => findAll(section.tree(), (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
 
   // Pick host b in the filter while open (the filter button only shows then), then fold.
   const radio = (label: string) => findAll(section.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === label)[0];
   radio("b").props.onPress();
   collapsed = new Set(["atrium:general"]);
-  section.update({ view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
+  section.update(props);
   assert.deepEqual(marks(), ["running"], "only host b: its running subagents, not host a's failure");
 
   // Host a only: its failure, and host b's subagents no longer count.
@@ -631,7 +632,7 @@ test("a folded General header follows the host filter, like its count (R3-S1)", 
   radio("allHosts").props.onPress();
   assert.deepEqual(marks(), ["failed"]);
   workspaces[0].indicator = "done";
-  section.update({ view: { layout: { compact: false } }, p: {}, chatDir: "/chat", subagents });
+  section.update(props);
   assert.deepEqual(marks(), ["running"]);
 });
 
@@ -736,4 +737,31 @@ test("the directory reads existing summaries only for their source host and drop
   h.update(null);
   assert.equal(h.tree(), null);
   assert.equal(feed.useExistingSubagents("other").size, 0);
+});
+
+test("a replacement snapshot keeps subagent rows from disappearing during a brief disconnect", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const timers = new Map<number, () => void>();
+  let id = 0;
+  let dropped = 0;
+  let received = 0;
+  const { SubagentFeed } = loadClient("client/subagent-feed.tsx", [], {
+    react,
+    globals: {
+      setTimeout: (callback: () => void) => { timers.set(++id, callback); return id; },
+      clearTimeout: (timer: number) => timers.delete(timer),
+    },
+  });
+  const h = mount(SubagentFeed, { onEvent: () => received++, onLost: () => dropped++ });
+  h.tree().props.onLost();
+  assert.equal(dropped, 0);
+  assert.equal(h.tree().props.delay, 1_000);
+  h.tree().props.retry();
+  assert.equal(h.tree().props.delay, 2_000);
+  h.tree().props.onEvent({ type: "snapshot", summaries: [] });
+  assert.equal(received, 1);
+  assert.equal(timers.size, 0, "the restored stream cancels the grace timer");
+  h.tree().props.onLost();
+  for (const run of timers.values()) run();
+  assert.equal(dropped, 1, "an extended disconnect clears the stale rows");
 });

@@ -93,35 +93,3 @@ test("ActionMenu keeps its hook order when it gains its first item", () => {
   mount(ActionMenu, { items: [false], p: {} });
   assert.equal(contextReads, 1, "useContext runs even when the menu renders nothing");
 });
-
-test("an archived project-chat workspace is reopened by cwd only when it returns the original ID", async () => {
-  const { restoreArchivedSession, WorkspaceRestoreRequired } = await import("../client/restore-archive.ts");
-  let archivedAt: string | null = "2026-12-11T00:00:00.000Z";
-  const calls: string[] = [];
-  const client = (reopenedId: string, others: { id: string; workspaceId: string }[] = []) => ({
-    agents: {
-      ref: () => ({ workspaceId: "workspace", cwd: "/projects/app", get archivedAt() { return archivedAt; },
-        async refresh() { return { agent: { id: "agent", labels: {}, metadata: {} } }; },
-        async reload() { calls.push("reload"); archivedAt = null; return { agent: { id: "agent" } }; } }),
-      async list() { return { entries: [{ agent: { id: "agent", workspaceId: "workspace" } }, ...others.map(agent => ({ agent }))], pageInfo: { hasMore: false } }; },
-    },
-    workspaces: {
-      ref: () => ({ async refresh() { return null; } }),
-      async open() { calls.push("open"); return { id: reopenedId, async refresh() { return { id: reopenedId, metadata: {} }; } }; },
-    },
-  }) as unknown as Parameters<typeof restoreArchivedSession>[0];
-  await restoreArchivedSession(client("workspace"), "agent");
-  assert.deepEqual(calls, ["open", "reload"]);
-  assert.equal(archivedAt, null);
-
-  archivedAt = "2026-12-11T00:00:00.000Z"; calls.length = 0;
-  await assert.rejects(restoreArchivedSession(client("other"), "agent"), WorkspaceRestoreRequired);
-  assert.deepEqual(calls, ["open"]);
-
-  calls.length = 0;
-  await assert.rejects(restoreArchivedSession(client("workspace", [{ id: "sibling", workspaceId: "workspace" }]), "agent"), WorkspaceRestoreRequired);
-  assert.deepEqual(calls, [], "a shared workspace is never reopened");
-
-  await assert.rejects(restoreArchivedSession(client("workspace"), "agent", true), WorkspaceRestoreRequired);
-  assert.deepEqual(calls, [], "another host's workspace is never reopened");
-});

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applyOrder,
   dropIndex,
+  hostProjectSections,
   legacyRoot,
   move,
   nodesFor,
@@ -10,9 +11,11 @@ import {
   placeAt,
   projectOrderKey,
   sectionByHost,
+  sidebarProjectRows,
   upgradeOrder,
 } from "../shared/project-order.ts";
-import type { TreeNode } from "../shared/tree.ts";
+import { buildTree, type TreeNode } from "../shared/tree.ts";
+import { groupProjectBlocks } from "../shared/project-groups.ts";
 
 const id = (s: string) => s;
 
@@ -161,4 +164,35 @@ test("sectionByHost puts each host's projects together, in host order, keeping t
   ];
   const keys = sectionByHost(items, (i) => i.h, ["A", "B"]).map((i) => i.k);
   assert.deepEqual(keys, ["a1", "a2", "b1", "b2", "x1"]);
+});
+
+test("hostProjectSections keeps empty hosts in app order without moving their neighbors' projects", () => {
+  const items = [
+    { id: "b1", host: "B" }, { id: "orphan", host: null },
+    { id: "a1", host: "A" }, { id: "b2", host: "B" },
+  ];
+  const sections = hostProjectSections(items, ({ host }) => host, ["empty-first", "A", "empty-middle", "B", "empty-last"]);
+  assert.deepEqual(sections.map(({ hostId, items }) => [hostId, items.map(({ id }) => id)]), [
+    ["empty-first", []], ["A", ["a1"]], ["empty-middle", []], ["B", ["b1", "b2"]], ["empty-last", []], [null, ["orphan"]],
+  ]);
+  assert.deepEqual(hostProjectSections([], () => null, ["only-host"]), [{ hostId: "only-host", items: [] }]);
+});
+
+test("an empty second host adds a header without rebuilding project groups or their nested agents", () => {
+  const tree = buildTree({
+    workspaces: ["root-workspace", "child-workspace"], agents: ["root-agent", "child-agent"],
+    workspaceProject: new Map([["root-workspace", "project"], ["child-workspace", "project"]]),
+    workspaceParentAgent: new Map(), agentWorkspace: new Map([["root-agent", "root-workspace"], ["child-agent", "child-workspace"]]),
+    agentParent: new Map([["child-agent", "root-agent"]]),
+  });
+  const group = { id: "folder", name: "Folder", hostId: "mini", members: ["/work"] };
+  const [unit] = groupProjectBlocks(tree, () => group);
+  const [before] = sidebarProjectRows([unit], () => "mini", ["mini"]);
+  const [first, after, last] = sidebarProjectRows([unit], () => "mini", ["mini", "studio"]);
+  assert.deepEqual(first, { kind: "host", hostId: "mini", empty: false });
+  assert.deepEqual(last, { kind: "host", hostId: "studio", empty: true });
+  assert.ok(before.kind === "project" && after.kind === "project");
+  assert.equal(before.project, after.project);
+  assert.equal(after.project.group, group);
+  assert.equal(after.project.blocks[0].roots[0].children[0].key, "child-agent");
 });

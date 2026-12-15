@@ -1,25 +1,52 @@
 // The `sidebar.subagents` stream as a mountable feed, shared by the sidebar tree and the team map.
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useSubscription } from "@getpaseo/plugin/client";
 import { sidebarSubagents } from "../shared/subagents/rpc";
 import { applySubagentEvent, type SubagentEvent, type SubagentMap } from "./subagent-rows-logic";
 
 const NO_INPUT = {};
-/** How long a feed waits before subscribing again after the subagent stream ended. */
-const SUBAGENT_RETRY_MS = 10_000;
+const SUBAGENT_RETRY_MS = 1_000;
+const SUBAGENT_RECONNECT_GRACE_MS = 5_000;
 
 /**
  * The `sidebar.subagents` stream. It reaches the plugin's own daemon only, so it is mounted only
- * once that host is known. When it ends (plugin reload, daemon restart) the rows go away rather
- * than show a "running" that no longer updates, and it subscribes again a little later.
+ * once that host is known. Reconnect promptly on reload, holding the previous rows briefly until
+ * a new snapshot confirms them. Clear them if the connection stays down.
  */
 export function SubagentFeed({ onEvent, onLost }: { onEvent(event: SubagentEvent): void; onLost(): void }) {
   const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return <SubagentStream key={attempt} onEvent={onEvent} onLost={onLost} retry={retry} />;
+  const failures = useRef(0);
+  const retry = useCallback(() => {
+    failures.current += 1;
+    setAttempt((n) => n + 1);
+  }, []);
+  const expiry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelExpiry = useCallback(() => {
+    if (expiry.current !== null) clearTimeout(expiry.current);
+    expiry.current = null;
+  }, []);
+  useEffect(() => cancelExpiry, [cancelExpiry]);
+  const disconnected = useCallback(() => {
+    if (expiry.current !== null) return;
+    expiry.current = setTimeout(() => {
+      expiry.current = null;
+      onLost();
+    }, SUBAGENT_RECONNECT_GRACE_MS);
+  }, [onLost]);
+  const receive = useCallback((event: SubagentEvent) => {
+    if (event.type === "snapshot") {
+      failures.current = 0;
+      cancelExpiry();
+    }
+    onEvent(event);
+  }, [onEvent, cancelExpiry]);
+  const delay = SUBAGENT_RETRY_MS * Math.min(10, failures.current + 1);
+  return <SubagentStream key={attempt} onEvent={receive} onLost={disconnected} retry={retry} delay={delay} />;
 }
 
-function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEvent): void; onLost(): void; retry(): void }) {
+function SubagentStream({ onEvent, onLost, retry, delay }: {
+  onEvent(event: SubagentEvent): void; onLost(): void; retry(): void; delay: number;
+}) {
   const live = useSubscription(sidebarSubagents, NO_INPUT, onEvent);
   const lost = live.status === "error" || live.status === "closed";
   const error = live.status === "error" ? live.error : null;
@@ -27,9 +54,9 @@ function SubagentStream({ onEvent, onLost, retry }: { onEvent(event: SubagentEve
     if (!lost) return;
     if (error) console.warn("[atrium] subagents: live updates stopped", error);
     onLost();
-    const timer = setTimeout(retry, SUBAGENT_RETRY_MS);
+    const timer = setTimeout(retry, delay);
     return () => clearTimeout(timer);
-  }, [lost, error, onLost, retry]);
+  }, [lost, error, onLost, retry, delay]);
   return null;
 }
 
