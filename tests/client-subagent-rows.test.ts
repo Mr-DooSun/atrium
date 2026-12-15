@@ -14,6 +14,7 @@ import {
   subagentRowText,
   subagentsRunningUnder,
   soloActivityByParent,
+  soloShown,
   soloActivityGroups,
   summaryForAgent,
   type SubagentMap,
@@ -50,7 +51,7 @@ test("a subagent row opens regular chat when given onOpenParent, with the matchi
             sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_match, name: string) => args[name]),
         }),
       },
-      "./subagent-rows-logic": { moreRunning, subagentChatRowId, subagentRowText },
+      "./subagent-rows-logic": { moreRunning, soloShown, subagentChatRowId, subagentRowText },
       "./panes/drop-bus": { openInPanes: (payload: unknown) => panes.push(payload) },
     },
   });
@@ -70,6 +71,18 @@ test("a subagent row opens regular chat when given onOpenParent, with the matchi
   inPanes.onPress();
   assert.equal(chatOpens, 1);
   assert.equal((panes[0] as { focus: string }).focus, "tool:call-1");
+  // It also asks the parent's pane to show this subagent in its read-only dock.
+  assert.deepEqual(JSON.parse(JSON.stringify((panes[0] as { subagent: unknown }).subagent)), { id: "call-1", label: "Review" });
+});
+
+test("openInPanes with a subagent opens it in that parent pane's dock", async () => {
+  const Dock = await import("../client/panes/subagent-dock-store.ts");
+  Dock.resetSubagentDocks();
+  Bus.openInPanes({ kind: "atrium.session", agent: { kind: "agent", id: "p", key: "h:p", hostId: "h" } as never, subagent: { id: "call-9", label: "Explore" } });
+  assert.equal(Dock.getSubagentDock("h:p")?.id, "call-9");
+  Bus.openInPanes({ kind: "atrium.session", agent: { kind: "agent", id: "p", key: "h:p", hostId: "h" } as never });
+  assert.equal(Dock.getSubagentDock("h:p")?.id, "call-9", "a plain open leaves the dock as it is");
+  Dock.resetSubagentDocks();
 });
 const running = (id: string, label = id, type?: string) => ({ id, label, type, status: "running" as const });
 const failed = (id: string, label = id) => ({ id, label, status: "failed" as const });
@@ -705,6 +718,7 @@ test("a background-only activity line opens its parent without a provider call o
             sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => args[name]),
         }),
       },
+      "./subagent-rows-logic": { moreRunning, soloShown, subagentChatRowId, subagentRowText },
     },
   });
   const props = { parent: soloRef("local", "p"), summary: null, onOpenParent: () => ++opened };
@@ -764,4 +778,17 @@ test("a replacement snapshot keeps subagent rows from disappearing during a brie
   h.tree().props.onLost();
   for (const run of timers.values()) run();
   assert.equal(dropped, 1, "an extended disconnect clears the stale rows");
+});
+
+test("soloShown: the mini map leaves out what the rows right below it already show", () => {
+  const all = [
+    { kind: "soloChildren" as const, count: 1 },
+    { kind: "soloSubagents" as const, count: 2 },
+    { kind: "soloBackground" as const, count: 3 },
+  ];
+  // Project tree: child sessions are rows below, subagents have their own rows.
+  assert.deepEqual(soloShown(all, true), [{ kind: "soloBackground", count: 3 }]);
+  // General chats list root chats only: the child count is the only sign of them.
+  assert.deepEqual(soloShown(all, false), [{ kind: "soloChildren", count: 1 }, { kind: "soloBackground", count: 3 }]);
+  assert.deepEqual(soloShown(undefined, true), []);
 });

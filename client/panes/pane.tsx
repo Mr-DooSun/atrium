@@ -15,6 +15,7 @@ import { clearPaneFocus, isPaneFocusStale, usePaneFocus } from "./drop-bus";
 import { ChatRow, type FocusReady, type RowFocus } from "./chat-rows";
 import { alignOffset, createFocusScroll } from "./focus-scroll";
 import { PermissionCard } from "./permission-card";
+import { SubagentDock } from "./subagent-dock";
 import type { PermissionRequest } from "../pending-permissions";
 import { paneGone, paneTitle, showHostRefused } from "./pane-state";
 
@@ -716,6 +717,7 @@ function LiveBody({
           />
           </View>
         )}
+      <SubagentDock agent={agent} p={p} />
       {footer}
       {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} waitingPermission={waitingPermission} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}
     </>

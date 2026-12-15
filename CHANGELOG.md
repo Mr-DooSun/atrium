@@ -8,6 +8,15 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Open a running subagent in a live, read-only panel inside its parent's pane. It has no message box, shows what the subagent says and does, and closes a few seconds after the subagent finishes unless you keep it open. A failed subagent's panel stays until you close it.
+
+### Fixed
+
+- Say what is under a collapsed row once, in one line (for example "↳ 2 nested · 1 running · feat/x"), instead of repeating the count next to the title and in two more places.
+- Stop repeating child sessions and running subagents in the activity line when their own rows are drawn right below it.
+
 ## [0.35.0] - 2026-12-15
 
 ### Changed

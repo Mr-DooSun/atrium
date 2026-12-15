@@ -3,13 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createReact, findAll, loadClient, textOf } from "./helpers/client-sandbox.ts";
+import * as belowSummary from "../client/below-summary.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const p = { foreground: "fg", muted: "muted", guide: "guide", success: "green", danger: "red", running: "blue", warning: "amber" };
 
 function sidebar() {
   const { react } = createReact();
-  return loadClient<Any>("client/nested-sidebar.tsx", ["diffNumbers", "MetaLine", "branchesBelowShown"], { react });
+  return loadClient<Any>("client/nested-sidebar.tsx", ["diffNumbers", "MetaLine", "BelowLine"], { react });
 }
 
 test("diff numbers drop the zero side and vanish when nothing changed", () => {
@@ -34,15 +35,24 @@ test("a row's meta items share one line, and nothing to say draws nothing", () =
   assert.deepEqual(slots.map((slot) => slot.props.style.flexShrink), [1, 2, 3]);
 });
 
-test("nested branches show when folded, or when open across several branches", () => {
-  const { branchesBelowShown } = sidebar();
-  const one = [{ label: "main", count: 2, worktreePath: null }];
-  const two = [...one, { label: "feat/x", count: 1, worktreePath: "/w/x" }];
-  assert.equal(branchesBelowShown(null, false), false);
-  assert.equal(branchesBelowShown([], false), false);
-  assert.equal(branchesBelowShown(one, false), true);
-  assert.equal(branchesBelowShown(one, true), false);
-  assert.equal(branchesBelowShown(two, true), true);
+test("what is below a row is said once, in one line", () => {
+  const { BelowLine } = sidebar();
+  const t = (key: string, { n }: { n: number }) => `${key}:${n}`;
+  const render = (summary: Any) => {
+    const { react } = createReact();
+    const { BelowLine: Line } = loadClient<Any>("client/nested-sidebar.tsx", ["BelowLine"], {
+      react,
+      modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t }) }, "./below-summary": belowSummary },
+    });
+    return Line({ summary, p });
+  };
+  assert.equal(typeof BelowLine, "function");
+  const one = render({ sessions: 1, running: 1, subagents: 0, branches: [] });
+  assert.equal(one.props.accessibilityLabel, "runningBelow:1");
+  assert.ok(textOf(one).includes("runningBelow:1"));
+  const many = render({ sessions: 3, running: 1, subagents: 0, branches: [{ label: "main", count: 2, worktreePath: null }, { label: "feat/x", count: 1, worktreePath: "/w/x" }] });
+  assert.equal(many.props.accessibilityLabel, "belowCount:3 · belowRunning:1 · main 2 · feat/x 1");
+  assert.equal(findAll(many, (el: Any) => el.props.numberOfLines === 1).length, 1, "one line of text");
 });
 
 test("a merged leader with nothing to add stays one line; extra info joins its meta line", () => {

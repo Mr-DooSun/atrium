@@ -102,6 +102,7 @@ import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
 import { useSubagentMap } from "./subagent-feed";
 import { SubagentRows } from "./subagent-rows";
+import { belowLabel, belowParts, belowSummary, branchText, type BelowSummary, type BranchBelow } from "./below-summary";
 import {
   soloActivityByParent,
   soloActivityGroups,
@@ -152,13 +153,6 @@ interface DropMark extends DragTarget {
   readonly edge: "top" | "bottom";
 }
 
-/** A branch among a row's nested sessions, ready to draw. */
-interface BranchBelow {
-  readonly label: string;
-  /** The worktree's folder for a linked worktree (its color); null for the main checkout. */
-  readonly worktreePath: string | null;
-  readonly count: number;
-}
 
 interface Ctx {
   view: PluginSidebarViewProps;
@@ -174,7 +168,7 @@ interface Ctx {
   /**
    * The branches a row's nested sessions work on, most used first, when any differs from the row's
    * own; null otherwise. Drawn under a collapsed row, or one whose nested sessions span several
-   * branches (see `BranchesBelow`), so a parent tells them apart without a level of grouping rows.
+   * branches (see `BelowLine`), so a parent tells them apart without a level of grouping rows.
    */
   branchesBelow(nodeKey: string): readonly BranchBelow[] | null;
   /** The drag group a project header moves in: its host's section, or all projects with one host. */
@@ -1884,6 +1878,7 @@ function Node({
       {open && parentRef && (solo || hasSubagentRows(subagents)) ? (
         <SubagentRows
           solo={solo}
+          childRowsBelow={visibleChildren.length > 0}
           summary={subagents}
           parent={parentRef}
           onOpenParent={ctx.showPanes ? undefined : () => ctx.view.navigation.openAgent(parentRef)}
@@ -2203,6 +2198,13 @@ function useDescendantAgentKeys(node: TreeNode) {
   return useMemo(() => descendantAgents(node), [node]);
 }
 
+/** How many of these agents are running now (the same "running" the rows' own marks show). */
+function useRunningAmong(keys: ReadonlySet<string>, ctx: Ctx) {
+  return useAgents({
+    where: (a) => keys.has(a.ref.key) && agentBucket(a, ctx.hasPendingPermission(a.ref)) === "running",
+  }).length;
+}
+
 function useHasActiveDescendants(keys: ReadonlySet<string>) {
   return useAgents({ where: (a) => keys.has(a.ref.key) && isAgentTurnActive(a.status) }).length > 0;
 }
@@ -2311,15 +2313,11 @@ function WorkspaceRow({
   }));
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
-  const running = useAgents({
-    where: (a) => childAgents.has(a.ref.key) && agentBucket(a, ctx.hasPendingPermission(a.ref)) === "running",
-  }).length;
+  const running = useRunningAmong(childAgents, ctx);
   const hasActiveDescendants = useHasActiveDescendants(childAgents);
   const below = useUrgentBelow(foldNode, !open, ctx);
   // The workspace row represents one root session, not the most recently active unrelated root.
   const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
-  // Keep the descendant total when folded or when it includes more than the map's direct children.
-  const shownChildren = open && rootAgent ? ctx.solo.get(rootAgent.key)?.find(n => n.kind === "soloChildren")?.count : undefined;
   const activeAgent = ctx.view.active.agent?.key ?? null;
   const inWorkspace = ctx.view.active.workspace?.key === node.key;
   const active = rootAgent
@@ -2379,6 +2377,14 @@ function WorkspaceRow({
   const canOpenTeam = ctx.teamHost === reference.hostId;
   const manageTeam = membership && canOpenTeam ? () => openManagedTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : (mergedLeader ? countDescendants(foldNode) : childAgents.size) + countSubagentsUnder(foldNode, ctx.subagents);
+  const belowLine = belowSummary({
+    open,
+    sessions: mergedLeader ? countDescendants(foldNode) : childAgents.size,
+    // A merged team leader's details already say how its members are doing.
+    running: mergedLeader ? 0 : running,
+    subagents: countSubagentsUnder(foldNode, ctx.subagents),
+    branches: ctx.branchesBelow(node.key),
+  });
   const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
   const canArchive = !!target && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
@@ -2416,7 +2422,6 @@ function WorkspaceRow({
   // A branch line that only repeats the title ("main" under "main") says nothing; the lane bar still marks a linked worktree.
   const repeatsTitle = badge ? !badge.detached && badge.label === label && (hideFolder || !showsFolderChip(badge)) : ws.branch === label;
   const checkout = lane?.joinAbove || repeatsTitle ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideFolder} /> : ws.branch ? <BranchLabel branch={ws.branch} p={p} /> : null;
-  const branchesBelow = ctx.branchesBelow(node.key);
   const actions = !archive.confirming && !del.confirming && !rename.editing ? (
     <View style={{ flexDirection: "row", gap: SPACE.xxs }}>
       {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !root?.teamHint && rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
@@ -2468,11 +2473,6 @@ function WorkspaceRow({
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {label}
               </Text>
-              {hiddenSessions > 0 ? (
-                <Text style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
-                  {hiddenSessions}
-                </Text>
-              ) : null}
               <StatusMark bucket={bucket} p={p} />
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
             </View>
@@ -2480,15 +2480,14 @@ function WorkspaceRow({
             <RowDetails actions={actions}>
               {mergedLeader && membership ? (
                 <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
-                  extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
+                  extra={belowLine ? <BelowLine summary={belowLine} p={p} /> : null} />
               ) : (
                 <MetaLine items={[
                   membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
                     : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
-                  !mergedLeader && running > 0 && running !== shownChildren ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
+                  belowLine ? <BelowLine summary={belowLine} p={p} /> : null,
                   origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
                   showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
-                  branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
                 ]} />
               )}
             </RowDetails>
@@ -2549,6 +2548,7 @@ function AgentRow({
   const childAgents = useDescendantAgentKeys(node);
   const hasActiveDescendants = useHasActiveDescendants(childAgents);
   const below = useUrgentBelow(foldNode, !open, ctx);
+  const runningBelow = useRunningAmong(useDescendantAgentKeys(foldNode), ctx);
   const emptied = useEmptiedWorkspaces(node, ctx);
   const target: ArchiveTarget | null = useMemo(
     () => (reference ? { kind: "agent", ref: reference, emptied } : null),
@@ -2575,6 +2575,13 @@ function AgentRow({
     ? () => openManagedTeam(membership.team)
     : undefined;
   const hidden = open ? 0 : countDescendants(foldNode) + countSubagentsUnder(foldNode, ctx.subagents);
+  const belowLine = belowSummary({
+    open,
+    sessions: countDescendants(foldNode),
+    running: runningBelow,
+    subagents: countSubagentsUnder(foldNode, ctx.subagents),
+    branches: ctx.branchesBelow(node.key),
+  });
   const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
@@ -2589,7 +2596,6 @@ function AgentRow({
   const hideFolder = !!badge && hideTeamWorktreeFolder(membership?.team, agent.workspace, badge.folder);
   const repeatsTitle = badge ? !badge.detached && badge.label === title && (hideFolder || !showsFolderChip(badge)) : workspace?.branch === title;
   const checkout = lane?.joinAbove || repeatsTitle ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideFolder} /> : workspace?.branch ? <BranchLabel branch={workspace.branch} p={p} /> : null;
-  const branchesBelow = ctx.branchesBelow(node.key);
   const actions = !archive.confirming && !del.confirming ? (
     <View style={{ flexDirection: "row", gap: SPACE.xxs }}>
       {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !agent.teamHint ? <ChildAgentButton parent={reference} workspace={agent.workspace} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
@@ -2654,24 +2660,19 @@ function AgentRow({
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {title}
               </Text>
-              {hidden > 0 ? (
-                <Text style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
-                  {hidden}
-                </Text>
-              ) : null}
               <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
             </View>
             <RowDetails actions={actions}>
               {mergedLeader && membership ? (
                 <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
-                  extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
+                  extra={belowLine ? <BelowLine summary={belowLine} p={p} /> : null} />
               ) : (
                 <MetaLine items={[
                   membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null,
+                  belowLine ? <BelowLine summary={belowLine} p={p} /> : null,
                   origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
                   showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
-                  branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
                 ]} />
               )}
             </RowDetails>
@@ -2684,38 +2685,32 @@ function AgentRow({
 }
 
 /**
- * Under a parent row: the branches its nested sessions work on, e.g. "3 nested: feat/x 2 · main 1".
- * It leads with the count and a "nested" arrow to distinguish it from the row's own branch.
- * Shown when the row is collapsed or its nested sessions span more than one branch.
+ * Under a parent row, the one item that speaks for the rows below it (see `belowSummary`): on a
+ * folded row what the fold hides, e.g. "↳ 2 nested · 1 running · feat/x"; on an open row only the
+ * branches when its nested sessions span several. Drawn once, so nothing is counted twice.
  */
-function branchesBelowShown(branches: readonly BranchBelow[] | null, open: boolean): branches is readonly BranchBelow[] {
-  return !!branches && branches.length > 0 && !(open && branches.length < 2);
-}
-
-function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow[] | null; open: boolean; ctx: Ctx }) {
+function BelowLine({ summary, p }: { summary: BelowSummary; p: Palette }) {
   const { t } = useTranslation(sidebarText);
-  if (!branchesBelowShown(branches, open)) return null;
-  const { p } = ctx;
-  const total = branches.reduce((n, b) => n + b.count, 0);
-  const single = branches.length === 1;
-  const list = branches.map((b) => `${b.label} ${b.count}`).join(", ");
+  const parts = belowParts(summary);
+  const branches = branchText(summary.branches);
   return (
     <View
       accessible
-      accessibilityLabel={t("branchesBelow", { list })}
+      accessibilityLabel={belowLabel(summary, (key, values) => t(key, values))}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}
     >
       <View style={{ flexShrink: 0 }}>
         <Icon name="CornerDownRight" size={12} color={p.muted} />
       </View>
       <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: 12, color: p.muted }}>
-        {t("branchesBelowLead", { n: total })}{" "}
-        {branches.map((b, i) => (
-          <Text key={`${b.worktreePath ?? ""}|${b.label}`}>
+        {parts.map((part, i) => (
+          <Text key={part.key}>
             {i > 0 ? " · " : ""}
-            <Text style={{ color: p.muted }}>{b.label}</Text>
-            {single ? null : <Text style={{ fontVariant: ["tabular-nums"] }}> {b.count}</Text>}
+            <Text style={{ color: part.running ? p.running : p.muted, fontVariant: ["tabular-nums"] }}>{t(part.key, { n: part.n })}</Text>
           </Text>
+        ))}
+        {branches.map((label, i) => (
+          <Text key={`b${i}`}>{i > 0 || parts.length > 0 ? " · " : ""}{label}</Text>
         ))}
       </Text>
     </View>

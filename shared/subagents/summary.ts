@@ -177,6 +177,18 @@ export class SubagentStore {
     return ++this.clock;
   }
 
+  /**
+   * The subagent a row id (its callId) or a provider id names under a parent: its callId, the
+   * provider's id (which differs for Codex) and its status. Undefined once it is no longer tracked.
+   */
+  find(parentId: string, id: string): { key: string; providerId?: string; status: SubagentStatus } | undefined {
+    const parent = this.parents.get(parentId);
+    if (!parent) return undefined;
+    let entry = parent.get(id);
+    if (!entry) for (const candidate of parent.values()) if (candidate.providerId === id) entry = candidate;
+    return entry ? { key: entry.key, providerId: entry.providerId, status: entry.status } : undefined;
+  }
+
   private parent(parentId: string): Parent {
     let parent = this.parents.get(parentId);
     if (!parent) {
