@@ -209,8 +209,8 @@ function Directory(props: PluginScreenProps) {
       const accessibleStatus = proposal && creation?.activity !== "generating" ? t(proposal) : statusLabel;
       const tone = activity ? p[TEAM_ACTIVITY[activity].tone] : state === "closed" ? p.success : p.muted;
       // A waiting team says so in its badge; the same words again on the right would repeat it.
-      const showWaitingBadge = row.waiting > 0 && creation?.activity !== "reply";
-      const words = creation !== null || (directoryStatusNeedsWords(activity, ended, team?.status === "cancelled") && !(showWaitingBadge && activity === "reply"));
+      const showWaitingBadge = row.waiting > 0;
+      const words = (creation !== null || directoryStatusNeedsWords(activity, ended, team?.status === "cancelled")) && !(showWaitingBadge && activity === "reply");
       const card = row.team ? ended ? null : summarizeTeamCard(row.team) : row.card;
       const running = team ? activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0) : card?.runningCount ?? 0;
       const at = team ? teamClosedAt(team) ?? team.updatedAt ?? team.createdAt : row.updatedAt;
