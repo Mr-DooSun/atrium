@@ -777,7 +777,7 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
         <Pressable
           accessibilityRole="button"
           onPress={() => setConfirming(true)}
-          style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}
+          style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}
         >
           <Text style={{ color: p.foreground, fontSize: 12 }}>{t("closeAll")}</Text>
         </Pressable>
@@ -795,7 +795,7 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
               accessibilityRole="button"
               onPress={() => setConfirming(false)}
               style={({ pressed }) => ({
-                paddingHorizontal: 14,
+                paddingHorizontal: 16,
                 paddingVertical: 8,
                 borderRadius: 8,
                 borderWidth: 1,
@@ -812,7 +812,7 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
                 onCloseAll();
               }}
               style={({ pressed }) => ({
-                paddingHorizontal: 14,
+                paddingHorizontal: 16,
                 paddingVertical: 8,
                 borderRadius: 8,
                 backgroundColor: p.danger,
@@ -850,7 +850,7 @@ function FamilyOffer({
       <Pressable
         accessibilityRole="button"
         onPress={onAccept}
-        style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: p.running, opacity: pressed ? 0.85 : 1 })}
+        style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 6, backgroundColor: p.running, opacity: pressed ? 0.85 : 1 })}
       >
         <Text style={{ color: readableOn(p.running), fontSize: 12, fontWeight: "600" }}>{t("addFamily", { n: offer.children.length })}</Text>
       </Pressable>

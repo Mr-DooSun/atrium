@@ -23,7 +23,7 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
   const close = () => { setOpen(false); setEditing(null); setDocking(null); setName(""); };
   const button = (label: string, icon: string, action: () => void, disabled = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 40, opacity: disabled ? .4 : 1, padding: 8, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}>
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "100%", minHeight: 40, opacity: disabled ? .4 : 1, padding: 8, borderRadius: 6, backgroundColor: pressed ? p.pressed : p.hover })}>
       <Icon name={icon} size={15} color={p.foreground} /><Text style={{ color: p.foreground, fontSize: 12, flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
@@ -44,7 +44,7 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
   const directions = [["left", "dockLeft", "ArrowLeft"], ["right", "dockRight", "ArrowRight"], ["top", "dockTop", "ArrowUp"], ["bottom", "dockBottom", "ArrowDown"]] as const;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={t("savedSplits")} onPress={() => setOpen(true)}
-      style={{ flexDirection: "row", gap: 5, alignItems: "center", padding: 6, borderRadius: 6, backgroundColor: p.hover }}>
+      style={{ flexDirection: "row", gap: 4, alignItems: "center", padding: 8, borderRadius: 6, backgroundColor: p.hover }}>
       <Icon name="Layers" size={18} color={p.foreground} />
       {!compact ? <Text style={{ color: p.foreground, fontSize: 12 }}>{t("savedSplits")}</Text> : null}
     </Pressable>
@@ -64,11 +64,11 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
             {button(t("returnSplit"), "Undo2", () => { close(); onReturn(); }, !canReturn)}
           </View>}
           {atLimit ? <Text style={{ color: p.muted, fontSize: 12 }}>{t("splitLimit")}</Text> : null}
-          <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 6 }}>
+          <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 8 }}>
             {groups.length === 0 ? <Text style={{ color: p.muted, padding: 8 }}>{t("noSavedSplits")}</Text> : groups.map(group => (
-              <View key={group.id} style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 8, padding: 6, gap: 6 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Pressable accessibilityRole="button" accessibilityLabel={`${t("openSplit")}: ${group.name}`} style={{ flex: 1, padding: 7 }}
+              <View key={group.id} style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 8, padding: 8, gap: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${t("openSplit")}: ${group.name}`} style={{ flex: 1, padding: 8 }}
                   onPress={() => { const layout = restorePaneGroup(groups, group.id); if (layout) { close(); onSwitch(layout); } }}>
                   <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 13 }}>{group.name}</Text>
                 </Pressable>
@@ -84,7 +84,7 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
                   <Icon name="Trash2" size={16} color={p.danger} />
                 </Pressable>
                 </View>
-                {docking === group.id ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {docking === group.id ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                   {directions.map(([side, label, icon]) => {
                     const placed = result(group.layout, side);
                     return <View key={side}>{button(t(label), icon, () => { close(); onSwitch(placed); }, placed === base || !canDock(placed))}</View>;

@@ -38,9 +38,9 @@ function MenuItem({
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 10,
+        gap: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
         borderRadius: 8,
         backgroundColor: pressed ? p.pressed : "transparent",
         opacity: disabled ? 0.4 : 1,
@@ -89,7 +89,7 @@ function NameInput({
           minWidth: 0,
           color: p.foreground,
           fontSize: 14,
-          paddingHorizontal: 10,
+          paddingHorizontal: 12,
           paddingVertical: 8,
           borderRadius: 8,
           borderWidth: 1,
@@ -103,7 +103,7 @@ function NameInput({
         disabled={empty}
         onPress={onSubmit}
         style={({ pressed }) => ({
-          paddingHorizontal: 14,
+          paddingHorizontal: 16,
           paddingVertical: 8,
           borderRadius: 8,
           backgroundColor: p.foreground,
@@ -176,7 +176,7 @@ export function GroupPicker({
         ))}
         {current ? <MenuItem icon="X" label={t("removeFromGroup")} onPress={done(onRemove)} p={p} /> : null}
         {groups.length < MAX_GROUPS ? (
-          <View style={{ gap: 6, marginTop: groups.length > 0 ? 6 : 0 }}>
+          <View style={{ gap: 8, marginTop: groups.length > 0 ? 6 : 0 }}>
             <Text style={{ color: p.muted, fontSize: 12 }}>{t("newGroup")}</Text>
             <NameInput
               value={draft}
@@ -253,7 +253,7 @@ export function GroupMenu({
         <MenuItem icon="ChevronUp" label={t("moveUp")} disabled={!canMoveUp} onPress={done(() => onMove(-1))} p={p} />
         <MenuItem icon="ChevronDown" label={t("moveDown")} disabled={!canMoveDown} onPress={done(() => onMove(1))} p={p} />
         <MenuItem icon="Trash2" label={t("deleteGroup")} danger onPress={done(onDelete)} p={p} />
-        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17, paddingHorizontal: 10 }}>{t("deleteGroupBody")}</Text>
+        <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17, paddingHorizontal: 12 }}>{t("deleteGroupBody")}</Text>
       </Modal.Content>
     </Modal>
   );

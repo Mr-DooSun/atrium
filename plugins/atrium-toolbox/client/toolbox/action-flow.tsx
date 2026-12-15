@@ -379,7 +379,7 @@ function FlowModal({
 function TargetHeader({ target, trailing }: { target: ActionTarget; trailing?: ReactNode }) {
   const { p } = useLook();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 22 }}>
       <ProviderGlyph provider={target.id} size={13} />
       <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: 13, fontWeight: "600" }}>
         {target.label}
@@ -443,7 +443,7 @@ function ConfirmBody({
           </Field>
         ) : null}
         {!action.single && !refused && preview && preview.warnings.length > 0 ? (
-          <View style={{ gap: 6 }}>
+          <View style={{ gap: 8 }}>
             {preview.warnings.map((w, i) => (
               <Notice key={i} tone="warning" text={t.diagnostic(mask(w, secrets))} />
             ))}
@@ -474,11 +474,11 @@ function ConfirmBody({
       {action.single ? (
         items[0] ? plan(items[0]) : null
       ) : (
-        <View style={{ gap: 14 }}>
+        <View style={{ gap: 16 }}>
           {items.map((item) => {
             const state = stateOf(item);
             return (
-              <View key={item.target.id} style={{ gap: 6 }}>
+              <View key={item.target.id} style={{ gap: 8 }}>
                 <TargetHeader
                   target={item.target}
                   trailing={state ? <Text style={{ color: p.muted, fontSize: 12 }}>{state}</Text> : null}
@@ -491,7 +491,7 @@ function ConfirmBody({
       )}
       {sharedWarnings.length > 0 ? (
         <Field label={t.flow.warnings}>
-          <View style={{ gap: 6 }}>
+          <View style={{ gap: 8 }}>
             {sharedWarnings.map((w, i) => (
               <Notice key={i} tone="warning" text={t.diagnostic(mask(w, secrets))} />
             ))}
@@ -594,12 +594,12 @@ function ResultBody({
       {action.single ? (
         results[0] ? one(results[0]) : null
       ) : (
-        <View style={{ gap: 14 }}>
+        <View style={{ gap: 16 }}>
           <Text style={{ color: okCount === results.length ? p.success : p.danger, fontSize: 13, fontWeight: "600" }}>
             {t.flow.summary(okCount, results.length - okCount, skipped.length)}
           </Text>
           {results.map((r) => (
-            <View key={r.target.id} style={{ gap: 6 }}>
+            <View key={r.target.id} style={{ gap: 8 }}>
               <TargetHeader
                 target={r.target}
                 trailing={
@@ -695,7 +695,7 @@ function ReloadIdle({ provider, hostId, label }: { provider: string; hostId: str
 function Field({ label, children }: { label: string; children: ReactNode }) {
   const { p } = useLook();
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 8 }}>
       <Text style={{ color: p.muted, fontSize: 12, fontWeight: "500" }}>{label}</Text>
       {children}
     </View>

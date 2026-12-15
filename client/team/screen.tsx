@@ -176,7 +176,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const headerInEditor = editorShown && showEditor && !operational;
   const header = <View style={{ gap: 12 }}>
     <View style={{ gap: 8 }}>
-      {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Icon name="Folder" size={15} color={p.muted} />
         <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
       </View>}
@@ -200,7 +200,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 920, alignSelf: "center" }}>
       {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
-        <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 24 }}
+        <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 24, gap: 24 }}
           scrollEventThrottle={64} onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
           {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
           <View onLayout={event => { managementTop.current = event.nativeEvent.layout.y; }}>
@@ -497,7 +497,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const originSection = (originAgentId || record?.origin) && <View style={{ gap: 8, paddingTop: 4, minWidth: 0 }}>
     <Pressable testID="team-origin-disclosure" accessibilityRole="button" accessibilityLabel={t("originContext")}
       accessibilityState={{ expanded: contextOpen }} onPress={() => setContextOpen(open => !open)}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 50, padding: 12, borderWidth: 1,
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 50, padding: 12, borderWidth: 1,
         borderColor: p.guide, borderRadius: 12, backgroundColor: pressed ? p.pressed : p.background })}>
       <Icon name="MessageSquare" color={p.muted} size={18} />
       <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
@@ -543,7 +543,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
     <KeyboardScrollView testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
-      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 20 }}>
+      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}>
     {header}
     {draft && <CreationRail p={p} phase={phase} />}
     {showGoalForm && <>
@@ -569,7 +569,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       <View style={{ gap: 8 }}>
         <Pressable testID="team-creation-advanced" accessibilityRole="button" accessibilityLabel={t("creationAdvanced")}
           accessibilityState={{ expanded: advanced }} onPress={() => setAdvanced(open => !open)}
-          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: pressed ? p.pressed : p.background })}>
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 12, gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: pressed ? p.pressed : p.background })}>
           <Icon name="SlidersHorizontal" size={16} color={p.muted} />
           <Text style={{ flex: 1, color: p.muted, fontSize: 13, fontWeight: "600" }}>{t("creationAdvanced")}</Text>
           <Icon name={advanced ? "ChevronUp" : "ChevronDown"} size={16} color={p.muted} />
@@ -588,13 +588,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {!executionPath && <Note p={p} error>{t(workspaceId === null ? "scopeUnavailable" : "workspaceUnavailable")}</Note>}
       {record && proposal && <Note p={p} error>{t(proposal)}</Note>}
     </>}
-    {showPlannerStatus && !showGoalForm && <View accessibilityRole="alert" testID="team-planner-status" style={{ gap: 12, padding: 20, borderWidth: 1, borderColor: p.guide, borderRadius: 12, backgroundColor: p.hover }}>
+    {showPlannerStatus && !showGoalForm && <View accessibilityRole="alert" testID="team-planner-status" style={{ gap: 12, padding: 16, borderWidth: 1, borderColor: p.guide, borderRadius: 12, backgroundColor: p.hover }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: p.background, borderWidth: 1, borderColor: p.guide, alignItems: "center", justifyContent: "center" }}>
           {proposalInProgress ? <ActivityIndicator size="small" color={p.running} />
             : <Icon name={proposal === "proposalBlocked" ? "MessageCircle" : "AlertCircle"} size={20} color={proposal === "proposalFailed" ? p.danger : p.warning} />}
         </View>
-        <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
+        <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
           <Text style={{ color: p.foreground, fontSize: 16, fontWeight: "700", lineHeight: 22 }}>{t(proposal!)}</Text>
           <Note p={p}>{t(proposalInProgress ? "creationPlanIntro" : proposal === "proposalBlocked" ? "proposalBlockedHint" : "proposalMissingHint")}</Note>
         </View>
@@ -602,7 +602,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {proposalInProgress && <Note p={p}>{t("proposalProgressHint")}</Note>}
       {record && !reviewable && <Text numberOfLines={3} style={{ color: p.foreground, fontSize: 14, lineHeight: 21 }}>{record.composition.goal}</Text>}
       {record && !reviewable && savedImages}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {isRetryable && <Action label={t("retry")} p={p} primary={!reviewable && !showFallback && !dirty} disabled={locked || dirty || changedRemotely || conflict} onPress={retryProposal} />}
         {openPlanner && <Action label={t("openConversation")} p={p} primary={!isRetryable && proposal === "proposalBlocked"} quiet={proposal !== "proposalBlocked"} onPress={openPlanner} />}
         {canEditFallback && <Action label={t(showFallback ? "directoryHideDetails" : "manualEdit")} p={p} quiet
@@ -619,7 +619,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {originSection}
     </>}
     {reviewable && record && <>
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {proposal === "proposalReady" && <Icon name="CheckCircle2" size={18} color={p.success} />}
           <Text accessibilityRole="header" style={{ color: p.foreground, flexShrink: 1, fontSize: 20, fontWeight: "700", lineHeight: 27 }}>{t("reviewProposal")}</Text>
@@ -652,9 +652,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {showFooter && <View testID="team-creation-footer" style={{ gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: p.background, paddingHorizontal: inset, paddingVertical: 12 }}>
       {configurable && record && dirty && composition === null && <Note p={p} error>{t("invalidForm")}</Note>}
       {configurable && record && composition !== null && !allAvailable && catalog.state === "ready" && <Note p={p} error>{t("selectedUnavailable")}</Note>}
-      {conflict && record && <View style={{ gap: 6 }}>
+      {conflict && record && <View style={{ gap: 8 }}>
         <Note p={p} error>{t("conflict")}</Note>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Action label={t("reviewLatest")} p={p} compact disabled={locked} onPress={resetForm} />
           <Action label={t("keepMyEdits")} p={p} compact disabled={locked} onPress={() => { setBaseline(record.composition); setError(null); }} />
         </View>
@@ -744,9 +744,9 @@ function CreationRail({ phase, p }: { phase: TeamCreationPhase; p: Palette }) {
   const current = stages.findIndex(item => item.key === phase);
   return <View testID="team-creation-progress" style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 12 }}>
     {stages.map(({ key, label }, index) => <View key={key} accessibilityState={{ selected: index === current }}
-      style={{ flex: 1, minWidth: 0, gap: 7 }}>
+      style={{ flex: 1, minWidth: 0, gap: 8 }}>
       <View style={{ height: 3, borderRadius: 2, backgroundColor: index < current ? p.foreground : index === current ? p.running : p.guide }} />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         {index < current ? <Icon name="Check" size={12} color={p.foreground} /> : <Text style={{ color: index === current ? p.foreground : p.muted, fontSize: 11, fontWeight: "700" }}>0{index + 1}</Text>}
         <Text style={{ flex: 1, minWidth: 0, color: index <= current ? p.foreground : p.muted, fontSize: 12, lineHeight: 17, fontWeight: index === current ? "700" : "500" }}>{label}</Text>
       </View>

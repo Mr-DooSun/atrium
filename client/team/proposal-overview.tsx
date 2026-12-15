@@ -50,7 +50,7 @@ const ROLE_PANE_WIDTH = 400;
 type ChipTone = "accent" | "muted" | "danger";
 function Chip({ label, icon, tone = "muted", p }: { label: string; icon?: string; tone?: ChipTone; p: Palette }) {
   const color = tone === "accent" ? p.running : tone === "danger" ? p.danger : p.muted;
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xxs + 1, paddingHorizontal: SPACE.xs + 2, paddingVertical: 1, borderRadius: RADIUS.sm, borderWidth: 1, borderColor: tone === "muted" ? p.guide : color, maxWidth: "100%" }}>
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingHorizontal: SPACE.sm, paddingVertical: 1, borderRadius: RADIUS.sm, borderWidth: 1, borderColor: tone === "muted" ? p.guide : color, maxWidth: "100%" }}>
     {icon && <Icon name={icon} size={11} color={color} />}
     <Text numberOfLines={1} style={{ color, ...TYPE.caption, flexShrink: 1 }}>{label}</Text>
   </View>;
@@ -350,7 +350,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
     event.stopPropagation?.();
   };
   return <View testID="team-proposal-overview" onLayout={event => { const next = Math.floor(event.nativeEvent.layout.width); if (next > 0 && next !== width) setWidth(next); }}
-    {...(Platform.OS === "web" && pane && selection !== null ? { onKeyDown } as object : {})} style={{ gap: 20, minWidth: 0 }}>
+    {...(Platform.OS === "web" && pane && selection !== null ? { onKeyDown } as object : {})} style={{ gap: 24, minWidth: 0 }}>
     {includeGoal && <View style={{ borderRadius: RADIUS.lg, backgroundColor: p.hover, padding: SPACE.lg, gap: SPACE.sm }}>
       <Pressable accessibilityRole="button" accessibilityLabel={t(goalExpanded ? "directoryHideDetails" : editor ? "manualEdit" : "directoryDetails")}
         accessibilityState={{ expanded: goalExpanded }} onPress={() => setGoalExpanded(value => !value)} style={{ gap: SPACE.xs, minHeight: TOUCH_TARGET }}>
@@ -413,7 +413,7 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
         <Icon name={limitsExpanded ? "ChevronUp" : "ChevronDown"} color={p.muted} size={16} />
       </Pressable>
       {limitsExpanded && <View style={{ paddingHorizontal: 8, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {limits.map(({ key, label, value }) => <View key={key} style={{ flexBasis: 160, flexGrow: 1, minWidth: 0, gap: 4, padding: 10, borderWidth: 1, borderColor: p.guide, borderRadius: 10, backgroundColor: p.hover }}>
+        {limits.map(({ key, label, value }) => <View key={key} style={{ flexBasis: 160, flexGrow: 1, minWidth: 0, gap: 4, padding: 12, borderWidth: 1, borderColor: p.guide, borderRadius: 10, backgroundColor: p.hover }}>
           {editor
             ? <Field label={label} p={p} value={value === null ? "" : String(value)} placeholder={t("unlimited")} numeric disabled={editor.disabled}
                 onChange={next => editor.onPatch({ limits: { ...editor.form.limits, [key]: next.trim() ? next : null } })} />

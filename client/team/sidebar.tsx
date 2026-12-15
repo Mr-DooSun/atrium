@@ -135,7 +135,7 @@ export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
   if (!label && !failures && !checkout && !customName && !extra) return null;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, overflow: "hidden" }}>
-      {label ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 }}>
+      {label ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, flexShrink: 1 }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
         <Text numberOfLines={1} style={{ ...TYPE.meta, color, flexShrink: 1 }}>{label}</Text>
       </View> : null}
@@ -218,7 +218,7 @@ export function TeamWaitingRows({ team, indent, compact = false, guides = [], la
   return (
     <>
       {waitingRoles(team).map(({ role, queued }) => (
-        <View key={role.id} accessible accessibilityLabel={role.name + " · " + (queued ? t("queuedCount", { n: queued }) : t("waitingRole"))} style={{ paddingLeft: indent, paddingVertical: compact ? 3 : 5, marginBottom: ROW.gap, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View key={role.id} accessible accessibilityLabel={role.name + " · " + (queued ? t("queuedCount", { n: queued }) : t("waitingRole"))} style={{ paddingLeft: indent, paddingVertical: compact ? 3 : 5, marginBottom: ROW.gap, flexDirection: "row", alignItems: "center", gap: 8 }}>
           {guides.map(x => <View key={x} pointerEvents="none" style={{ position: "absolute", left: x - 0.5, top: -2, bottom: -2, width: 1, backgroundColor: p.guide }} />)}
           {laneColor ? <View pointerEvents="none" style={{ position: "absolute", left: 2, top: 0, bottom: -ROW.gap, width: 3, backgroundColor: laneColor, opacity: 0.8 }} /> : null}
           <Icon name="Clock" size={13} color={p.muted} />

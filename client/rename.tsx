@@ -161,7 +161,7 @@ export function RenameModal({
           style={{
             color: p.foreground,
             fontSize: 14,
-            paddingHorizontal: 10,
+            paddingHorizontal: 12,
             paddingVertical: 8,
             borderRadius: 8,
             borderWidth: 1,
@@ -178,7 +178,7 @@ export function RenameModal({
             disabled={state.pending}
             onPress={state.cancel}
             style={({ pressed }) => ({
-              paddingHorizontal: 14,
+              paddingHorizontal: 16,
               paddingVertical: 8,
               borderRadius: 8,
               borderWidth: 1,
@@ -194,7 +194,7 @@ export function RenameModal({
             disabled={state.pending}
             onPress={state.save}
             style={({ pressed }) => ({
-              paddingHorizontal: 14,
+              paddingHorizontal: 16,
               paddingVertical: 8,
               borderRadius: 8,
               backgroundColor: p.foreground,

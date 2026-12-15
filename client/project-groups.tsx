@@ -33,7 +33,7 @@ function GroupChoice({ label, detail, icon, accent, checked, checkbox, onPress, 
     <Pressable accessibilityRole={checkbox ? "checkbox" : "button"} accessibilityLabel={detail ? `${label} · ${detail}` : label}
       accessibilityState={{ selected: !!checked, checked: checkbox ? !!checked : undefined, disabled: !!disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => ({
-        flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderRadius: 8,
+        flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 8,
         borderWidth: 1, borderColor: checked ? color : p.guide,
         backgroundColor: checked ? p.selected : pressed ? p.pressed : p.hover,
         opacity: disabled ? 0.45 : 1,
@@ -41,7 +41,7 @@ function GroupChoice({ label, detail, icon, accent, checked, checkbox, onPress, 
       <View style={{ width: 30, height: 30, borderRadius: 7, alignItems: "center", justifyContent: "center", backgroundColor: accent ? `${accent}30` : p.pressed }}>
         <Icon name={icon} size={17} color={color} />
       </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text style={{ color: p.foreground, fontSize: 14, fontWeight: "600" }}>{label}</Text>
         {detail ? <Text style={{ color: p.muted, fontSize: 12, lineHeight: 16 }}>{detail}</Text> : null}
       </View>
@@ -58,7 +58,7 @@ function DialogAction({ label, onPress, p, danger }: {
   return (
     <Pressable accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => ({
-        flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 11, paddingHorizontal: 10,
+        flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 12, paddingHorizontal: 12,
         borderRadius: 8, borderWidth: 1, borderColor: p.guide,
         backgroundColor: pressed ? p.pressed : p.hover,
       })}>
@@ -144,15 +144,15 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
       </Pressable>
     ) : <Icon name="Folder" size={18} color={accent} />} open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
-        <View style={{ gap: 14 }}>
+        <View style={{ gap: 16 }}>
           <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{t("projectGroupHint")}</Text>
           {editing ? <>
-            <View style={{ gap: 7 }}>
+            <View style={{ gap: 8 }}>
               <Text style={labelStyle}>{t("groupName")}</Text>
               <TextInput accessibilityLabel={t("groupName")} autoFocus={!existing} value={draft} onChangeText={rename} onBlur={() => setDraft(live?.name ?? (draft.trim() || initialName))} maxLength={60} placeholder={t("groupName")} placeholderTextColor={p.muted}
                 style={{ color: p.foreground, backgroundColor: p.hover, fontSize: 15, borderColor: accent, borderWidth: 1, borderRadius: 8, padding: 12 }} />
             </View>
-            <View style={{ gap: 7 }}>
+            <View style={{ gap: 8 }}>
               <Text style={labelStyle}>{t("projectGroupColor")}</Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 {p.projects.map((swatch, index) => (
@@ -165,12 +165,12 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
                 ))}
               </View>
             </View>
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Text style={labelStyle}>{t("projectGroupFolders")}</Text>
                 <Text style={{ color: p.muted, fontSize: 12 }}>{selected.length} / {choices.length}</Text>
               </View>
-              <ScrollView style={{ maxHeight: 250 }} contentContainerStyle={{ gap: 6 }}>
+              <ScrollView style={{ maxHeight: 250 }} contentContainerStyle={{ gap: 8 }}>
                 {choices.map((folder) => <GroupChoice key={folder} label={folderName(folder)} detail={folder} icon="Folder"
                   accent={selected.includes(folder) ? accent : undefined} checked={selected.includes(folder)} checkbox disabled={!selected.includes(folder) && selected.length >= 1000} p={p}
                   onPress={() => toggleFolder(folder)} />)}
@@ -180,11 +180,11 @@ export function ProjectGroupDialog({ pick, groups, folders, onClose, onBack, onC
               <DialogAction label={t("projectGroupDissolve")} onPress={dissolve} p={p} danger />
             </View> : null}
           </> : <>
-            {root ? <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 8, padding: 10, backgroundColor: p.hover, gap: 4 }}>
+            {root ? <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 8, padding: 12, backgroundColor: p.hover, gap: 4 }}>
               <Text style={labelStyle}>{folderName(root)}</Text>
               <Text style={{ color: p.muted, fontSize: 12 }}>{root}</Text>
             </View> : null}
-            <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 6 }}>
+            <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 8 }}>
               {groups.filter((g) => g.hostId === pick.hostId).map((g) => <GroupChoice key={g.id} label={g.name}
                 detail={`${t("projectGroupFolders")} · ${g.members.length}`} icon="Folder" disabled={g.id !== current?.id && g.members.length >= 1000} accent={groupAccent(p, g)} checked={g.id === current?.id} checkbox p={p}
                 onPress={() => { if (root) onChange((latest) => toggleProjectGroupMembership(latest, g.id, pick.hostId, root)); }} />)}

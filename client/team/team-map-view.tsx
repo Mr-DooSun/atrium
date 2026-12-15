@@ -209,7 +209,7 @@ function MapButton({ label, icon, p, disabled, onPress }: { label: string; icon?
 /** The AI app's own subagents under a node: a small running dot and how many. */
 function SubagentMark({ count, p, width }: { count: number; p: Palette; width: number }) {
   return <View accessible={false} pointerEvents="none" testID="team-node-subagents"
-    style={{ width, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 }}>
+    style={{ width, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 }}>
     <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.running }} />
     <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ color: p.muted, ...TYPE.caption }}>{count}</Text>
   </View>;
@@ -248,7 +248,7 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
       backgroundColor: pressed ? p.pressed : selected || hovered ? p.selected : quiet ? p.background : p.hover,
       flexDirection: "row", alignItems: "center", gap: SPACE.xs + 2, paddingLeft: SPACE.sm - 2, paddingRight: SPACE.sm,
       ...(transition ? COLOR_TRANSITION : null) })}>
-    {group ? <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+    {group ? <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
       {dots!.shown.map(member => <View key={member.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sessionTone(member.status, p) }} />)}
       {dots!.more > 0 && <Text maxFontSizeMultiplier={1.2} style={{ color: p.muted, ...TYPE.caption }}>{"+" + dots!.more}</Text>}
     </View>

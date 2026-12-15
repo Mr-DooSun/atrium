@@ -326,7 +326,7 @@ export function TileArea(props: TileAreaProps) {
               opacity: 0.92,
               alignItems: "center",
               justifyContent: "center",
-              gap: 6,
+              gap: 8,
               padding: 12,
             },
             webOnly(SLIDE_BOX),

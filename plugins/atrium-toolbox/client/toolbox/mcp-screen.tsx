@@ -263,7 +263,7 @@ function ProfileServers({ profile, cwd, flow }: { profile: Profile; cwd: string 
           returnKeyType="search"
           style={{
             height: 36,
-            paddingHorizontal: 10,
+            paddingHorizontal: 12,
             borderRadius: 8,
             borderWidth: 1,
             borderColor: p.guide,
@@ -626,7 +626,7 @@ function AllServers({ profiles, cwd, flow }: { profiles: readonly Profile[]; cwd
           returnKeyType="search"
           style={{
             height: 36,
-            paddingHorizontal: 10,
+            paddingHorizontal: 12,
             borderRadius: RADIUS,
             borderWidth: 1,
             borderColor: p.guide,
@@ -928,7 +928,7 @@ function AddServerModal({
 function FormField({ label, children }: { label: string; children: ReactNode }) {
   const { p } = useLook();
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 8 }}>
       <Text style={{ color: p.muted, fontSize: 12, fontWeight: "500" }}>{label}</Text>
       {children}
     </View>
@@ -966,7 +966,7 @@ function Input({
       style={{
         flex: 1,
         minHeight: multiline ? 72 : 36,
-        paddingHorizontal: 10,
+        paddingHorizontal: 12,
         paddingVertical: 8,
         borderRadius: RADIUS,
         borderWidth: 1,
@@ -987,7 +987,7 @@ function PairsField({ label, pairs, onChange }: { label: string; pairs: Pair[]; 
   return (
     <FormField label={label}>
       {pairs.map((pair) => (
-        <View key={pair.id} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View key={pair.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Input value={pair.key} onChangeText={(v) => update(pair.id, { key: v })} placeholder={t.mcp.form.key} mono />
           <Input value={pair.value} onChangeText={(v) => update(pair.id, { value: v })} placeholder={t.mcp.form.value} secure />
           <Pressable
