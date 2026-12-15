@@ -16,7 +16,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- The map view's maps are canvases now: a faint grid behind them that moves and scales with the map, zoom in and out with the corner buttons or Ctrl (or a trackpad pinch) with the wheel, drag to move, and every role group starts open so all members show.
+- The map view is one canvas for every project now, each project an area of its own in its color with its name and counts: a faint grid behind it that moves and scales with the map, zoom in and out with the corner buttons or Ctrl (or a trackpad pinch) with the wheel, drag to move, and every role group starts open so all members show. Each project's teams follow under the canvas as rows.
 - Give the Agent Teams list a richer look: summary chips, project-colored panels and cards, and a map/list switch.
 - Redraw the map view: nodes are square-cornered cards with the role's color as a bar on the left and the provider's mark on the right, the lead is drawn inverted, and only running connections are colored. Projects are sections under a hairline instead of boxes, with counts in monospace, and their teams are rows with their providers and member count.
 - The sidebar's Agent Teams row now counts automatic teams too, so it matches what is running. It shows separate marks instead of one word: failures, sessions waiting for your answer (in a team or on their own), and the number of working teams inside a turning ring.

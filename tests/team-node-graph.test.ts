@@ -423,16 +423,59 @@ test("a canvas shows the whole map centred with room around it, and zooms from h
   const base = mapLogic.fitMap(nodes, { width: 800, height: 600 });
   assert.equal(base.zoomable, false, "it fits without zoom");
   const canvas = mapLogic.canvasFit(base, 800, 600);
-  const { pad, minHeight, minShare } = mapLogic.MAP_CANVAS;
+  const { pad, minHeight, minShare, controls } = mapLogic.MAP_CANVAS;
   assert.equal(canvas.zoomable, true);
   assert.equal(canvas.maxScale, mapLogic.MAX_MAP_SCALE);
   assert.ok(canvas.fitScale <= 1 && canvas.layout.width * canvas.fitScale <= 800 - 2 * pad);
   assert.equal(canvas.minScale, canvas.fitScale * minShare);
-  assert.ok(canvas.boxHeight >= minHeight && canvas.boxHeight >= canvas.layout.height * canvas.fitScale + 2 * pad - 1);
+  assert.ok(canvas.boxHeight >= minHeight && canvas.boxHeight >= canvas.layout.height * canvas.fitScale + 2 * pad + controls - 1);
   // Centred both ways.
   assert.ok(Math.abs(canvas.camera.x * 2 + canvas.layout.width * canvas.fitScale - 800) <= 1);
-  assert.ok(Math.abs(canvas.camera.y * 2 + canvas.layout.height * canvas.fitScale - canvas.boxHeight) <= 1);
+  // Centred above the band the zoom controls take.
+  assert.ok(Math.abs(canvas.camera.y * 2 + canvas.layout.height * canvas.fitScale - (canvas.boxHeight - controls)) <= 1);
   // A top-to-bottom map on a narrow screen is never scaled.
   const narrow = mapLogic.fitMap(nodes, { width: 400, height: 600 });
   assert.deepEqual(mapLogic.canvasFit(narrow, 400, 600), mapLogic.plainFit(narrow));
+});
+
+test("regions stack each project's trees in an area of its own, with a name band and room around them", () => {
+  const items = [
+    { id: "a", parentId: null, groupKey: null, status: "running", region: "one" },
+    { id: "a1", parentId: "a", groupKey: "x", status: "running", region: "one" },
+    { id: "b", parentId: null, groupKey: null, status: "idle", region: "two" },
+    { id: "b1", parentId: "b", groupKey: "y", status: "idle", region: "two" },
+    { id: "b2", parentId: "b", groupKey: "z", status: "idle", region: "two" },
+  ];
+  const nodes = mapLogic.groupMapItems(items);
+  const plain = mapLogic.layoutMap(nodes, "right");
+  const regionOf = (node: (typeof nodes)[number]) => (node.kind === "item" ? node.item : node.members[0]!).region;
+  const { layout, regions } = mapLogic.regionLayout(plain, regionOf);
+  const { header, pad, gap } = mapLogic.MAP_REGION;
+  assert.deepEqual(regions.map(region => region.key), ["one", "two"]);
+  // Areas run the full width, one under the other with a gap.
+  for (const { rect } of regions) assert.deepEqual([rect.x, rect.width], [0, plain.width + 2 * pad]);
+  assert.equal(regions[1]!.rect.y, regions[0]!.rect.y + regions[0]!.rect.height + gap);
+  assert.equal(layout.height, regions[1]!.rect.y + regions[1]!.rect.height);
+  // Every node sits inside its own area, below the name band.
+  for (const placement of layout.placements) {
+    const { rect } = regions.find(region => region.key === regionOf(placement.node))!;
+    assert.ok(placement.x >= rect.x + pad && placement.x + placement.width <= rect.x + rect.width - pad);
+    assert.ok(placement.y >= rect.y + header && placement.y + placement.height <= rect.y + rect.height - pad + 1);
+  }
+  // Edges move with their child's area, so each still ends at its child.
+  for (const edge of layout.edges) {
+    const child = layout.placements.find(placement => placement.node.id === edge.childId)!;
+    const end = edge.segments.at(-1)!;
+    assert.ok(Math.abs(end.x + end.width - child.x) <= 1);
+  }
+  assert.deepEqual(mapLogic.regionLayout(mapLogic.layoutMap([], "right"), () => "x").regions, []);
+});
+
+test("areas widen to the room they are shown in", () => {
+  const nodes = mapLogic.groupMapItems([{ id: "a", parentId: null, groupKey: null, status: "idle", region: "one" }]);
+  const plain = mapLogic.layoutMap(nodes, "right");
+  const { regions, layout } = mapLogic.regionLayout(plain, () => "one", 900);
+  assert.equal(regions[0]!.rect.width, 900);
+  assert.equal(layout.width, 900);
+  assert.equal(mapLogic.regionLayout(plain, () => "one", 10).regions[0]!.rect.width, plain.width + 2 * mapLogic.MAP_REGION.pad);
 });

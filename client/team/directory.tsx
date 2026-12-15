@@ -8,7 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette, roleColors } from "../theme";
 import { projectColor } from "../look";
 import { teamDirectorySettings } from "./settings";
-import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectPanel, TeamLine, tint, type DirectoryView } from "./directory-views";
+import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectMark, ProjectPanel, TeamLine, tint, type DirectoryView } from "./directory-views";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
@@ -337,39 +337,66 @@ function Directory(props: PluginScreenProps) {
       {visible.map(renderRow)}
     </View>}
     {/* Map view: a panel per project with the one map of all its teams, then a chip per team. */}
-    {visible.length > 0 && filter !== "ended" && dirView === "map" && <View style={{ gap: SPACE.xxl }}>
-      {projectGroups.map(group => {
-        const running = group.rows.reduce((n, row) => n + row.running, 0);
-        const waiting = group.rows.reduce((n, row) => n + row.waiting, 0);
-        return <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p} counts={<>
-          {waiting > 0 && <PanelCount n={waiting} label={t("summaryWaiting")} color={p.warning} p={p} icon="MessageCircleQuestion" />}
-          {running > 0 && <PanelCount n={running} label={t("summaryRunning")} color={p.muted} p={p} />}
-          <PanelCount n={group.rows.length} label={t("projectTeams")} color={p.muted} p={p} />
-          <ProviderStack counts={providerCounts(group.items)} p={p} />
-        </>}>
-          {group.items.length > 0 && <View testID="team-project-map">
-            <NodeGraph<ProjectMapItem> items={group.items} p={p} canvas isSelected={() => false} fallback={null}
-              accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} /> : null}
-              onOpen={node => {
-                const owner = projectMapTeamOf(node);
-                const row = owner && group.rows.find(candidate => candidate.id === owner.id);
-                if (row && !busy) openRow(row);
-              }} />
-          </View>}
-          <View>
-            {group.rows.map(row => {
-              const tone = row.waiting ? p.warning : row.activity ? p[TEAM_ACTIVITY[row.activity].tone] : p.muted;
-              const canOpen = !row.team || options.some(option => option.id === row.team!.projectId);
-              const own = group.items.filter(item => item.team.id === row.id);
-              return <TeamLine key={row.id} name={row.name} tone={tone} waiting={row.waiting} done={row.done} p={p}
-                members={own.filter(item => !item.waiting && !item.historical).length}
-                providers={<ProviderStack counts={providerCounts(own)} p={p} />}
-                disabled={!canOpen || busy} onPress={() => openRow(row)} />;
-            })}
-          </View>
-        </ProjectPanel>;
-      })}
-    </View>}
+    {visible.length > 0 && filter !== "ended" && dirView === "map" && (() => {
+      const counts = (group: typeof projectGroups[number]) => ({
+        running: group.rows.reduce((n, row) => n + row.running, 0),
+        waiting: group.rows.reduce((n, row) => n + row.waiting, 0),
+      });
+      const regionItems = projectGroups.flatMap(group => group.items.map(item => ({ ...item, region: group.key })));
+      const groupOf = (key: string) => projectGroups.find(group => group.key === key);
+      return <View style={{ gap: SPACE.xl }}>
+        {/* One canvas for every project, each project an area of its own. */}
+        {regionItems.length > 0 && <View testID="team-project-map">
+          <NodeGraph<ProjectMapItem & { region: string }> items={regionItems} p={p} canvas isSelected={() => false} fallback={null}
+            regions={{
+              of: item => item.region,
+              color: key => groupOf(key)?.color ?? p.muted,
+              label: key => {
+                const group = groupOf(key);
+                if (!group) return null;
+                const { running, waiting } = counts(group);
+                return <>
+                  <ProjectMark name={group.name || t("directoryProjectUnavailable")} color={group.color} />
+                  <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "700", flexShrink: 1 }}>{group.name || t("directoryProjectUnavailable")}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.md, marginLeft: "auto" }}>
+                    {waiting > 0 && <PanelCount n={waiting} label={t("summaryWaiting")} color={p.warning} p={p} icon="MessageCircleQuestion" />}
+                    {running > 0 && <PanelCount n={running} label={t("summaryRunning")} color={p.muted} p={p} />}
+                    <ProviderStack counts={providerCounts(group.items)} p={p} />
+                  </View>
+                </>;
+              },
+            }}
+            accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} /> : null}
+            onOpen={node => {
+              const owner = projectMapTeamOf(node);
+              const row = owner && visible.find(candidate => candidate.id === owner.id);
+              if (row && !busy) openRow(row);
+            }} />
+        </View>}
+        {/* Then every project's teams as rows, under the project's name. */}
+        {projectGroups.map(group => {
+          const { running, waiting } = counts(group);
+          return <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p} counts={<>
+            {waiting > 0 && <PanelCount n={waiting} label={t("summaryWaiting")} color={p.warning} p={p} icon="MessageCircleQuestion" />}
+            {running > 0 && <PanelCount n={running} label={t("summaryRunning")} color={p.muted} p={p} />}
+            <PanelCount n={group.rows.length} label={t("projectTeams")} color={p.muted} p={p} />
+            <ProviderStack counts={providerCounts(group.items)} p={p} />
+          </>}>
+            <View>
+              {group.rows.map(row => {
+                const tone = row.waiting ? p.warning : row.activity ? p[TEAM_ACTIVITY[row.activity].tone] : p.muted;
+                const canOpen = !row.team || options.some(option => option.id === row.team!.projectId);
+                const own = group.items.filter(item => item.team.id === row.id);
+                return <TeamLine key={row.id} name={row.name} tone={tone} waiting={row.waiting} done={row.done} p={p}
+                  members={own.filter(item => !item.waiting && !item.historical).length}
+                  providers={<ProviderStack counts={providerCounts(own)} p={p} />}
+                  disabled={!canOpen || busy} onPress={() => openRow(row)} />;
+              })}
+            </View>
+          </ProjectPanel>;
+        })}
+      </View>;
+    })()}
     <Modal title={t("newTeam")} open={creating} onOpenChange={setCreating}>
       <Modal.Content>
         <Note p={p}>{t("directoryChooseProject")}</Note>

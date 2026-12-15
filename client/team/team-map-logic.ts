@@ -420,9 +420,9 @@ export function roleColorSlots(roleKeys: Iterable<string | null | undefined>, co
 
 // ── The canvas: a map that can always be zoomed ──────────────────────
 
-/** A canvas leaves this much room around the whole map, is at least `minHeight` tall, and zooms out
- * to `minShare` of the scale that shows everything. */
-export const MAP_CANVAS = { pad: 24, minHeight: 160, minShare: 0.5 } as const;
+/** A canvas leaves `pad` around the whole map and `controls` more below it for its zoom buttons, is at
+ * least `minHeight` tall, and zooms out to `minShare` of the scale that shows everything. */
+export const MAP_CANVAS = { pad: 24, minHeight: 160, minShare: 0.5, controls: 40 } as const;
 
 export type CanvasFit<N extends MapNode = MapNode> = MapFit<N> & {
   /** The least scale zoom may reach (below `fitScale` on a canvas, `fitScale` otherwise). */
@@ -439,11 +439,60 @@ export const plainFit = <N extends MapNode>(fit: MapFit<N>): CanvasFit<N> => ({ 
 export function canvasFit<N extends MapNode>(fit: MapFit<N>, width: number, maxHeight: number): CanvasFit<N> {
   if (fit.fallback || fit.layout.direction === "down" || width <= 0) return plainFit(fit);
   const { layout } = fit;
-  const { pad, minHeight, minShare } = MAP_CANVAS;
+  const { pad, minHeight, minShare, controls } = MAP_CANVAS;
   const roomHeight = Math.max(minHeight, maxHeight);
-  const fitScale = Math.max(0.05, Math.min(1, (width - 2 * pad) / Math.max(1, layout.width), (roomHeight - 2 * pad) / Math.max(1, layout.height)));
-  const boxHeight = Math.min(roomHeight, Math.max(minHeight, Math.ceil(layout.height * fitScale) + 2 * pad));
-  const box = { width, height: boxHeight };
+  const fitScale = Math.max(0.05, Math.min(1, (width - 2 * pad) / Math.max(1, layout.width), (roomHeight - 2 * pad - controls) / Math.max(1, layout.height)));
+  const boxHeight = Math.min(roomHeight, Math.max(minHeight, Math.ceil(layout.height * fitScale) + 2 * pad + controls));
+  // "Show all" centres the map in the box above the controls' band.
+  const box = { width, height: boxHeight - controls };
   return { ...fit, zoomable: true, fitScale, minScale: fitScale * minShare, maxScale: MAX_MAP_SCALE, boxHeight,
     camera: clampCamera({ scale: fitScale, x: 0, y: 0 }, layout, box, fitScale, fitScale) };
+}
+
+// ── Regions: one canvas, an area per project ─────────────────────────
+
+/** A region's name band on top, room inside its border, and the space between regions. */
+export const MAP_REGION = { header: 36, pad: 16, gap: 16 } as const;
+
+export type MapRegion = { key: string; rect: MapRect };
+
+/** Sets the map's trees apart into regions stacked top to bottom: each region (in the order its first
+ * node appears) gets a band for its name and room around its trees, and all regions share the map's
+ * full width. `regionOf` names a node's region; the trees of one region are expected to sit together,
+ * as `layoutMap` stacks roots in order. Nodes and edges keep their shape, only moved. Areas are at
+ * least `minWidth` wide, so they can fill the room they are shown in. */
+export function regionLayout<N extends MapNode>(layout: MapLayout<N>, regionOf: (node: N) => string, minWidth = 0): { layout: MapLayout<N>; regions: MapRegion[] } {
+  if (!layout.placements.length) return { layout, regions: [] };
+  const { header, pad, gap } = MAP_REGION;
+  const order: string[] = [];
+  const band = new Map<string, { top: number; bottom: number }>();
+  const regionById = new Map<string, string>();
+  for (const placement of layout.placements) {
+    const key = regionOf(placement.node);
+    regionById.set(placement.node.id, key);
+    const known = band.get(key);
+    if (!known) { order.push(key); band.set(key, { top: placement.y, bottom: placement.y + placement.height }); }
+    else { known.top = Math.min(known.top, placement.y); known.bottom = Math.max(known.bottom, placement.y + placement.height); }
+  }
+  const width = Math.max(layout.width + 2 * pad, Math.floor(minWidth));
+  const shift = new Map<string, number>();
+  const regions: MapRegion[] = [];
+  let cursor = 0;
+  for (const key of order) {
+    const { top, bottom } = band.get(key)!;
+    shift.set(key, cursor + header + pad - top);
+    const height = header + pad + (bottom - top) + pad;
+    regions.push({ key, rect: { x: 0, y: cursor, width, height } });
+    cursor += height + gap;
+  }
+  const move = <R extends MapRect>(rect: R, key: string): R => ({ ...rect, x: rect.x + pad, y: rect.y + shift.get(key)! });
+  const placements = layout.placements.map(placement => {
+    const key = regionById.get(placement.node.id)!;
+    return { ...move(placement, key), mark: placement.mark ? move(placement.mark, key) : null };
+  });
+  const edges = layout.edges.map(edge => {
+    const key = regionById.get(edge.childId) ?? order[0]!;
+    return { ...edge, segments: edge.segments.map(run => move(run, key)) };
+  });
+  return { layout: { ...layout, placements, edges, width, height: Math.max(0, cursor - gap) }, regions };
 }
