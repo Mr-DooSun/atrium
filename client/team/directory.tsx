@@ -8,7 +8,7 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette, roleColors } from "../theme";
 import { projectColor } from "../look";
 import { teamDirectorySettings } from "./settings";
-import { CountPill, DirectorySummary, DirectoryViewToggle, ProjectPanel, TeamChip, tint, type DirectoryView } from "./directory-views";
+import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectPanel, TeamChip, tint, type DirectoryView } from "./directory-views";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
@@ -342,13 +342,13 @@ function Directory(props: PluginScreenProps) {
         const running = group.rows.reduce((n, row) => n + row.running, 0);
         const waiting = group.rows.reduce((n, row) => n + row.waiting, 0);
         return <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p} counts={<>
-          {waiting > 0 && <CountPill label={t("waitingCount", { n: waiting })} color={p.warning} p={p} icon="MessageCircleQuestion" />}
-          {running > 0 && <CountPill label={t("runningCount", { n: running })} color={p.running} p={p} />}
-          <CountPill label={t("projectTeamCount", { n: group.rows.length })} color={p.muted} p={p} icon="Users" />
+          {waiting > 0 && <PanelCount label={t("waitingCount", { n: waiting })} color={p.warning} icon="MessageCircleQuestion" />}
+          {running > 0 && <PanelCount label={t("runningCount", { n: running })} color={p.muted} />}
+          <PanelCount label={t("projectTeamCount", { n: group.rows.length })} color={p.muted} />
           <ProviderStack counts={providerCounts(group.items)} p={p} />
         </>}>
           {group.items.length > 0 && <View testID="team-project-map">
-            <NodeGraph<ProjectMapItem> items={group.items} p={p} leadColor={group.color} isSelected={() => false} fallback={null}
+            <NodeGraph<ProjectMapItem> items={group.items} p={p} bare isSelected={() => false} fallback={null}
               accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} /> : null}
               onOpen={node => {
                 const owner = projectMapTeamOf(node);

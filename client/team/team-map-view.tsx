@@ -15,7 +15,7 @@ import {
 } from "./team-map-logic";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
 import { teamText } from "./strings";
-import { alpha, canvas, glow, ProviderGlyph, web } from "./map-look";
+import { ProviderGlyph } from "./map-look";
 
 /** One session (or unheld role) as the map shows it. */
 export type NodeGraphItem = MapItem & {
@@ -31,8 +31,6 @@ export type NodeGraphItem = MapItem & {
 
 /** Padding inside the map's frame. */
 const FRAME = SPACE.md;
-/** Room the clip leaves around the map so a live node's glow is not cut square (inside FRAME). */
-const BLEED = SPACE.sm;
 /** Zoom buttons multiply or divide the scale by this. */
 const ZOOM_STEP = 1.25;
 /** The room the map may take on screen: this share of the window's height, at least `MIN_BOX`. */
@@ -41,7 +39,7 @@ const MIN_BOX = 240;
 
 /** Web only: colors change over MOTION_MS.transition instead of at once (none with reduce motion). */
 const COLOR_TRANSITION = Platform.OS === "web"
-  ? { transitionProperty: "border-color, background-color, box-shadow, transform", transitionDuration: MOTION_MS.transition + "ms", transitionTimingFunction: "ease-out" } as unknown as ViewStyle
+  ? { transitionProperty: "border-color, background-color", transitionDuration: MOTION_MS.transition + "ms", transitionTimingFunction: "ease-out" } as unknown as ViewStyle
   : null;
 /** Web only: a grab cursor and no text selection while the map can be dragged. */
 const DRAGGABLE = Platform.OS === "web" ? { cursor: "grab", userSelect: "none" } as unknown as ViewStyle : null;
@@ -64,10 +62,10 @@ function stateCounts(members: readonly NodeGraphItem[]): string {
  * when that would make the nodes too small to read. Below 520px it runs top to bottom, and where even
  * that does not fit it shows `fallback` (the compact rows). Same-role siblings are one "role ×N" node;
  * pressing it opens or closes it and calls `onOpen` with it. */
-export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, leadColor }: {
+export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, bare = false }: {
   items: readonly T[]; p: Palette;
-  /** The leads' hue (the project's color on the Agent Teams list); the foreground when absent. */
-  leadColor?: string;
+  /** No frame of its own: the map sits straight in a panel that already has one. */
+  bare?: boolean;
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
   /** A node was pressed (or Enter on it): show its details. */
@@ -156,8 +154,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const { scale } = view;
   // Transforms scale about the content's middle; move it so its top-left lands on the camera.
   const shift = (offset: number, size: number) => offset - (1 - scale) * size / 2;
-  return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: FRAME, borderRadius: RADIUS.lg, borderWidth: 1,
-    borderColor: alpha(p.foreground, 0.08), backgroundColor: p.background, ...canvas(p) }}>
+  return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: bare ? 0 : FRAME, borderRadius: RADIUS.lg, borderWidth: bare ? 0 : 1,
+    borderColor: p.guide, backgroundColor: bare ? "transparent" : p.background }}>
     {/* Above the map, never over it: a short map's box would otherwise hide its corner node. */}
     {width > 0 && fit.zoomable && <View testID="team-node-graph-zoom" style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE.xxs, marginBottom: SPACE.xs }}>
       <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.fitScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />
@@ -165,15 +163,15 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
       <MapButton label={t("mapShowAll")} p={p} disabled={camera === null} onPress={() => setCamera(null)} />
     </View>}
     {width > 0 && <View testID="team-node-graph-frame" {...(fit.zoomable ? pan.current.panHandlers : {})}
-      style={{ height: fit.boxHeight + 2 * BLEED, margin: -BLEED, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null) }}>
-      <View style={{ position: "absolute", left: BLEED, top: BLEED, width: layout.width, height: layout.height,
+      style={{ height: fit.boxHeight, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null) }}>
+      <View style={{ position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
         transform: [{ translateX: shift(view.x, layout.width) }, { translateY: shift(view.y, layout.height) }, { scale }] }}>
         {edges.map(edge => {
           const child = byId.get(edge.childId);
           const lit = running.has(edge.childId);
           return <Appear key={"edge:" + edge.childId} fresh={changes.appear.has(edge.childId)} rise={false} passThrough
             style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
-            <LiveEdge segments={edge.segments} color={alpha(leadColor ?? p.foreground, 0.85)} endColor={child ? colorOf(child.node) : undefined} running={lit} animate={motion.flows.has(edge.childId)} />
+            <LiveEdge segments={edge.segments} color={p.muted} endColor={child ? colorOf(child.node) : undefined} running={lit} animate={motion.flows.has(edge.childId)} />
           </Appear>;
         })}
         {/* Drawn in Tab order: branch by branch, parents first. */}
@@ -182,7 +180,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
           return <Appear key={node.id} fresh={changes.appear.has(node.id)}
             style={{ position: "absolute", left: placement.x, top: placement.y, width: placement.width + (placement.mark?.width ?? 0), height: placement.height }}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <GraphPill node={node} placement={placement} p={p} borderColor={colorOf(node)} leadColor={leadColor} selected={isSelected(node)}
+              <GraphPill node={node} placement={placement} p={p} borderColor={colorOf(node)} selected={isSelected(node)}
                 spin={motion.pulses.has(node.id)} flash={changes.flash.has(node.id)} transition={!reduced}
                 accessory={node.kind === "item" ? accessory?.(node.item) : null}
                 onFocus={() => reveal(placement)}
@@ -225,9 +223,9 @@ function SubagentMark({ count, p, width }: { count: number; p: Palette; width: n
 /** A pill: the state dot (or dots, for a role group), the label on one line, and for a group "×N" and
  * a chevron. Its size never changes with its state: the border is always 2px and only colors change.
  * Selected: foreground border and the selected background, never the running color. */
-function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, leadColor, selected, spin, flash, transition, accessory, onFocus, onPress }: {
+function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, selected, spin, flash, transition, accessory, onFocus, onPress }: {
   node: MapNode<T>; placement: MapPlacement; p: Palette;
-  borderColor: string; leadColor?: string; selected: boolean;
+  borderColor: string; selected: boolean;
   /** Its running ring turns (within the map's motion budget). */
   spin: boolean;
   /** It just arrived in a state that needs attention: the dot brightens twice. */
@@ -248,25 +246,17 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, l
   // One provider for the node: the item's, or the group's when all its members share it.
   const providers = new Set((group ? group.members : [item!]).map(member => member.provider ?? ""));
   const provider = providers.size === 1 ? [...providers][0] : "";
+  // The lead reads by weight, not by color: a heavier label on the selected surface.
   const lead = !!item && item.parentId === null && !quiet;
-  const running = item ? item.status === "running" : group!.members.some(member => member.status === "running");
-  // The role's color tints the glass; the lead is drawn in the foreground, a step brighter.
-  const hue = lead ? leadColor ?? p.foreground : borderColor;
-  const edge = selected ? p.foreground : focused ? p.running : quiet ? alpha(p.muted, 0.6) : alpha(hue, hovered ? 1 : lead && !leadColor ? 0.55 : 0.8);
-  const fill = quiet ? alpha(p.background, 0.6) : alpha(hue, lead ? 0.16 : 0.14);
   return <Pressable testID="team-node" accessibilityRole="button" accessibilityLabel={words}
     accessibilityState={{ selected, ...(group ? { expanded: group.expanded } : {}) }} {...webState(selected, group ? group.expanded : undefined)}
     onPress={onPress} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: placement.height / 2, borderWidth: 1.5,
       borderStyle: quiet && !selected ? "dashed" : "solid",
-      borderColor: edge,
-      backgroundColor: pressed ? p.pressed : selected ? p.selected : hovered ? alpha(hue, 0.2) : fill,
+      borderColor: selected ? p.foreground : focused ? p.running : quiet ? p.muted : lead ? p.muted : borderColor,
+      backgroundColor: pressed ? p.pressed : selected || hovered ? p.selected : quiet ? p.background : lead ? p.selected : p.hover,
       flexDirection: "row", alignItems: "center", gap: SPACE.xs + 1, paddingLeft: SPACE.sm - 2, paddingRight: SPACE.sm,
-      ...(quiet ? null : web({ backgroundImage: `linear-gradient(180deg, ${alpha(p.foreground, 0.07)}, ${alpha(p.foreground, 0.01)})`,
-        boxShadow: `inset 0 1px 0 ${alpha(p.foreground, 0.08)}, 0 4px 14px rgba(0, 0, 0, 0.35)` })),
-      ...(running && !quiet && !selected ? glow(lead ? p.running : hue, hovered ? 1.4 : 1) : null),
-      ...(hovered && !quiet ? web({ transform: "translateY(-1px)" }) : null),
       ...(transition ? COLOR_TRANSITION : null) })}>
     {group ? <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
       {dots!.shown.map(member => <View key={member.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sessionTone(member.status, p) }} />)}

@@ -40,8 +40,7 @@ export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, them
     counts.working ? t("teamsWorking", { n: counts.working }) : "",
     counts.done ? t("statusCompletionPending") + " " + counts.done : "",
   ].filter(Boolean);
-  const mark = (testID: string, icon: string, color: string, n: number) => <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 3,
-    paddingHorizontal: 5, minHeight: 18, borderRadius: 9, backgroundColor: /^#[0-9a-f]{6}$/i.test(color) ? color + "24" : "transparent" }}>
+  const mark = (testID: string, icon: string, color: string, n: number) => <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 3, minHeight: 18 }}>
     <Icon name={icon} size={11} color={color} />
     <Text numberOfLines={1} style={{ color, ...TYPE.caption, fontWeight: "700", fontVariant: ["tabular-nums"] }}>{n}</Text>
   </View>;
