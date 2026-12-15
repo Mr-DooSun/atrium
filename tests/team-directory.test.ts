@@ -226,7 +226,9 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   h.search("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
   // The row shows the short words; the planner sentence is read out (QA-2-04).
-  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  // A waiting team says so in its "N waiting" badge, not again in words on the right.
+  assert.ok(h.elements("CountPill").some(el => String(el.props.label).startsWith("waitingCount")));
+  assert.ok(!h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
   assert.ok(!h.elements("Text").some(el => el.props.children === "proposalBlocked"));
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
@@ -272,7 +274,9 @@ test("working team rows reuse the chat session running ring and waiting rows do 
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...team, leader: { ...leader, status: "blocked" } }]);
   h.search("");
-  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  // A waiting team says so in its "N waiting" badge, not again in words on the right.
+  assert.ok(h.elements("CountPill").some(el => String(el.props.label).startsWith("waitingCount")));
+  assert.ok(!h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
   assert.equal(h.elements("LiveDot").length, 0);
 });
 
