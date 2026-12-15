@@ -34,7 +34,7 @@ export const web = (style: Record<string, string | number>): ViewStyle | null =>
 
 /** A soft colored glow around something live. */
 export const glow = (color: string, strength = 1): ViewStyle | null =>
-  web({ boxShadow: `0 0 0 1px ${alpha(color, 0.18 * strength)}, 0 0 18px ${alpha(color, 0.32 * strength)}` });
+  web({ boxShadow: `0 0 0 1px ${alpha(color, 0.18 * strength)}, 0 0 10px ${alpha(color, 0.38 * strength)}` });
 
 /** The map's canvas: a faint dot grid with a light falling from the top. */
 export const canvas = (p: Palette): ViewStyle | null => web({

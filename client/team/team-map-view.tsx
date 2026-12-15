@@ -31,6 +31,8 @@ export type NodeGraphItem = MapItem & {
 
 /** Padding inside the map's frame. */
 const FRAME = SPACE.md;
+/** Room the clip leaves around the map so a live node's glow is not cut square (inside FRAME). */
+const BLEED = SPACE.sm;
 /** Zoom buttons multiply or divide the scale by this. */
 const ZOOM_STEP = 1.25;
 /** The room the map may take on screen: this share of the window's height, at least `MIN_BOX`. */
@@ -163,8 +165,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
       <MapButton label={t("mapShowAll")} p={p} disabled={camera === null} onPress={() => setCamera(null)} />
     </View>}
     {width > 0 && <View testID="team-node-graph-frame" {...(fit.zoomable ? pan.current.panHandlers : {})}
-      style={{ height: fit.boxHeight, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null) }}>
-      <View style={{ position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
+      style={{ height: fit.boxHeight + 2 * BLEED, margin: -BLEED, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null) }}>
+      <View style={{ position: "absolute", left: BLEED, top: BLEED, width: layout.width, height: layout.height,
         transform: [{ translateX: shift(view.x, layout.width) }, { translateY: shift(view.y, layout.height) }, { scale }] }}>
         {edges.map(edge => {
           const child = byId.get(edge.childId);

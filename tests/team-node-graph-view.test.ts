@@ -104,7 +104,9 @@ test("zoom and drag turn on only when fitting would make nodes unreadable; Show 
   const left = far.tx + (1 - far.scale) * far.width / 2;
   const top = far.ty + (1 - far.scale) * far.height / 2;
   assert.ok(Math.abs(left + far.width * far.scale - 600) <= 1, "right edge meets the frame's");
-  assert.ok(Math.abs(top + far.height * far.scale - frame.props.style.height) <= 1, "bottom edge meets the frame's");
+  // The clip runs 8px past the map on each side so a live node's glow is not cut square.
+  assert.equal(frame.props.style.margin, -8);
+  assert.ok(Math.abs(top + far.height * far.scale - (frame.props.style.height - 16)) <= 1, "bottom edge meets the frame's");
   config.onPanResponderRelease();
   buttons(map.tree())[2]!.props.onPress();
   assert.deepEqual(transform(map.tree()), start);
