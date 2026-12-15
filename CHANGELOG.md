@@ -10,6 +10,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- Put the rest of Atrium on the 4px spacing grid: the team screens, project and session groups, permission cards, pane groups, archive and rename dialogs.
+- Keep a session row to one line when it has nothing to show under its title, with its menu on the title line instead of a line of its own.
+
+### Changed
+
 - Stop counting a team whose lead reported it done as "Awaiting approval". The sidebar and team list now show it in green as "Reported done", after anything that still needs you. "Awaiting approval" is kept for a team plan waiting for your go-ahead, and "Awaiting reply" for a member waiting on a permission or question.
 - Put the panes, the subagent panel and the team screen on the 4px spacing grid. Chat rows, the subagent panel and the message box now share one left edge, and the subagent panel only takes the height it needs (up to under half the pane) with a single divider above the message box.
 - Keep "Open lead conversation" on the team screen next to the main action, so the lead's chat stays reachable when the team is done or paused.
