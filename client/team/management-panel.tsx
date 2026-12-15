@@ -480,7 +480,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />
       </View>}
       {finishing && <Note p={p}>{t("completionStillWorking")}</Note>}
-      {team.completionReport !== null && <View style={{ borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: RADIUS.lg, padding: SPACE.md }}>
+      {team.completionReport !== null && <View style={{ marginTop: SPACE.sm, borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: RADIUS.lg, padding: SPACE.md }}>
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}
     </View>
