@@ -9,16 +9,18 @@ const p = { foreground: "fg", muted: "muted", guide: "guide", success: "green", 
 
 function sidebar() {
   const { react } = createReact();
-  return loadClient<Any>("client/nested-sidebar.tsx", ["DiffNumbers", "MetaLine", "branchesBelowShown"], { react });
+  return loadClient<Any>("client/nested-sidebar.tsx", ["diffNumbers", "MetaLine", "branchesBelowShown"], { react });
 }
 
 test("diff numbers drop the zero side and vanish when nothing changed", () => {
-  const { DiffNumbers } = sidebar();
-  assert.equal(DiffNumbers({ additions: 0, deletions: 0, p }), null);
-  assert.equal(DiffNumbers({ additions: null, deletions: null, p }), null);
-  assert.equal(textOf(DiffNumbers({ additions: 1, deletions: 0, p })), "+1");
-  assert.equal(textOf(DiffNumbers({ additions: 0, deletions: 3, p })), "-3");
-  assert.equal(textOf(DiffNumbers({ additions: 2, deletions: 5, p })), "+2 -5");
+  const { diffNumbers } = sidebar();
+  assert.equal(diffNumbers(0, 0, p), null);
+  assert.equal(diffNumbers(null, undefined, p), null);
+  assert.equal(textOf(diffNumbers(1, 0, p)), "+1");
+  assert.equal(textOf(diffNumbers(0, 3, p)), "-3");
+  const large = diffNumbers(3587, 437, p);
+  assert.equal(textOf(large), "+3587 -437");
+  assert.equal(large.props.numberOfLines, 1);
 });
 
 test("a row's meta items share one line, and nothing to say draws nothing", () => {
