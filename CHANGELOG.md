@@ -18,7 +18,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Changed
 
 - Give the Agent Teams list a richer look: summary chips, project-colored panels and cards, and a map/list switch.
-- Restyle the team maps: a dotted canvas, glassy nodes tinted by their role, a soft glow on running sessions, leads in the project's color, and panels whose color fades in from the top.
+- Quieter project panels in the map view: the map sits straight in the panel without a frame of its own, the counts in the heading are plain text, and the lead node stands out by weight rather than color.
 - The sidebar's Agent Teams row now counts automatic teams too, so it matches what is running. It shows separate marks instead of one word: failures, sessions waiting for your answer (in a team or on their own), and the number of working teams inside a turning ring.
 
 ## [0.37.0] - 2026-12-15
