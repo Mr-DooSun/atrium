@@ -220,7 +220,8 @@ function Directory(props: PluginScreenProps) {
       // What the row shows: short words; the full sentence above is read out (QA-2-04).
       const shortWord = activity === "generating" ? null : directoryStatusWord(proposal);
       const shortStatus = shortWord ? t(shortWord as Parameters<typeof t>[0]) : statusLabel;
-      const words = directoryStatusNeedsWords(activity, ended, team?.status === "cancelled");
+      // A waiting team says so in its badge; the same words again on the right would repeat it.
+      const words = directoryStatusNeedsWords(activity, ended, team?.status === "cancelled") && !(row.waiting > 0 && activity === "reply");
       const card = row.team ? ended ? null : summarizeTeamCard(row.team) : row.card;
       const running = team ? activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0) : card?.runningCount ?? 0;
       const at = team ? teamClosedAt(team) ?? team.updatedAt ?? team.createdAt : row.updatedAt;

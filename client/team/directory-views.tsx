@@ -95,8 +95,8 @@ export function ProjectPanel({ name, color, p, counts, children }: {
   return <View testID="team-project-group" style={{ borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.panel, overflow: "hidden" }}>
     {/* Its color across the top, fading into the panel. */}
     <View pointerEvents="none" style={{ height: 3, backgroundColor: color }} />
-    <View pointerEvents="none" style={{ position: "absolute", top: 3, left: 0, right: 0, height: 56, backgroundColor: tint(color, "14") }} />
-    <View accessibilityRole="header" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm, paddingHorizontal: SPACE.lg, paddingTop: SPACE.md, paddingBottom: SPACE.sm }}>
+    <View accessibilityRole="header" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm, paddingHorizontal: SPACE.lg, paddingVertical: SPACE.md,
+      marginBottom: SPACE.md, backgroundColor: tint(color, "14") }}>
       <ProjectMark name={name} color={color} />
       <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.heading, flexShrink: 1 }}>{name}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.xs, marginLeft: "auto" }}>{counts}</View>

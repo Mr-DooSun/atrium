@@ -8,6 +8,15 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Switch the Agent Teams list between a map view (a panel per project, in the project's color, with one map of all its teams and a chip per team) and a list view (a card per team); the choice is kept on the device.
+- Show sessions waiting for your answer (a permission request or a question): a summary at the top of the Agent Teams list that can filter to those teams, a count on each project and team, and a question mark on the node in the map. The sidebar badge now reads "Waiting for you" in Korean as "답변 대기".
+
+### Changed
+
+- Give the Agent Teams list a richer look: summary chips, project-colored panels and cards, and a map/list switch.
+
 ## [0.37.0] - 2026-12-15
 
 ### Changed
