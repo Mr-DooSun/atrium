@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-16
+
 ### Added
 
 - Show team creation progress in the Agent Teams map and list and under the owning project in the sidebar. Open the team from its status row before its lead session is ready.
@@ -605,7 +607,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.39.0
 [0.38.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.38.0
 [0.37.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.37.0
 [0.36.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.36.0
