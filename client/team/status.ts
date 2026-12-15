@@ -73,35 +73,38 @@ export function teamActivity(team: TeamRecord): TeamActivity | null {
   }
 }
 
-/** Each current team contributes once. Ordered so requests for attention appear first. */
-export function summarizeTeamActivity(teams: readonly TeamRecord[], hostId: string) {
-  const counts = new Map<TeamActivity, number>();
-  for (const team of teams) {
-    if (team.hostId !== hostId) continue;
-    const activity = teamActivity(team);
-    if (activity) counts.set(activity, (counts.get(activity) ?? 0) + 1);
-  }
-  return (Object.keys(TEAM_ACTIVITY) as TeamActivity[]).flatMap(activity => {
-    const count = counts.get(activity);
-    return count ? [{ activity, count }] : [];
-  });
+/** What the sidebar row counts for the user (docs/agent-team-plan.md): teams at work, sessions
+ * waiting for the user's answer, what failed, and leads that reported done. */
+export interface SidebarTeamCounts {
+  /** Atrium and automatic teams that are working (or still being designed). */
+  working: number;
+  /** Sessions blocked on the user's answer, in teams or alone, plus plans waiting for a go-ahead. */
+  waiting: number;
+  /** Teams that failed and members that failed. */
+  failures: number;
+  /** Teams whose lead reported done. */
+  done: number;
 }
 
-export const TEAM_BADGE = {
-  ...TEAM_ACTIVITY,
-  memberFailures: { label: "memberFailures", tone: "warning" },
-} as const;
-type TeamBadge = keyof typeof TEAM_BADGE;
-
-/** Which activity speaks for all teams when only one fits (docs/design/ui-ux-standards.md §5.2).
- * Idle never takes the badge: a quiet sidebar means nothing needs the user. */
-export const TEAM_ACTIVITY_PRIORITY = ["error", "reply", "approval", "memberFailures", "generating", "working", "done", "closing", "paused"] as const satisfies readonly TeamBadge[];
-
-export function topTeamActivity(summary: readonly { activity: TeamActivity; count: number }[], failedMembers = 0): { activity: TeamBadge; count: number } | null {
-  for (const activity of TEAM_ACTIVITY_PRIORITY) {
-    if (activity === "memberFailures" && failedMembers > 0) return { activity, count: failedMembers };
-    const entry = summary.find(item => item.activity === activity && item.count > 0);
-    if (entry) return entry;
+/** Counts the sidebar row shows. `records` are the host's Atrium teams; `autos` its automatic
+ * teams; `agents` every live session outside Atrium teams (lone ones too), so a lone session
+ * waiting for an answer counts once and a team session never twice. */
+export function sidebarTeamCounts(records: readonly TeamRecord[], hostId: string,
+  autos: readonly { activity: TeamActivity }[], agents: readonly { status: string }[], failedMembers = 0): SidebarTeamCounts {
+  const counts: SidebarTeamCounts = { working: 0, waiting: 0, failures: failedMembers, done: 0 };
+  for (const team of records) {
+    if (team.hostId !== hostId || ["closed", "cancelled"].includes(team.status)) continue;
+    const activity = teamActivity(team);
+    if (activity === "working" || activity === "generating") counts.working++;
+    if (activity === "approval") counts.waiting++;
+    if (activity === "error") counts.failures++;
+    if (activity === "done") counts.done++;
+    counts.waiting += [team.planner, team.leader, ...team.members].filter(session => session?.status === "blocked").length;
   }
-  return null;
+  for (const auto of autos) {
+    if (auto.activity === "working") counts.working++;
+    if (auto.activity === "error") counts.failures++;
+  }
+  counts.waiting += agents.filter(agent => agent.status === "blocked").length;
+  return counts;
 }
