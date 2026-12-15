@@ -33,7 +33,7 @@ function load(height = 900, expose: string[] = []) {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
       "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./strings": {},
-      "./map-look": { ProviderGlyph: "ProviderGlyph", MONO: "mono" },
+      "./map-look": { ProviderGlyph: "ProviderGlyph", MONO: "mono", alpha: (color: string) => color },
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => false, useMotionAllowed: () => true },
     },
@@ -178,4 +178,23 @@ test("a node says what it is in words, marks selection and expansion on the web,
   const mixed = pressable({ kind: "group", id: "g", parentId: "lead", groupKey: "review", expanded: false, subagents: 0,
     members: [item("a", "lead", "review", { provider: "claude" }), item("b", "lead", "review", { provider: "codex" })] });
   assert.equal(findAll(mixed, el => typeName(el) === "ProviderGlyph").length, 0);
+});
+
+test("a canvas opens every role group, can always zoom, and a group pressed on it closes", () => {
+  const { mount, NodeGraph } = load();
+  const items = [item("lead", null, null), item("a", "lead", "review"), item("b", "lead", "review"), item("c", "lead", "design")];
+  const map = mount(NodeGraph, props(items, { canvas: true }));
+  layoutTo(map.tree(), 1000);
+  const group = mapGroupId("lead", "review");
+  // Open from the start: the group node and both of its members.
+  assert.deepEqual(pills(map.tree()).map(el => el.props.node.id), ["lead", group, "a", "b", "c"]);
+  // A small map that fits still gets zoom controls on a canvas.
+  assert.ok(findAll(map.tree(), el => el.props.testID === "team-node-graph-zoom").length > 0);
+  pills(map.tree())[1]!.props.onPress();
+  assert.deepEqual(pills(map.tree()).map(el => el.props.node.id), ["lead", group, "c"]);
+  // Without a canvas, groups start closed and the fitted small map has no zoom.
+  const plainMap = mount(NodeGraph, props(items));
+  layoutTo(plainMap.tree(), 1000);
+  assert.deepEqual(pills(plainMap.tree()).map(el => el.props.node.id), ["lead", group, "c"]);
+  assert.equal(findAll(plainMap.tree(), el => el.props.testID === "team-node-graph-zoom").length, 0);
 });

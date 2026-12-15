@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as mapLogic from "../client/team/team-map-logic.ts";
 import {
   MAP_DOWN_WIDTH, MAP_NODE, MAX_MAP_SCALE, MIN_READABLE_SCALE, ROLE_COLOR_COUNT, clampCamera, fitMap, groupMapItems, layoutMap,
   mapFocusOrder, mapGroupId, panCamera, revealInCamera, roleColorSlots, zoomCamera,
@@ -414,4 +415,24 @@ test("status changes never move or resize nodes", () => {
   };
   const running = shape("running");
   for (const status of ["failed", "blocked", "idle", "queued", "creating"]) assert.deepEqual(shape(status), running);
+});
+
+test("a canvas shows the whole map centred with room around it, and zooms from half that scale to the most", () => {
+  const nodes = mapLogic.groupMapItems([{ id: "lead", parentId: null, groupKey: null, status: "running" },
+    ...Array.from({ length: 4 }, (_, i) => ({ id: "m" + i, parentId: "lead", groupKey: "r" + i, status: "running" }))]);
+  const base = mapLogic.fitMap(nodes, { width: 800, height: 600 });
+  assert.equal(base.zoomable, false, "it fits without zoom");
+  const canvas = mapLogic.canvasFit(base, 800, 600);
+  const { pad, minHeight, minShare } = mapLogic.MAP_CANVAS;
+  assert.equal(canvas.zoomable, true);
+  assert.equal(canvas.maxScale, mapLogic.MAX_MAP_SCALE);
+  assert.ok(canvas.fitScale <= 1 && canvas.layout.width * canvas.fitScale <= 800 - 2 * pad);
+  assert.equal(canvas.minScale, canvas.fitScale * minShare);
+  assert.ok(canvas.boxHeight >= minHeight && canvas.boxHeight >= canvas.layout.height * canvas.fitScale + 2 * pad - 1);
+  // Centred both ways.
+  assert.ok(Math.abs(canvas.camera.x * 2 + canvas.layout.width * canvas.fitScale - 800) <= 1);
+  assert.ok(Math.abs(canvas.camera.y * 2 + canvas.layout.height * canvas.fitScale - canvas.boxHeight) <= 1);
+  // A top-to-bottom map on a narrow screen is never scaled.
+  const narrow = mapLogic.fitMap(nodes, { width: 400, height: 600 });
+  assert.deepEqual(mapLogic.canvasFit(narrow, 400, 600), mapLogic.plainFit(narrow));
 });

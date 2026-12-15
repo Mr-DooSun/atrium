@@ -6,6 +6,17 @@ import { providerMark } from "../provider-icons";
 import { TYPE } from "../tokens";
 export { providerCounts } from "./project-map-logic";
 
+/** `color` at `opacity` as rgba; colors it cannot read (not #rgb, #rrggbb or rgb()) come back unchanged. */
+export function alpha(color: string, opacity: number): string {
+  const fn = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(color.trim());
+  if (fn) return `rgba(${fn[1]}, ${fn[2]}, ${fn[3]}, ${opacity})`;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (!hex) return color;
+  const full = hex[1].length === 3 ? [...hex[1]].map(c => c + c).join("") : hex[1];
+  const [r, g, b] = [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+}
+
 /** Numbers and ids line up in a monospace face. */
 export const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" });
 
