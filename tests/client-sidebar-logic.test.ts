@@ -427,6 +427,83 @@ describe("OtherHostNotice (another host's chat, named as the sidebar names it)",
   });
 });
 
+test("starting the first General chat opens the selected remote host's project", async () => {
+  const { react, mount } = createReact({ runEffects: true });
+  let projects: { id: string; hostId: string }[] = [];
+  const calls: unknown[] = [];
+  const { useStartChat } = loadClient<Any>("client/chat.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useHosts: () => [{ serverId: "mini", label: "Mac mini" }, { serverId: "studio", label: "Mac Studio" }],
+        useProjects: () => projects,
+        useTranslation: () => ({ t: (key: string) => key }),
+        useRpc: () => () => assert.fail("the local daemon must not prepare a remote chat directory"),
+        getPaseoClient: (hostId: string) => ({
+          workspaces: { async open(path: string) {
+            calls.push([hostId, path]);
+            return { projectId: "general" };
+          } },
+        }),
+      },
+      "@getpaseo/plugin/client/ui": { useToast: () => ({ error: assert.fail }) },
+      "../shared/chat/folder": { CHAT_DIR_NAME: ".paseo-chat" },
+      "./own-host": { useOwnHost: () => "mini" },
+    },
+  });
+  const view = { navigation: { openProject: (project: unknown) => calls.push(project) } };
+  const hook = mount(() => useStartChat(view, "/mini/.paseo-chat"), {});
+  await Promise.all([hook.tree().start("studio"), hook.tree().start("studio")]);
+  assert.equal(hook.tree().startingHost, "studio");
+  projects = [{ id: "general", hostId: "mini" }];
+  hook.update({});
+  assert.deepEqual(calls, [["studio", "~/.paseo-chat"]]);
+  const remote = { id: "general", hostId: "studio" };
+  projects = [...projects, remote];
+  hook.update({});
+  assert.equal(hook.tree().startingHost, null);
+  assert.deepEqual(calls, [["studio", "~/.paseo-chat"], remote]);
+});
+
+test("an empty host header offers a chat on that host only and disables it offline", () => {
+  const { react, mount } = createReact();
+  const calls: string[] = [];
+  const host = { serverId: "studio", label: "Mac Studio", status: "online" };
+  const { HostHeader } = loadClient<Any>("client/nested-sidebar.tsx", ["HostHeader"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useHosts: () => [host],
+        useTranslation: () => ({ t: (key: string) => key }),
+      },
+      "./look": { ROW: { minHeight: 36 } },
+      "./tokens": {
+        RADIUS: { md: 8 }, SPACE: { sm: 8, md: 12 },
+        TYPE: { meta: { fontSize: 12 }, control: { fontSize: 13 } }, TOUCH_TARGET: 44,
+      },
+    },
+  });
+  const props = {
+    hostId: "studio", first: false, empty: true,
+    launcher: { startingHost: null, start: async (id: string) => calls.push(id) },
+    ctx: { p: {}, reordering: false, guard: (fn: () => void) => fn },
+  };
+  const view = mount(HostHeader, props);
+  const button = () => findAll(view.tree(), (el) => el.props.accessibilityLabel === "startChat · Mac Studio");
+  const header = () => findAll(view.tree(), (el) => el.props.accessibilityRole === "header")[0];
+  assert.equal(button().length, 1);
+  assert.equal(header().props.style.marginBottom, 12);
+  assert.equal(button()[0].props.style({ pressed: false }).marginHorizontal, 8);
+  button()[0].props.onPress();
+  assert.deepEqual(calls, ["studio"]);
+  host.status = "offline";
+  view.update(props);
+  assert.equal(button()[0].props.disabled, true);
+  view.update({ ...props, empty: false });
+  assert.equal(button().length, 0);
+  assert.equal(header().props.style.marginBottom, 12);
+});
+
 test("General saves the sidebar's chat limit and applies it after filtering", async () => {
   const { react, mount } = createReact();
   const hosts = ["a", "b"].map((serverId) => ({ serverId, label: serverId }));
@@ -462,7 +539,7 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
       "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
-  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null };
+  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: { startingHost: null } };
   const sidebar = mount(ChatSection, props);
   const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
   const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];

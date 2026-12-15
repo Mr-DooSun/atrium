@@ -201,3 +201,30 @@ export function sectionByHost<T>(items: readonly T[], hostOf: (item: T) => strin
     .sort((x, y) => rankOf(x.item) - rankOf(y.item) || x.i - y.i)
     .map(({ item }) => item);
 }
+
+/** Groups the sidebar rows, including a section for each host with no visible rows. */
+export function hostProjectSections<T>(items: readonly T[], hostOf: (item: T) => string | null, hostOrder: readonly string[]) {
+  const sections = new Map<string | null, T[]>(hostOrder.map((hostId) => [hostId, []]));
+  for (const item of items) {
+    const hostId = hostOf(item);
+    const section = sections.get(hostId);
+    if (section) section.push(item);
+    else sections.set(hostId, [item]);
+  }
+  return [...sections].map(([hostId, items]) => ({ hostId, items }));
+}
+
+export type SidebarProjectRow<T> =
+  | { kind: "host"; hostId: string; empty: boolean }
+  | { kind: "project"; project: T };
+
+/** Insert headers as siblings. Changing hosts never moves a project's subtree into another wrapper. */
+export function sidebarProjectRows<T>(items: readonly T[], hostOf: (item: T) => string | null, hostOrder: readonly string[]): SidebarProjectRow<T>[] {
+  const projectRows = (items: readonly T[]): SidebarProjectRow<T>[] =>
+    items.map((project) => ({ kind: "project", project }));
+  if (hostOrder.length <= 1 && items.length) return projectRows(items);
+  return hostProjectSections(items, hostOf, hostOrder).flatMap(({ hostId, items }): SidebarProjectRow<T>[] => [
+    ...(hostId === null ? [] : [{ kind: "host" as const, hostId, empty: items.length === 0 }]),
+    ...projectRows(items),
+  ]);
+}

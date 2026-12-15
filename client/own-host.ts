@@ -19,11 +19,12 @@ export function useNamedOwnHost(): string | null | undefined {
     queryFn: async () => (await fetchWorktrees({ cwds: [] })).hostId,
     // Once named, the host never changes; an unnamed answer is asked again now and then.
     staleTime: (q) => (q.state.data ? Infinity : OWN_HOST_REFRESH_MS),
-    refetchInterval: (q) => (q.state.data ? false : OWN_HOST_REFRESH_MS * 3),
+    refetchInterval: (q) => (q.state.data ? false : q.state.status === "error" ? OWN_HOST_REFRESH_MS : OWN_HOST_REFRESH_MS * 3),
     refetchIntervalInBackground: false,
     retry: 1,
   });
-  return named.isSuccess ? named.data : undefined;
+  // A failed refresh must not detach the sidebar from a previously identified daemon.
+  return named.data;
 }
 
 /**

@@ -10,7 +10,6 @@ export const sidebarSettings = defineSettings({
     collapseParentsByDefault: z.boolean().default(false),
     showSubagents: z.boolean().default(sidebarFeatureDefaults.showSubagents),
     showWorktreeBadges: z.boolean().default(sidebarFeatureDefaults.showWorktreeBadges),
-    showRecentlyArchived: z.boolean().default(sidebarFeatureDefaults.showRecentlyArchived),
     showPanes: z.boolean().default(sidebarFeatureDefaults.showPanes),
   }),
 });

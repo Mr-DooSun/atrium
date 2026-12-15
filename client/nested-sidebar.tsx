@@ -22,10 +22,10 @@ import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
-import { RADIUS, SPACE, TYPE, floatingClearance } from "./tokens";
+import { RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
-import { ChatSection, useChatDir } from "./chat";
+import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
 import { isChatFolder } from "../shared/chat/folder";
 import {
   ArchiveModal,
@@ -40,7 +40,6 @@ import { canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
-import { RecentlyArchived } from "./recent-archive";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import type { PopupAnchor } from "./project-add-position";
 import { ChildAgentButton } from "./child-agent-button";
@@ -65,6 +64,7 @@ import {
   projectOrderKey,
   rootsGroup,
   sectionByHost,
+  sidebarProjectRows,
   upgradeOrder,
   type BlockLayout,
 } from "../shared/project-order";
@@ -274,9 +274,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     });
   };
   const sidebarPrefs = useSettings(sidebarSettings);
-  const { showSubagents, showWorktreeBadges, showRecentlyArchived, showPanes } = sidebarFeatures(sidebarPrefs);
+  const { showSubagents, showWorktreeBadges, showPanes } = sidebarFeatures(sidebarPrefs);
   // Every host's free chat folder lives in the pinned General section below, not in the tree.
   const chatDir = useChatDir();
+  const hostChat = useStartChat(view, chatDir);
   const pendingPermissions = usePendingPermissions();
   const hasPendingPermission = useCallback(
     (ref: AgentRef) => pendingPermissions.get(ref.hostId)?.has(ref.id) ?? false,
@@ -516,6 +517,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const unit = unitMap.get(key);
     return hostSections && unit?.group ? unit.group.hostId : hostOf(key);
   }, [unitMap, hostSections, hostOf]);
+  const projectRows = useMemo(
+    () => sidebarProjectRows(projectUnits, (unit) => unitHost(unit.key), hosts.map((host) => host.serverId)),
+    [projectUnits, unitHost, hosts],
+  );
   const groupLists = useMemo(
     () => order.groups.map((group) => ({ group, nodes: split.groups.get(group.id) ?? [] })),
     [order.groups, split],
@@ -1195,21 +1200,21 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
               ctx={ctx}
             />
           ))}
-      {projectUnits.map((unit, i) => {
-        const host = unitHost(unit.key);
-        const first = host !== null && (i === 0 || unitHost(projectUnits[i - 1].key) !== host);
+      {projectRows.map((row, i) => {
+        if (row.kind === "host") {
+          return <HostHeader key={`host:${row.hostId}`} hostId={row.hostId} first={i === 0} empty={row.empty} launcher={hostChat} ctx={ctx} />;
+        }
+        const unit = row.project;
         return (
           <Fragment key={unit.key}>
-            {first ? <HostHeader hostId={host} first={i === 0} ctx={ctx} /> : null}
             {unit.group ? <ProjectFolderGroup unit={unit} onEdit={() => setProjectGroupPick({ hostId: unit.group!.hostId, group: unit.group! })} ctx={ctx} /> : <ProjectBlock project={unit.blocks[0]} ctx={ctx} />}
           </Fragment>
         );
       })}
-      {showRecentlyArchived && !reordering ? <RecentlyArchived view={view} p={p} teams={currentTeamSnapshot.records} /> : null}
     </ScrollView>
     </View>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
+    <ChatSection view={view} p={p} chatDir={chatDir} launcher={hostChat} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}
@@ -1344,35 +1349,65 @@ function FoldBar({
   );
 }
 
-/** The head of one host's section, shown when more than one host is configured. */
-function HostHeader({ hostId, first, ctx }: { hostId: string; first: boolean; ctx: Ctx }) {
-  const status = useHosts().find((h) => h.serverId === hostId)?.status;
-  const label = ctx.hostLabel(hostId) ?? hostId;
+/** The head of one host's section, including hosts with no visible projects. */
+function HostHeader({ hostId, first, empty, launcher, ctx }: {
+  hostId: string; first: boolean; empty: boolean; launcher: ChatLauncher; ctx: Ctx;
+}) {
+  const host = useHosts().find((item) => item.serverId === hostId);
+  const label = host?.label || hostId;
   const { p } = ctx;
+  const { t } = useTranslation(sidebarText);
+  const online = host?.status === "online";
   return (
-    <View
-      accessibilityRole="header"
-      accessibilityLabel={label}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingLeft: 8,
-        paddingRight: 8,
-        // Every host after the first opens with a full-width rule, so each host's projects read as one block.
-        marginTop: first ? 6 : SPACE.sm,
-        paddingTop: first ? 0 : SPACE.md,
-        borderTopWidth: first ? 0 : 1,
-        borderTopColor: p.guide,
-        marginBottom: SPACE.xs,
-        opacity: status === "online" ? 1 : 0.6,
-      }}
-    >
-      <Icon name="Server" size={13} color={p.foreground} />
-      <Text numberOfLines={1} selectable={false} style={{ flex: 1, color: p.foreground, fontSize: 12, fontWeight: "600", letterSpacing: 0.4 }}>
-        {label}
-      </Text>
-    </View>
+    <>
+      <View
+        accessibilityRole="header"
+        accessibilityLabel={label}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE.sm,
+          paddingHorizontal: SPACE.md,
+          marginTop: SPACE.md,
+          paddingTop: first ? 0 : SPACE.md,
+          borderTopWidth: first ? 0 : 1,
+          borderTopColor: p.guide,
+          marginBottom: SPACE.md,
+          opacity: online ? 1 : 0.6,
+        }}
+      >
+        <Icon name="Server" size={14} color={p.muted} />
+        <Text numberOfLines={1} selectable={false} style={{ ...TYPE.meta, flex: 1, color: p.foreground, fontWeight: "600" }}>
+          {label}
+        </Text>
+      </View>
+      {empty && !ctx.reordering ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${t("startChat")} · ${label}`}
+          accessibilityState={{ disabled: !online || launcher.startingHost !== null, busy: launcher.startingHost === hostId }}
+          disabled={!online || launcher.startingHost !== null}
+          onPress={ctx.guard(() => void launcher.start(hostId))}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE.sm,
+            marginHorizontal: SPACE.sm,
+            marginBottom: SPACE.sm,
+            paddingHorizontal: SPACE.md,
+            minHeight: ctx.compact ? TOUCH_TARGET : ROW.minHeight,
+            borderWidth: 1,
+            borderColor: p.guide,
+            borderRadius: RADIUS.md,
+            backgroundColor: pressed ? p.pressed : p.hover,
+            opacity: online ? 1 : 0.6,
+          })}
+        >
+          <Icon name="SquarePen" size={14} color={p.muted} />
+          <Text style={{ ...TYPE.control, color: p.foreground }}>{t("startChat")}</Text>
+        </Pressable>
+      ) : null}
+    </>
   );
 }
 
