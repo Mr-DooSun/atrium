@@ -52,7 +52,7 @@ const row = name => page.getByTestId("team-directory-row").filter({ hasText: nam
 const mapRow = name => page.getByTestId("team-line").filter({ hasText: name }).filter({ visible: true }).first();
 const view = name => page.getByRole("tab", { name, exact: true }).click();
 const visibleTestId = id => page.getByTestId(id).filter({ visible: true }).last();
-const graph = visibleTestId("atrium-team-delegation-graph");
+const graph = visibleTestId("team-node-graph");
 const shot = async name => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, name + ".png") });
@@ -116,7 +116,7 @@ try {
   await btn("팀 재개").waitFor({ timeout: 20_000 });
   await shot("04-paused");
   await btn("팀 재개").click();
-  await btn("대화 열기").waitFor({ timeout: 20_000 });
+  await btn("리드 대화 열기").waitFor({ timeout: 20_000 });
   await directory();
   await openTeam("fixture-ui-completion");
   await btn("완료 승인 및 종료").click();
