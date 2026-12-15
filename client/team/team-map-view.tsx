@@ -15,6 +15,7 @@ import {
 } from "./team-map-logic";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
 import { teamText } from "./strings";
+import { ProviderGlyph } from "./map-look";
 
 /** One session (or unheld role) as the map shows it. */
 export type NodeGraphItem = MapItem & {
@@ -24,6 +25,8 @@ export type NodeGraphItem = MapItem & {
   statusLabel: string;
   /** The role's color for the node's border and the edge into it; null draws the neutral color. */
   roleColor: string | null;
+  /** The provider profile the session runs on (or the role would start on): its mark on the node. */
+  provider?: string | null;
 };
 
 /** Padding inside the map's frame. */
@@ -59,8 +62,10 @@ function stateCounts(members: readonly NodeGraphItem[]): string {
  * when that would make the nodes too small to read. Below 520px it runs top to bottom, and where even
  * that does not fit it shows `fallback` (the compact rows). Same-role siblings are one "role ×N" node;
  * pressing it opens or closes it and calls `onOpen` with it. */
-export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback }: {
+export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, bare = false }: {
   items: readonly T[]; p: Palette;
+  /** No frame of its own: the map sits straight in a panel that already has one. */
+  bare?: boolean;
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
   /** A node was pressed (or Enter on it): show its details. */
@@ -149,8 +154,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const { scale } = view;
   // Transforms scale about the content's middle; move it so its top-left lands on the camera.
   const shift = (offset: number, size: number) => offset - (1 - scale) * size / 2;
-  return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: FRAME, borderRadius: RADIUS.lg, borderWidth: 1,
-    borderColor: p.guide, backgroundColor: p.background }}>
+  return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: bare ? 0 : FRAME, borderRadius: RADIUS.lg, borderWidth: bare ? 0 : 1,
+    borderColor: p.guide, backgroundColor: bare ? "transparent" : p.background }}>
     {/* Above the map, never over it: a short map's box would otherwise hide its corner node. */}
     {width > 0 && fit.zoomable && <View testID="team-node-graph-zoom" style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE.xxs, marginBottom: SPACE.xs }}>
       <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.fitScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />
@@ -233,20 +238,25 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
   const item = node.kind === "item" ? node.item : null;
   const label = item ? item.label : group!.members[0]?.label ?? "";
   const subagents = mapNodeSubagents(node);
-  const words = [group ? label + " ×" + group.members.length : label,
+  const words = [group ? label + " ×" + group.members.length : label, (item ?? group!.members[0])?.provider ?? "",
     ...(group ? [t("roleGroupSessions", { n: group.members.length }), stateCounts(group.members)] : [item!.statusLabel]),
     subagents > 0 ? t("mapSubagentsRunning", { n: subagents }) : ""].filter(Boolean).join(" · ");
   const quiet = !!item && (item.waiting || item.historical);
   const dots = group ? statusDots(group.members, 4) : null;
+  // One provider for the node: the item's, or the group's when all its members share it.
+  const providers = new Set((group ? group.members : [item!]).map(member => member.provider ?? ""));
+  const provider = providers.size === 1 ? [...providers][0] : "";
+  // The lead reads by weight, not by color: a heavier label on the selected surface.
+  const lead = !!item && item.parentId === null && !quiet;
   return <Pressable testID="team-node" accessibilityRole="button" accessibilityLabel={words}
     accessibilityState={{ selected, ...(group ? { expanded: group.expanded } : {}) }} {...webState(selected, group ? group.expanded : undefined)}
     onPress={onPress} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: placement.height / 2, borderWidth: 2,
+    style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: placement.height / 2, borderWidth: 1.5,
       borderStyle: quiet && !selected ? "dashed" : "solid",
-      borderColor: selected ? p.foreground : focused ? p.running : quiet ? p.muted : borderColor,
-      backgroundColor: pressed ? p.pressed : selected || hovered ? p.selected : quiet ? p.background : p.hover,
-      flexDirection: "row", alignItems: "center", gap: SPACE.xs + 2, paddingLeft: SPACE.sm - 2, paddingRight: SPACE.sm,
+      borderColor: selected ? p.foreground : focused ? p.running : quiet ? p.muted : lead ? p.muted : borderColor,
+      backgroundColor: pressed ? p.pressed : selected || hovered ? p.selected : quiet ? p.background : lead ? p.selected : p.hover,
+      flexDirection: "row", alignItems: "center", gap: SPACE.xs + 1, paddingLeft: SPACE.sm - 2, paddingRight: SPACE.sm,
       ...(transition ? COLOR_TRANSITION : null) })}>
     {group ? <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
       {dots!.shown.map(member => <View key={member.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sessionTone(member.status, p) }} />)}
@@ -256,7 +266,8 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
         : <LivePulse animate={false} flash={flash} flashKey={item!.status}>
           <LiveDot color={item!.historical ? p.muted : sessionTone(item!.status, p)} running={item!.status === "running"} animate={spin} />
         </LivePulse>}
-    <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: quiet ? p.muted : p.foreground, ...TYPE.meta, fontWeight: "600" }}>{label}</Text>
+    {provider ? <ProviderGlyph provider={provider} p={p} size={12} /> : null}
+    <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: quiet ? p.muted : p.foreground, ...TYPE.meta, fontWeight: lead ? "700" : "600" }}>{label}</Text>
     {group && <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flexShrink: 0, color: p.muted, ...TYPE.meta }}>{"×" + group.members.length}</Text>}
     {accessory}
     {group && <Icon name={group.expanded ? "ChevronLeft" : "ChevronRight"} size={12} color={p.muted} />}

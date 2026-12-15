@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useAgents, useProjects, useWorkspaces, useRpc, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useProjects, useWorkspaces, useRpc, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { teamMemberFailures, teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
@@ -8,12 +8,10 @@ import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../..
 import { palette, roleColors } from "../theme";
 import { projectColor } from "../look";
 import { teamDirectorySettings } from "./settings";
-import { CountPill, DirectorySummary, DirectoryViewToggle, ProjectPanel, TeamChip, tint, type DirectoryView } from "./directory-views";
+import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectPanel, TeamChip, tint, type DirectoryView } from "./directory-views";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
-import { useExistingSubagents } from "../subagent-feed";
-import { autoAgentSnapshot, autoWorkCandidates, detectAutoTeams, type AutoAgent } from "./auto-team-logic";
 import { autoWaitingCount, directoryTotals, summarizeAutoCard, teamWaitingCount, directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
@@ -23,10 +21,12 @@ import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-i
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { NodeGraph } from "./team-map-view";
 import { projectMapItems, projectMapTeamOf, type ProjectMapItem } from "./project-map-logic";
-import { TeamBackgroundWorkCount, useShownBackgroundCounts } from "./background-work";
+import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useTeamRecords } from "./use-team-records";
+import { useAutoTeams } from "./use-auto-teams";
+import { providerCounts, ProviderStack } from "./map-look";
 
 const categories = ["all", "ended"] as const;
 type Filter = typeof categories[number];
@@ -85,18 +85,7 @@ function Directory(props: PluginScreenProps) {
   const remove = useRpc(deleteTeamRecord);
   const locked = busy || records.status !== "ready";
   const [autoId, setAutoId] = useState<string | null>(null);
-  const summaries = useExistingSubagents(hostId);
-  const agentGroups = useAgents({
-    where: agent => agent.hostId === hostId,
-    groupBy: agent => {
-      const snapshot = autoAgentSnapshot(agent);
-      return snapshot ? JSON.stringify(snapshot) : [];
-    },
-  });
-  const autoAgents = agentGroups.map(group => JSON.parse(group.key) as AutoAgent);
-  // Heartbeats count in the snapshot too; only shells and monitors make a lone session a team.
-  const work = useShownBackgroundCounts(autoWorkCandidates(autoAgents));
-  const automatic = detectAutoTeams(autoAgents, summaries, hostId, work);
+  const { teams: automatic } = useAutoTeams(hostId);
   const rows = [
     ...records.records.filter(team => team.hostId === hostId).map(team => ({
       team, auto: null, id: team.id, name: team.composition.name, project: projectName(team.projectId), projectKey: team.projectId,
@@ -353,12 +342,13 @@ function Directory(props: PluginScreenProps) {
         const running = group.rows.reduce((n, row) => n + row.running, 0);
         const waiting = group.rows.reduce((n, row) => n + row.waiting, 0);
         return <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p} counts={<>
-          {waiting > 0 && <CountPill label={t("waitingCount", { n: waiting })} color={p.warning} p={p} icon="MessageCircleQuestion" />}
-          {running > 0 && <CountPill label={t("runningCount", { n: running })} color={p.running} p={p} />}
-          <CountPill label={t("projectTeamCount", { n: group.rows.length })} color={p.muted} p={p} icon="Users" />
+          {waiting > 0 && <PanelCount label={t("waitingCount", { n: waiting })} color={p.warning} icon="MessageCircleQuestion" />}
+          {running > 0 && <PanelCount label={t("runningCount", { n: running })} color={p.muted} />}
+          <PanelCount label={t("projectTeamCount", { n: group.rows.length })} color={p.muted} />
+          <ProviderStack counts={providerCounts(group.items)} p={p} />
         </>}>
           {group.items.length > 0 && <View testID="team-project-map">
-            <NodeGraph<ProjectMapItem> items={group.items} p={p} isSelected={() => false} fallback={null}
+            <NodeGraph<ProjectMapItem> items={group.items} p={p} bare isSelected={() => false} fallback={null}
               accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} /> : null}
               onOpen={node => {
                 const owner = projectMapTeamOf(node);

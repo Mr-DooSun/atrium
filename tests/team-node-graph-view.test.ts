@@ -33,6 +33,7 @@ function load(height = 900, expose: string[] = []) {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
       "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./strings": {},
+      "./map-look": { ProviderGlyph: "ProviderGlyph" },
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => false, useMotionAllowed: () => true },
     },
@@ -150,7 +151,7 @@ test("a node says what it is in words, marks selection and expansion on the web,
   const style = (el: typeof chosen) => el.props.style({ pressed: false });
   assert.equal(style(plainNode).borderColor, ROLE);
   assert.equal(style(chosen).borderColor, p.foreground);
-  for (const el of [plainNode, chosen]) assert.deepEqual([style(el).width, style(el).height, style(el).borderWidth], [176, 30, 2]);
+  for (const el of [plainNode, chosen]) assert.deepEqual([style(el).width, style(el).height, style(el).borderWidth], [176, 30, 1.5]);
 
   const members = [item("a", "lead", "review", { label: "Review" }), item("b", "lead", "review", { label: "Review", status: "failed", statusLabel: "Failed" }),
     item("c", "lead", "review", { label: "Review" })];
@@ -162,5 +163,13 @@ test("a node says what it is in words, marks selection and expansion on the web,
 
   const waiting = pressable({ kind: "item", id: "w", parentId: "lead", item: item("w", "lead", null, { label: "Design", waiting: true, status: "queued", statusLabel: "Not assigned yet" }) });
   assert.equal(style(waiting).borderStyle, "dashed");
-  assert.equal(style(waiting).borderWidth, 2);
+  assert.equal(style(waiting).borderWidth, 1.5);
+
+  // The provider's mark sits on the node and is read out; a group shows it when its members share it.
+  const onClaude = pressable({ kind: "item", id: "a", parentId: "lead", item: item("a", "lead", "review", { label: "Review", provider: "claude-pb1" }) });
+  assert.equal(onClaude.props.accessibilityLabel, "Review · claude-pb1 · Running");
+  assert.equal(findAll(onClaude, el => typeName(el) === "ProviderGlyph")[0]!.props.provider, "claude-pb1");
+  const mixed = pressable({ kind: "group", id: "g", parentId: "lead", groupKey: "review", expanded: false, subagents: 0,
+    members: [item("a", "lead", "review", { provider: "claude" }), item("b", "lead", "review", { provider: "codex" })] });
+  assert.equal(findAll(mixed, el => typeName(el) === "ProviderGlyph").length, 0);
 });

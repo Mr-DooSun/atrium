@@ -3,10 +3,11 @@ import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { palette } from "../theme";
 import { sidebarMemberFailures } from "./sidebar-logic";
-import { TEAM_BADGE, summarizeTeamActivity, topTeamActivity } from "./status";
+import { sidebarTeamCounts } from "./status";
 import { SPACE, TYPE } from "../tokens";
-import { TeamGeneratingIndicator } from "./activity-indicator";
-import { StatusRing } from "../marks";
+import { CountRing } from "./count-ring";
+import { useAutoTeams } from "./use-auto-teams";
+import { summarizeAutoCard } from "./directory-logic";
 import { useTeamRecords } from "./use-team-records";
 import { TeamDirectoryScreen } from "./directory";
 import { onOpenTeamDirectory, onOpenTeamScreen } from "./open-bus";
@@ -26,25 +27,32 @@ export const TEAM_WORKSPACE_PANEL = "agent-team";
 export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
   const { t } = useTranslation(teamText);
   const records = useTeamRecords(host.id);
+  const autos = useAutoTeams(host.id);
   const p = palette(theme.colors);
   const disconnected = records.status === "error" || records.stream === "closed" || records.stream === "error";
   const teams = records.status === "ready" && !disconnected ? records.records : [];
-  const activity = summarizeTeamActivity(teams, host.id);
-  const failedMembers = sidebarMemberFailures(teams, host.id);
-  const top = topTeamActivity(activity, failedMembers);
-  const color = top ? p[TEAM_BADGE[top.activity].tone] : p.muted;
-  const warning = failedMembers ? t("memberFailures", { n: failedMembers }) : null;
-  const labels = activity.map(({ activity: kind, count }) => `${t(TEAM_BADGE[kind].label)} ${count}`);
-  if (warning) labels.push(warning);
-  // One status and its count (standards §2.1); the full breakdown is read out and lives in the directory.
+  const counts = sidebarTeamCounts(teams, host.id, autos.teams.map(team => summarizeAutoCard(team)), autos.agents, sidebarMemberFailures(teams, host.id));
+  // Each count gets its own mark, most urgent first: failures, answers the user owes, teams at work;
+  // a lead's report shows only when nothing else does. The full sentence is read out.
+  const labels = [
+    counts.failures ? t("teamsFailed", { n: counts.failures }) : "",
+    counts.waiting ? t("waitingCount", { n: counts.waiting }) : "",
+    counts.working ? t("teamsWorking", { n: counts.working }) : "",
+    counts.done ? t("statusCompletionPending") + " " + counts.done : "",
+  ].filter(Boolean);
+  const mark = (testID: string, icon: string, color: string, n: number) => <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 3, minHeight: 18 }}>
+    <Icon name={icon} size={11} color={color} />
+    <Text numberOfLines={1} style={{ color, ...TYPE.caption, fontWeight: "700", fontVariant: ["tabular-nums"] }}>{n}</Text>
+  </View>;
+  const quiet = !counts.failures && !counts.waiting && !counts.working;
   const trailing = disconnected ? <View accessible accessibilityLabel={t("updatesUnavailable")}>
     <Icon name="CircleAlert" size={13} color={p.warning} />
-  </View> : top ? <View testID="team-sidebar-activity" accessible accessibilityLabel={labels.join(", ")}
-    style={{ maxWidth: 160, flexDirection: "row", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
-    {top.activity === "generating" ? <TeamGeneratingIndicator color={color} /> : top.activity === "working" ? <StatusRing color={color} />
-      : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
-    <Text testID={`team-sidebar-${top.activity}`} numberOfLines={1} style={{ color, ...TYPE.caption, flexShrink: 1 }}>{top.activity === "memberFailures" ? warning : t(TEAM_BADGE[top.activity].label)}</Text>
-    {top.activity !== "memberFailures" && <Text numberOfLines={1} style={{ color, ...TYPE.caption, fontVariant: ["tabular-nums"] }}>{top.count}</Text>}
+  </View> : labels.length ? <View testID="team-sidebar-activity" accessible accessibilityLabel={labels.join(", ")}
+    style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+    {counts.failures > 0 && mark("team-sidebar-failures", "X", p.danger, counts.failures)}
+    {counts.waiting > 0 && mark("team-sidebar-waiting", "MessageCircleQuestion", p.warning, counts.waiting)}
+    {counts.working > 0 && <CountRing testID="team-sidebar-working" count={counts.working} color={p.running} />}
+    {quiet && counts.done > 0 && mark("team-sidebar-done", "CircleCheck", p.success, counts.done)}
   </View> : undefined;
   return <SidebarRow trailing={trailing} icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN || currentScreen?.screenId === TEAM_SCREEN}
     onPress={() => openScreen({ screenId: TEAM_DIRECTORY_SCREEN })} />;

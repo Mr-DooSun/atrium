@@ -51,6 +51,11 @@ function setup(locale?: string, agents: any[] = []) {
       "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
       "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
       "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map() },
+      // The shared hook, read from the same live sessions the list would have read itself.
+      "./use-auto-teams": { useAutoTeams: (hostId: string) => {
+        const snapshots = agents.filter(agent => agent.hostId === hostId).map(agent => autoLogic.autoAgentSnapshot(agent)).filter(agent => agent !== null);
+        return { agents: snapshots, teams: autoLogic.detectAutoTeams(snapshots, new Map(), hostId) };
+      } },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
       "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
       "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },

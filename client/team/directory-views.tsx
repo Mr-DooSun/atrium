@@ -72,10 +72,10 @@ export function DirectoryViewToggle({ view, p, onChange }: { view: DirectoryView
   </View>;
 }
 
-/** The project's mark: its initial on its color, as in the sidebar, a size up. */
+/** The project's mark: its initial on its color, as in the sidebar. */
 export function ProjectMark({ name, color }: { name: string; color: string }) {
-  return <View accessible={false} style={{ width: 28, height: 28, borderRadius: RADIUS.sm, backgroundColor: color, alignItems: "center", justifyContent: "center" }}>
-    <Text selectable={false} style={{ color: readableOn(color), fontSize: 13, lineHeight: 28, fontWeight: "700" }}>{projectInitial(name)}</Text>
+  return <View accessible={false} style={{ width: 20, height: 20, borderRadius: 5, backgroundColor: color, alignItems: "center", justifyContent: "center" }}>
+    <Text selectable={false} style={{ color: readableOn(color), fontSize: 11, lineHeight: 20, fontWeight: "700" }}>{projectInitial(name)}</Text>
   </View>;
 }
 
@@ -88,20 +88,27 @@ export function CountPill({ label, color, p, icon }: { label: string; color: str
   </View>;
 }
 
-/** A project in map view: an accent line in its color, its mark, name and counts, then the map. */
+/** A project in map view: its mark and name with quiet counts, a hairline, then the map and its teams.
+ * Color stays on the mark; the panel itself is plain. */
 export function ProjectPanel({ name, color, p, counts, children }: {
   name: string; color: string; p: Palette; counts: ReactNode; children: ReactNode;
 }) {
   return <View testID="team-project-group" style={{ borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, backgroundColor: p.panel, overflow: "hidden" }}>
-    {/* Its color across the top, fading into the panel. */}
-    <View pointerEvents="none" style={{ height: 3, backgroundColor: color }} />
     <View accessibilityRole="header" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm, paddingHorizontal: SPACE.lg, paddingVertical: SPACE.md,
-      marginBottom: SPACE.md, backgroundColor: tint(color, "14") }}>
+      borderBottomWidth: 1, borderBottomColor: p.guide }}>
       <ProjectMark name={name} color={color} />
-      <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.heading, flexShrink: 1 }}>{name}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.xs, marginLeft: "auto" }}>{counts}</View>
+      <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600", flexShrink: 1 }}>{name}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.md, marginLeft: "auto" }}>{counts}</View>
     </View>
-    <View style={{ paddingHorizontal: SPACE.md, paddingBottom: SPACE.md, gap: SPACE.sm }}>{children}</View>
+    <View style={{ padding: SPACE.md, gap: SPACE.md }}>{children}</View>
+  </View>;
+}
+
+/** A count in a project's heading as plain words: a mark and the words, colored only when it needs the user. */
+export function PanelCount({ label, color, icon }: { label: string; color: string; icon?: string }) {
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+    {icon ? <Icon name={icon} size={12} color={color} /> : null}
+    <Text numberOfLines={1} style={{ color, ...TYPE.meta, fontVariant: ["tabular-nums"] }}>{label}</Text>
   </View>;
 }
 

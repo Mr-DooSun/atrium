@@ -13,9 +13,13 @@ features or behavior changes go in a minor release (0.2.0).
 - Switch the Agent Teams list between a map view (a panel per project, in the project's color, with one map of all its teams and a chip per team) and a list view (a card per team); the choice is kept on the device.
 - Show sessions waiting for your answer (a permission request or a question): a summary at the top of the Agent Teams list that can filter to those teams, a count on each project and team, and a question mark on the node in the map. The sidebar badge now reads "Waiting for you" in Korean as "답변 대기".
 
+- Show which AI provider each session runs on: its mark (Claude, Codex, Antigravity) on every node of the team maps, and the count per provider on each project's panel.
+
 ### Changed
 
 - Give the Agent Teams list a richer look: summary chips, project-colored panels and cards, and a map/list switch.
+- Quieter project panels in the map view: the map sits straight in the panel without a frame of its own, the counts in the heading are plain text, and the lead node stands out by weight rather than color.
+- The sidebar's Agent Teams row now counts automatic teams too, so it matches what is running. It shows separate marks instead of one word: failures, sessions waiting for your answer (in a team or on their own), and the number of working teams inside a turning ring.
 
 ## [0.37.0] - 2026-12-15
 
