@@ -256,8 +256,11 @@ type TeamGraphItem = TeamMapItem & NodeGraphItem;
 
 /** The team map, from persisted logical parents only: compact rows, or the node graph
  * (docs/design/team-live-view.md §3, §11). Planner and old leads are kept apart under it. */
-export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve = 0, subagents }: {
+export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve = 0, subagents, bare = false }: {
   team: TeamRecord; model: TeamMapModel; p: Palette; onSelect(selection: MapSelection): void;
+  /** Just the map, as a preview in the team list: no heading, view switch or other sessions. It
+   * follows the view chosen on the team screen. */
+  bare?: boolean;
   /** What the details show; its node or row is marked. */
   selected?: MapSelection | null;
   /** Room a closed details panel would take from the map when it opens. The arrangement is chosen as
@@ -301,14 +304,14 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
     roleColor={roleColor} onSelect={onSelect} />;
   // No card around the map (standards §2.2: no card in a card); a heading and the map itself.
   return <View onLayout={onLayout} style={{ gap: SPACE.md }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm }}>
+    {!bare && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm }}>
       <Text accessibilityRole="header" style={{ color: p.foreground, ...TYPE.heading }}>{t("teamGraph")}</Text>
       {items.length > 0 && <MapViewToggle view={view} p={p} onChange={chooseView} />}
-    </View>
+    </View>}
     {items.length > 0 && view === "compact" && compactMap(width === 0 || !narrow)}
     {items.length > 0 && view === "detailed" && <NodeGraph items={items} p={p} isSelected={isSelected} onOpen={open} modeReserve={modeReserve}
       accessory={item => item.entry ? <SwitchedMark team={team} session={item.entry.session} p={p} /> : null} fallback={compactMap(false)} />}
-    {view === "detailed" && model.other.length > 0 && <View style={{ gap: 8 }}>
+    {!bare && view === "detailed" && model.other.length > 0 && <View style={{ gap: 8 }}>
       <Text style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("teamGraphOtherSessions")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {model.other.map(entry => <View key={entry.session.id} style={{ flexBasis: 158, flexGrow: 1, minWidth: 0, height: TOUCH_TARGET }}>
@@ -317,7 +320,7 @@ export function TeamMap({ team, model, p, onSelect, selected = null, modeReserve
         </View>)}
       </View>
     </View>}
-    {items.length === 0 && model.other.length === 0 &&
+    {!bare && items.length === 0 && model.other.length === 0 &&
       <Text style={{ color: p.muted, fontSize: 13, lineHeight: 19, padding: 8 }}>{t("noSessions")}</Text>}
   </View>;
 }

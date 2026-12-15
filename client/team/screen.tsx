@@ -25,6 +25,7 @@ import { allUsedRolesRetained, canEditTeamConfiguration, roleInUse } from "./man
 import { TeamProposalOverview } from "./proposal-overview";
 import { aiModelLabels, launchFacts, limitsSummary, roleSummaryParts } from "./proposal-logic";
 import { SPACE, TYPE } from "../tokens";
+import { openTeamDirectory } from "./open-bus";
 import { TeamRefinement, buildRefinementPrompt, canRequestRefinement, buildProposalRetryPrompt } from "./refinement";
 
 type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
@@ -176,10 +177,20 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   const headerInEditor = editorShown && showEditor && !operational;
   const header = <View style={{ gap: 12 }}>
     <View style={{ gap: 8 }}>
-      {project?.displayName && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name="Folder" size={15} color={p.muted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>{project.displayName}</Text>
-      </View>}
+      {/* Where this team sits: back to the team list, then its project. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("backToTeams")} onPress={openTeamDirectory} hitSlop={SPACE.sm}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.xxs, marginLeft: -SPACE.xs, paddingVertical: SPACE.xxs, paddingHorizontal: SPACE.xs,
+            borderRadius: 6, backgroundColor: pressed ? p.pressed : "transparent" })}>
+          <Icon name="ChevronLeft" size={15} color={p.muted} />
+          <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("agentTeam")}</Text>
+        </Pressable>
+        {project?.displayName ? <>
+          <Text style={{ color: p.guide, ...TYPE.meta }}>/</Text>
+          <Icon name="Folder" size={14} color={p.muted} />
+          <Text numberOfLines={1} style={{ flex: 1, color: p.muted, ...TYPE.meta }}>{project.displayName}</Text>
+        </> : null}
+      </View>
       {(!operational || view === "configuration") && <Text accessibilityRole="header" style={{ color: p.foreground, fontSize: props.layout?.compact ? 26 : 30, fontWeight: "700", lineHeight: 38, letterSpacing: -0.8 }}>
         {operational && selected ? t("teamConfiguration") : t(selectedId !== null && !selected ? "manageTeam" : "createTeam")}
       </Text>}

@@ -17,7 +17,8 @@ import { openTeamScreen } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
-import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
+import { MOTION_BUDGET, pickAnimated, teamGraph } from "./dashboard-logic";
+import { TeamMap } from "./dashboard";
 import { TeamBackgroundWorkCount, useShownBackgroundCounts } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
@@ -209,6 +210,8 @@ function Directory(props: PluginScreenProps) {
       const timestamp = Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(locale) : "";
       const timeLabel = auto && timestamp ? t("autoLeaderUpdated", { time: timestamp }) : timestamp;
       const open = () => team ? viewTeam(team) : setAutoId(id);
+      // A current team's map is drawn under its card; then the member dots would only repeat it.
+      const showsMap = !!team && !ended && !!card && card.memberCount > 0 && canOpen;
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
       const meta = [...directoryMeta(project, relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
       const solo = auto && !auto.members.length ? auto.leader : null;
@@ -246,10 +249,10 @@ function Directory(props: PluginScreenProps) {
                 {team && !ended && <TeamBackgroundWorkCount team={team} p={p} />}
               </View>
               {card && card.memberCount > 0 && <View testID="team-card-members" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
-                {card.dots.map((kind, index) => kind === "error" ? <Icon key={index} name="X" size={10} color={dotColor.error} />
+                {!showsMap && card.dots.map((kind, index) => kind === "error" ? <Icon key={index} name="X" size={10} color={dotColor.error} />
                   : <View key={index} style={{ width: 8, height: 8, borderRadius: 4, ...(kind === "idle" ? { borderWidth: 1.5, borderColor: dotColor.idle } : { backgroundColor: dotColor[kind] }) }} />)}
-                {card.hidden > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>{"+" + card.hidden}</Text>}
-                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1, marginLeft: SPACE.xs }}>{t("directoryMembers", { n: card.memberCount }) + (running > 0 ? " · " + t("runningCount", { n: running }) : "") + (work ? " · " + work : "")}</Text>
+                {!showsMap && card.hidden > 0 && <Text style={{ color: p.muted, ...TYPE.meta }}>{"+" + card.hidden}</Text>}
+                <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1, marginLeft: showsMap ? 0 : SPACE.xs }}>{t("directoryMembers", { n: card.memberCount }) + (running > 0 ? " · " + t("runningCount", { n: running }) : "") + (work ? " · " + work : "")}</Text>
               </View>}
               {card?.recent && <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, minWidth: 0 }}>
                 {(card.recent.role ? card.recent.role + ": " : "") + card.recent.text}</Text>}
@@ -270,6 +273,10 @@ function Directory(props: PluginScreenProps) {
             ended && { label: t("directoryDelete"), icon: "Trash2", danger: true, disabled: locked, onPress: () => setConfirmation({ team }) },
           ]} />}
         </View>
+        {/* A current team shows its map right here; pressing a node opens the team. */}
+        {team && showsMap && <View testID="team-card-map" style={{ paddingHorizontal: SPACE.md, paddingBottom: SPACE.md }}>
+          <TeamMap bare team={team} model={teamGraph(team)} p={p} onSelect={() => { if (!busy) open(); }} />
+        </View>}
         {/* Worktree cleanup: only for an ended team someone asked to inspect. */}
         {team && ended && states && <View style={{ marginLeft: 36, marginBottom: SPACE.md, padding: SPACE.md, gap: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: p.hover }}>
           <Note p={p}>{t("directoryPrimary") + ": " + (evidence ? evidence.branch + " · " + t(evidence.status === "deleted" ? "worktreeDeleted" : "inspectionUnknown")
