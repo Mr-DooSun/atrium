@@ -10,12 +10,12 @@ import type { Palette } from "../theme";
 import { RADIUS, SPACE, TYPE } from "../tokens";
 import { mapMotion, motionChanges, sessionTone, statusDots, MOTION_MS } from "./dashboard-logic";
 import {
-  clampCamera, fitMap, groupMapItems, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
-  type MapBox, type MapCamera, type MapFit, type MapItem, type MapNode, type MapPlacement,
+  canvasFit, clampCamera, fitMap, groupMapItems, plainFit, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
+  type CanvasFit, type MapBox, type MapCamera, type MapItem, type MapNode, type MapPlacement,
 } from "./team-map-logic";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
 import { teamText } from "./strings";
-import { MONO, ProviderGlyph } from "./map-look";
+import { alpha, MONO, ProviderGlyph } from "./map-look";
 
 /** One session (or unheld role) as the map shows it. */
 export type NodeGraphItem = MapItem & {
@@ -33,6 +33,15 @@ export type NodeGraphItem = MapItem & {
 const FRAME = SPACE.md;
 /** Zoom buttons multiply or divide the scale by this. */
 const ZOOM_STEP = 1.25;
+/** The DOM pieces the web's wheel zoom uses (the plugin compiles without the DOM types). */
+type WheelInput = { ctrlKey: boolean; metaKey: boolean; deltaY: number; clientX: number; clientY: number; preventDefault(): void };
+type WheelHost = {
+  addEventListener(type: "wheel", listener: (event: WheelInput) => void, options: { passive: boolean }): void;
+  removeEventListener(type: "wheel", listener: (event: WheelInput) => void): void;
+  getBoundingClientRect(): { left: number; top: number };
+};
+/** A canvas grid cell at scale 1. */
+const GRID = 24;
 /** The room the map may take on screen: this share of the window's height, at least `MIN_BOX`. */
 const BOX_SHARE = 0.6;
 const MIN_BOX = 240;
@@ -62,10 +71,13 @@ function stateCounts(members: readonly NodeGraphItem[]): string {
  * when that would make the nodes too small to read. Below 520px it runs top to bottom, and where even
  * that does not fit it shows `fallback` (the compact rows). Same-role siblings are one "role ×N" node;
  * pressing it opens or closes it and calls `onOpen` with it. */
-export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, bare = false }: {
+export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpen, modeReserve = 0, accessory, fallback, bare = false, canvas = false }: {
   items: readonly T[]; p: Palette;
   /** No frame of its own: the map sits straight in a panel that already has one. */
   bare?: boolean;
+  /** A canvas: a grid behind the map, zoom and drag always on (Ctrl or pinch with the wheel zooms on
+   * the web), and every role group starts open. */
+  canvas?: boolean;
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
   /** A node was pressed (or Enter on it): show its details. */
@@ -81,17 +93,22 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const { t } = useTranslation(teamText);
   const window = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  // Groups the user opened (or, on a canvas where all start open, closed).
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
   // null: "Show all". Kept only while the map can be zoomed.
   const [camera, setCamera] = useState<MapCamera | null>(null);
+  const groupIds = canvas ? groupMapItems(items).flatMap(node => node.kind === "group" ? [node.id] : []) : [];
+  const expanded = canvas ? new Set(groupIds.filter(id => !toggled.has(id))) : toggled;
   const nodes = groupMapItems(items, expanded);
-  // Inside the frame's padding and 1px border.
-  const inner = Math.max(0, width - 2 * (FRAME + 1));
-  const fit: MapFit<MapNode<T>> = fitMap(nodes, { width: inner, height: Math.max(MIN_BOX, Math.round(window.height * BOX_SHARE)) },
-    Math.max(0, inner - modeReserve));
+  // Inside the frame's padding and 1px border; a canvas has no padding (the grid runs to its edge).
+  const frame = canvas ? 0 : bare ? 0 : FRAME;
+  const inner = Math.max(0, width - 2 * (frame + (canvas || !bare ? 1 : 0)));
+  const room = Math.max(MIN_BOX, Math.round(window.height * BOX_SHARE));
+  const base = fitMap(nodes, { width: inner, height: room }, Math.max(0, inner - modeReserve));
+  const fit: CanvasFit<MapNode<T>> = canvas ? canvasFit(base, inner, room) : plainFit(base);
   const { layout } = fit;
   const box: MapBox = { width: inner, height: fit.boxHeight };
-  const view = fit.zoomable && camera ? clampCamera(camera, layout, box, fit.fitScale, fit.maxScale) : fit.camera;
+  const view = fit.zoomable && camera ? clampCamera(camera, layout, box, fit.minScale, fit.maxScale) : fit.camera;
 
   // Dragging moves the map (only while it can be zoomed). A press without movement still reaches the node.
   const live = useRef({ fit, view, box });
@@ -107,18 +124,36 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
         const from = dragFrom.current;
         if (!from) return;
         const { fit: current, box: frame } = live.current;
-        setCamera(panCamera(from, g.dx, g.dy, current.layout, frame, current.fitScale, current.maxScale));
+        setCamera(panCamera(from, g.dx, g.dy, current.layout, frame, current.minScale, current.maxScale));
       },
       onPanResponderRelease: () => { dragFrom.current = null; },
       onPanResponderTerminate: () => { dragFrom.current = null; },
     });
   }
-  const zoom = (factor: number) => setCamera(zoomCamera(view, factor, { x: box.width / 2, y: box.height / 2 }, layout, box, fit.fitScale, fit.maxScale));
+  const zoom = (factor: number) => setCamera(zoomCamera(view, factor, { x: box.width / 2, y: box.height / 2 }, layout, box, fit.minScale, fit.maxScale));
+  // Web: Ctrl (or a trackpad pinch, which arrives as Ctrl) with the wheel zooms the canvas at the pointer;
+  // the plain wheel still scrolls the page.
+  const wheelTarget = useRef<View>(null);
+  useEffect(() => {
+    const element = wheelTarget.current as unknown as WheelHost | null;
+    if (!canvas || Platform.OS !== "web" || !element?.addEventListener) return;
+    const onWheel = (event: WheelInput) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const { fit: current, view: at, box: frame } = live.current;
+      if (!current.zoomable) return;
+      const rect = element.getBoundingClientRect();
+      setCamera(zoomCamera(at, Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        current.layout, frame, current.minScale, current.maxScale));
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [canvas, width > 0]);
   // Tab onto a node outside the frame brings it into view.
   const reveal = (placement: MapPlacement) => {
     if (!fit.zoomable) return;
     const rect = { x: placement.x, y: placement.y, width: placement.width + (placement.mark?.width ?? 0), height: placement.height };
-    const next = revealInCamera(view, rect, layout, box, fit.fitScale, fit.maxScale);
+    const next = revealInCamera(view, rect, layout, box, fit.minScale, fit.maxScale);
     if (next.x !== view.x || next.y !== view.y) setCamera(next);
   };
 
@@ -154,16 +189,28 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const { scale } = view;
   // Transforms scale about the content's middle; move it so its top-left lands on the camera.
   const shift = (offset: number, size: number) => offset - (1 - scale) * size / 2;
-  return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: bare ? 0 : FRAME, borderRadius: RADIUS.lg, borderWidth: bare ? 0 : 1,
-    borderColor: p.guide, backgroundColor: bare ? "transparent" : p.background }}>
-    {/* Above the map, never over it: a short map's box would otherwise hide its corner node. */}
-    {width > 0 && fit.zoomable && <View testID="team-node-graph-zoom" style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE.xxs, marginBottom: SPACE.xs }}>
-      <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.fitScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />
-      <MapButton label={t("mapZoomIn")} icon="Plus" p={p} disabled={view.scale >= fit.maxScale - 1e-6} onPress={() => zoom(ZOOM_STEP)} />
-      <MapButton label={t("mapShowAll")} p={p} disabled={camera === null} onPress={() => setCamera(null)} />
-    </View>}
-    {width > 0 && <View testID="team-node-graph-frame" {...(fit.zoomable ? pan.current.panHandlers : {})}
-      style={{ height: fit.boxHeight, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null) }}>
+  const zoomBar = width > 0 && fit.zoomable && <View testID="team-node-graph-zoom" style={canvas
+    ? { position: "absolute", right: SPACE.sm, bottom: SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.xxs, padding: SPACE.xxs,
+      borderRadius: RADIUS.md, borderWidth: 1, borderColor: p.guide, backgroundColor: p.hover }
+    : { flexDirection: "row", justifyContent: "flex-end", gap: SPACE.xxs, marginBottom: SPACE.xs }}>
+    <MapButton label={t("mapZoomOut")} icon="Minus" p={p} disabled={view.scale <= fit.minScale + 1e-6} onPress={() => zoom(1 / ZOOM_STEP)} />
+    {canvas && <Text accessible={false} style={{ color: p.muted, ...TYPE.caption, fontFamily: MONO, minWidth: 34, textAlign: "center" }}>{Math.round(view.scale * 100) + "%"}</Text>}
+    <MapButton label={t("mapZoomIn")} icon="Plus" p={p} disabled={view.scale >= fit.maxScale - 1e-6} onPress={() => zoom(ZOOM_STEP)} />
+    <MapButton label={t("mapShowAll")} icon={canvas ? "Maximize" : undefined} p={p} disabled={camera === null} onPress={() => setCamera(null)} />
+  </View>;
+  // The canvas's grid moves and scales with the map.
+  const cell = GRID * scale;
+  const grid = canvas && Platform.OS === "web" ? {
+    backgroundImage: `linear-gradient(${alpha(p.foreground, 0.04)} 1px, transparent 1px), linear-gradient(90deg, ${alpha(p.foreground, 0.04)} 1px, transparent 1px)`,
+    backgroundSize: `${cell}px ${cell}px`, backgroundPosition: `${view.x}px ${view.y}px`,
+  } as unknown as ViewStyle : null;
+  return <View onLayout={onLayout} testID="team-node-graph" style={{ alignSelf: "stretch", minWidth: 0, padding: frame, borderRadius: RADIUS.lg,
+    borderWidth: canvas || !bare ? 1 : 0, borderColor: p.guide, backgroundColor: bare && !canvas ? "transparent" : p.background, overflow: canvas ? "hidden" : undefined }}>
+    {/* Above the map, never over it: a short map's box would otherwise hide its corner node. A canvas
+        keeps room around the map, so its controls sit in a corner. */}
+    {!canvas && zoomBar}
+    {width > 0 && <View testID="team-node-graph-frame" ref={wheelTarget} {...(fit.zoomable ? pan.current.panHandlers : {})}
+      style={{ height: fit.boxHeight, overflow: "hidden", position: "relative", ...(fit.zoomable ? DRAGGABLE : null), ...grid }}>
       <View style={{ position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
         transform: [{ translateX: shift(view.x, layout.width) }, { translateY: shift(view.y, layout.height) }, { scale }] }}>
         {edges.map(edge => {
@@ -185,7 +232,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
                 accessory={node.kind === "item" ? accessory?.(node.item) : null}
                 onFocus={() => reveal(placement)}
                 onPress={() => {
-                  if (node.kind === "group") setExpanded(open => {
+                  if (node.kind === "group") setToggled(open => {
                     const next = new Set(open);
                     if (next.has(node.id)) next.delete(node.id); else next.add(node.id);
                     return next;
@@ -198,6 +245,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
         })}
       </View>
     </View>}
+    {canvas && zoomBar}
   </View>;
 }
 

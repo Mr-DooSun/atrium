@@ -348,7 +348,7 @@ function Directory(props: PluginScreenProps) {
           <ProviderStack counts={providerCounts(group.items)} p={p} />
         </>}>
           {group.items.length > 0 && <View testID="team-project-map">
-            <NodeGraph<ProjectMapItem> items={group.items} p={p} bare isSelected={() => false} fallback={null}
+            <NodeGraph<ProjectMapItem> items={group.items} p={p} canvas isSelected={() => false} fallback={null}
               accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} /> : null}
               onOpen={node => {
                 const owner = projectMapTeamOf(node);

@@ -417,3 +417,33 @@ export function roleColorSlots(roleKeys: Iterable<string | null | undefined>, co
   for (const key of roleKeys) if (key && !slots.has(key)) slots.set(key, slots.size % size);
   return slots;
 }
+
+// ── The canvas: a map that can always be zoomed ──────────────────────
+
+/** A canvas leaves this much room around the whole map, is at least `minHeight` tall, and zooms out
+ * to `minShare` of the scale that shows everything. */
+export const MAP_CANVAS = { pad: 24, minHeight: 160, minShare: 0.5 } as const;
+
+export type CanvasFit<N extends MapNode = MapNode> = MapFit<N> & {
+  /** The least scale zoom may reach (below `fitScale` on a canvas, `fitScale` otherwise). */
+  minScale: number;
+};
+
+/** The fit as it is, with its least scale: zoom never goes below showing everything. */
+export const plainFit = <N extends MapNode>(fit: MapFit<N>): CanvasFit<N> => ({ ...fit, minScale: fit.fitScale });
+
+/** A canvas over a fitted map: zoom and drag are always on, the whole map shows centred with room
+ * around it, the box is as tall as that needs (between `MAP_CANVAS.minHeight` and `maxHeight`), and
+ * zoom reaches from half that scale to `MAX_MAP_SCALE`. A top-to-bottom map (narrow screens) keeps
+ * its plain fit: it is never scaled. */
+export function canvasFit<N extends MapNode>(fit: MapFit<N>, width: number, maxHeight: number): CanvasFit<N> {
+  if (fit.fallback || fit.layout.direction === "down" || width <= 0) return plainFit(fit);
+  const { layout } = fit;
+  const { pad, minHeight, minShare } = MAP_CANVAS;
+  const roomHeight = Math.max(minHeight, maxHeight);
+  const fitScale = Math.max(0.05, Math.min(1, (width - 2 * pad) / Math.max(1, layout.width), (roomHeight - 2 * pad) / Math.max(1, layout.height)));
+  const boxHeight = Math.min(roomHeight, Math.max(minHeight, Math.ceil(layout.height * fitScale) + 2 * pad));
+  const box = { width, height: boxHeight };
+  return { ...fit, zoomable: true, fitScale, minScale: fitScale * minShare, maxScale: MAX_MAP_SCALE, boxHeight,
+    camera: clampCamera({ scale: fitScale, x: 0, y: 0 }, layout, box, fitScale, fitScale) };
+}
