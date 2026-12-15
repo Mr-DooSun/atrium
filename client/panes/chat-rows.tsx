@@ -104,9 +104,9 @@ function ToolLine({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        minHeight: 22,
-        paddingLeft: inGroup ? 18 : 0,
+        gap: 8,
+        minHeight: 24,
+        paddingLeft: inGroup ? 20 : 0, // under the group title: chevron 12 + gap 8
         // Tinted while brought into view, so the call itself stands out, not only its group.
         borderRadius: 4,
         backgroundColor: lit ? p.selected : "transparent",
@@ -144,13 +144,13 @@ function ToolGroupRow({ group, p, focus, onFocusReady }: { group: ToolGroup; p: 
   const status = groupStatus(group.items);
   const last = group.items[group.items.length - 1];
   return (
-    <View style={{ marginVertical: 3, borderRadius: 8, borderWidth: 1, borderColor: p.guide, paddingHorizontal: 8, paddingVertical: 4 }}>
+    <View style={{ marginVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: p.guide, paddingHorizontal: 8, paddingVertical: 4 }}>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel={open ? t("showLess") : t("showAll")}
         onPress={() => setOpen((o) => !o)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 }}
       >
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={p.muted} />
         <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t("toolCount", { n: group.items.length })}</Text>
@@ -185,13 +185,13 @@ function TodoRow({ todos, p }: { todos: NonNullable<ChatItem["todos"]>; p: Palet
   const { t } = useTranslation(panesText);
   const done = todos.filter((x) => x.done).length;
   return (
-    <View style={{ marginVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: p.guide, paddingHorizontal: 10, paddingVertical: 6, gap: 3 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View style={{ marginVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: p.guide, paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Icon name="ListChecks" size={13} color={p.muted} />
         <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>{t("todoProgress", { done, total: todos.length })}</Text>
       </View>
       {todos.map((todo, i) => (
-        <View key={i} style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+        <View key={i} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           <View style={{ paddingTop: 2 }}>
             <Icon name={todo.done ? "SquareCheck" : "Square"} size={13} color={todo.done ? p.success : p.muted} />
           </View>
@@ -221,7 +221,7 @@ function ReasoningRow({ text, p }: { text: string; p: Palette }) {
       accessibilityRole="button"
       accessibilityState={{ expanded: open }}
       onPress={() => setOpen((o) => !o)}
-      style={{ marginVertical: 3, flexDirection: "row", gap: 6, alignItems: "flex-start" }}
+      style={{ marginVertical: 4, flexDirection: "row", gap: 8, alignItems: "flex-start" }}
     >
       <View style={{ paddingTop: 2 }}>
         <Icon name="Brain" size={12} color={p.muted} />
@@ -274,14 +274,14 @@ export const ChatRow = memo(function ChatRow({
     // An instruction another agent sent (agent_message): who sent it, over the text, on the left,
     // so a sub-agent's pane shows what it was asked to do and by whom.
     return (
-      <View style={{ alignSelf: "flex-start", maxWidth: "88%", marginVertical: 5, gap: 3 }}>
+      <View style={{ alignSelf: "flex-start", maxWidth: "88%", marginVertical: 4, gap: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Icon name="Bot" size={11} color={p.muted} />
           <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, fontWeight: "600", textAlign: "left" }}>
             {t("fromSender", { name: item.senderName })}
           </Text>
         </View>
-        <View style={{ paddingHorizontal: 11, paddingVertical: 7, borderRadius: 12, borderTopLeftRadius: 4, borderWidth: 1, borderColor: p.guide }}>
+        <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderTopLeftRadius: 4, borderWidth: 1, borderColor: p.guide }}>
           {messageBody}
         </View>
       </View>
@@ -293,9 +293,9 @@ export const ChatRow = memo(function ChatRow({
         style={{
           alignSelf: "flex-end",
           maxWidth: "88%",
-          marginVertical: 6,
-          paddingHorizontal: 11,
-          paddingVertical: 7,
+          marginVertical: 8,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
           borderRadius: 12,
           borderBottomRightRadius: 4,
           backgroundColor: p.selected,
@@ -307,7 +307,7 @@ export const ChatRow = memo(function ChatRow({
   }
   if (item.kind === "assistant") {
     return (
-      <View style={{ marginVertical: 5 }}>
+      <View style={{ marginVertical: 4 }}>
         <Markdown>{demoteHeadings(item.text)}</Markdown>
       </View>
     );
@@ -317,7 +317,7 @@ export const ChatRow = memo(function ChatRow({
   if (item.todos && item.todos.length > 0) return <TodoRow todos={item.todos} p={p} />;
   if (item.error) {
     return (
-      <View style={{ marginVertical: 4, flexDirection: "row", gap: 6, alignItems: "flex-start", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: p.danger }}>
+      <View style={{ marginVertical: 4, flexDirection: "row", gap: 8, alignItems: "flex-start", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: p.danger }}>
         <View style={{ paddingTop: 2 }}>
           <Icon name="TriangleAlert" size={13} color={p.danger} />
         </View>
@@ -328,7 +328,7 @@ export const ChatRow = memo(function ChatRow({
   const { label, body } = rowWording(item, t);
   // Compaction, notifications, plugin and unknown items: a quiet centered line.
   return (
-    <View style={{ flexDirection: "row", justifyContent: "center", gap: 6, marginVertical: 4 }}>
+    <View style={{ flexDirection: "row", justifyContent: "center", gap: 8, marginVertical: 4 }}>
       {label ? <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, fontWeight: "600", maxWidth: "40%" }}>{label}</Text> : null}
       <Text numberOfLines={2} style={{ flexShrink: 1, color: p.muted, fontSize: 11, lineHeight: 16, textAlign: "center" }}>
         {body}
