@@ -349,7 +349,7 @@ export function ArchiveModal({
             disabled={state.pending}
             onPress={state.cancel}
             style={({ pressed }) => ({
-              paddingHorizontal: 14,
+              paddingHorizontal: 16,
               paddingVertical: 8,
               borderRadius: 8,
               borderWidth: 1,
@@ -365,7 +365,7 @@ export function ArchiveModal({
             disabled={state.pending}
             onPress={state.confirm}
             style={({ pressed }) => ({
-              paddingHorizontal: 14,
+              paddingHorizontal: 16,
               paddingVertical: 8,
               borderRadius: 8,
               backgroundColor: danger ? p.danger : p.foreground,

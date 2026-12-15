@@ -354,7 +354,7 @@ export function ChatSection({
           style={({ pressed }) => ({
             width: 24,
             height: 24,
-            marginRight: 6,
+            marginRight: 8,
             borderRadius: 6,
             alignItems: "center",
             justifyContent: "center",
@@ -369,7 +369,7 @@ export function ChatSection({
         </Pressable>
       </View>
       {limitOpen ? (
-        <View style={{ padding: 8, marginBottom: 4, gap: 6, borderRadius: 8, borderWidth: 1, borderColor: p.guide }}>
+        <View style={{ padding: 8, marginBottom: 4, gap: 8, borderRadius: 8, borderWidth: 1, borderColor: p.guide }}>
           <Text style={{ color: p.muted, fontSize: 12 }}>{t("visibleChats")}</Text>
           {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} /> : null}
           {settings.status === "ready" ? (
@@ -418,7 +418,7 @@ export function ChatSection({
                     <View style={{
                       flexDirection: "row",
                       alignItems: "center",
-                      gap: 6,
+                      gap: 8,
                       paddingLeft: 16,
                       paddingRight: 12,
                       minHeight: compact ? ROW.minHeight : undefined,
@@ -449,7 +449,7 @@ export function ChatSection({
                       accessibilityRole="button"
                       disabled={startingHost !== null}
                       onPress={() => void newChat(hostId)}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 30, paddingVertical: 6 }}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 30, paddingVertical: 8 }}
                     >
                       {startingHost === hostId ? <ActivityIndicator size="small" color={p.muted} /> : <Icon name="SquarePen" size={12} color={p.muted} />}
                       <Text style={{ color: p.muted, fontSize: 12 }}>{tSidebar("startChat")}</Text>

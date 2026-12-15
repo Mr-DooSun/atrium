@@ -36,7 +36,7 @@ const CARD_TRANSITION = Platform.OS === "web"
 export function SessionStatus({ status, p }: { status: TeamSessionEntry["session"]["status"]; p: Palette }) {
   const { t } = useTranslation(teamText);
   const color = sessionTone(status, p);
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}>
     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
     <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: p.foreground, fontSize: 12, lineHeight: 16, flexShrink: 1 }}>{t(TEAM_SESSION_STATUS[status])}</Text>
   </View>;
@@ -207,7 +207,7 @@ export function CompactRoleRow({ row, p, wide, animate, subagentsRunning, first,
       ? <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}><Icon name="CircleDashed" size={13} color={p.muted} /></View>
       : <LiveDot color={row.top ? tone(row.top) : p.muted} running={row.top === "running"} animate={animate} />}
     <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: row.kind === "waiting" ? p.muted : p.foreground, ...TYPE.body, fontWeight: "600" }}>{name}</Text>
-    {wide && row.sessions.length > 1 && <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+    {wide && row.sessions.length > 1 && <View accessible={false} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
       {dots.shown.map(({ session }) => <View key={session.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone(compactBucket(session.status)) }} />)}
       {dots.more > 0 && <Text maxFontSizeMultiplier={1.3} style={{ color: p.muted, ...TYPE.caption }}>{"+" + dots.more}</Text>}
     </View>}

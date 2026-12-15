@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Put the MCP, plugins and store screens on the 4px spacing grid (8, 12, 16 and 24 instead of 6, 10, 14 and 20).
+
 ## [0.1.2] - 2026-12-14
 
 ### Fixed

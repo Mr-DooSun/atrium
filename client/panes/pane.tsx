@@ -943,7 +943,7 @@ function HeaderButton({ icon, label, p, onPress, disabled = false, touch = false
         // Touch: a 44pt square, pulled back by negative margins so the header keeps its height.
         width: touch ? TOUCH_TARGET : 22,
         height: touch ? TOUCH_TARGET : TITLE_LINE,
-        ...(touch ? { marginVertical: -(TOUCH_TARGET - TITLE_LINE) / 2, marginHorizontal: -6 } : {}),
+        ...(touch ? { marginVertical: -(TOUCH_TARGET - TITLE_LINE) / 2, marginHorizontal: -8 } : {}),
         borderRadius: 5,
         alignItems: "center",
         justifyContent: "center",

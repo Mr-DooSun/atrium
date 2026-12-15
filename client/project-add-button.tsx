@@ -37,7 +37,7 @@ export function ProjectAddButton({ name, p, compact, guard, onChat, onTeam }: {
       onPointerEnter={() => setHighlight(icon)} onPointerLeave={() => setHighlight((value) => value === icon ? null : value)}
       onFocus={() => setHighlight(icon)} onBlur={() => setHighlight((value) => value === icon ? null : value)}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 40 : 34,
-        paddingHorizontal: 8, paddingVertical: 5, borderRadius: 5,
+        paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5,
         backgroundColor: pressed ? p.pressed : highlight === icon ? p.selected : "transparent" })}>
       <Icon name={icon} size={15} color={highlight === icon ? p.foreground : p.muted} />
       <Text style={{ flex: 1, minWidth: 0, color: p.foreground, fontSize: 13, lineHeight: 18 }}>{label}</Text>

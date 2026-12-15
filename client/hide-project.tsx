@@ -197,7 +197,7 @@ function HiddenProjectRow({ entry, host, p }: { entry: HiddenProject; host: stri
         hitSlop={4}
         style={({ pressed }) => ({
           paddingHorizontal: 8,
-          paddingVertical: 3,
+          paddingVertical: 4,
           borderRadius: 6,
           backgroundColor: pressed ? p.pressed : p.hover,
           opacity: pending ? 0.6 : 1,

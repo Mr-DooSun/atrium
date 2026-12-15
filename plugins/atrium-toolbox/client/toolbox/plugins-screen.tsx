@@ -720,7 +720,7 @@ function BrowseList({
   );
 
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: 12 }}>
       <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 8 }}>
         <SearchField value={text} onChange={setText} placeholder={t.plugins.searchPlaceholder} clearLabel={t.plugins.clearSearch} />
         {sorts.length > 1 ? (
@@ -887,7 +887,7 @@ function MarketplaceList({
           style={{
             flex: 1,
             height: 36,
-            paddingHorizontal: 10,
+            paddingHorizontal: 12,
             borderRadius: RADIUS,
             borderWidth: 1,
             borderColor: p.guide,

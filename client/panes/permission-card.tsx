@@ -65,7 +65,7 @@ export function PermissionCard({
       accessibilityRole="alert"
       style={{ margin: 8, marginTop: 4, borderRadius: 10, borderWidth: 1, borderColor: p.warning, backgroundColor: p.background, overflow: "hidden" }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>
         <Icon name={icon} size={14} color={p.warning} />
         <Text numberOfLines={1} style={{ flex: 1, color: p.foreground, fontSize: 12.5, fontWeight: "700" }}>{heading}</Text>
         {requests.length > 1 ? <Text style={{ color: p.muted, fontSize: 11 }}>{t("moreRequests", { n: requests.length - 1 })}</Text> : null}
@@ -74,7 +74,7 @@ export function PermissionCard({
         </Pressable>
       </View>
       {/* Long forms and plans scroll inside the card; the chat above keeps its room. */}
-      <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 8, gap: 8 }}>
+      <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 8, gap: 8 }}>
         {questions ? (
           <QuestionForm key={request.id} questions={questions} p={p} sending={sending} onSubmit={(answers) => send({ behavior: "allow", updatedInput: { ...(request.input ?? {}), answers } })} onDismiss={(answers) => send(answers ? { behavior: "allow", updatedInput: { ...(request.input ?? {}), answers } } : { behavior: "deny", message: "Dismissed by user" })} />
         ) : (
@@ -109,7 +109,7 @@ function RequestBody({
         <Text style={{ color: p.foreground, fontSize: 13, fontWeight: "600" }}>{request.title || request.name}</Text>
       ) : null}
       {summary ? (
-        <View style={{ borderRadius: 6, backgroundColor: p.hover, paddingHorizontal: 8, paddingVertical: 6 }}>
+        <View style={{ borderRadius: 6, backgroundColor: p.hover, paddingHorizontal: 8, paddingVertical: 8 }}>
           <Text selectable numberOfLines={6} style={{ color: p.foreground, fontSize: 12, fontFamily: MONO }}>{summary}</Text>
         </View>
       ) : null}
@@ -117,7 +117,7 @@ function RequestBody({
         <Text style={{ color: p.muted, fontSize: 12, lineHeight: 17 }}>{request.description}</Text>
       ) : null}
       {plan ? <Markdown>{demoteHeadings(plan, 3)}</Markdown> : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
         {actions.map((a, i) => (
           <ActionButton
             key={`${a.id ?? a.behavior}:${i}`}
@@ -162,9 +162,9 @@ function QuestionForm({
   return (
     <>
       {questions.map((q, qi) => (
-        <View key={qi} style={{ gap: 5 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View style={{ borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, backgroundColor: p.hover }}>
+        <View key={qi} style={{ gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1, backgroundColor: p.hover }}>
               <Text numberOfLines={1} style={{ color: p.muted, fontSize: 10.5, fontWeight: "700" }}>{q.header}</Text>
             </View>
           </View>
@@ -184,7 +184,7 @@ function QuestionForm({
                   alignItems: "flex-start",
                   gap: 8,
                   paddingHorizontal: 8,
-                  paddingVertical: 6,
+                  paddingVertical: 8,
                   borderRadius: 8,
                   borderWidth: 1,
                   borderColor: on ? p.running : p.guide,
@@ -223,7 +223,7 @@ function QuestionForm({
               style={{
                 minHeight: 32,
                 paddingHorizontal: 8,
-                paddingVertical: 6,
+                paddingVertical: 8,
                 borderRadius: 8,
                 borderWidth: 1,
                 borderColor: p.guide,
@@ -234,7 +234,7 @@ function QuestionForm({
           ) : null}
         </View>
       ))}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
         <ActionButton
           label={dismissLabel}
           variant="secondary"
@@ -270,7 +270,7 @@ function ActionButton({
       onPress={onPress}
       style={({ pressed }) => ({
         paddingHorizontal: 12,
-        paddingVertical: 6,
+        paddingVertical: 8,
         borderRadius: 7,
         borderWidth: fill ? 0 : 1,
         borderColor: p.guide,

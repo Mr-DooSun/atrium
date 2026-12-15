@@ -119,7 +119,7 @@ export function SourceInstallModal({
 function Field({ label, children }: { label: string; children: ReactNode }) {
   const { p } = useLook();
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 8 }}>
       <Text style={{ color: p.muted, fontSize: 12, fontWeight: "500" }}>{label}</Text>
       {children}
     </View>
@@ -139,7 +139,7 @@ function Input({ value, onChangeText, placeholder }: { value: string; onChangeTe
       spellCheck={false}
       style={{
         height: 36,
-        paddingHorizontal: 10,
+        paddingHorizontal: 12,
         borderRadius: RADIUS,
         borderWidth: 1,
         borderColor: p.guide,

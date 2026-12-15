@@ -126,7 +126,7 @@ export function Button({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        gap: 6,
+        gap: 8,
         height: small ? 28 : 32,
         paddingHorizontal: small ? 10 : 14,
         borderRadius: RADIUS,
@@ -256,7 +256,7 @@ export function ListRow({
   const detailColor = detailTone === "danger" ? p.danger : detailTone === "warning" ? p.warning : p.muted;
   const text = (
     <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: 14, fontWeight: "500" }}>
           {title}
         </Text>
@@ -282,19 +282,19 @@ export function ListRow({
   if (compact) {
     return (
       <View style={rowStyle}>
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           {leading ? <View style={{ height: 20, justifyContent: "center" }}>{leading}</View> : null}
           {text}
         </View>
-        {actions ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{actions}</View> : null}
+        {actions ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{actions}</View> : null}
       </View>
     );
   }
   return (
-    <View style={[rowStyle, { flexDirection: "row", alignItems: "flex-start", gap: 10 }]}>
+    <View style={[rowStyle, { flexDirection: "row", alignItems: "flex-start", gap: 12 }]}>
       {leading ? <View style={{ height: 20, justifyContent: "center" }}>{leading}</View> : null}
       {text}
-      {actions ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end" }}>{actions}</View> : null}
+      {actions ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>{actions}</View> : null}
     </View>
   );
 }
@@ -303,7 +303,7 @@ export function Badge({ label, tone = "muted" }: { label: string; tone?: "muted"
   const { p } = useLook();
   const color = tone === "success" ? p.success : tone === "warning" ? p.warning : tone === "danger" ? p.danger : p.muted;
   return (
-    <View style={{ paddingHorizontal: 6, height: 18, borderRadius: 5, borderWidth: 1, borderColor: p.guide, justifyContent: "center" }}>
+    <View style={{ paddingHorizontal: 8, height: 18, borderRadius: 5, borderWidth: 1, borderColor: p.guide, justifyContent: "center" }}>
       <Text style={{ color, fontSize: 11 }}>{label}</Text>
     </View>
   );
@@ -365,7 +365,7 @@ export function ProfileSwitcher({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flexDirection: "row", gap: 8 }}>
           {withAll ? (
             <Pressable
               accessibilityRole="tab"
@@ -375,7 +375,7 @@ export function ProfileSwitcher({
               style={({ pressed }) => ({
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 6,
+                gap: 8,
                 height: 36,
                 paddingHorizontal: 12,
                 borderRadius: RADIUS,
@@ -459,7 +459,7 @@ export function Notice({ text, tone = "muted" }: { text: string; tone?: "muted" 
   const { p } = useLook();
   const color = tone === "danger" ? p.danger : tone === "warning" ? p.warning : p.muted;
   return (
-    <View style={{ flexDirection: "row", gap: 8, padding: 10, borderRadius: RADIUS, backgroundColor: p.hover }}>
+    <View style={{ flexDirection: "row", gap: 8, padding: 12, borderRadius: RADIUS, backgroundColor: p.hover }}>
       <Icon name={tone === "muted" ? "Info" : "TriangleAlert"} size={14} color={color} />
       <Text selectable style={{ flex: 1, color, fontSize: 12, lineHeight: 17 }}>
         {text}
@@ -488,7 +488,7 @@ export function CodeBlock({ text, wrap = false }: { text: string; wrap?: boolean
     </Text>
   );
   return (
-    <View style={{ padding: 10, borderRadius: RADIUS, backgroundColor: p.hover, borderWidth: 1, borderColor: p.guide }}>
+    <View style={{ padding: 12, borderRadius: RADIUS, backgroundColor: p.hover, borderWidth: 1, borderColor: p.guide }}>
       {wrap ? content : (
         <ScrollView horizontal showsHorizontalScrollIndicator style={{ flexGrow: 0 }}>
           {content}
@@ -588,7 +588,7 @@ export function ProfileStrip({ items }: { items: readonly { profile: Profile; pr
               alignItems: "center",
               gap: 4,
               height: 20,
-              paddingHorizontal: 6,
+              paddingHorizontal: 8,
               borderRadius: 5,
               borderWidth: 1,
               borderColor: p.guide,
@@ -642,7 +642,7 @@ export function TargetPicker({
   const toggle = (id: string) =>
     onChange(selected.includes(id) ? selected.filter((x) => x !== id) : options.filter((o) => o.id === id || selected.includes(o.id)).map((o) => o.id));
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {options.map((o) => {
         const on = selected.includes(o.id) && !o.disabled;
         return (
@@ -656,9 +656,9 @@ export function TargetPicker({
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
-              gap: 6,
+              gap: 8,
               minHeight: 32,
-              paddingHorizontal: 10,
+              paddingHorizontal: 12,
               borderRadius: RADIUS,
               borderWidth: 1,
               borderColor: on ? p.muted : p.guide,
@@ -716,7 +716,7 @@ export function ScopeBasis({ cwd }: { cwd: string | null }) {
   const { p } = useLook();
   const name = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd) : null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Icon name={name ? "FolderOpen" : "Globe"} size={13} color={p.muted} />
       <Text numberOfLines={2} style={{ flex: 1, color: p.muted, fontSize: 12 }}>
         {name ? t.scope.basis(name) : t.scope.noProject}
@@ -800,9 +800,9 @@ export function Chip({
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
+        gap: 4,
         height: 28,
-        paddingHorizontal: 10,
+        paddingHorizontal: 12,
         borderRadius: 14,
         borderWidth: 1,
         borderColor: active ? p.muted : p.guide,
@@ -822,7 +822,7 @@ export function Chip({
 export function ChipRow({ children }: { children: ReactNode }) {
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-      <View style={{ flexDirection: "row", gap: 6 }}>{children}</View>
+      <View style={{ flexDirection: "row", gap: 8 }}>{children}</View>
     </ScrollView>
   );
 }
@@ -848,7 +848,7 @@ export function SearchField({
         alignItems: "center",
         gap: 8,
         height: 36,
-        paddingLeft: 10,
+        paddingLeft: 12,
         paddingRight: 4,
         borderRadius: RADIUS,
         borderWidth: 1,
@@ -893,7 +893,7 @@ export function SearchField({
 export function Tag({ label }: { label: string }) {
   const { p } = useLook();
   return (
-    <View style={{ paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: p.hover, justifyContent: "center" }}>
+    <View style={{ paddingHorizontal: 8, height: 18, borderRadius: 9, backgroundColor: p.hover, justifyContent: "center" }}>
       <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11 }}>
         {label}
       </Text>

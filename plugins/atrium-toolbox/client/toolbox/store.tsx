@@ -65,7 +65,7 @@ export function StateControl({
   }
   if (activity?.state === "failed") {
     return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Icon name="CircleX" size={14} color={p.danger} />
         <Text numberOfLines={1} style={{ color: p.danger, fontSize: 12 }}>
           {failedLabel(t, activity.kind)}
@@ -93,7 +93,7 @@ export function StateControl({
   }
   if (hideInstalled) return null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: small ? 28 : 32, paddingHorizontal: 4 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, height: small ? 28 : 32, paddingHorizontal: 4 }}>
       <Icon name="CircleCheck" size={14} color={p.success} />
       <Text style={{ color: p.success, fontSize: 12 }}>{t.plugins.installedBadge}</Text>
     </View>
@@ -142,15 +142,15 @@ export function PluginCard({
   // layouts put them on a line of their own.
   const inline = !tile && !compact;
   const buttons = (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, justifyContent: "flex-end" }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
       {actions}
       {control}
     </View>
   );
   const footer = !inline && (control || actions) ? (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, justifyContent: tile ? "space-between" : "flex-end" }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, justifyContent: tile ? "space-between" : "flex-end" }}>
       {tile ? <View style={{ flexDirection: "row", gap: 4, flexShrink: 1, overflow: "hidden" }}>{tags.map((c) => <Tag key={c} label={c} />)}</View> : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {actions}
         {control}
       </View>
@@ -164,7 +164,7 @@ export function PluginCard({
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
         flex: tile ? 1 : undefined,
         minWidth: 0,
-        gap: 10,
+        gap: 12,
         padding: 12,
         borderRadius: RADIUS + 2,
         borderWidth: 1,
@@ -174,8 +174,8 @@ export function PluginCard({
     >
       <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
         <PluginAvatar name={name} picture={m.picture} size={tile || compact ? 40 : 44} />
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
             <Text numberOfLines={1} style={{ flexShrink: 1, color: p.foreground, fontSize: 14, fontWeight: "600" }}>
               {name}
             </Text>
@@ -215,7 +215,7 @@ function Featured() {
   const t = useToolboxText();
   const { p } = useLook();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: 18, borderRadius: 5, borderWidth: 1, borderColor: p.guide }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, height: 18, borderRadius: 5, borderWidth: 1, borderColor: p.guide }}>
       <Icon name="Star" size={10} color={p.warning} />
       <Text style={{ color: p.warning, fontSize: 11 }}>{t.plugins.featured}</Text>
     </View>
@@ -295,7 +295,7 @@ export function PluginDetail({
       }}
     >
       <Modal.Content>
-        <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
+        <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
           <PluginAvatar name={info.name} picture={m.picture} size={56} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text selectable style={{ color: p.foreground, fontSize: 17, fontWeight: "600" }}>
@@ -309,12 +309,12 @@ export function PluginDetail({
             ) : null}
           </View>
         </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           {control}
           {actions}
         </View>
         {(info.errors ?? []).map((e, i) => (
-          <View key={i} style={{ flexDirection: "row", gap: 8, padding: 10, borderRadius: RADIUS, backgroundColor: p.hover }}>
+          <View key={i} style={{ flexDirection: "row", gap: 8, padding: 12, borderRadius: RADIUS, backgroundColor: p.hover }}>
             <Icon name="TriangleAlert" size={14} color={p.danger} />
             <Text selectable style={{ flex: 1, color: p.danger, fontSize: 12, lineHeight: 17 }}>
               {e}

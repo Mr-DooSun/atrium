@@ -200,7 +200,7 @@ export function ReorderBar({ onDone, onReset, canReset, p }: { onDone(): void; o
         gap: 8,
         paddingLeft: 8,
         paddingRight: 4,
-        marginBottom: 6,
+        marginBottom: 8,
       }}
     >
       <Icon name="ArrowUpDown" size={14} color={p.muted} />
@@ -221,7 +221,7 @@ function BarButton({ label, onPress, p, primary }: { label: string; onPress(): v
       hitSlop={4}
       onPress={onPress}
       style={({ pressed }) => ({
-        paddingHorizontal: 10,
+        paddingHorizontal: 12,
         paddingVertical: 4,
         borderRadius: 6,
         backgroundColor: primary ? p.foreground : pressed ? p.pressed : "transparent",
@@ -288,8 +288,8 @@ export function ProjectMenu({ anchor, open, name, group, onClose, onRename, onPr
       onPress={() => { close(); action(); }}
       onPointerEnter={() => setHighlight(icon)} onPointerLeave={() => setHighlight(value => value === icon ? null : value)}
       onFocus={() => setHighlight(icon)} onBlur={() => setHighlight(value => value === icon ? null : value)}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 38,
-        paddingVertical: 7, paddingHorizontal: 10, borderRadius: 5,
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 38,
+        paddingVertical: 8, paddingHorizontal: 12, borderRadius: 5,
         backgroundColor: pressed ? p.pressed : active ? p.selected : "transparent" })}>
       <Icon name={icon} size={16} color={active ? p.foreground : p.muted} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -311,7 +311,7 @@ export function ProjectMenu({ anchor, open, name, group, onClose, onRename, onPr
         {item("Pencil", t("displayName"), onRename, name)}
         {onProjectGroup ? item("Folder", t("projectGroupOptions"), onProjectGroup, group?.name ?? t("noProjectGroup")) : null}
         {onReorder ? item("ArrowUpDown", t("reorder"), onReorder) : null}
-        <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 3, marginTop: 2 }}>
+        <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 4, marginTop: 2 }}>
           {item("FolderMinus", t("hide"), onHide, undefined, true)}
         </View>
       </View>
@@ -413,7 +413,7 @@ export function SessionMenu({
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
+        gap: 12,
         paddingHorizontal: 8,
         paddingVertical: 8,
         borderRadius: 5,
@@ -434,7 +434,7 @@ export function SessionMenu({
             padding: 4, gap: 1, backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 7,
             shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 7, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
         {changes ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
             <Icon name="GitCompare" size={16} color={p.muted} />
             {changes}
           </View>
@@ -445,7 +445,7 @@ export function SessionMenu({
         {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onGroup ? item("MessagesSquare", t("addToGroup"), onGroup) : null}
         {onArchive ? item("Archive", archiveTeamKind ? teamT(archiveTeamKind === "close" ? "archiveTeam" : "archiveSession") : t("archive"), onArchive) : null}
-        {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 3 }}>{item("Trash2", t("deleteSession"), onDelete, true)}</View> : null}
+        {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 4 }}>{item("Trash2", t("deleteSession"), onDelete, true)}</View> : null}
         </View>
       </View>
     </NativeModal> : null

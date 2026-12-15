@@ -2428,6 +2428,15 @@ function WorkspaceRow({
       <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
     </View>
   ) : null;
+  const meta = [
+    membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
+      : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
+    belowLine ? <BelowLine summary={belowLine} p={p} /> : null,
+    origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
+    showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
+  ];
+  // Nothing to say under the title: the actions join the title line instead of a line of their own.
+  const bare = !(mergedLeader && membership) && !meta.some(Boolean);
   return (
     <>
     {modal}
@@ -2474,23 +2483,19 @@ function WorkspaceRow({
                 {label}
               </Text>
               <StatusMark bucket={bucket} p={p} />
+              {/* After the dot, so it lines up with the "···" of rows that have a meta line. */}
+              {bare ? actions : null}
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
             </View>
             {/* One meta line at most (standards §2.1): later items give way first. */}
-            <RowDetails actions={actions}>
+            {bare ? null : <RowDetails actions={actions}>
               {mergedLeader && membership ? (
                 <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
                   extra={belowLine ? <BelowLine summary={belowLine} p={p} /> : null} />
               ) : (
-                <MetaLine items={[
-                  membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
-                    : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
-                  belowLine ? <BelowLine summary={belowLine} p={p} /> : null,
-                  origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
-                  showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
-                ]} />
+                <MetaLine items={meta} />
               )}
-            </RowDetails>
+            </RowDetails>}
           </View>
         </>
       )}
@@ -2602,6 +2607,14 @@ function AgentRow({
       <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
     </View>
   ) : null;
+  const meta = [
+    membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null,
+    belowLine ? <BelowLine summary={belowLine} p={p} /> : null,
+    origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
+    showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
+  ];
+  // Nothing to say under the title: the actions join the title line instead of a line of their own.
+  const bare = !(mergedLeader && membership) && !meta.some(Boolean);
   const modal = target ? (
     <ArchiveModal
       state={archive}
@@ -2661,21 +2674,18 @@ function AgentRow({
                 {title}
               </Text>
               <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
+              {/* After the dot, so it lines up with the "···" of rows that have a meta line. */}
+              {bare ? actions : null}
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
             </View>
-            <RowDetails actions={actions}>
+            {bare ? null : <RowDetails actions={actions}>
               {mergedLeader && membership ? (
                 <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
                   extra={belowLine ? <BelowLine summary={belowLine} p={p} /> : null} />
               ) : (
-                <MetaLine items={[
-                  membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null,
-                  belowLine ? <BelowLine summary={belowLine} p={p} /> : null,
-                  origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
-                  showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
-                ]} />
+                <MetaLine items={meta} />
               )}
-            </RowDetails>
+            </RowDetails>}
           </View>
         </>
       )}
