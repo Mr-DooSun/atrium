@@ -49,6 +49,8 @@ page.on("console", message => { if (message.type() === "error") errors.push(mess
 const btn = name => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true });
 const exactText = name => page.getByText(name, { exact: true }).filter({ visible: true });
 const row = name => page.getByTestId("team-directory-row").filter({ hasText: name }).filter({ visible: true }).first();
+const mapRow = name => page.getByTestId("team-line").filter({ hasText: name }).filter({ visible: true }).first();
+const view = name => page.getByRole("tab", { name, exact: true }).click();
 const visibleTestId = id => page.getByTestId(id).filter({ visible: true }).last();
 const graph = visibleTestId("atrium-team-delegation-graph");
 const shot = async name => {
@@ -58,6 +60,8 @@ const shot = async name => {
 };
 const directory = async () => {
   await btn("에이전트 팀").click();
+  await page.getByRole("tab", { name: "목록", exact: true }).waitFor({ timeout: 20_000 });
+  await view("목록");
   await row("fixture-ui-active").waitFor({ timeout: 20_000 });
   assert.ok(page.url().includes(hostId + "/plugin/atrium-dev/surface/team-directory"));
 };
@@ -85,6 +89,11 @@ const send = async (role, message) => {
 try {
   await page.goto(origin.href);
   await btn("허용").click({ timeout: 25_000 });
+  await btn("설정").click();
+  await exactText("사이드바").first().click();
+  await btn("보기: 기본 보기").click();
+  await exactText("Atrium Dev").click();
+  await btn("뒤로").click();
   await directory();
   const name = await row("Atrium UX browser fixture").count() ? "Atrium UX browser fixture " + Date.now().toString(36) : "Atrium UX browser fixture";
   await shot("01-directory");
@@ -131,6 +140,31 @@ try {
   await exactText("fixture-a").click();
   await btn("팀 구성 제안받기").click();
   await shot("08-planning");
+  const sidebarProgress = btn(name + " · 생성 중");
+  const sidebarApproval = btn(name + " · 승인 대기");
+  const projectHeader = btn(/^fixture-repo(?: ·|$)/);
+  await sidebarProgress.waitFor();
+  await projectHeader.click();
+  await sidebarProgress.waitFor({ state: "hidden" });
+  await btn(/^fixture-repo.*생성 중/).waitFor();
+  await shot("08a-planning-sidebar-folded");
+  await projectHeader.click();
+  await sidebarProgress.waitFor();
+  await btn("에이전트 팀").click();
+  await view("맵");
+  await mapRow(name).getByTestId("team-generating-spinner").waitFor();
+  await mapRow(name).getByText("생성 중", { exact: true }).waitFor();
+  await shot("08b-planning-map");
+  await view("목록");
+  await row(name).getByTestId("team-generating-spinner").waitFor();
+  await page.setViewportSize({ width: 420, height: 900 });
+  await row(name).getByText(/생성 중/).waitFor();
+  await shot("08c-planning-list-compact");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await sidebarApproval.waitFor({ timeout: 45_000 });
+  await row(name).getByText("승인 대기", { exact: true }).waitFor();
+  assert.equal(await row(name).getByTestId("team-generating-spinner").count(), 0);
+  await sidebarApproval.click();
   await visibleTestId("team-proposal-overview").waitFor({ timeout: 45_000 });
   await exactText("Frontend engineer").waitFor();
   const box = await visibleTestId("team-creation-footer").boundingBox();
@@ -153,6 +187,8 @@ try {
   await graph.waitFor({ timeout: 45_000 });
   await shot("13-team-started");
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await sidebarApproval.waitFor({ state: "hidden" });
+  await sidebarProgress.waitFor({ state: "hidden" });
   await page.waitForTimeout(500);
   for (const [message, role] of [["fixture ui reviewer", "Reviewer"], ["fixture ui designer", "Product designer"], ["fixture ui engineer", "Frontend engineer"]]) {
     await send(/팀장/, message);
