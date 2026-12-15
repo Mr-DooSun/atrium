@@ -211,7 +211,8 @@ function Directory(props: PluginScreenProps) {
       // A team on its project's map: the member dots would only repeat it.
       const showsMap = !!projectMapped(row);
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
-      const meta = [...directoryMeta(project, relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
+      // Current teams sit under their project's heading, so their cards leave the project out.
+      const meta = [...directoryMeta(ended ? project : "", relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
       const solo = auto && !auto.members.length ? auto.leader : null;
       const work = [solo?.subagentCount ? t("mapSubagentsRunning", { n: solo.subagentCount }) : "",
         solo?.backgroundCount ? t("backgroundWork") + " " + solo.backgroundCount : ""].filter(Boolean).join(" · ");

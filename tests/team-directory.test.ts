@@ -332,15 +332,16 @@ test("the list renders on a runtime without Intl.RelativeTimeFormat (React Nativ
   try {
     const h = setup();
     assert.equal(h.titles().join(","), "alpha,beta");
-    // The meta line still has a time: the short date.
-    assert.ok(h.elements("Text").some(el => /One/.test(JSON.stringify(el.props.children)) && /\d/.test(JSON.stringify(el.props.children))));
+    // The meta line still has a time: the short date. (A current card leaves out its project, which
+    // heads its group, so the line is the time alone.)
+    assert.ok(h.elements("Text").some(el => Array.isArray(el.props.children) && /Dec \d+/.test(String(el.props.children.at(-1)))));
   } finally {
     (Intl as { RelativeTimeFormat?: unknown }).RelativeTimeFormat = original;
   }
 });
 
 test("relative time follows the app's language, not the system's (QA-2-03)", () => {
-  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).filter(text => text.includes("Two")).join(" ");
+  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).join(" ");
   // The fixture teams were made on 2026-12-09: Korean says "…전" (ago), English "… ago".
   assert.match(meta("ko"), /전/);
   assert.match(meta("en"), /ago/);

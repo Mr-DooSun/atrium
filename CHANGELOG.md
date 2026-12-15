@@ -10,7 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- Show each current team's map right in the Agent Teams list, in the view chosen on the team screen. Select a node to open the team. The member dots are left out where the map is shown.
+- Group current teams by project in the Agent Teams list, with one team map per project: every team of the project, automatic teams included, as its own tree with its lead labeled by the team name. Select a node to open that team. Cards under the map leave out the project name and the member dots the map already shows.
 
 ### Added
 
