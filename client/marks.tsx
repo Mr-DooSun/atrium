@@ -131,8 +131,8 @@ type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;
 
 /**
  * The branch a session works on and, for a linked worktree, the worktree's folder, in the color
- * every session of that worktree shares. `spec` comes from `worktreeBadge`. Long names are cut; the
- * full branch and path are in the tooltip and the accessibility label.
+ * every session of that worktree shares. `spec` comes from `worktreeBadge`. The accessibility label
+ * includes the full branch and path.
  */
 export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: GitWorktree; spec: WorktreeBadgeSpec; p: Palette; hideFolder?: boolean }) {
   const { t } = useTranslation(sidebarText);
@@ -149,7 +149,7 @@ export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: Git
     <View
       accessible
       accessibilityLabel={full}
-      // Never wider than the row: the branch (or the word "detached") gives way first, then the chip.
+      // The folder chip gives way before the branch.
       style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0, maxWidth: "100%", overflow: "hidden" }}
     >
       <View style={{ flexShrink: 0 }}>
@@ -166,7 +166,7 @@ export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: Git
           </Text>
         </>
       ) : (
-        <Text numberOfLines={1} style={{ flexShrink: 4, minWidth: 0, color: text, ...TYPE.meta }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: text, ...TYPE.meta }}>
           {spec.label}
         </Text>
       )}
@@ -174,7 +174,7 @@ export function WorktreeBadge({ info, spec, p, hideFolder = false }: { info: Git
         <Text
           numberOfLines={1}
           style={{
-            flexShrink: 1,
+            flexShrink: 4,
             minWidth: 24,
             maxWidth: 112,
             color: text,

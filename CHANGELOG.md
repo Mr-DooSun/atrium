@@ -15,6 +15,8 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - Preserve project groups and nested session rows when host sections change. Keep live subagent rows visible during brief reconnections.
+- Keep provider icons visible when sessions are collapsed or hovered. Place the expand and collapse button at the end of each parent row.
+- Keep the title line clear by putting row actions below the title and Git change counts in the session menu. Hide a worktree folder badge when its name repeats the branch with hyphens.
 
 ### Removed
 

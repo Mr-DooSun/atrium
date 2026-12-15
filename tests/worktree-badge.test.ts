@@ -260,6 +260,12 @@ describe("showsFolderChip", () => {
     assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/fix-x", branch: "fix-x" }))!), false);
   });
 
+  test("a folder derived from the full branch by replacing slashes with hyphens is not repeated", () => {
+    assert.equal(showsFolderChip(worktreeBadge(linked({
+      worktreePath: "/w/nexus-example-1", branch: "nexus/example-1",
+    }))!), false);
+  });
+
   test("a folder that says something else keeps its chip", () => {
     assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/app-feature", branch: "feature/x" }))!), true);
     assert.equal(showsFolderChip(worktreeBadge(linked({ worktreePath: "/w/x", detached: true, head: "abc1234" }))!), true);

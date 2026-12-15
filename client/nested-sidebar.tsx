@@ -2154,51 +2154,19 @@ function useSessionPayload(key: string, agent: AgentRef | null | undefined, titl
   return payload;
 }
 
-/** The leading slot shows status; hovering a row that has children swaps in its chevron. */
-function Leading({
-  node,
-  mark,
-  open,
-  hovered,
-  ctx,
-  keepMark = false,
-}: {
-  node: TreeNode;
-  mark: ReactNode;
-  open: boolean;
-  hovered: boolean;
-  ctx: Ctx;
-  /** Team rows keep their model logo while folded; the child count beside the title already says there is more. */
-  keepMark?: boolean;
-}) {
+/** Keep the fold control at the end of the title line so the provider stays visible. */
+function RowFoldToggle({ node, open, ctx }: { node: TreeNode; open: boolean; ctx: Ctx }) {
   const { t } = useTranslation(sidebarText);
-  if (!ctx.compact && foldable(node, ctx) && (hovered || (!open && !keepMark))) {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t(open ? "collapse" : "expand")}
-        hitSlop={6}
-        onPress={ctx.guard(() => ctx.toggle(node.key))}
-        style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}
-      >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={ctx.p.muted} />
-      </Pressable>
-    );
-  }
-  return <>{mark}</>;
-}
-
-/** Compact layouts have no hover, so rows with children keep a trailing toggle. */
-function CompactToggle({ node, open, ctx }: { node: TreeNode; open: boolean; ctx: Ctx }) {
-  const { t } = useTranslation(sidebarText);
-  if (!ctx.compact || !foldable(node, ctx)) return null;
+  if (!foldable(node, ctx)) return null;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={t(open ? "collapse" : "expand")}
-      hitSlop={8}
-      onPress={() => ctx.toggle(node.key)}
-      style={{ height: TITLE_LINE, justifyContent: "center" }}
+      accessibilityState={{ expanded: open }}
+      aria-expanded={open}
+      hitSlop={ctx.compact ? 8 : 6}
+      onPress={ctx.guard(() => ctx.toggle(node.key))}
+      style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}
     >
       <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={ctx.p.muted} />
     </Pressable>
@@ -2449,6 +2417,12 @@ function WorkspaceRow({
   const repeatsTitle = badge ? !badge.detached && badge.label === label && (hideFolder || !showsFolderChip(badge)) : ws.branch === label;
   const checkout = lane?.joinAbove || repeatsTitle ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideFolder} /> : ws.branch ? <BranchLabel branch={ws.branch} p={p} /> : null;
   const branchesBelow = ctx.branchesBelow(node.key);
+  const actions = !archive.confirming && !del.confirming && !rename.editing ? (
+    <View style={{ flexDirection: "row", gap: SPACE.xxs }}>
+      {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !root?.teamHint && rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
+      <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
+    </View>
+  ) : null;
   return (
     <>
     {modal}
@@ -2458,6 +2432,7 @@ function WorkspaceRow({
       anchor={menu}
       open={menu !== null}
       onClose={() => setMenu(null)}
+      changes={diffNumbers(ws.additions, ws.deletions, p)}
       onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onRename={node.sharedWorkspace ? undefined : rename.begin}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, label)}
@@ -2483,22 +2458,13 @@ function WorkspaceRow({
           {worktree && badge && (badge.tone === "linked" || lane?.joinAbove || lane?.joinBelow) ? (
             <WorktreeBar info={worktree} spec={badge} lane={lane} p={p} />
           ) : null}
-          <Leading
-            node={foldNode}
-            mark={
-              membership ? <TeamAgentMark view={membership} provider={root?.provider} p={p} /> : rootAgent && root?.provider ? (
-                <ProviderMark provider={root.provider} p={ctx.p} />
-              ) : (
-                <Glyph name="FolderGit2" ctx={ctx} />
-              )
-            }
-            open={open}
-            hovered={hovered}
-            ctx={ctx}
-            keepMark={!!membership}
-          />
+          {membership ? <TeamAgentMark view={membership} provider={root?.provider} p={p} /> : rootAgent && root?.provider ? (
+            <ProviderMark provider={root.provider} p={p} />
+          ) : (
+            <Glyph name="FolderGit2" ctx={ctx} />
+          )}
           <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.xs }}>
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {label}
               </Text>
@@ -2507,32 +2473,25 @@ function WorkspaceRow({
                   {hiddenSessions}
                 </Text>
               ) : null}
-              <DiffNumbers additions={ws.additions} deletions={ws.deletions} p={p} />
-              {!archive.confirming && !del.confirming && !rename.editing ? (
-                <View style={{ flexDirection: "row", gap: 2 }}>
-                  {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !root?.teamHint && rootAgent && node.agentKey ? <ChildAgentButton parent={rootAgent} workspace={reference} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
-                  <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
-                  <StatusMark bucket={bucket} p={p} />
-                </View>
-              ) : (
-                <StatusMark bucket={bucket} p={p} />
-              )}
-              <CompactToggle node={foldNode} open={open} ctx={ctx} />
+              <StatusMark bucket={bucket} p={p} />
+              <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
             </View>
             {/* One meta line at most (standards §2.1): later items give way first. */}
-            {mergedLeader && membership ? (
-              <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
-                extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
-            ) : (
-              <MetaLine items={[
-                membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
-                  : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
-                !mergedLeader && running > 0 && running !== shownChildren ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
-                origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
-                showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
-                branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
-              ]} />
-            )}
+            <RowDetails actions={actions}>
+              {mergedLeader && membership ? (
+                <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
+                  extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
+              ) : (
+                <MetaLine items={[
+                  membership ? annotation.length ? <TeamAnnotation view={membership} rowTitle={label} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null
+                    : workspaceTeams.length ? <TeamWorkspaceSummary teams={workspaceTeams} p={p} /> : null,
+                  !mergedLeader && running > 0 && running !== shownChildren ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.running, flexShrink: 1 }}>{t("runningBelow", { n: running })}</Text> : null,
+                  origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
+                  showTeamCheckout(membership, reference.id, inOwnTeam) ? checkout : null,
+                  branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
+                ]} />
+              )}
+            </RowDetails>
           </View>
         </>
       )}
@@ -2579,7 +2538,12 @@ function AgentRow({
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
-  const workspace = useWorkspace(agent?.workspace ?? node.key, (w) => ({ branch: w.branch, project: w.project }));
+  const workspace = useWorkspace(agent?.workspace ?? node.key, (w) => ({
+    branch: w.branch,
+    project: w.project,
+    additions: away && node.ownsWorkspace ? w.diffStat?.additions : undefined,
+    deletions: away && node.ownsWorkspace ? w.diffStat?.deletions : undefined,
+  }));
   const active = ctx.view.active.agent?.key === node.key;
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
@@ -2626,6 +2590,12 @@ function AgentRow({
   const repeatsTitle = badge ? !badge.detached && badge.label === title && (hideFolder || !showsFolderChip(badge)) : workspace?.branch === title;
   const checkout = lane?.joinAbove || repeatsTitle ? null : worktree && badge ? <WorktreeBadge info={worktree} spec={badge} p={p} hideFolder={hideFolder} /> : workspace?.branch ? <BranchLabel branch={workspace.branch} p={p} /> : null;
   const branchesBelow = ctx.branchesBelow(node.key);
+  const actions = !archive.confirming && !del.confirming ? (
+    <View style={{ flexDirection: "row", gap: SPACE.xxs }}>
+      {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !agent.teamHint ? <ChildAgentButton parent={reference} workspace={agent.workspace} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
+      <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
+    </View>
+  ) : null;
   const modal = target ? (
     <ArchiveModal
       state={archive}
@@ -2650,6 +2620,7 @@ function AgentRow({
       anchor={menu}
       open={menu !== null}
       onClose={() => setMenu(null)}
+      changes={diffNumbers(workspace?.additions, workspace?.deletions, p)}
       onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
@@ -2675,45 +2646,35 @@ function AgentRow({
           {worktree && badge && (badge.tone === "linked" || lane?.joinAbove || lane?.joinBelow) ? (
             <WorktreeBar info={worktree} spec={badge} lane={lane} p={p} />
           ) : null}
-          <Leading
-            node={foldNode}
-            mark={membership ? <TeamAgentMark view={membership} provider={agent.provider} p={p} /> : <ProviderMark provider={agent.provider} p={ctx.p} />}
-            open={open}
-            hovered={hovered}
-            ctx={ctx}
-            keepMark={!!membership}
-          />
+          {membership
+            ? <TeamAgentMark view={membership} provider={agent.provider} p={p} />
+            : <ProviderMark provider={agent.provider} p={p} />}
           <View style={{ flex: 1, minWidth: 0, gap: ROW.lineGap }}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.xs }}>
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {title}
               </Text>
-              {away && node.ownsWorkspace ? <DiffStat workspaceKey={away} ctx={ctx} /> : null}
-              <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE }}>
-                {hidden > 0 ? t("collapsedBelow", { n: hidden }) : ""}
-              </Text>
-              {!archive.confirming && !del.confirming ? (
-                <View style={{ flexDirection: "row", gap: 2 }}>
-                  {mergedLeader && manageTeam ? <TeamSidebarButton action="manage" p={p} onPress={ctx.guard(manageTeam)} /> : !membership && !agent.teamHint ? <ChildAgentButton parent={reference} workspace={agent.workspace} p={p} guard={ctx.guard} onOpen={ctx.view.navigation.openAgent} /> : null}
-                  <RowMenuButton onPress={ctx.guard(setMenu)} p={p} />
-                  <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
-                </View>
-              ) : (
-                <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
-              )}
-              <CompactToggle node={foldNode} open={open} ctx={ctx} />
+              {hidden > 0 ? (
+                <Text style={{ color: p.muted, fontSize: 12, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
+                  {hidden}
+                </Text>
+              ) : null}
+              <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
+              <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
             </View>
-            {mergedLeader && membership ? (
-              <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
-                extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
-            ) : (
-              <MetaLine items={[
-                membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null,
-                origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
-                showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
-                branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
-              ]} />
-            )}
+            <RowDetails actions={actions}>
+              {mergedLeader && membership ? (
+                <TeamLeaderDetails team={membership.team} customName={presentation?.customName} checkout={checkout} p={p}
+                  extra={branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null} />
+              ) : (
+                <MetaLine items={[
+                  membership && annotation.length ? <TeamAnnotation view={membership} rowTitle={title} customName={presentation?.customName} inOwnTeam={inOwnTeam} inRoleGroup={inRoleGroup} p={p} /> : null,
+                  origin ? <ProjectOrigin projectKey={origin} ctx={ctx} /> : null,
+                  showTeamCheckout(membership, agent.workspace.id, inOwnTeam) ? checkout : null,
+                  branchesBelowShown(branchesBelow, open) ? <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} /> : null,
+                ]} />
+              )}
+            </RowDetails>
           </View>
         </>
       )}
@@ -2785,24 +2746,25 @@ function Glyph({ name, ctx }: { name: string; ctx: Ctx }) {
   );
 }
 
-function DiffStat({ workspaceKey, ctx }: { workspaceKey: string; ctx: Ctx }) {
-  const reference = ctx.workspaceRefs.get(workspaceKey);
-  const diff = useWorkspace(reference ?? workspaceKey, (w) => ({
-    additions: w.diffStat?.additions ?? null,
-    deletions: w.diffStat?.deletions ?? null,
-  }));
-  return diff ? <DiffNumbers additions={diff.additions} deletions={diff.deletions} p={ctx.p} /> : null;
-}
-
-/** Changed lines, without the side that is zero; nothing when nothing changed (standards §2.1). */
-function DiffNumbers({ additions, deletions, p }: { additions: number | null; deletions: number | null; p: Palette }) {
+/** Git line counts shown in the session's actions menu. */
+function diffNumbers(additions: number | null | undefined, deletions: number | null | undefined, p: Palette) {
   if (!additions && !deletions) return null;
   return (
-    <Text style={{ ...TYPE.meta, lineHeight: TITLE_LINE, fontVariant: ["tabular-nums"] }}>
+    <Text numberOfLines={1} style={{ ...TYPE.meta, fontVariant: ["tabular-nums"] }}>
       {additions ? <Text style={{ color: p.success }}>+{additions}</Text> : null}
       {additions && deletions ? " " : null}
       {deletions ? <Text style={{ color: p.danger }}>-{deletions}</Text> : null}
     </Text>
+  );
+}
+
+function RowDetails({ actions, children }: { actions: ReactNode; children: ReactNode }) {
+  if (!actions) return <>{children}</>;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+      <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
+      {actions}
+    </View>
   );
 }
 
@@ -2814,7 +2776,7 @@ function MetaLine({ items }: { items: readonly ReactNode[] }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, overflow: "hidden" }}>
       {shown.map((item, i) => (
-        <View key={i} style={{ flexDirection: "row", alignItems: "center", minWidth: 0, flexShrink: i + 1 }}>{item}</View>
+        <View key={i} style={{ flexDirection: "row", alignItems: "center", minWidth: 0, flexShrink: i + 1, overflow: "hidden" }}>{item}</View>
       ))}
     </View>
   );

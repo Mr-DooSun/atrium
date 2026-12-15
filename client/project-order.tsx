@@ -1,6 +1,7 @@
 // Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
 import { useCallback, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { projectAddPosition, type PopupAnchor } from "./project-add-position";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -369,6 +370,7 @@ export function SessionMenu({
   anchor,
   open,
   onClose,
+  changes,
   onOpenInPanes,
   onRename,
   onGroup,
@@ -382,6 +384,7 @@ export function SessionMenu({
   anchor: PopupAnchor | null;
   open: boolean;
   onClose(): void;
+  changes?: ReactNode;
   /** Keyboard-, touch-, and mouse-accessible alternative to dragging a session. */
   onOpenInPanes?: () => void;
   /** Workspace rows only: always offer the accessible rename action. */
@@ -430,6 +433,12 @@ export function SessionMenu({
           style={{ position: "absolute", ...projectAddPosition(anchor, width, height, measuredHeight),
             padding: 4, gap: 1, backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: 7,
             shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 7, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
+        {changes ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+            <Icon name="GitCompare" size={16} color={p.muted} />
+            {changes}
+          </View>
+        ) : null}
         {onManageTeam ? item("Settings2", teamT("manageTeam"), onManageTeam) : null}
         {onCreateTeam ? item("Users", teamT("createTeam"), onCreateTeam) : null}
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}

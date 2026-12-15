@@ -136,7 +136,8 @@ test("the ordinary session menu can create a team and team rows expose managemen
   });
   const calls: string[] = [];
   const common = { anchor: null, open: true, onClose: () => calls.push("closed"), p: p as never };
-  const plain = SessionMenu({ ...common, onCreateTeam: () => calls.push("created") });
+  const plain = SessionMenu({ ...common, changes: "+3587 -437", onCreateTeam: () => calls.push("created") });
+  assert.match(textOf(plain), /\+3587 -437/);
   const create = findAll(plain, el => el.props.accessibilityLabel === "createTeam");
   assert.equal(create.length, 1);
   assert.equal(findAll(plain, el => el.props.accessibilityLabel === "manageTeam").length, 0);
