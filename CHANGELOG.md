@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-15
+
 ### Changed
 
 - Group current teams by project in the Agent Teams list, with one team map per project: every team of the project, automatic teams included, as its own tree with its lead labeled by the team name. Select a node to open that team. Cards under the map leave out the project name and the member dots the map already shows.
@@ -585,7 +587,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.37.0
 [0.36.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.36.0
 [0.35.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.35.0
 [0.34.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.34.0
