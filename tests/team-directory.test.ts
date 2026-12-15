@@ -15,6 +15,7 @@ import * as openBus from "../client/team/open-bus";
 import * as autoLogic from "../client/team/auto-team-logic";
 import * as directoryLogic from "../client/team/directory-logic";
 
+const directoryView = { current: "list" as "list" | "map" };
 const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
 const now = "2026-12-09T00:00:00.000Z";
 function fixture(id: string, projectId: string, status: TeamRecord["status"], hostId = "host"): TeamRecord {
@@ -36,6 +37,8 @@ function setup(locale?: string, agents: any[] = []) {
     react, modules: {
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ locale, t: (key: string, vars?: Record<string, string>) => vars ? key + ":" + JSON.stringify(vars) : key }),
+        // The list view by default here: these tests read the cards. The map view has its own test.
+        useSettings: () => ({ status: "ready", values: { view: directoryView.current }, revision: 1, save: async () => true }),
         useAgents: ({ where, groupBy }: any) => agents.filter(where).flatMap(agent => [groupBy(agent)].flat().map(key => ({ key, items: [agent.ref] }))),
         useProjects: ({ groupBy }: any) => projectSnapshots.map(project => ({ key: groupBy(project), items: [{ id: project.id }] })),
         useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
@@ -223,7 +226,9 @@ test("planning drafts distinguish running, blocked and ready proposals", () => {
   h.search("");
   assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel?.includes("proposalBlocked")));
   // The row shows the short words; the planner sentence is read out (QA-2-04).
-  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  // A waiting team says so in its "N waiting" badge, not again in words on the right.
+  assert.ok(h.elements("CountPill").some(el => String(el.props.label).startsWith("waitingCount")));
+  assert.ok(!h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
   assert.ok(!h.elements("Text").some(el => el.props.children === "proposalBlocked"));
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...draft, planner: { ...planner, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } }]);
@@ -269,7 +274,9 @@ test("working team rows reuse the chat session running ring and waiting rows do 
   assert.equal(h.elements("TeamGeneratingIndicator").length, 0);
   h.setRecords([{ ...team, leader: { ...leader, status: "blocked" } }]);
   h.search("");
-  assert.ok(h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
+  // A waiting team says so in its "N waiting" badge, not again in words on the right.
+  assert.ok(h.elements("CountPill").some(el => String(el.props.label).startsWith("waitingCount")));
+  assert.ok(!h.elements("Text").some(el => el.props.children === "statusAwaitingReply"));
   assert.equal(h.elements("LiveDot").length, 0);
 });
 
@@ -375,4 +382,36 @@ test("auto cards share search, current count and dots, with no team controls, hi
   assert.deepEqual(h.titles(), ["Design system"]);
   h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
   assert.deepEqual(h.titles(), []);
+});
+
+test("map view: a panel per project with its map and a chip per team; waiting teams stand out and can be filtered", () => {
+  directoryView.current = "map";
+  try {
+    const h = setup();
+    const lead = { id: "lead", workspaceId: null, agentId: "agent-lead", status: "blocked" as const, ai, createdAt: now };
+    h.setRecords([fixture("alpha", "p1", "active"), { ...fixture("beta", "p2", "active"), leader: lead }]);
+    h.search(" "); // a blank search changes state, so the screen reads the new records
+    // No cards in map view: one panel per project, a chip per team.
+    assert.deepEqual(h.titles(), []);
+    const panels = h.elements("ProjectPanel");
+    assert.deepEqual(panels.map(panel => panel.props.name), ["One", "Two"]);
+    const chips = h.elements("TeamChip");
+    assert.deepEqual(chips.map(chip => [chip.props.name, chip.props.waiting]), [["alpha", 0], ["beta", 1]]);
+    // The summary counts the waiting session; its chip keeps only the teams that wait.
+    const summary = h.elements("DirectorySummary")[0]!;
+    assert.equal(summary.props.totals.waiting, 1);
+    summary.props.onWaitingOnly(true);
+    assert.deepEqual(h.elements("TeamChip").map(chip => chip.props.name), ["beta"]);
+    // A chip opens its team.
+    const opened: unknown[] = [];
+    const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
+    h.elements("TeamChip")[0]!.props.onPress();
+    stop();
+    assert.equal((opened[0] as { teamId: string }).teamId, "beta");
+    // The switch goes back to the cards.
+    h.elements("DirectoryViewToggle")[0]!.props.onChange("list");
+    assert.deepEqual(h.titles(), ["beta"]);
+  } finally {
+    directoryView.current = "list";
+  }
 });
