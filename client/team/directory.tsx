@@ -253,7 +253,7 @@ function Directory(props: PluginScreenProps) {
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 {/* Narrow: the title keeps the whole first line and the status leads the meta line. */}
                 <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>
-                  {words && compact ? <Text style={{ color: tone }}>{shortStatus + " · "}</Text> : null}
+                  {words && compact ? <Text style={{ color: tone }}>{statusLabel + " · "}</Text> : null}
                   {warning && ended && <Text style={{ color: p.warning }}>{warning + " · "}</Text>}{meta.join(" · ")}
                 </Text>
                 {team && !ended && <TeamBackgroundWorkCount team={team} p={p} />}
