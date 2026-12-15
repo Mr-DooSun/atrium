@@ -8,20 +8,18 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
-### Changed
-
-- Put the rest of Atrium on the 4px spacing grid: the team screens, project and session groups, permission cards, pane groups, archive and rename dialogs.
-- Keep a session row to one line when it has nothing to show under its title, with its menu on the title line instead of a line of its own.
-
-### Changed
-
-- Stop counting a team whose lead reported it done as "Awaiting approval". The sidebar and team list now show it in green as "Reported done", after anything that still needs you. "Awaiting approval" is kept for a team plan waiting for your go-ahead, and "Awaiting reply" for a member waiting on a permission or question.
-- Put the panes, the subagent panel and the team screen on the 4px spacing grid. Chat rows, the subagent panel and the message box now share one left edge, and the subagent panel only takes the height it needs (up to under half the pane) with a single divider above the message box.
-- Keep "Open lead conversation" on the team screen next to the main action, so the lead's chat stays reachable when the team is done or paused.
+## [0.36.0] - 2026-12-15
 
 ### Added
 
 - Open a running subagent in a live, read-only panel inside its parent's pane. It has no message box, shows what the subagent says and does, and closes a few seconds after the subagent finishes unless you keep it open. A failed subagent's panel stays until you close it.
+- Keep "Open lead conversation" on the team screen next to the main action, so the lead's chat stays reachable when the team is done or paused.
+
+### Changed
+
+- Stop counting a team whose lead reported it done as "Awaiting approval". The sidebar and team list now show it in green as "Reported done", after anything that still needs you. "Awaiting approval" is kept for a team plan waiting for your go-ahead, and "Awaiting reply" for a member waiting on a permission or question.
+- Put Atrium on the 4px spacing grid: panes, the subagent panel, team screens, project and session groups, permission cards, pane groups, archive and rename dialogs. Chat rows, the subagent panel and the message box share one left edge, and the subagent panel only takes the height it needs (up to under half the pane) with a single divider above the message box.
+- Keep a session row to one line when it has nothing to show under its title, with its menu on the title line instead of a line of its own.
 
 ### Fixed
 
@@ -579,7 +577,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.36.0
 [0.35.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.35.0
 [0.34.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.34.0
 [0.33.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.33.0
