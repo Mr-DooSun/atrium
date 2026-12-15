@@ -12,10 +12,10 @@ import { CountPill, DirectorySummary, DirectoryViewToggle, PanelCount, ProjectMa
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
-import { autoWaitingCount, directoryTotals, summarizeAutoCard, teamWaitingCount, directoryMeta, directoryStatusNeedsWords, directoryStatusWord, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
+import { autoWaitingCount, directoryTotals, summarizeAutoCard, teamWaitingCount, directoryMeta, directoryStatusNeedsWords, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { openTeamScreen } from "./open-bus";
-import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity } from "./status";
+import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity, teamCreationStatus } from "./status";
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
@@ -201,16 +201,16 @@ function Directory(props: PluginScreenProps) {
       const state = team ? teamDisplayState(team) : "idle";
       const failures = row.team ? teamMemberFailures(row.team) : row.failures;
       const warning = failures ? t("memberFailures", { n: failures }) : null;
-      const proposal = team ? proposalState(team) : null;
-      const statusKey = activity && (auto || activity === "generating" || activity === "working" || activity === "reply")
+      const statusKey = activity && (auto || activity === "working" || activity === "reply")
         ? TEAM_ACTIVITY[activity].label : TEAM_DISPLAY_STATUS[state];
-      const statusLabel = t(activity === "generating" ? "statusGenerating" : proposal ?? statusKey);
+      const creation = team ? teamCreationStatus(team) : null;
+      const statusLabel = t(creation?.label ?? statusKey);
+      const proposal = team ? proposalState(team) : null;
+      const accessibleStatus = proposal && creation?.activity !== "generating" ? t(proposal) : statusLabel;
       const tone = activity ? p[TEAM_ACTIVITY[activity].tone] : state === "closed" ? p.success : p.muted;
-      // What the row shows: short words; the full sentence above is read out (QA-2-04).
-      const shortWord = activity === "generating" ? null : directoryStatusWord(proposal);
-      const shortStatus = shortWord ? t(shortWord as Parameters<typeof t>[0]) : statusLabel;
       // A waiting team says so in its badge; the same words again on the right would repeat it.
-      const words = directoryStatusNeedsWords(activity, ended, team?.status === "cancelled") && !(row.waiting > 0 && activity === "reply");
+      const showWaitingBadge = row.waiting > 0;
+      const words = (creation !== null || directoryStatusNeedsWords(activity, ended, team?.status === "cancelled")) && !(showWaitingBadge && activity === "reply");
       const card = row.team ? ended ? null : summarizeTeamCard(row.team) : row.card;
       const running = team ? activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0) : card?.runningCount ?? 0;
       const at = team ? teamClosedAt(team) ?? team.updatedAt ?? team.createdAt : row.updatedAt;
@@ -233,27 +233,27 @@ function Directory(props: PluginScreenProps) {
         {/* Its project's color down the left edge. */}
         {accent && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, backgroundColor: accent }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={[name, auto && t("directoryAuto"), project, statusLabel, row.waiting ? t("waitingCount", { n: row.waiting }) : "", warning, dotLabel, work, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, timeLabel].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !canOpen || busy }} disabled={!canOpen || busy}
+          <Pressable accessibilityRole="button" accessibilityLabel={[name, auto && t("directoryAuto"), project, accessibleStatus, row.waiting ? t("waitingCount", { n: row.waiting }) : "", warning, dotLabel, work, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, timeLabel].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !canOpen || busy }} disabled={!canOpen || busy}
             onPress={open} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>
-              {activity === "generating" ? <TeamGeneratingIndicator color={tone} /> : activity === "working" ? <LiveDot color={tone} running animate={animated.has(id)} />
+              {activity === "generating" ? <TeamGeneratingIndicator color={tone} animate={allowed} /> : activity === "working" ? <LiveDot color={tone} running animate={animated.has(id)} />
                 : ended ? <Icon name="Archive" size={14} color={p.muted} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone }} />}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600", flexShrink: 1 }}>{name}</Text>
-                {row.waiting > 0 && <CountPill label={t("waitingCount", { n: row.waiting })} color={p.warning} p={p} icon="MessageCircleQuestion" />}
+                {showWaitingBadge && <CountPill label={t("waitingCount", { n: row.waiting })} color={p.warning} p={p} icon="MessageCircleQuestion" />}
                 {auto && <View style={{ backgroundColor: p.hover, borderRadius: RADIUS.sm, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xxs }}>
                   <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.caption }}>{t("directoryAuto")}</Text>
                 </View>}
                 {/* The status keeps its words; the title gives way first. */}
-                {words && !compact && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "60%", marginLeft: "auto" }}>{shortStatus}</Text>}
+                {words && !compact && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "60%", marginLeft: "auto" }}>{statusLabel}</Text>}
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 {/* Narrow: the title keeps the whole first line and the status leads the meta line. */}
                 <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>
-                  {words && compact ? <Text style={{ color: tone }}>{shortStatus + " · "}</Text> : null}
+                  {words && compact ? <Text style={{ color: tone }}>{statusLabel + " · "}</Text> : null}
                   {warning && ended && <Text style={{ color: p.warning }}>{warning + " · "}</Text>}{meta.join(" · ")}
                 </Text>
                 {team && !ended && <TeamBackgroundWorkCount team={team} p={p} />}
@@ -387,7 +387,9 @@ function Directory(props: PluginScreenProps) {
                 const tone = row.waiting ? p.warning : row.activity ? p[TEAM_ACTIVITY[row.activity].tone] : p.muted;
                 const canOpen = !row.team || options.some(option => option.id === row.team!.projectId);
                 const own = group.items.filter(item => item.team.id === row.id);
+                const creation = row.team ? teamCreationStatus(row.team) : null;
                 return <TeamLine key={row.id} name={row.name} tone={tone} waiting={row.waiting} done={row.done} p={p}
+                  creationLabel={creation ? t(creation.label) : undefined} generating={creation?.activity === "generating"} animate={allowed}
                   members={own.filter(item => !item.waiting && !item.historical).length}
                   providers={<ProviderStack counts={providerCounts(own)} p={p} />}
                   disabled={!canOpen || busy} onPress={() => openRow(row)} />;

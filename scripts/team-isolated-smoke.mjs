@@ -356,9 +356,14 @@ try {
     run("git", ["clone", "--bare", "--branch", ref, sourceRoot, bare], "local bare clone", env);
     cli(["plugin", "install", `git:file://${bare}`, "--ref", ref, "--id", pluginId], step);
   }
+  const installed = await waitFor("Atrium plugin did not become ready", async () => {
+    const plugin = (await client.listPlugins()).find(entry => entry.id === pluginId);
+    if (plugin?.status === "failed") throw new SmokeFailure("Atrium plugin failed to load");
+    return plugin;
+  }, plugin => plugin?.status === "running", 180_000);
   await rpc("team.list", {}, "ready");
+  console.log("PASS: daemon reports Atrium running and team RPC ready");
   if (holdUi) {
-    const installed = (await client.listPlugins()).find(plugin => plugin.id === pluginId);
     requireFact(installed?.name === "Atrium Dev" && installed.enabled && (installed.source ?? installed.installation?.identity?.kind) === "directory" &&
       await containedExistingPath(installed.path) === join(home, "atrium-live"), "Runtime Dev name, source or path mismatch");
     console.log("PASS: daemon reports Atrium Dev and the isolated directory source");

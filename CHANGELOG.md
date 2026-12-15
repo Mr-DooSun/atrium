@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Show team creation progress in the Agent Teams map and list and under the owning project in the sidebar. Open the team from its status row before its lead session is ready.
+
 ## [0.38.0] - 2026-12-15
 
 ### Added

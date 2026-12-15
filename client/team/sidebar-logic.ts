@@ -1,6 +1,7 @@
 import type { TeamMember, TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamListCategory, teamMemberFailures, type TeamAgentView, type TeamViewIndex, type ProjectTeamRows } from "../../shared/team/view";
 import type { TreeNode } from "../../shared/tree";
+import { teamCreationStatus, type TeamCreationStatus } from "./status";
 
 type Ref = { hostId: string; id: string };
 const identity = (hostId: string, id: string) => JSON.stringify([hostId, id]);
@@ -14,6 +15,25 @@ export function hideTeamWorktreeFolder(team: TeamRecord | undefined, workspace: 
     team.worktrees.some(tree => tree.workspaceId === workspace.id && tree.status !== "deleted" && tree.status !== "cancelled");
   if (!owned || !/^wks[-_][0-9a-f]+$/i.test(workspace.id)) return false;
   return folder === workspace.id || folder === workspace.id.replace(/^wks_/, "wks-");
+}
+
+export interface ProjectTeamCreation {
+  team: TeamRecord;
+  status: TeamCreationStatus;
+}
+
+/** Project navigation for configuration records. Session membership is indexed separately. */
+export function indexProjectTeamCreations(records: readonly TeamRecord[]) {
+  const projects = new Map<string, ProjectTeamCreation[]>();
+  for (const team of records) {
+    const status = teamCreationStatus(team);
+    if (!status) continue;
+    const key = identity(team.hostId, team.projectId);
+    const entries = projects.get(key) ?? [];
+    entries.push({ team, status });
+    projects.set(key, entries);
+  }
+  return (project: Ref): readonly ProjectTeamCreation[] => projects.get(identity(project.hostId, project.id)) ?? [];
 }
 
 /** Hide only sessions that the persisted team roster explicitly owns. A currently visible

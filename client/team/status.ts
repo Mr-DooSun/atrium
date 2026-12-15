@@ -54,17 +54,44 @@ export const TEAM_ACTIVITY = {
 } as const;
 export type TeamActivity = keyof typeof TEAM_ACTIVITY;
 
+const CREATION_STATUS = {
+  planning: { label: "statusGenerating", activity: "generating" },
+  launching: { label: "statusStarting", activity: "generating" },
+  reply: { label: "statusAwaitingReply", activity: "reply" },
+  approval: { label: "statusAwaitingApproval", activity: "approval" },
+  failed: { label: "sessionCreationFailed", activity: "error" },
+  missingProposal: { label: "proposalMissing", activity: null },
+} as const;
+
+export type TeamCreationStatus = typeof CREATION_STATUS[keyof typeof CREATION_STATUS];
+
+/** Creation progress comes from the saved planner and leader, including after navigation. */
+export function teamCreationStatus(team: TeamRecord): TeamCreationStatus | null {
+  if (team.status === "starting") {
+    const state = teamDisplayState(team);
+    if (state === "error") return CREATION_STATUS.failed;
+    if (state === "blocked") return CREATION_STATUS.reply;
+    return CREATION_STATUS.launching;
+  }
+  switch (proposalState(team)) {
+    case "proposalStarting":
+    case "proposalAnalyzing": return CREATION_STATUS.planning;
+    case "proposalBlocked": return CREATION_STATUS.reply;
+    case "proposalReady": return CREATION_STATUS.approval;
+    case "proposalFailed": return CREATION_STATUS.failed;
+    case "proposalMissing": return CREATION_STATUS.missingProposal;
+    default: return null;
+  }
+}
+
 export function teamActivity(team: TeamRecord): TeamActivity | null {
-  const proposal = proposalState(team);
-  if (proposal === "proposalBlocked") return "reply";
-  if (proposal === "proposalReady") return "approval";
-  if (proposal === "proposalFailed") return "error";
-  if (isTeamGenerating(team)) return "generating";
+  const creation = teamCreationStatus(team);
+  if (creation) return creation.activity;
   switch (teamDisplayState(team)) {
     case "blocked": return "reply";
     case "error": return "error";
     case "completion-pending": return "done";
-    case "running": return team.status === "starting" ? "generating" : "working";
+    case "running": return "working";
     case "closing": return "closing";
     case "paused": return "paused";
     case "waiting":

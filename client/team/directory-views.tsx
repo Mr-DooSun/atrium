@@ -11,6 +11,7 @@ import { projectInitial } from "../project-tile";
 import type { DirectoryTotals } from "./directory-logic";
 import { teamText } from "./strings";
 import { MONO } from "./map-look";
+import { TeamGeneratingIndicator } from "./activity-indicator";
 
 export type DirectoryView = "map" | "list";
 
@@ -117,17 +118,20 @@ export function PanelCount({ n, label, color, p, icon }: { n: number; label: str
 
 /** A team under its project's map, one row of a table: state, name, what needs the user, its
  * providers and members on the right. Pressing opens it. */
-export function TeamLine({ name, tone, waiting, done, members, providers, p, onPress, disabled }: {
+export function TeamLine({ name, tone, waiting, done, members, providers, p, onPress, disabled, creationLabel, generating, animate }: {
+  creationLabel?: string; generating?: boolean; animate?: boolean;
   name: string; tone: string; waiting: number; done: boolean; members: number; providers: ReactNode; p: Palette; onPress(): void; disabled?: boolean;
 }) {
   const { t } = useTranslation(teamText);
-  const label = [name, waiting ? t("waitingCount", { n: waiting }) : "", done ? t("statusCompletionPending") : "", members ? t("directoryMembers", { n: members }) : ""].filter(Boolean).join(" · ");
+  const label = [name, creationLabel, waiting ? t("waitingCount", { n: waiting }) : "", done ? t("statusCompletionPending") : "", members ? t("directoryMembers", { n: members }) : ""].filter(Boolean).join(" · ");
   return <Pressable testID="team-line" accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
     style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.md, minHeight: 36,
       paddingHorizontal: SPACE.sm, marginHorizontal: -SPACE.sm, borderRadius: RADIUS.sm, backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent" })}>
-    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone }} />
+    {generating ? <TeamGeneratingIndicator color={tone} animate={animate} />
+      : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone }} />}
     <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, flexShrink: 1 }}>{name}</Text>
-    {waiting > 0 && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+    {creationLabel && <Text numberOfLines={1} style={{ ...TYPE.meta, color: tone, flexShrink: 0, maxWidth: "46%" }}>{creationLabel}</Text>}
+    {waiting > 0 && !creationLabel && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
       <Icon name="MessageCircleQuestion" size={12} color={p.warning} />
       <Text numberOfLines={1} style={{ color: p.warning, ...TYPE.meta }}>{t("waitingCount", { n: waiting })}</Text>
     </View>}

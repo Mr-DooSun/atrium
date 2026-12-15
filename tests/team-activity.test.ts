@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord, type TeamSession } from "../shared/team/model";
-import { sidebarMemberFailures } from "../client/team/sidebar-logic";
+import { indexProjectTeamCreations, sidebarMemberFailures } from "../client/team/sidebar-logic";
 import * as status from "../client/team/status";
 import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox";
 
@@ -37,6 +37,45 @@ test("team activity distinguishes generation, working, genuine input requests, a
   const member = { ...session("running"), id: "member", roleId: "role", task: "task", parentMemberId: null };
   assert.equal(status.teamActivity({ ...active("idle"), members: [member] }), "working");
   assert.equal(status.teamActivity({ ...active("running"), members: [{ ...member, status: "blocked" }] }), "reply");
+});
+
+test("project creation rows follow durable progress and stay within their host and project", () => {
+  const project = { hostId: "host", id: "project" };
+  const approvedDraft = {
+    ...planning("idle"),
+    composition: { ...draft.composition, leaderInstructions: "Lead" },
+  };
+  const launching = { ...active("creating"), status: "starting" as const };
+  const states: [TeamRecord, string | undefined, string | null | undefined][] = [
+    [draft, undefined, undefined],
+    [planning("creating"), "statusGenerating", "generating"],
+    [planning("running"), "statusGenerating", "generating"],
+    [planning("blocked"), "statusAwaitingReply", "reply"],
+    [planning("creation-failed"), "sessionCreationFailed", "error"],
+    [planning("creating"), "statusGenerating", "generating"],
+    [approvedDraft, "statusAwaitingApproval", "approval"],
+    [launching, "statusStarting", "generating"],
+    [{ ...launching, leader: session("creation-failed") }, "sessionCreationFailed", "error"],
+    [{ ...launching, leader: session("blocked") }, "statusAwaitingReply", "reply"],
+    [launching, "statusStarting", "generating"],
+    [active("running"), undefined, undefined],
+    [{ ...approvedDraft, status: "cancelled" }, undefined, undefined],
+  ];
+  for (const [team, label, activity] of states) {
+    const getCreations = indexProjectTeamCreations([
+      team,
+      { ...planning("running"), id: "second" },
+      { ...planning("running"), hostId: "other" },
+      { ...planning("running"), projectId: "another" },
+    ]);
+    const entries = getCreations(project);
+    assert.deepEqual(entries.map(entry => entry.team.id), label ? [draft.id, "second"] : ["second"]);
+    const current = entries.find(entry => entry.team.id === draft.id)?.status;
+    assert.equal(current?.label, label);
+    assert.equal(current?.activity, activity);
+    assert.equal(getCreations({ hostId: "other", id: "project" }).length, 1);
+    assert.equal(getCreations({ hostId: "host", id: "another" }).length, 1);
+  }
 });
 
 function loadSidebarItem(state: { records: TeamRecord[]; stream: string; autos: { teams: unknown[]; agents: { status: string }[] } }) {
@@ -98,9 +137,11 @@ test("the sidebar row shows each count with its own mark: failures, answers owed
 });
 
 test("generation indicator uses an animated native spinner rather than a static status dot", () => {
-  const { TeamGeneratingIndicator } = loadClient<{ TeamGeneratingIndicator(props: { color: string }): unknown }>("client/team/activity-indicator.tsx");
+  const { TeamGeneratingIndicator } = loadClient<{ TeamGeneratingIndicator(props: { color: string; animate?: boolean }): unknown }>("client/team/activity-indicator.tsx");
   const tree = TeamGeneratingIndicator({ color: "blue" });
   assert.equal(findAll(tree, el => typeName(el) === "ActivityIndicator")[0]?.props.color, "blue");
+  const staticMark = TeamGeneratingIndicator({ color: "blue", animate: false });
+  assert.equal(findAll(staticMark, el => typeName(el) === "ActivityIndicator").length, 0);
 });
 
 test("sidebar counts: each team once, each waiting session once, ended teams and other hosts left out", () => {

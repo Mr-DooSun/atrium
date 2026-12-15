@@ -73,9 +73,11 @@ import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
-import { excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
+import { indexProjectTeamCreations, excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
 import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamRoleGroupHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
+import { TeamGeneratingIndicator, useMotionAllowed } from "./team/activity-indicator";
+import { TEAM_ACTIVITY, type TeamCreationStatus } from "./team/status";
 import {
   addToGroup,
   createGroup,
@@ -233,6 +235,7 @@ interface Ctx {
   teams: TeamViewIndex;
   hideTeamRow(node: TreeNode): boolean;
   projectTeams: ReadonlyMap<string, ReturnType<typeof partitionProjectTeams>>;
+  projectTeamCreations: ReturnType<typeof indexProjectTeamCreations>;
   teamHost: string | null;
 }
 
@@ -446,6 +449,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const setTeams = useCallback((records: readonly TeamRecord[]) =>
     setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
   const teamViews = useMemo(() => indexSidebarTeamViews(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
+
+  const projectTeamCreations = useMemo(() => indexProjectTeamCreations(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
 
   const hideTeamRow = useMemo(() => {
     const hidden = excludedTeamRows(currentTeamSnapshot.records, teamViews);
@@ -1101,6 +1106,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     teams: teamViews,
     hideTeamRow,
     projectTeams,
+    projectTeamCreations,
     teamHost: ownHost,
   };
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
@@ -1496,8 +1502,11 @@ function ProjectBlock({
   const plain = (partition?.roots ?? project.roots).filter(node => !ctx.hideTeamRow(node));
   const teams = partition?.teams ?? [];
   const visibleRoots = project.roots.filter(node => !ctx.hideTeamRow(node));
-  const empty = visibleRoots.length === 0 && teams.length === 0;
-  const showStartChat = empty && !project.grouped;
+  const creations = ref ? ctx.projectTeamCreations(ref) : [];
+  const foldedCreation = !open && !ctx.reordering
+    ? creations.find(({ status }) => status.activity === "generating")?.status
+    : undefined;
+  const showStartChat = plain.length === 0 && !project.grouped;
   const projectsGroup = ctx.projectsGroup(project.projectKey);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
@@ -1529,10 +1538,11 @@ function ProjectBlock({
           hiddenSessions={!open && !ctx.reordering ? topLevelSessions(visibleRoots) : 0}
           hasPendingPermission={hasPendingPermission}
           subagentsRunning={subagentsRunning}
+          creation={foldedCreation}
           ctx={ctx}
         />
       </DragTargetContext.Provider>
-      {open && (!empty || !project.grouped) ? (
+      {open && (showStartChat || plain.length > 0 || teams.length > 0 || creations.length > 0) ? (
         // The project's line leaves its chevron and runs down to the first row.
         <View
           pointerEvents="none"
@@ -1548,7 +1558,7 @@ function ProjectBlock({
         />
       ) : null}
       {open && showStartChat ? (
-        <TrailContext.Provider value={{ continues: [], last: teams.length === 0 }}>
+        <TrailContext.Provider value={{ continues: [], last: teams.length === 0 && creations.length === 0 }}>
           <StartChatRow reference={ref} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
@@ -1560,15 +1570,50 @@ function ProjectBlock({
               group={group}
               depth={0}
               place={null}
-              trail={{ continues: [], last: !teams.length && i === plain.length - 1 }}
+              trail={{ continues: [], last: !teams.length && !creations.length && i === plain.length - 1 }}
               ctx={ctx}
             />
           ))
         : null}
       {open ? teams.map((team, i) => (
-        <ProjectTeamBlock key={team.team.id} value={team} last={i === teams.length - 1} ctx={ctx} />
+        <ProjectTeamBlock key={team.team.id} value={team} last={!creations.length && i === teams.length - 1} ctx={ctx} />
       )) : null}
+      {open && creations.map(({ team, status }, i) => (
+        <TrailContext.Provider key={projectTeamRowKey(team)} value={{ continues: [], last: i === creations.length - 1 }}>
+          <ProjectTeamCreationRow team={team} status={status} ctx={ctx} />
+        </TrailContext.Provider>
+      ))}
     </DragItem>
+  );
+}
+
+function ProjectTeamCreationRow({ team, status, ctx }: { team: TeamRecord; status: TeamCreationStatus; ctx: Ctx }) {
+  const { t } = useTranslation(teamText);
+  const name = team.composition.name;
+  return (
+    <DragTargetContext.Provider value={null}>
+      <Row depth={0} active={false} label={[name, t(status.label)].join(" · ")} onPress={() => openManagedTeam(team)} ctx={ctx}>
+        {() => <>
+          <Glyph name="Users" ctx={ctx} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ ...TYPE.body, color: ctx.p.foreground }}>{name}</Text>
+            <ProjectTeamCreationLabel status={status} p={ctx.p} />
+          </View>
+        </>}
+      </Row>
+    </DragTargetContext.Provider>
+  );
+}
+
+function ProjectTeamCreationLabel({ status, p }: { status: TeamCreationStatus; p: Palette }) {
+  const { t } = useTranslation(teamText);
+  const animate = useMotionAllowed();
+  const color = p[TEAM_ACTIVITY[status.activity ?? "idle"].tone];
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+      {status.activity === "generating" && <TeamGeneratingIndicator color={color} animate={animate} />}
+      <Text numberOfLines={1} style={{ ...TYPE.meta, color, flexShrink: 1 }}>{t(status.label)}</Text>
+    </View>
   );
 }
 
@@ -2795,6 +2840,7 @@ function ProjectRow({
   hiddenSessions,
   hasPendingPermission,
   subagentsRunning,
+  creation,
   ctx,
 }: {
   reference: ProjectRef;
@@ -2803,9 +2849,11 @@ function ProjectRow({
   hasPendingPermission: boolean;
   /** A folded project hides an agent whose subagents are running. */
   subagentsRunning: boolean;
+  creation?: TeamCreationStatus;
   ctx: Ctx;
 }) {
   const { t } = useTranslation(sidebarText);
+  const { t: tt } = useTranslation(teamText);
   const project = useProject(reference, (pr) => ({ name: pr.displayName, root: pr.rootPath }));
   const folder = ctx.folderLabel(reference.key);
   const alias = ctx.projectAlias(reference.key);
@@ -2865,7 +2913,7 @@ function ProjectRow({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open, selected: holdsActive }}
-        accessibilityLabel={hiddenSessions > 0 ? `${name} · ${t("collapsedBelow", { n: hiddenSessions })}` : name}
+        accessibilityLabel={[name, hiddenSessions > 0 ? t("collapsedBelow", { n: hiddenSessions }) : "", creation ? tt(creation.label) : ""].filter(Boolean).join(" · ")}
         onPress={ctx.guard(() => (ctx.reordering ? undefined : ctx.toggle(reference.key)))}
         // Desktop reorders by dragging, so a long press does nothing there. Compact layouts have no
         // hover or drag: a long press opens a menu with reordering and hiding the project.
@@ -2897,6 +2945,7 @@ function ProjectRow({
           </Text>
           {alias && actualFolder && alias !== actualFolder ? <Text numberOfLines={1} selectable={false}
             style={{ color: p.muted, fontSize: 11, lineHeight: 14 }}>{actualFolder}</Text> : null}
+          {creation ? <ProjectTeamCreationLabel status={creation} p={p} /> : null}
         </View>
         {hiddenSessions > 0 ? (
           <Text selectable={false} style={{ color: p.muted, fontSize: 12, fontVariant: ["tabular-nums"] }}>

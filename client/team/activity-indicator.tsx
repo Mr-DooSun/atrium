@@ -6,9 +6,10 @@ import { ActivityIndicator, Animated, Easing, Platform, View, type StyleProp, ty
 import { edgePath, MOTION_MS, pathStops, type EdgeSegment } from "./dashboard-logic";
 
 /** Native and web spinner, drawn in the small space of a status marker. */
-export function TeamGeneratingIndicator({ color }: { color: string }) {
+export function TeamGeneratingIndicator({ color, animate = true }: { color: string; animate?: boolean }) {
   return <View testID="team-generating-spinner" style={{ width: 13, height: 13, alignItems: "center", justifyContent: "center" }}>
-    <ActivityIndicator accessible={false} size="small" color={color} style={{ transform: [{ scale: 0.65 }] }} />
+    {animate ? <ActivityIndicator accessible={false} size="small" color={color} style={{ transform: [{ scale: 0.65 }] }} />
+      : <View style={{ width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: color }} />}
   </View>;
 }
 
