@@ -33,7 +33,7 @@ function load(height = 900, expose: string[] = []) {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
       "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./strings": {},
-      "./map-look": { ProviderGlyph: "ProviderGlyph" },
+      "./map-look": { ProviderGlyph: "ProviderGlyph", MONO: "mono" },
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => false, useMotionAllowed: () => true },
     },
@@ -149,9 +149,15 @@ test("a node says what it is in words, marks selection and expansion on the web,
   assert.equal(chosen.props["aria-current"], "true");
   assert.deepEqual(plain(chosen.props.accessibilityState), { selected: true });
   const style = (el: typeof chosen) => el.props.style({ pressed: false });
-  assert.equal(style(plainNode).borderColor, ROLE);
+  // The role's color is a bar down the left edge; the border stays quiet until selected.
+  assert.equal(findAll(plainNode, el => el.props.testID === "team-node-role")[0]!.props.style.backgroundColor, ROLE);
+  assert.equal(style(plainNode).borderColor, p.guide);
   assert.equal(style(chosen).borderColor, p.foreground);
-  for (const el of [plainNode, chosen]) assert.deepEqual([style(el).width, style(el).height, style(el).borderWidth], [176, 30, 1.5]);
+  for (const el of [plainNode, chosen]) assert.deepEqual([style(el).width, style(el).height, style(el).borderWidth], [176, 30, 1]);
+  // The lead is drawn inverted.
+  const lead = pressable({ kind: "item", id: "lead", parentId: null, item: item("lead", null, null, { label: "Lead" }) });
+  assert.equal(style(lead).backgroundColor, p.foreground);
+  assert.equal(findAll(lead, el => el.props.testID === "team-node-role").length, 0);
 
   const members = [item("a", "lead", "review", { label: "Review" }), item("b", "lead", "review", { label: "Review", status: "failed", statusLabel: "Failed" }),
     item("c", "lead", "review", { label: "Review" })];
@@ -163,7 +169,7 @@ test("a node says what it is in words, marks selection and expansion on the web,
 
   const waiting = pressable({ kind: "item", id: "w", parentId: "lead", item: item("w", "lead", null, { label: "Design", waiting: true, status: "queued", statusLabel: "Not assigned yet" }) });
   assert.equal(style(waiting).borderStyle, "dashed");
-  assert.equal(style(waiting).borderWidth, 1.5);
+  assert.equal(style(waiting).borderWidth, 1);
 
   // The provider's mark sits on the node and is read out; a group shows it when its members share it.
   const onClaude = pressable({ kind: "item", id: "a", parentId: "lead", item: item("a", "lead", "review", { label: "Review", provider: "claude-pb1" }) });

@@ -18,7 +18,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Changed
 
 - Give the Agent Teams list a richer look: summary chips, project-colored panels and cards, and a map/list switch.
-- Quieter project panels in the map view: the map sits straight in the panel without a frame of its own, the counts in the heading are plain text, and the lead node stands out by weight rather than color.
+- Redraw the map view: nodes are square-cornered cards with the role's color as a bar on the left and the provider's mark on the right, the lead is drawn inverted, and only running connections are colored. Projects are sections under a hairline instead of boxes, with counts in monospace, and their teams are rows with their providers and member count.
 - The sidebar's Agent Teams row now counts automatic teams too, so it matches what is running. It shows separate marks instead of one word: failures, sessions waiting for your answer (in a team or on their own), and the number of working teams inside a turning ring.
 
 ## [0.37.0] - 2026-12-15
