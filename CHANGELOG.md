@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-16
+
 ### Changed
 
 - Show current teams as project cards above the Agent Teams map. Creation stages are labeled, and a team that has started shows “Team created” alongside its live activity. The list view also shows when creation is complete.
@@ -615,7 +617,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.40.0
 [0.39.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.39.0
 [0.38.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.38.0
 [0.37.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.37.0
