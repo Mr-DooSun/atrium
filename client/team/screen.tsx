@@ -304,6 +304,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [manualFallback, setManualFallback] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [refinementOpen, setRefinementOpen] = useState(false);
+  const editorScroll = useRef<NativeScrollView>(null);
+  const revealRefinement = useRef(false);
+  const reducedMotion = useReducedMotion();
   const [requestingProposal, setRequestingProposal] = useState(false);
   const retryProposalId = useRef(newTeamId());
   const messageId = useRef(newTeamId());
@@ -553,7 +556,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-    <KeyboardScrollView testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
+    <KeyboardScrollView ref={editorScroll} testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
       contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}>
     {header}
     {draft && <CreationRail p={p} phase={phase} />}
@@ -642,6 +645,12 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {originSection}
     </>}
     {showRefinement && refinementOpen && <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
+        onLayout={() => {
+          // The request form is at the end of the editor. Wait until it has a layout and only scroll once per open.
+          if (!revealRefinement.current || !editorScroll.current) return;
+          revealRefinement.current = false;
+          editorScroll.current.scrollToEnd({ animated: !reducedMotion });
+        }}
         onSend={send} onOpenConversation={!showPlannerStatus ? openPlanner : undefined}
         onClose={() => { if (!proposalInProgress) { setRefinementOpen(false); setMessage(""); messageId.current = newTeamId(); } }}
         disabled={locked || dirty || changedRemotely || conflict || !canSend} revising={proposalInProgress} unsaved={dirty || conflict} />}
@@ -691,7 +700,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         {record && dirty && <Action label={t("discardChanges")} p={p} quiet disabled={locked || proposalInProgress} onPress={resetForm} />}
         {/* One filled button (Start team); asking the planner for changes is secondary, and its
             conversation is a link (standards §3). */}
-        {showRefinementActions && canSend && <Action label={t("creationRefine")} p={p} disabled={locked || changedRemotely || conflict} onPress={() => setRefinementOpen(true)} />}
+        {showRefinementActions && canSend && <Action label={t("creationRefine")} p={p} disabled={locked || changedRemotely || conflict} onPress={() => {
+          revealRefinement.current = true;
+          setRefinementOpen(true);
+        }} />}
         {showConversationLink && openPlanner && <Action label={t("refinementConversation")} p={p} link onPress={openPlanner} />}
         {/* Deleting the draft is never beside the primary action: it waits in ⋯ at the far end (standards §3). */}
         {record && draft && !dirty && <View style={{ marginLeft: "auto" }}>

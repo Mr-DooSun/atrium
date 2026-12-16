@@ -1173,9 +1173,21 @@ test("the review footer has one filled button; changes are secondary and the pla
   buttons[2].onPress();
   assert.deepEqual(plain(opened), [{ agentId: "agent-1", serverId: "host-1" }]);
   // Asking for changes opens the request in the page; the footer keeps Start team only.
+  const scrolls: unknown[] = [];
+  content.props.ref.current = { scrollToEnd: (options: unknown) => scrolls.push(plain(options)) };
   buttons[1].onPress();
   const after = findAll(findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0]!, el => typeName(el) === "Action").map(el => el.props.label);
   assert.deepEqual(after, ["startTeam"]);
+  assert.deepEqual(scrolls, []);
+  const request = () => h.el("TeamRefinement", () => true)!;
+  request().onLayout();
+  request().onMessageChange("Add a reviewer");
+  request().onLayout();
+  assert.deepEqual(scrolls, [{ animated: true }]);
+  request().onClose();
+  h.action("creationRefine").onPress();
+  request().onLayout();
+  assert.equal(scrolls.length, 2);
 });
 
 test("unsaved edits hide the change request but keep the planner conversation link; opening it keeps the edits", () => {

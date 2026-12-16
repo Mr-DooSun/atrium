@@ -266,7 +266,7 @@ test("a draft whose planner is still starting or designing shows as generating",
 });
 
 
-test("map and list distinguish planner progress, approval, launch and failure", () => {
+test("map cards and list distinguish planner progress, approval, launch, failure and a created team", () => {
   const h = setup();
   const team = fixture("setup", "p1", "draft");
   const session = { id: "session", ai, agentId: "agent", workspaceId: null, createdAt: now };
@@ -275,15 +275,19 @@ test("map and list distinguish planner progress, approval, launch and failure", 
     [{ ...team, planner: { ...session, status: "idle" }, composition: { ...team.composition, leaderInstructions: "Lead" } }, "statusAwaitingApproval", false],
     [{ ...team, status: "starting", leader: { ...session, status: "creating" } }, "statusStarting", true],
     [{ ...team, status: "starting", leader: { ...session, status: "creation-failed" } }, "sessionCreationFailed", false],
+    [{ ...team, status: "active", leader: { ...session, status: "running" } }, "statusCreated", false],
   ];
   for (const [record, label, generating] of cases) {
     h.setRecords([record]);
     h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
-    const row = h.elements("TeamLine")[0]!;
-    assert.equal(row.props.creationLabel, label);
-    assert.equal(row.props.generating, generating);
+    const card = h.elements("TeamDirectoryCard")[0]!;
+    assert.equal(card.props.statusLabel, label);
+    assert.equal(card.props.generating, generating);
+    if (record.status === "active") assert.equal(card.props.activityLabel, "statusWorking");
     h.elements("DirectoryViewToggle")[0]!.props.onChange("list");
-    assert.ok(h.elements("Text").some(el => el.props.children === label));
+    assert.ok(record.status === "active"
+      ? h.elements("CountPill").some(el => el.props.label === label)
+      : h.elements("Text").some(el => el.props.children === label));
     assert.equal(h.elements("TeamGeneratingIndicator").length, generating ? 1 : 0);
   }
 });
@@ -375,8 +379,13 @@ test("the list renders on a runtime without Intl.RelativeTimeFormat (React Nativ
 });
 
 test("relative time follows the app's language, not the system's (QA-2-03)", () => {
-  const meta = (locale: string) => setup(locale).elements("Text").map(el => JSON.stringify(el.props.children)).join(" ");
-  // The fixture teams were made on 2026-12-09: Korean says "…전" (ago), English "… ago".
+  const updatedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+  const meta = (locale: string) => {
+    const h = setup(locale);
+    h.setRecords([{ ...fixture("alpha", "p1", "draft"), updatedAt }]);
+    h.search(" ");
+    return h.elements("Text").map(el => JSON.stringify(el.props.children)).join(" ");
+  };
   assert.match(meta("ko"), /전/);
   assert.match(meta("en"), /ago/);
 });
@@ -411,31 +420,31 @@ test("auto cards share search, current count and dots, with no team controls, hi
   assert.deepEqual(h.titles(), []);
 });
 
-test("map view: a panel per project with its map and a chip per team; waiting teams stand out and can be filtered", () => {
+test("map view groups cards by project and filters the cards and map by waiting status", () => {
   directoryView.current = "map";
   try {
     const h = setup();
     const lead = { id: "lead", workspaceId: null, agentId: "agent-lead", status: "blocked" as const, ai, createdAt: now };
     h.setRecords([fixture("alpha", "p1", "active"), { ...fixture("beta", "p2", "active"), leader: lead }]);
     h.search(" "); // a blank search changes state, so the screen reads the new records
-    // No cards in map view: one section per project, a row per team.
+    // Map cards are grouped by project instead of using the list rows.
     assert.deepEqual(h.titles(), []);
     const panels = h.elements("ProjectPanel");
     assert.deepEqual(panels.map(panel => panel.props.name), ["One", "Two"]);
-    const chips = h.elements("TeamLine");
-    assert.deepEqual(chips.map(chip => [chip.props.name, chip.props.waiting]), [["alpha", 0], ["beta", 1]]);
+    const cards = h.elements("TeamDirectoryCard");
+    assert.deepEqual(cards.map(card => [card.props.name, card.props.waiting]), [["alpha", 0], ["beta", 1]]);
     // The summary counts the waiting session; its chip keeps only the teams that wait.
     const summary = h.elements("DirectorySummary")[0]!;
     assert.equal(summary.props.totals.waiting, 1);
     summary.props.onWaitingOnly(true);
-    assert.deepEqual(h.elements("TeamLine").map(chip => chip.props.name), ["beta"]);
-    // A row opens its team.
+    assert.deepEqual(h.elements("TeamDirectoryCard").map(card => card.props.name), ["beta"]);
+    // A card opens its team.
     const opened: unknown[] = [];
     const stop = openBus.onOpenTeamScreen(target => opened.push(plain(target)));
-    h.elements("TeamLine")[0]!.props.onPress();
+    h.elements("TeamDirectoryCard")[0]!.props.onPress();
     stop();
     assert.equal((opened[0] as { teamId: string }).teamId, "beta");
-    // The switch goes back to the cards.
+    // The switch returns to the list rows.
     h.elements("DirectoryViewToggle")[0]!.props.onChange("list");
     assert.deepEqual(h.titles(), ["beta"]);
   } finally {

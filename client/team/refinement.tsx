@@ -1,4 +1,4 @@
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Text, View, type ViewProps } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Palette } from "../theme";
@@ -32,20 +32,21 @@ export function canRequestRefinement({ record, disabled, dirty, revising, messag
     !!record.planner?.agentId && ["idle", "failed"].includes(record.planner.status) && !record.planner.pendingMessage;
 }
 
-export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConversation, onClose, disabled, revising, unsaved }: {
+export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConversation, onClose, onLayout, disabled, revising, unsaved }: {
   p: Palette;
   message: string;
   onMessageChange(message: string): void;
   onSend(): void;
   onOpenConversation?: () => void;
   onClose?: () => void;
+  onLayout?: ViewProps["onLayout"];
   disabled: boolean;
   revising: boolean;
   unsaved: boolean;
 }) {
   const { t } = useTranslation(teamText);
   const locked = disabled || revising || unsaved;
-  return <View style={{ gap: 12, borderWidth: 1, borderColor: p.guide, borderRadius: 12, padding: 16, backgroundColor: p.background, minWidth: 0 }}>
+  return <View onLayout={onLayout} style={{ gap: 12, borderWidth: 1, borderColor: p.guide, borderRadius: 12, padding: 16, backgroundColor: p.background, minWidth: 0 }}>
     <Text accessibilityRole="header" style={{ color: p.foreground, fontWeight: "600", fontSize: 15, lineHeight: 21 }}>{t("refinementTitle")}</Text>
     <Note p={p}>{t("refinementHint")}</Note>
     <Field label={t("plannerMessage")} p={p} value={message} onChange={onMessageChange} disabled={locked}
