@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Show current teams as project cards above the Agent Teams map. Creation stages are labeled, and a team that has started shows “Team created” alongside its live activity. The list view also shows when creation is complete.
+
+### Fixed
+
+- Scroll the team proposal review to the revision form when you select Request changes, so the input is visible above the fixed action bar.
+
 ## [0.39.0] - 2026-12-16
 
 ### Added

@@ -1,5 +1,4 @@
-// The Agent Teams list's own pieces: the summary at the top, the map/list switch, a project's
-// panel in map view and its team chips. The list (directory.tsx) decides what goes where.
+// The Agent Teams directory's summary, view switch, and project cards.
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
@@ -90,20 +89,15 @@ export function CountPill({ label, color, p, icon }: { label: string; color: str
   </View>;
 }
 
-/** A project in map view: no box of its own. Its mark and name as a heading with the counts beside
- * it, the map, then its teams as rows; projects are set apart by a hairline above each. */
-export function ProjectPanel({ name, color, p, counts, children }: {
-  name: string; color: string; p: Palette; counts: ReactNode; children: ReactNode;
+export function ProjectPanel({ name, color, p, children }: {
+  name: string; color: string; p: Palette; children: ReactNode;
 }) {
-  return <View testID="team-project-group" style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: SPACE.lg, gap: SPACE.lg }}>
-    <View accessibilityRole="header" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE.md, rowGap: SPACE.xs }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, flexShrink: 1 }}>
-        <ProjectMark name={name} color={color} />
-        <Text numberOfLines={1} style={{ color: p.foreground, fontSize: 18, lineHeight: 24, fontWeight: "700", letterSpacing: -0.2, flexShrink: 1 }}>{name}</Text>
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.md, marginLeft: "auto" }}>{counts}</View>
+  return <View testID="team-project-group" style={{ gap: SPACE.md }}>
+    <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
+      <ProjectMark name={name} color={color} />
+      <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.heading, flexShrink: 1 }}>{name}</Text>
     </View>
-    {children}
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE.md }}>{children}</View>
   </View>;
 }
 
@@ -116,35 +110,37 @@ export function PanelCount({ n, label, color, p, icon }: { n: number; label: str
   </View>;
 }
 
-/** A team under its project's map, one row of a table: state, name, what needs the user, its
- * providers and members on the right. Pressing opens it. */
-export function TeamLine({ name, tone, waiting, done, members, providers, p, onPress, disabled, creationLabel, generating, animate }: {
-  creationLabel?: string; generating?: boolean; animate?: boolean;
-  name: string; tone: string; waiting: number; done: boolean; members: number; providers: ReactNode; p: Palette; onPress(): void; disabled?: boolean;
+/** The team's setup state stays readable alongside its live activity. */
+export function TeamDirectoryCard({ name, statusLabel, tone, icon, activityLabel, waiting, members, providers, p, onPress, disabled, generating, animate, compact }: {
+  name: string; statusLabel: string; tone: string; icon?: string; activityLabel?: string;
+  waiting: number; members: number; providers: ReactNode; p: Palette; onPress(): void;
+  disabled: boolean; generating: boolean; animate: boolean; compact: boolean;
 }) {
   const { t } = useTranslation(teamText);
-  const label = [name, creationLabel, waiting ? t("waitingCount", { n: waiting }) : "", done ? t("statusCompletionPending") : "", members ? t("directoryMembers", { n: members }) : ""].filter(Boolean).join(" · ");
-  return <Pressable testID="team-line" accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
-    style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.md, minHeight: 36,
-      paddingHorizontal: SPACE.sm, marginHorizontal: -SPACE.sm, borderRadius: RADIUS.sm, backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent" })}>
-    {generating ? <TeamGeneratingIndicator color={tone} animate={animate} />
-      : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone }} />}
-    <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, flexShrink: 1 }}>{name}</Text>
-    {creationLabel && <Text numberOfLines={1} style={{ ...TYPE.meta, color: tone, flexShrink: 0, maxWidth: "46%" }}>{creationLabel}</Text>}
-    {waiting > 0 && !creationLabel && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
-      <Icon name="MessageCircleQuestion" size={12} color={p.warning} />
-      <Text numberOfLines={1} style={{ color: p.warning, ...TYPE.meta }}>{t("waitingCount", { n: waiting })}</Text>
-    </View>}
-    {done && !waiting && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
-      <Icon name="CircleCheck" size={12} color={p.success} />
-      <Text numberOfLines={1} style={{ color: p.success, ...TYPE.meta }}>{t("statusCompletionPending")}</Text>
-    </View>}
-    <View style={{ flex: 1, height: 1, minWidth: SPACE.md, backgroundColor: p.guide, opacity: 0.6 }} />
-    {providers}
-    {members > 0 && <View style={{ flexDirection: "row", alignItems: "center", gap: 3, minWidth: 32, justifyContent: "flex-end" }}>
-      <Icon name="User" size={12} color={p.muted} />
-      <Text style={{ color: p.muted, ...TYPE.meta, fontFamily: MONO }}>{members}</Text>
-    </View>}
-    <Icon name="ChevronRight" size={14} color={p.muted} />
+  const waitingLabel = waiting ? t("waitingCount", { n: waiting }) : "";
+  const memberLabel = members ? t("directoryMembers", { n: members }) : "";
+  const label = [name, statusLabel, activityLabel, waitingLabel, memberLabel].filter(Boolean).join(" · ");
+  return <Pressable testID="team-map-card" accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+    style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+      flexBasis: compact ? "100%" : 248, flexGrow: 1, flexShrink: 1, maxWidth: compact ? "100%" : 360,
+      minWidth: 0, minHeight: 92, padding: SPACE.md, gap: SPACE.md, justifyContent: "space-between",
+      borderRadius: RADIUS.lg, borderWidth: 1, borderColor: pressed || hovered ? tone : p.guide,
+      backgroundColor: pressed ? p.pressed : hovered ? p.hover : p.panel, opacity: disabled ? 0.5 : 1,
+    })}>
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.sm }}>
+      <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{name}</Text>
+      {providers}
+      <Icon name="ChevronRight" size={15} color={p.muted} />
+    </View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.xs }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, maxWidth: "100%", paddingHorizontal: SPACE.sm,
+        minHeight: 24, borderRadius: RADIUS.sm, backgroundColor: tint(tone, "20") }}>
+        {generating ? <TeamGeneratingIndicator color={tone} animate={animate} /> : icon ? <Icon name={icon} size={13} color={tone} /> : null}
+        <Text style={{ flexShrink: 1, color: p.foreground, ...TYPE.meta, fontWeight: "600" }}>{statusLabel}</Text>
+      </View>
+      {activityLabel && <Text style={{ flexShrink: 1, color: p.muted, ...TYPE.meta, marginHorizontal: SPACE.xs }}>{activityLabel}</Text>}
+      {waitingLabel ? <CountPill label={waitingLabel} color={p.warning} p={p} icon="MessageCircleQuestion" /> : null}
+      {memberLabel ? <Text style={{ flexShrink: 1, color: p.muted, ...TYPE.meta, marginLeft: "auto" }}>{memberLabel}</Text> : null}
+    </View>
   </Pressable>;
 }
