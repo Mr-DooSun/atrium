@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useProjects, useWorkspaces, useRpc, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useProjects, useWorkspaces, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { teamMemberFailures, teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
-import { cleanTeamWorktree, deleteTeamRecord, inspectTeamWorktrees } from "../../shared/team/operations-rpc";
+import { CHAT_DIR_NAME, isChatFolder } from "../../shared/chat/folder";
+import { chatText } from "../chat-strings";
+import { teamSessions } from "./management-logic";
+import { autoWorkKey, type AutoAgent } from "./auto-team-logic";
+import { sidebarText } from "../sidebar-strings";
 import { palette, roleColors } from "../theme";
 import { projectColor } from "../look";
 import { teamDirectorySettings } from "./settings";
@@ -14,7 +18,7 @@ import { ActionMenu, TeamCompactContext } from "./menu";
 import { AutoTeamView } from "./auto-team-view";
 import { autoWaitingCount, directoryTotals, summarizeAutoCard, teamWaitingCount, directoryMeta, directoryStatusNeedsWords, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
-import { openTeamScreen } from "./open-bus";
+import { getTeamRoute, useTeamHosts, type TeamHost, type TeamRoute } from "./host-routes";
 import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity, teamCreationStatus } from "./status";
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
@@ -24,8 +28,7 @@ import { projectMapItems, projectMapTeamOf, type ProjectMapItem } from "./projec
 import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
-import { useTeamRecords } from "./use-team-records";
-import { useAutoTeams } from "./use-auto-teams";
+import { useDirectoryAutoTeams } from "./use-auto-teams";
 import { providerCounts, ProviderStack } from "./map-look";
 
 const categories = ["all", "ended"] as const;
@@ -34,7 +37,7 @@ const categoryLabels = { all: "directoryCurrent", ended: "directoryEnded" } as c
 const inspectionLabels = { safe: "inspectionSafe", dirty: "inspectionDirty", unmerged: "inspectionUnmerged", "in-use": "inspectionInUse", unknown: "inspectionUnknown", deleted: "worktreeDeleted", "not-applicable": "inspectionNotApplicable" } as const;
 type Inspection = keyof typeof inspectionLabels;
 type InspectionRow = { id: string; kind: "primary" | "member"; state: Inspection; branch?: string; path?: string };
-type Confirmation = { team: TeamRecord; worktree?: InspectionRow };
+type Confirmation = { route: TeamRoute; team: TeamRecord; worktree?: InspectionRow };
 function canClean(team: TeamRecord, row: InspectionRow | undefined): row is InspectionRow {
   if (!row || teamListCategory(team) !== "ended") return false;
   if (row.kind === "primary") {
@@ -50,60 +53,121 @@ const inspectionKey = (kind: InspectionRow["kind"], id: string) => JSON.stringif
 
 export function TeamDirectoryScreen(props: PluginScreenProps) {
   return <TeamCompactContext.Provider value={!!props.layout?.compact}>
-    <Directory key={props.host.id + ":" + (props.params.projectId ?? "")} {...props} />
+    <Directory key={JSON.stringify([props.host.id, props.params.projectId, props.params.initialHostId])} {...props} />
   </TeamCompactContext.Provider>;
 }
 
 function Directory(props: PluginScreenProps) {
   const { t, locale } = useTranslation(teamText);
   const p = palette(props.theme.colors);
-  const hostId = props.host.id;
-  const records = useTeamRecords(hostId);
-  const projects = useProjects({ where: project => project.ref.hostId === hostId, groupBy: project => JSON.stringify({ label: project.displayName, path: project.rootPath }) });
-  const options = projects.flatMap(group => group.items.map(ref => ({ id: ref.id, ...JSON.parse(group.key) as { label: string; path: string } })));
-  const distinctName = (option: typeof options[number]) => options.filter(item => item.label === option.label).length > 1 ? option.label + " · " + option.path : option.label;
-  const projectName = (id: string) => { const option = options.find(item => item.id === id); return option ? distinctName(option) : t("directoryProjectUnavailable"); };
-  const workspaceGroups = useWorkspaces({ where: workspace => workspace.ref.hostId === hostId,
+  const { t: sidebar } = useTranslation(sidebarText);
+  const { t: chat } = useTranslation(chatText);
+  const hosts = useTeamHosts();
+  const all = sidebar("hostFilterAll");
+  const labelCounts = new Map<string, number>();
+  for (const { label, hostId } of hosts) labelCounts.set(label || hostId, (labelCounts.get(label || hostId) ?? 0) + 1);
+  const labelOf = (host: TeamHost) => {
+    const label = host.label || host.hostId;
+    return label === all || (labelCounts.get(label) ?? 0) > 1
+      ? label + " · " + host.hostId : label;
+  };
+  const [picker, setPicker] = useState<"filter" | "create" | null>(null);
+  const [hostQuery, setHostQuery] = useState("");
+  const [selection, select] = useState(props.params.initialHostId || null);
+  const selected = hosts.find(host => host.hostId === selection && host.status !== "offline");
+  // Forget a lost selection even when the host later reconnects. Never write to the sidebar here.
+  useEffect(() => { if (selection && !selected) select(null); }, [selection, selected]);
+  const scoped = selected ? [selected] : hosts;
+  const ready = scoped.filter(host => host.status === "ready");
+  const multiple = hosts.length > 1;
+  const grouped = multiple && !selected;
+  const projects = useProjects({ groupBy: project => JSON.stringify({ label: project.displayName, path: project.rootPath }) });
+  const options = projects.flatMap(group => group.items.map(ref => ({ hostId: ref.hostId, id: ref.id, ...JSON.parse(group.key) as { label: string; path: string } })));
+  const projectOf = (hostId: string, id: string) => {
+    const matches = options.filter(option => option.hostId === hostId && option.id === id);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const distinctName = (option: typeof options[number]) => options.some(item => item.hostId === option.hostId && item !== option && item.label === option.label)
+    ? option.label + " · " + option.path : option.label;
+  const projectName = (hostId: string, id: string) => {
+    const option = projectOf(hostId, id);
+    return option ? distinctName(option) : t("directoryProjectUnavailable");
+  };
+  const workspaceGroups = useWorkspaces({
     groupBy: workspace => JSON.stringify({ branch: workspace.branch, path: workspace.directory, kind: workspace.projectKind, projectId: workspace.projectId }) });
   const workspaceInfo = workspaceGroups.flatMap(group => group.items.map(ref => ({
-    id: ref.id, ...JSON.parse(group.key) as { branch: string | null; path: string; kind: string; projectId: string },
+    hostId: ref.hostId, id: ref.id, ...JSON.parse(group.key) as { branch: string | null; path: string; kind: string; projectId: string },
   })));
-  const [projectId, setProjectId] = useState(props.params.projectId ?? (options.length === 1 ? options[0].id : ""));
+  const [target, setTarget] = useState<{ hostId: string; route: TeamRoute } | null>(null);
+  const [projectId, setProjectId] = useState("");
+  const targetReady = target && ready.some(host => host.hostId === target.hostId) && target.route === getTeamRoute(target.hostId);
+  const targetProjects = targetReady ? options.filter(option => option.hostId === target.hostId) : [];
   const [creating, setCreating] = useState(false);
   const [projectQuery, setProjectQuery] = useState("");
-  const visibleProjects = options.filter(option => distinctName(option).toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
+  const visibleProjects = targetProjects.filter(option => distinctName(option).toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [inspection, setInspection] = useState<{ id: string; revision: number; states: Record<string, InspectionRow> } | null>(null);
+  const [inspection, setInspection] = useState<{ route: TeamRoute; hostId: string; id: string; revision: number; states: Record<string, InspectionRow> } | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState(false);
-  const inspect = useRpc(inspectTeamWorktrees);
-  const clean = useRpc(cleanTeamWorktree);
-  const remove = useRpc(deleteTeamRecord);
-  const locked = busy || records.status !== "ready";
+  const [routeError, setRouteError] = useState(false);
+  const locked = busy || !ready.length;
   const [autoId, setAutoId] = useState<string | null>(null);
-  const { teams: automatic } = useAutoTeams(hostId);
+  // Core chats remain accessible even when this installation cannot verify the host's Atrium RPCs.
+  const online = new Set(scoped.filter(host => host.status !== "offline").map(host => host.hostId));
+  const { agents, teams } = useDirectoryAutoTeams([...online], props.host.id);
+  const represented = new Set<string>();
+  for (const { hostId, records } of ready) for (const team of records) {
+    if (team.hostId !== hostId) continue;
+    for (const { session } of teamSessions(team)) {
+      if (session.agentId) represented.add(autoWorkKey({ hostId, id: session.agentId }));
+    }
+  }
+  const automatic = teams.filter(({ leader }) => online.has(leader.hostId) && !represented.has(autoWorkKey(leader)));
+  for (const { leader } of automatic) represented.add(autoWorkKey(leader));
+  const standalone = agents.filter(agent => online.has(agent.hostId) && agent.parentId === null && !represented.has(autoWorkKey(agent)));
+  const workspaces = new Map(workspaceInfo.map(workspace => [autoWorkKey(workspace), workspace]));
+  const agentProject = (agent: AutoAgent) => {
+    const workspace = agent.workspaceId && workspaces.get(autoWorkKey({ hostId: agent.hostId, id: agent.workspaceId }));
+    const projectKey = workspace ? workspace.projectId : "";
+    const path = projectOf(agent.hostId, projectKey)?.path;
+    const general = isChatFolder(path, null) || !!workspace && isChatFolder(workspace.path, null);
+    // Distinct workspace/project refs can point to the same host's General chat folder.
+    if (general) return { projectKey: null, project: chat("title") };
+    return { projectKey, project: projectKey ? projectName(agent.hostId, projectKey) : "" };
+  };
   const rows = [
-    ...records.records.filter(team => team.hostId === hostId).map(team => ({
-      team, auto: null, id: team.id, name: team.composition.name, project: projectName(team.projectId), projectKey: team.projectId,
-      ended: teamListCategory(team) === "ended", activity: teamActivity(team), updatedAt: team.updatedAt,
-      waiting: teamWaitingCount(team), running: activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0),
-      done: team.status === "completion-pending",
+    ...ready.flatMap(({ hostId, records }) => records.filter(team => team.hostId === hostId).map(team => {
+      const activity = teamActivity(team);
+      return {
+        hostId, key: JSON.stringify([hostId, "team", team.id]),
+        team, auto: null, session: null, id: team.id, name: team.composition.name, project: projectName(hostId, team.projectId), projectKey: team.projectId,
+        ended: teamListCategory(team) === "ended", activity, updatedAt: team.updatedAt,
+        waiting: teamWaitingCount(team) + (activity === "approval" ? 1 : 0), running: activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0),
+        done: team.status === "completion-pending",
+      };
     })),
     ...automatic.map(auto => {
-      const project = workspaceInfo.find(workspace => workspace.id === auto.leader.workspaceId)?.projectId;
-      return { team: null, auto, id: auto.id, name: auto.leader.title || auto.leader.role || t("archiveUntitledSession"),
-        project: project ? projectName(project) : "", projectKey: project ?? "", ended: false, ...summarizeAutoCard(auto), updatedAt: auto.leader.updatedAt,
+      const hostId = auto.leader.hostId;
+      return { hostId, key: JSON.stringify([hostId, "auto", auto.id]), team: null, auto, session: null, id: auto.id, name: auto.leader.title || auto.leader.role || t("archiveUntitledSession"),
+        ...agentProject(auto.leader), ended: false, ...summarizeAutoCard(auto), updatedAt: auto.leader.updatedAt,
         waiting: autoWaitingCount(auto), running: [auto.leader, ...auto.members].filter(session => session.status === "running").length, done: false };
     }),
+    ...standalone.map(session => ({
+      hostId: session.hostId, key: JSON.stringify([session.hostId, "session", session.id]),
+      team: null, auto: null, session, id: session.id, name: session.title || t("archiveUntitledSession"),
+      ...agentProject(session), ended: false, updatedAt: session.updatedAt, card: null, failures: 0,
+      activity: ({ running: "working", blocked: "reply", failed: "error", idle: "idle" } as const)[session.status],
+      waiting: Number(session.status === "blocked"), running: Number(session.status === "running"), done: false,
+    })),
   ];
   const needle = query.trim().toLocaleLowerCase();
   const matching = rows.filter(row => [row.name, row.project].some(value => value.toLocaleLowerCase().includes(needle)));
   const inCategory = (row: typeof rows[number], category: Filter) => row.ended === (category === "ended");
-  // Only teams waiting for the user's answer, from the summary's chip (current teams only).
+  // The same blocked sessions and plans awaiting approval as the sidebar item.
   const [waitingOnly, setWaitingOnly] = useState(false);
   const visible = matching.filter(row => inCategory(row, filter) && (filter === "ended" || !waitingOnly || row.waiting > 0));
   const totals = directoryTotals(matching.filter(row => inCategory(row, "all")));
@@ -117,10 +181,12 @@ function Directory(props: PluginScreenProps) {
   // Only so many running rings turn at once (and none with reduce motion); the others stand still.
   const allowed = useMotionAllowed();
   const animatedRef = useRef<Set<string>>(new Set());
-  const animated = pickAnimated(visible.map(row => ({ id: row.id, running: row.activity === "working", changedAt: Date.parse(row.updatedAt) || undefined })),
+  const animated = pickAnimated(visible.map(row => ({ id: row.key, running: row.activity === "working", changedAt: Date.parse(row.updatedAt) || undefined })),
     { budget: MOTION_BUDGET.directory, keep: animatedRef.current, reduced: !allowed });
   useEffect(() => { animatedRef.current = animated; });
-  if (autoId) return <AutoTeamView key={autoId} team={automatic.find(team => team.id === autoId)}
+  const activeAuto = automatic.find(team => team.id === autoId);
+  useEffect(() => { if (autoId && !activeAuto) setAutoId(null); }, [autoId, activeAuto]);
+  if (activeAuto) return <AutoTeamView key={autoId} team={activeAuto}
     navigation={props.navigation} p={p} onBack={() => setAutoId(null)} />;
   const run = async (task: () => Promise<void>) => {
     if (busyRef.current || locked) return;
@@ -128,33 +194,57 @@ function Directory(props: PluginScreenProps) {
     try { await task(); } catch { setError(true); }
     finally { busyRef.current = false; setBusy(false); }
   };
-  const viewTeam = (team: TeamRecord, clone = false) => openTeamScreen(hostId, team.projectId, team.workspaceId, team.id, undefined, undefined, clone);
-  const confirmValid = !!confirmation && (!confirmation.worktree || canClean(confirmation.team, inspection?.states[inspectionKey(confirmation.worktree.kind, confirmation.worktree.id)]) && inspection?.states[inspectionKey(confirmation.worktree.kind, confirmation.worktree.id)]?.state === confirmation.worktree.state && inspection?.id === confirmation.team.id && inspection.revision === confirmation.team.revision) && records.records.some(team => team.id === confirmation.team.id && team.revision === confirmation.team.revision && teamListCategory(team) === "ended");
+  const open = (hostId: string, projectId: string, team?: TeamRecord, clone = false) => {
+    const route = getTeamRoute(hostId);
+    const host = ready.find(item => item.hostId === hostId);
+    if (!route || !host || !projectOf(hostId, projectId) || (team && !host.records.includes(team))) {
+      setRouteError(true);
+      return;
+    }
+    try {
+      route.open({ hostId, projectId, returnHostId: selected?.hostId ?? "",
+        ...(team ? { teamId: team.id } : {}), ...(team?.workspaceId ? { workspaceId: team.workspaceId } : {}),
+        ...(clone ? { clone: "true" } : {}) });
+      setCreating(false);
+    } catch { setRouteError(true); }
+  };
+  const viewTeam = (team: TeamRecord, clone = false) => open(team.hostId, team.projectId, team, clone);
+  const confirmedHost = ready.find(host => host.hostId === confirmation?.team.hostId);
+  const confirmedTree = confirmation?.worktree;
+  const inspectedTree = confirmedTree && inspection?.states[inspectionKey(confirmedTree.kind, confirmedTree.id)];
+  const confirmValid = !!confirmation && confirmation.route === getTeamRoute(confirmation.team.hostId)
+    && (!confirmedTree || (inspection?.route === confirmation.route && inspection.hostId === confirmation.team.hostId
+      && inspection.id === confirmation.team.id && inspection.revision === confirmation.team.revision
+      && inspectedTree?.state === confirmedTree.state && canClean(confirmation.team, inspectedTree)))
+    && confirmedHost?.records.some(team => team.hostId === confirmation.team.hostId && team.projectId === confirmation.team.projectId
+      && team.id === confirmation.team.id && team.revision === confirmation.team.revision && teamListCategory(team) === "ended");
   const confirmAction = () => {
     if (!confirmation || !confirmValid) return;
-    const { team, worktree } = confirmation;
+    const { team, worktree, route } = confirmation;
+    const { hostId } = team;
+    if (getTeamRoute(hostId) !== route) return setRouteError(true);
     void run(async () => {
       const input = { hostId, id: team.id, expectedRevision: team.revision };
-      const result = worktree ? await clean({ ...input, worktreeId: worktree.id, kind: worktree.kind }) : await remove(input);
+      const result = worktree ? await route.clean({ ...input, worktreeId: worktree.id, kind: worktree.kind }) : await route.remove(input);
       const matchingRecord = "team" in result && result.team.id === team.id &&
         result.team.hostId === hostId && result.team.projectId === team.projectId;
-      if ("team" in result && matchingRecord) records.applyRecord(result.team);
-      if (!worktree && result.status === "deleted") records.removeRecord(team.id);
+      if (getTeamRoute(hostId) !== route) return;
+      route.refresh();
       const success = (worktree && result.status === "saved" && matchingRecord) || (!worktree && result.status === "deleted");
       if (success) setConfirmation(null);
       else setError(true);
       setInspection(null);
-      await records.refresh();
     });
   };
   const confirmLabel = confirmation?.worktree ? confirmation.worktree.state === "deleted" ? "directoryReconcile" : "directoryClean" : "directoryDelete";
   const heading = (value: string) => <Text style={{ color: p.foreground, ...TYPE.heading }}>{value}</Text>;
   const compact = !!props.layout?.compact;
   const now = Date.now();
+  const tabCount = (category: Filter) => ready.length || category === "all" && rows.length ? matching.filter(team => inCategory(team, category)).length : "—";
   const tabs = <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: SPACE.lg }}>
-    {categories.map(category => <Pressable key={category} accessibilityRole="tab" accessibilityLabel={t(categoryLabels[category]) + " (" + matching.filter(team => inCategory(team, category)).length + ")"} accessibilityState={{ selected: filter === category }}
+    {categories.map(category => <Pressable key={category} accessibilityRole="tab" accessibilityLabel={t(categoryLabels[category]) + " (" + tabCount(category) + ")"} aria-selected={filter === category} accessibilityState={{ selected: filter === category }}
       onPress={() => { setFilter(category); setInspection(null); }} style={({ pressed }) => ({ minHeight: TOUCH_TARGET, justifyContent: "center", borderBottomWidth: 2, borderBottomColor: filter === category ? p.foreground : "transparent", opacity: pressed ? 0.7 : 1 })}>
-      <Text style={{ color: filter === category ? p.foreground : p.muted, ...TYPE.body, fontWeight: filter === category ? "600" : "400" }}>{t(categoryLabels[category])}  {matching.filter(team => inCategory(team, category)).length}</Text>
+      <Text style={{ color: filter === category ? p.foreground : p.muted, ...TYPE.body, fontWeight: filter === category ? "600" : "400" }}>{t(categoryLabels[category])}  {tabCount(category)}</Text>
     </Pressable>)}
   </View>;
   // A search box without a separate label line: the placeholder shows, the label is read out.
@@ -166,42 +256,56 @@ function Directory(props: PluginScreenProps) {
       onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
       style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.body, paddingVertical: SPACE.xs }} />
   </View>;
-  const openRow = (row: typeof rows[number]) => row.team ? viewTeam(row.team) : setAutoId(row.id);
+  const openRow = (row: typeof rows[number]) => {
+    if (row.team) return viewTeam(row.team);
+    if (row.auto) return setAutoId(row.id);
+    if (!props.navigation || !online.has(row.hostId)) return setRouteError(true);
+    try { props.navigation.openAgent({ serverId: row.hostId, agentId: row.session.id }); }
+    catch { setRouteError(true); }
+  };
   // A team can be drawn on its project's map once its project can be opened (the team screen needs it).
-  const projectMapped = (row: typeof rows[number]) => !row.ended && (row.auto ? true : !!row.team && options.some(option => option.id === row.team!.projectId));
+  const projectMapped = (row: typeof rows[number]) => !row.ended && (!row.team || !!projectOf(row.hostId, row.team.projectId));
   const mapColors = roleColors(p);
   const mapWords = {
     teamName: ({ name }: { name: string }) => name, role: t("role"), waiting: t("waitingRole"),
+    chat: t("directoryChat"),
     status: (status: string) => status === "blocked" ? t("waitingNode")
       : status in TEAM_SESSION_STATUS ? t(TEAM_SESSION_STATUS[status as keyof typeof TEAM_SESSION_STATUS]) : status,
   };
-  const projectGroups: { key: string; name: string; color: string; rows: (typeof rows[number])[]; items: ProjectMapItem[] }[] = [];
+  const projectGroups: { hostId: string; key: string; name: string; color: string; rows: (typeof rows[number])[]; items: ProjectMapItem[] }[] = [];
   for (const row of visible) {
-    const key = row.projectKey || "";
-    let group = projectGroups.find(candidate => candidate.key === key);
-    const path = options.find(option => option.id === key)?.path;
-    if (!group) projectGroups.push(group = { key, name: row.project, color: path ? projectColor(p, hostId, path) : p.muted, rows: [], items: [] });
+    const { hostId } = row;
+    const key = JSON.stringify(row.projectKey);
+    let group = projectGroups.find(candidate => candidate.hostId === hostId && candidate.key === key);
+    const path = row.projectKey === null ? CHAT_DIR_NAME : projectOf(hostId, row.projectKey)?.path;
+    if (!group) projectGroups.push(group = { hostId, key, name: row.project, color: path ? projectColor(p, hostId, path) : p.muted, rows: [], items: [] });
     group.rows.push(row);
   }
-  const colorOf = (row: typeof rows[number]) => projectGroups.find(group => group.key === (row.projectKey || ""))?.color ?? p.muted;
+  const colorOf = (row: typeof rows[number]) => projectGroups.find(group => group.hostId === row.hostId && group.key === JSON.stringify(row.projectKey))?.color ?? p.muted;
   for (const group of projectGroups) {
     const mapped = group.rows.filter(projectMapped);
     group.items = projectMapItems(
       mapped.flatMap(row => row.team ? [{ team: row.team, name: row.name }] : []),
       mapped.flatMap(row => row.auto ? [{ auto: row.auto, name: row.name }] : []),
-      mapColors, mapWords);
+      mapColors, mapWords,
+      mapped.flatMap(row => row.session ? [{ session: row.session, name: row.name }] : []));
   }
   const renderRow = (row: typeof rows[number]) => {
-      const { team, auto, id, name, project, ended, activity } = row;
-      const states = team && inspection?.id === team.id && inspection.revision === team.revision ? inspection.states : null;
+      const { hostId, team, auto, id, name, project, ended, activity } = row;
+      const route = getTeamRoute(hostId);
+      const confirm = (worktree?: InspectionRow) => {
+        if (!team || !route || route !== getTeamRoute(hostId)) return setRouteError(true);
+        setConfirmation({ team, route, worktree });
+      };
+      const states = team && inspection && inspection.route === route && inspection.hostId === hostId && inspection.id === team.id && inspection.revision === team.revision ? inspection.states : null;
       const primaryRow = states?.[inspectionKey("primary", id)];
       const evidence = team?.primaryWorktreeCleanup;
-      const primary = team && workspaceInfo.find(workspace => workspace.id === team.workspaceId && workspace.projectId === team.projectId);
-      const canOpen = !team || options.some(option => option.id === team.projectId);
+      const primary = team && workspaceInfo.find(workspace => workspace.hostId === hostId && workspace.id === team.workspaceId && workspace.projectId === team.projectId);
+      const canOpen = team ? !!route && !!projectOf(hostId, team.projectId) : !row.session || !!props.navigation;
       const state = team ? teamDisplayState(team) : "idle";
       const failures = row.team ? teamMemberFailures(row.team) : row.failures;
       const warning = failures ? t("memberFailures", { n: failures }) : null;
-      const statusKey = activity && (auto || activity === "working" || activity === "reply")
+      const statusKey = activity && (!team || activity === "working" || activity === "reply")
         ? TEAM_ACTIVITY[activity].label : TEAM_DISPLAY_STATUS[state];
       const creation = team ? teamCreationStatus(team) : null;
       const statusLabel = t(creation?.label ?? statusKey);
@@ -216,7 +320,7 @@ function Directory(props: PluginScreenProps) {
       const at = team ? teamClosedAt(team) ?? team.updatedAt ?? team.createdAt : row.updatedAt;
       const timestamp = Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(locale) : "";
       const timeLabel = auto && timestamp ? t("autoLeaderUpdated", { time: timestamp }) : timestamp;
-      const open = () => team ? viewTeam(team) : setAutoId(id);
+      const open = () => openRow(row);
       const progress = card?.progress ? t("directoryTasksProgress", { done: card.progress.done, total: card.progress.total }) : "";
       // Current teams sit under their project's heading, so their cards leave the project out.
       const meta = [...directoryMeta(project, relativeTime(at, now, locale), 0, ""), progress].filter(Boolean);
@@ -228,24 +332,24 @@ function Directory(props: PluginScreenProps) {
         ...(["error", "blocked", "running", "idle"] as const).filter(kind => card.counts[kind] > 0)
           .map(kind => card.counts[kind] + " " + t(({ error: "sessionFailed", blocked: "sessionBlocked", running: "sessionRunning", idle: "sessionIdle" } as const)[kind]))].join(" · ") : "";
       const accent = ended ? null : colorOf(row);
-      return <View key={id} testID="team-directory-row" accessibilityRole="none" style={ended ? { borderBottomWidth: 1, borderBottomColor: p.guide }
+      return <View key={row.key} testID="team-directory-row" accessibilityRole="none" style={ended ? { borderBottomWidth: 1, borderBottomColor: p.guide }
         : { borderWidth: 1, borderColor: row.waiting ? tint(p.warning, "66") : p.guide, borderRadius: RADIUS.lg, backgroundColor: p.panel, minWidth: 0, overflow: "hidden" }}>
         {/* Its project's color down the left edge. */}
         {accent && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, backgroundColor: accent }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingVertical: SPACE.xs }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={[name, auto && t("directoryAuto"), project, team?.status === "active" && t("statusCreated"), accessibleStatus, row.waiting ? t("waitingCount", { n: row.waiting }) : "", warning, dotLabel, work, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, timeLabel].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !canOpen || busy }} disabled={!canOpen || busy}
+          <Pressable accessibilityRole="button" accessibilityLabel={[name, row.session ? t("directoryChat") : auto && t("directoryAuto"), project, team?.status === "active" && t("statusCreated"), accessibleStatus, row.waiting ? t("waitingCount", { n: row.waiting }) : "", warning, dotLabel, work, card?.recent ? (card.recent.role ? card.recent.role + ": " : "") + card.recent.text : "", progress, timeLabel].filter(Boolean).join(" · ")} accessibilityState={{ disabled: !canOpen || busy }} disabled={!canOpen || busy}
             onPress={open} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: TOUCH_TARGET + SPACE.sm, flexDirection: "row", alignItems: "center", gap: SPACE.md,
               paddingHorizontal: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed ? p.pressed : "transparent" })}>
             <View style={{ width: 16, alignItems: "center" }}>
-              {activity === "generating" ? <TeamGeneratingIndicator color={tone} animate={allowed} /> : activity === "working" ? <LiveDot color={tone} running animate={animated.has(id)} />
+              {activity === "generating" ? <TeamGeneratingIndicator color={tone} animate={allowed} /> : activity === "working" ? <LiveDot color={tone} running animate={animated.has(row.key)} />
                 : ended ? <Icon name="Archive" size={14} color={p.muted} /> : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone }} />}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "600", flexShrink: 1 }}>{name}</Text>
                 {showWaitingBadge && <CountPill label={t("waitingCount", { n: row.waiting })} color={p.warning} p={p} icon="MessageCircleQuestion" />}
-                {auto && <View style={{ backgroundColor: p.hover, borderRadius: RADIUS.sm, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xxs }}>
-                  <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.caption }}>{t("directoryAuto")}</Text>
+                {(auto || row.session) && <View style={{ backgroundColor: p.hover, borderRadius: RADIUS.sm, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xxs }}>
+                  <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.caption }}>{t(row.session ? "directoryChat" : "directoryAuto")}</Text>
                 </View>}
                 {/* The status keeps its words; the title gives way first. */}
                 {words && !compact && <Text numberOfLines={1} style={{ color: tone === p.muted ? p.muted : tone, ...TYPE.meta, flexShrink: 0, maxWidth: "60%", marginLeft: "auto" }}>{statusLabel}</Text>}
@@ -277,11 +381,13 @@ function Directory(props: PluginScreenProps) {
             { label: t("cloneTeam"), icon: "Copy", disabled: !canOpen || locked, onPress: () => viewTeam(team, true) },
             ended && { label: t("directoryInspect"), icon: "SearchCheck", disabled: locked, onPress: () => void run(async () => {
               setInspection(null);
-              const result = await inspect({ hostId, id: team.id });
+              if (!route || route !== getTeamRoute(hostId)) return setRouteError(true);
+              const result = await route.inspect({ hostId, id: team.id });
+              if (route !== getTeamRoute(hostId)) return;
               if (result.status !== "ready") throw new Error("Inspection failed");
-              setInspection({ id: team.id, revision: team.revision, states: Object.fromEntries(result.worktrees.map(tree => [inspectionKey(tree.kind, tree.id), tree])) });
+              setInspection({ route, hostId, id: team.id, revision: team.revision, states: Object.fromEntries(result.worktrees.map(tree => [inspectionKey(tree.kind, tree.id), tree])) });
             }) },
-            ended && { label: t("directoryDelete"), icon: "Trash2", danger: true, disabled: locked, onPress: () => setConfirmation({ team }) },
+            ended && { label: t("directoryDelete"), icon: "Trash2", danger: true, disabled: locked, onPress: () => confirm() },
           ]} />}
         </View>
         {/* Worktree cleanup: only for an ended team someone asked to inspect. */}
@@ -289,28 +395,100 @@ function Directory(props: PluginScreenProps) {
           <Note p={p}>{t("directoryPrimary") + ": " + (evidence ? evidence.branch + " · " + t(evidence.status === "deleted" ? "worktreeDeleted" : "inspectionUnknown")
             : primary ? (primary.kind === "git" ? primary.branch ?? t("inspectionUnknown") : t("directoryNonGit"))
             : primaryRow?.branch ?? (team.workspaceId ? t("inspectionUnknown") : t("workspaceUnassigned"))) + (primaryRow ? " · " + t(inspectionLabels[primaryRow.state]) : "")}</Note>
-          {canClean(team, primaryRow) && <Action p={p} compact danger label={t(primaryRow.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked} onPress={() => setConfirmation({ team, worktree: primaryRow })} />}
+          {canClean(team, primaryRow) && <Action p={p} compact danger label={t(primaryRow.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked} onPress={() => confirm(primaryRow)} />}
           {!team.workspaceId && !team.worktrees.length && <Note p={p}>{t("noWorktrees")}</Note>}
           {team.worktrees.map(tree => {
             const row = states[inspectionKey("member", tree.id)];
             return <View key={tree.id} style={{ gap: SPACE.xs }}>
               <Note p={p}>{tree.branch + " · " + t(TEAM_WORKTREE_STATUS[tree.status]) + " · " + t(inspectionLabels[row?.state ?? "unknown"])}</Note>
               {canClean(team, row) && <Action p={p} compact danger label={t(row.state === "deleted" ? "directoryReconcile" : "directoryClean")} disabled={locked}
-                onPress={() => setConfirmation({ team, worktree: { ...row, branch: tree.branch, path: tree.path ?? undefined } })} />}
+                onPress={() => confirm({ ...row, branch: tree.branch, path: tree.path ?? undefined })} />}
             </View>;
           })}
         </View>}
       </View>;
   };
+  const statusKeys = { loading: "loadingTeams", offline: "hostOffline", "not-installed": "hostNotInstalled",
+    unavailable: "hostUnavailable", error: "teamsLoadFailed" } as const;
+  const chooseTarget = (host?: TeamHost) => {
+    const route = host && getTeamRoute(host.hostId);
+    setProjectQuery("");
+    setProjectId("");
+    setTarget(host && route ? { hostId: host.hostId, route } : null);
+    setRouteError(!!host && !route);
+    if (!grouped && host) {
+      const local = options.filter(option => option.hostId === host.hostId);
+      setProjectId((props.host.id === host.hostId && props.params.projectId) || (local.length === 1 ? local[0].id : ""));
+    }
+  };
+  const hostPicker = (mode: "filter" | "create") => {
+    const creation = mode === "create";
+    const title = creation ? t("chooseHost") : sidebar("hostFilterTitle");
+    const current = creation ? hosts.find(h => h.hostId === target?.hostId) : selected;
+    const value = current ? labelOf(current) : creation ? title : all;
+    const expanded = picker === mode;
+    const toggle = (open: boolean) => { setHostQuery(""); setPicker(open ? mode : null); };
+    const needle = hostQuery.trim().toLocaleLowerCase();
+    const choices = !expanded ? [] : (creation ? hosts : [undefined, ...hosts]).filter(host =>
+      (host ? labelOf(host) : all).toLocaleLowerCase().includes(needle));
+    const list = expanded && <View style={{ gap: SPACE.sm, flexShrink: 1 }}>
+      <TextInput accessibilityLabel={t("directoryHostSearch")} placeholder={t("directoryHostSearch")}
+        placeholderTextColor={p.muted} value={hostQuery} onChangeText={setHostQuery}
+        style={{ ...TYPE.body, color: p.foreground, backgroundColor: p.hover, minHeight: TOUCH_TARGET,
+          paddingHorizontal: SPACE.md, borderRadius: RADIUS.md, borderColor: p.guide, borderWidth: 1 }} />
+      <ScrollView style={{ maxHeight: creation ? 200 : 320, flexGrow: 0, flexShrink: 1 }}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={title}>
+          {choices.map(host => {
+            const label = host ? labelOf(host) : all;
+            const checked = current?.hostId === host?.hostId;
+            const disabled = creation ? host?.status !== "ready" : host?.status === "offline";
+            const reason = host && host.status !== "ready" ? t(statusKeys[host.status]) : "";
+            return <Pressable key={JSON.stringify(host?.hostId ?? null)} accessibilityRole="radio"
+              accessibilityLabel={[label, reason].filter(Boolean).join(" · ")}
+              aria-checked={checked} accessibilityState={{ checked, disabled }} disabled={disabled} onPress={() => {
+                toggle(false);
+                if (creation) return chooseTarget(host);
+                select(host?.hostId ?? null);
+                setInspection(null); setRouteError(false); setError(false);
+              }} style={({ pressed }) => ({ minHeight: TOUCH_TARGET, flexDirection: "row", alignItems: "center",
+                gap: SPACE.sm, padding: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: pressed || checked ? p.hover : "transparent" })}>
+              <Icon name="Server" size={15} color={checked ? p.running : p.muted} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ ...TYPE.control, color: disabled ? p.muted : p.foreground }}>{label}</Text>
+                {!!reason && <Text style={{ ...TYPE.meta, color: p.muted }}>{reason}</Text>}
+              </View>
+              {checked && <Icon name="Check" size={15} color={p.running} />}
+            </Pressable>;
+          })}
+          {!choices.length && <Note p={p}>{t("directoryHostEmpty")}</Note>}
+        </View>
+      </ScrollView>
+    </View>;
+    return <View style={{ gap: SPACE.sm, minWidth: 0, flexShrink: 1, maxWidth: creation ? "100%" : 280 }}>
+      <Pressable testID={"directory-host-" + mode} accessibilityRole="button" accessibilityLabel={value === title ? title : title + " · " + value}
+        aria-expanded={expanded} accessibilityState={{ expanded }} onPress={() => toggle(!expanded)}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minHeight: TOUCH_TARGET,
+          paddingHorizontal: SPACE.md, borderRadius: RADIUS.md, borderWidth: 1, borderColor: expanded ? p.running : p.guide,
+          backgroundColor: pressed ? p.pressed : p.hover })}>
+        <Icon name="Server" size={15} color={p.muted} />
+        <Text numberOfLines={1} style={{ ...TYPE.control, color: p.foreground, flexShrink: 1 }}>{value}</Text>
+        <Icon name="ChevronDown" size={14} color={p.muted} />
+      </Pressable>
+      {creation ? list : <Modal title={title} open={expanded} onOpenChange={toggle}><Modal.Content>{list}</Modal.Content></Modal>}
+    </View>;
+  };
+  const canCreate = !!target && targetReady && !!projectOf(target.hostId, projectId) && visibleProjects.some(option => option.id === projectId);
   return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: 920, width: "100%", alignSelf: "center" }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
         <Text accessibilityRole="header" style={{ color: p.foreground, ...(compact ? TYPE.title : TYPE.display) }}>{t("agentTeam")}</Text>
-        {records.status === "ready" && !rows.length && <Note p={p}>{t("directoryIntro")}</Note>}
+        {ready.length > 0 && ready.length === scoped.length && !rows.length && <Note p={p}>{t("directoryIntro")}</Note>}
       </View>
-      <Action p={p} primary label={t("newTeam")} onPress={() => { setProjectQuery(""); setCreating(true); }} disabled={locked} />
+      {multiple && hostPicker("filter")}
+      <Action p={p} primary label={t("newTeam")} onPress={() => { setPicker(null); chooseTarget(grouped ? undefined : ready[0]); setCreating(true); }} disabled={locked} />
     </View>
-    {filter !== "ended" && <DirectorySummary totals={totals} p={p} waitingOnly={waitingOnly} onWaitingOnly={setWaitingOnly} />}
+    {routeError && <Note p={p} error>{t("scopeUnavailable")}</Note>}
+    {(ready.length > 0 || rows.length > 0) && filter !== "ended" && <DirectorySummary totals={totals} p={p} waitingOnly={waitingOnly} onWaitingOnly={setWaitingOnly} />}
     <View style={{ gap: SPACE.sm }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm, borderBottomWidth: 1, borderBottomColor: p.guide }}>
         {tabs}
@@ -321,42 +499,53 @@ function Directory(props: PluginScreenProps) {
       </View>
       {compact && search}
     </View>
-    {records.status === "loading" && <Note p={p}>{t("loadingTeams")}</Note>}
-    {records.status === "error" && <Note p={p} error>{t("teamsLoadFailed")}</Note>}
-    {(records.stream === "error" || records.stream === "closed") && <Note p={p}>{t("updatesUnavailable")}</Note>}
     {error && <Note p={p} error>{t("operationFailed")}</Note>}
-    {(records.status === "error" || records.stream === "error" || records.stream === "closed") && <Action p={p} compact label={t("refreshTeams")} onPress={() => void records.refresh()} disabled={busy} />}
-    {records.status === "ready" && !visible.length && <View style={{ alignItems: "center", paddingVertical: SPACE.xl, gap: SPACE.sm }}>
-      <Text style={{ color: p.muted, textAlign: "center", ...TYPE.body }}>{t(query.trim() ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Text>
-      {query.trim() ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
-    </View>}
-    {visible.length > 0 && filter === "ended" && <View accessibilityRole="list" style={{ borderTopWidth: 1, borderTopColor: p.guide }}>
-      {visible.map(renderRow)}
-    </View>}
-    {/* List view: the cards, each with its project's color. */}
-    {visible.length > 0 && filter !== "ended" && dirView === "list" && <View accessibilityRole="list" style={{ gap: SPACE.md }}>
-      {visible.map(renderRow)}
-    </View>}
-    {/* The project cards show setup progress before the session map, which needs a lead to draw. */}
-    {visible.length > 0 && filter !== "ended" && dirView === "map" && (() => {
+    {!hosts.length && <Note p={p} error>{t("hostUnavailable")}</Note>}
+    {scoped.map(host => {
+      const hostRows = visible.filter(row => row.hostId === host.hostId);
+      const groups = projectGroups.filter(group => group.hostId === host.hostId);
+      const section = (content: ReactNode) => <View key={host.hostId} testID="directory-host-section"
+        style={grouped ? { borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, overflow: "hidden" } : undefined}>
+        {grouped && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, padding: SPACE.md,
+          backgroundColor: p.hover, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+          <Icon name={host.status === "offline" ? "ServerOff" : "Server"} size={18} color={p.muted} />
+          <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.heading }}>{labelOf(host)}</Text>
+          {!!hostRows.length && <Text style={{ ...TYPE.control, color: p.muted }}>{hostRows.length}</Text>}
+        </View>}
+        <View style={{ gap: SPACE.lg, padding: grouped ? compact ? SPACE.sm : SPACE.lg : 0 }}>
+          {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
+          {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
+          {content}
+        </View>
+      </View>;
+      if (!hostRows.length) return section(<>
+        {host.status === "ready" && <Note p={p}>{t(query.trim() || waitingOnly && filter !== "ended" ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Note>}
+        {query.trim() && !visible.length && host === scoped[0] ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
+      </>);
+      if (filter === "ended" || dirView === "list") return section(groups.map(group =>
+        <View key={group.key} accessibilityRole="list" style={{ gap: SPACE.sm }}>
+          {grouped && <Text style={{ color: p.muted, ...TYPE.control }}>{group.name || t("directoryProjectUnavailable")}</Text>}
+          {group.rows.map(renderRow)}
+        </View>));
       const counts = (group: typeof projectGroups[number]) => ({
         running: group.rows.reduce((n, row) => n + row.running, 0),
         waiting: group.rows.reduce((n, row) => n + row.waiting, 0),
       });
-      const regionItems = projectGroups.flatMap(group => group.items.map(item => ({ ...item, region: group.key })));
-      const groupOf = (key: string) => projectGroups.find(group => group.key === key);
-      return <View style={{ gap: SPACE.xl }}>
-        {projectGroups.map(group => (
+      const regionItems = groups.flatMap(group => group.items.map(item => ({ ...item, region: group.key })));
+      const groupOf = (key: string) => groups.find(group => group.key === key);
+      return section(<>
+        {/* Keep the overview compact. Standalone conversations open directly from the map. */}
+        {groups.filter(group => group.rows.some(row => !row.session)).map(group => (
           <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p}>
-            {group.rows.map(row => {
+            {group.rows.filter(row => !row.session).map(row => {
               const creation = row.team ? teamCreationStatus(row.team) : null;
               const activity = row.activity ? TEAM_ACTIVITY[row.activity] : null;
               const created = row.team?.status === "active";
               const status = creation?.label ?? (created ? "statusCreated" : activity?.label ?? "statusDraft");
               const activityLabel = created && row.activity !== "idle" && row.activity !== "reply" && activity ? t(activity.label) : undefined;
               const tone = created ? p.success : activity ? p[activity.tone] : p.muted;
-              const own = group.items.filter(item => item.team.id === row.id);
-              return <TeamDirectoryCard key={row.id} name={row.name} statusLabel={t(status)} tone={tone} icon={created ? "CircleCheck" : undefined}
+              const own = group.items.filter(item => item.team.id === row.id && item.team.kind === (row.auto ? "auto" : "team"));
+              return <TeamDirectoryCard key={row.key} name={row.name} statusLabel={t(status)} tone={tone} icon={created ? "CircleCheck" : undefined}
                 activityLabel={activityLabel} waiting={row.waiting} members={own.filter(item => !item.waiting && !item.historical).length}
                 providers={<ProviderStack counts={providerCounts(own)} p={p} />}
                 generating={creation?.activity === "generating"} animate={allowed} compact={compact} p={p}
@@ -385,22 +574,25 @@ function Directory(props: PluginScreenProps) {
                 </>;
               },
             }}
-            accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} /> : null}
+            accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} />
+              : item.team.kind === "session" ? <Icon name="MessageSquare" size={13} color={p.muted} /> : null}
             onOpen={node => {
               const owner = projectMapTeamOf(node);
-              const row = owner && visible.find(candidate => candidate.id === owner.id);
+              const row = owner && hostRows.find(candidate => candidate.id === owner.id && (candidate.session ? "session" : candidate.auto ? "auto" : "team") === owner.kind);
               if (row && !busy) openRow(row);
             }} />
         </View>}
-      </View>;
-    })()}
+      </>);
+    })}
     <Modal title={t("newTeam")} open={creating} onOpenChange={setCreating}>
       <Modal.Content>
-        <Note p={p}>{t("directoryChooseProject")}</Note>
-        {options.length > 6 && <Field p={p} label={t("directoryProjectSearch")} value={projectQuery} onChange={setProjectQuery} />}
+        {grouped ? hostPicker("create") : multiple && selected ? heading(labelOf(selected)) : null}
+        {(routeError || target && !targetReady) && <Note p={p} error>{t("scopeUnavailable")}</Note>}
+        {targetReady && <Note p={p}>{t("directoryChooseProject")}</Note>}
+        {targetProjects.length > 6 && <Field p={p} label={t("directoryProjectSearch")} value={projectQuery} onChange={setProjectQuery} />}
         <ScrollView style={{ maxHeight: 320, flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 8 }}>
           <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-          {visibleProjects.map(option => <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ checked: option.id === projectId }} accessibilityLabel={distinctName(option)} onPress={() => setProjectId(option.id)}
+          {visibleProjects.map(option => <Pressable key={option.id} accessibilityRole="radio" aria-checked={option.id === projectId} accessibilityState={{ checked: option.id === projectId }} accessibilityLabel={distinctName(option)} onPress={() => setProjectId(option.id)}
             style={({ pressed }) => ({ flexDirection: "row", gap: 12, alignItems: "center", padding: 12, minHeight: 48, borderWidth: 1, borderColor: option.id === projectId ? p.running : p.guide, backgroundColor: pressed || option.id === projectId ? p.hover : p.background, borderRadius: 10 })}>
             <Icon name={option.id === projectId ? "CheckCircle2" : "Folder"} size={18} color={option.id === projectId ? p.running : p.muted} />
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -410,16 +602,19 @@ function Directory(props: PluginScreenProps) {
           </Pressable>)}
           </View>
         </ScrollView>
-        {!options.length && <Note p={p}>{t("scopeUnavailable")}</Note>}
+        {targetReady && !targetProjects.length && <Note p={p}>{t("scopeUnavailable")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>
           <Action p={p} label={t("cancel")} onPress={() => setCreating(false)} />
-          <Action p={p} primary label={t("createTeam")} disabled={!visibleProjects.some(option => option.id === projectId)} onPress={() => { setCreating(false); openTeamScreen(hostId, projectId); }} />
+          <Action p={p} primary label={t("createTeam")} disabled={!canCreate} onPress={() => {
+            if (!target || !canCreate || getTeamRoute(target.hostId) !== target.route) return setRouteError(true);
+            open(target.hostId, projectId);
+          }} />
         </View>
       </Modal.Content>
     </Modal>
     <Modal title={t(confirmLabel)} open={!!confirmation} onOpenChange={open => { if (!open && !busyRef.current) setConfirmation(null); }}>
       <Modal.Content>
-        {confirmation && heading(confirmation.team.composition.name)}
+        {confirmation && heading([confirmedHost && multiple && labelOf(confirmedHost), confirmation.team.composition.name].filter(Boolean).join(" · "))}
         {confirmation?.worktree && <Note p={p}>{[confirmation.worktree.branch, confirmation.worktree.path].filter(Boolean).join(" · ") || t("inspectionUnknown")}</Note>}
         <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
         {!confirmValid && <Note p={p} error>{t("conflict")}</Note>}

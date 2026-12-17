@@ -1,0 +1,191 @@
+import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
+import type { z } from "zod";
+import { projectWorktrees } from "../../shared/project-rpc";
+import { sidebarSubagents } from "../../shared/subagents/rpc";
+import type { TeamRecord } from "../../shared/team/model";
+import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord } from "../../shared/team/operations-rpc";
+import { teamSnapshots } from "../../shared/team/rpc";
+import type { SubagentEvent } from "../subagent-rows-logic";
+
+type Call<C extends { input: z.ZodType; output: z.ZodType }> =
+  (params: z.input<C["input"]>) => Promise<z.output<C["output"]>>;
+
+export interface TeamHost {
+  hostId: string;
+  label: string;
+  status: "ready" | "loading" | "error" | "offline" | "unavailable" | "not-installed";
+  records: readonly TeamRecord[];
+}
+
+export interface TeamRoute {
+  open(params: Record<string, string>): void;
+  inspect: Call<typeof inspectTeamWorktrees>;
+  clean: Call<typeof cleanTeamWorktree>;
+  remove: Call<typeof deleteTeamRecord>;
+  refresh(): void;
+  observeSubagents(receive: (event: SubagentEvent) => void, lost: () => void): PluginSubscriptionHandle;
+}
+
+// One installation owns one transport. Never export an SDK client, query cache or generic RPC
+// dispatcher. Routes close over the verified installation and can only operate on their own host.
+interface Source {
+  route: TeamRoute;
+  setOnline(online: boolean): void;
+  dispose(): void;
+  state: Pick<TeamHost, "status" | "records">;
+}
+const retryMs = 10_000;
+
+export function createHostRegistry() {
+  const sources = new Map<string, Source>();
+  const listeners = new Set<() => void>();
+  let revision = 0;
+  function notify() {
+    revision++;
+    for (const listener of listeners) listener();
+  }
+
+  function attach(client: PluginClientContext, hostId: string) {
+    let generation = 0;
+    let stream: PluginSubscriptionHandle | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let online = false;
+    const current = () => sources.get(hostId) === source;
+    function reset() {
+      generation++;
+      clearTimeout(retry);
+      void stream?.release().catch(() => {});
+      stream = undefined;
+    }
+    function connect() {
+      if (!current() || !online) return;
+      reset();
+      const attempt = generation;
+      const active = () => current() && generation === attempt;
+      function fail() {
+        if (!active()) return;
+        reset();
+        source.state = { status: "error", records: [] };
+        retry = setTimeout(connect, retryMs);
+        notify();
+      }
+      source.state = { status: "loading", records: [] };
+      notify();
+      // teamSnapshots starts with a complete, serialized snapshot. One stream replaces a
+      // racing list + subscribe pair. Reconnect and refresh invalidate old callbacks first.
+      retry = setTimeout(fail, 30_000);
+      try {
+        const handle = client.subscribe(teamSnapshots, { hostId }, result => {
+          if (!active()) return;
+          if (result.status !== "ready" || result.collection.hostId !== hostId ||
+              result.collection.teams.some(team => team.hostId !== hostId)) return fail();
+          clearTimeout(retry);
+          source.state = { status: "ready", records: result.collection.teams };
+          notify();
+        }, { onClosed: fail });
+        void handle.ready.catch(fail);
+        if (active()) stream = handle;
+        else void handle.release().catch(() => {});
+      } catch { fail(); }
+    }
+    // A confirmation or creation dialog holding an old route must not unlock after reconnect.
+    function makeRoute(): TeamRoute {
+      const valid = () => current() && online && source.route === route;
+      function check(target: string) {
+        if (target !== hostId || !valid() || source.state.status !== "ready") {
+          throw new Error("Team host unavailable or mismatched");
+        }
+      }
+      const route: TeamRoute = {
+        open(params) {
+          check(params.hostId);
+          client.openScreen({ screenId: "team-create", params });
+        },
+        async inspect(input) { check(input.hostId); return client.rpc(inspectTeamWorktrees, input); },
+        async clean(input) { check(input.hostId); return client.rpc(cleanTeamWorktree, input); },
+        async remove(input) { check(input.hostId); return client.rpc(deleteTeamRecord, input); },
+        refresh() { if (valid()) connect(); },
+        observeSubagents(receive, lost) {
+          check(hostId);
+          return client.subscribe(sidebarSubagents, {}, event => {
+            if (valid()) receive(event);
+          }, { onClosed: lost });
+        },
+      };
+      return route;
+    }
+    const source: Source = {
+      state: { status: "offline", records: [] },
+      route: makeRoute(),
+      setOnline(next) {
+        if (online === next) return;
+        online = next;
+        if (online) connect();
+        else {
+          reset();
+          source.route = makeRoute();
+          source.state = { status: "offline", records: [] };
+          notify();
+        }
+      },
+      dispose() {
+        reset();
+        if (current()) {
+          sources.delete(hostId);
+          notify();
+        }
+      },
+    };
+    sources.get(hostId)?.dispose();
+    sources.set(hostId, source);
+    notify();
+    return source.dispose;
+  }
+
+  function install(client: PluginClientContext) {
+    let removed = false;
+    let detach: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function identify() {
+      try {
+        const { hostId } = await client.rpc(projectWorktrees, { cwds: [] });
+        if (removed) return;
+        if (hostId) {
+          detach = attach(client, hostId);
+          return;
+        }
+      } catch { /* Connection may be coming up. Never infer a route from app selection. */ }
+      if (!removed) timer = setTimeout(identify, retryMs);
+    }
+    void identify();
+    return () => {
+      removed = true;
+      clearTimeout(timer);
+      detach?.();
+    };
+  }
+
+  return {
+    install,
+    selection: null as string | null,
+    read: () => revision,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setOnline(ids: ReadonlySet<string>) {
+      for (const [id, source] of sources) source.setOnline(ids.has(id));
+    },
+    route(hostId: string) {
+      const source = sources.get(hostId);
+      return source && source.state.status !== "offline" ? source.route : null;
+    },
+    snapshot(hostId: string, label: string, online: boolean): TeamHost {
+      if (!online) return { hostId, label, status: "offline", records: [] };
+      const state = sources.get(hostId)?.state;
+      if (!state) return { hostId, label, status: "unavailable", records: [] };
+      if (state.status === "offline") return { hostId, label, status: "loading", records: [] };
+      return { hostId, label, ...state };
+    },
+  };
+}

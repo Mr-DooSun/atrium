@@ -135,3 +135,35 @@ export function sidebarTeamCounts(records: readonly TeamRecord[], hostId: string
   counts.waiting += agents.filter(agent => agent.status === "blocked").length;
   return counts;
 }
+
+/** Team-only actions and the agent finishes already represented by them on one host. */
+export function teamAttention(records: readonly TeamRecord[], hostId: string) {
+  const byId = new Map<string, TeamRecord>();
+  for (const team of records) {
+    if (team.hostId !== hostId) continue;
+    const previous = byId.get(team.id);
+    if (!previous || previous.revision <= team.revision) byId.set(team.id, team);
+  }
+
+  const excludedSessions = new Set<string>();
+  const representedFinishes = new Set<string>();
+  let approvals = 0;
+  let reports = 0;
+  for (const team of byId.values()) {
+    if (team.status === "closed" || team.status === "cancelled") {
+      for (const session of [team.planner, team.leader, ...team.previousLeaders, ...team.members]) {
+        if (session?.agentId) excludedSessions.add(session.agentId);
+      }
+      continue;
+    }
+    if (proposalState(team) === "proposalReady") {
+      approvals++;
+      if (team.planner?.agentId) representedFinishes.add(team.planner.agentId);
+    }
+    if (team.status === "completion-pending" && !completionActivity(team)) {
+      reports++;
+      if (team.leader?.agentId) representedFinishes.add(team.leader.agentId);
+    }
+  }
+  return { approvals, reports, excludedSessions, representedFinishes };
+}

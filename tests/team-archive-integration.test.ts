@@ -30,7 +30,7 @@ interface HarnessOptions {
 function harness(options: HarnessOptions = {}) {
   const { react, mount } = createReact();
   const calls: unknown[][] = [];
-  const remote = loadClient<{ remoteArchiveIsOrdinary(target: unknown): Promise<boolean> }>("client/team/remote-archive.ts", [], {
+  const remote = loadClient<{ checkRemoteArchive: typeof import("../client/team/remote-archive").checkRemoteArchive }>("client/team/remote-archive.ts", [], {
     modules: {
       "../../shared/team/archive-rpc": { hasTeamOwnershipHint },
       "@getpaseo/plugin/client": { getPaseoClient: () => ({
@@ -243,4 +243,77 @@ test("remote workspace with no current occupants or failed raw lookup cannot fal
     assert.deepEqual(operations(h.calls), []);
     assert.equal(h.state.tree().confirmHidden, true);
   }
+});
+
+const standalone: ArchiveTarget = {
+  kind: "workspace", ref: workspace, rootAgent: null, worktree: false, hasChanges: false,
+  emptied: { refs: [], worktrees: 0 },
+};
+const rawLocal = {
+  id: workspace.id, title: "Aiur", workspaceKind: "local_checkout", workspaceDirectory: "/tmp/tool-aiur",
+  projectRootPath: "/tmp/tool-aiur", metadata: {}, status: "done",
+};
+
+test("an existing standalone checkout archives only the workspace after two host-specific checks", async () => {
+  for (const kind of ["directory", "local_checkout"]) {
+    const h = harness({ target: standalone, ownHost: "different", remoteWorkspace: () => ({ ...rawLocal, workspaceKind: kind }) });
+    await h.begin();
+    assert.equal(h.state.tree().confirmHidden, false);
+    await h.confirm();
+    assert.deepEqual(h.calls.filter(c => c[0] === "remote refresh"), [["remote refresh", workspace.id], ["remote refresh", workspace.id]]);
+    assert.deepEqual(operations(h.calls), [["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+  }
+});
+
+test("an empty workspace preview never authorizes archiving a session that appeared afterwards", async () => {
+  const rawAgents: NonNullable<HarnessOptions["rawAgents"]> = [];
+  const h = harness({ target: standalone, ownHost: "different", rawAgents, remoteWorkspace: () => rawLocal });
+  await h.begin();
+  assert.equal(h.state.tree().confirmHidden, false);
+  rawAgents.push({ id: agent.id, workspaceId: workspace.id });
+  await h.confirm();
+  assert.equal(h.state.tree().error, "workspaceBarCheckFailed");
+  assert.deepEqual(operations(h.calls), []);
+
+  const changed = harness({ target: standalone, ownHost: "different", remoteWorkspace: () => rawLocal });
+  await changed.begin();
+  changed.state.update({ ...standalone, rootAgent: agent });
+  await changed.confirm();
+  assert.deepEqual(operations(changed.calls), []);
+});
+
+test("only a verified local root qualifies, and even archived team sessions block the empty fallback", async () => {
+  for (const change of [
+    { id: "different" }, { workspaceKind: "worktree", diffStat: { additions: 1 } },
+    { project: { checkout: { isPaseoOwnedWorktree: true } } }, { gitRuntime: { isPaseoOwnedWorktree: true } },
+    { background: true }, { workspaceDirectory: "/tmp/elsewhere" }, { status: "running" }, { status: "needs_input" },
+    { metadata: undefined }, { metadata: { "atrium.team.workspace": {} } },
+  ]) {
+    const h = harness({ target: standalone, ownHost: "different", remoteWorkspace: () => ({ ...rawLocal, ...change }) });
+    await h.begin(); await h.confirm();
+    assert.equal(h.state.tree().confirmHidden, true);
+    assert.deepEqual(operations(h.calls), []);
+  }
+  const h = harness({ target: standalone, ownHost: "different", remoteWorkspace: () => rawLocal,
+    rawAgents: [{ id: agent.id, workspaceId: workspace.id, labels: { "atrium.team-id": "owner" }, archivedAt: "2026-12-01" }] });
+  await h.begin(); await h.confirm();
+  assert.equal(h.state.tree().error, "archiveUnavailable");
+  assert.deepEqual(operations(h.calls), []);
+});
+
+test("unknown host and owner RPC failure do not misdirect a standalone row to team management", async () => {
+  for (const options of [{ ownHost: null }, { preview: () => { throw Error("RPC unavailable"); } },
+    { ownHost: "different", remoteWorkspace: () => null }]) {
+    const h = harness({ ...options, target: standalone });
+    await h.begin(); await h.confirm();
+    assert.equal(h.state.tree().error, "workspaceBarCheckFailed");
+    assert.deepEqual(operations(h.calls), []);
+  }
+});
+
+test("an empty remote worktree stays protected with specific guidance even if the diff is missing", async () => {
+  const h = harness({ target: { ...standalone, worktree: true }, ownHost: "different" });
+  await h.begin(); await h.confirm();
+  assert.equal(h.state.tree().error, "workspaceBarRemoteWorktree");
+  assert.deepEqual(operations(h.calls), []);
 });

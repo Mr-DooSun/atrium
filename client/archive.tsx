@@ -6,11 +6,11 @@ import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { useOwnHost } from "./own-host";
-import { remoteArchiveIsOrdinary } from "./team/remote-archive";
+import { checkRemoteArchive } from "./team/remote-archive";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
-  busy: "archiveBlockedBusy", "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
-  "historical-session": "archiveBlockedHistorical", ambiguous: "archiveBlockedAmbiguous", unavailable: "archiveUnavailable",
+  "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
+  "historical-session": "archiveBlockedHistorical", ambiguous: "archiveBlockedAmbiguous",
 } as const;
 type TeamArchiveTarget = { kind: "team"; ref: { hostId: string; id: string }; emptied: EmptiedWorkspaces };
 
@@ -55,7 +55,7 @@ export interface ArchiveState {
 
 /**
  * Archive is two steps: the row first asks, then archives. Paseo's own sidebar confirms risky
- * worktree archives because the host removes the worktree, uncommitted work included; here
+ * worktree archives because the host may remove the working folder; here
  * every archive asks, and the question says what goes with it.
  */
 export function useArchive(
@@ -97,7 +97,13 @@ export function useArchive(
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const key = target ? JSON.stringify([target.ref.hostId, target.kind, target.ref.id]) : "";
+  const emptyWorkspace = target?.kind === "workspace" && !target.rootAgent;
+  const emptyLocal = emptyWorkspace && !target.worktree && !target.emptied.refs.length;
+  const key = target ? JSON.stringify([target.ref.hostId, target.kind, target.ref.id,
+    target.kind === "workspace" && [target.rootAgent?.id, target.worktree, target.hasChanges, emptyLocal]]) : "";
+  const unavailable = t("workspaceBarCheckFailed");
+  const remoteError = useCallback((reason: Awaited<ReturnType<typeof checkRemoteArchive>>) =>
+    reason === "team" ? tt("archiveUnavailable") : reason === "busy" ? tt("archiveBlockedBusy") : unavailable, [tt, unavailable]);
   const currentKey = useRef(key);
   currentKey.current = key;
   const previewKey = useRef("");
@@ -109,15 +115,18 @@ export function useArchive(
     setConfirming(true); setPlan(null); setRemoteOrdinary(false); setError(null);
     setPreviewPending(false);
     if (ownHost !== scope.hostId) {
-      if (!ownHost || evidence || scope.kind === "team" || (target?.kind === "workspace" && !target.rootAgent)) {
-        setError(tt("archiveUnavailable")); return;
+      if (!ownHost || (emptyWorkspace && !emptyLocal) || evidence || scope.kind === "team") {
+        setError(evidence || scope.kind === "team" ? tt("archiveUnavailable")
+          : ownHost && emptyWorkspace && target.worktree ? t("workspaceBarRemoteWorktree") : unavailable);
+        return;
       }
       setPreviewPending(true);
-      const ordinary = await remoteArchiveIsOrdinary(scope);
-      if (attempt !== generation.current || key !== currentKey.current) return;
+      const result = await checkRemoteArchive(scope, emptyLocal);
+      if (attempt !== generation.current) return;
       setPreviewPending(false);
-      if (ordinary) setRemoteOrdinary(true);
-      else setError(tt("archiveUnavailable"));
+      if (key !== currentKey.current) return;
+      if (result === "ordinary") setRemoteOrdinary(true);
+      else setError(remoteError(result));
       return;
     }
     setPreviewPending(true);
@@ -125,9 +134,9 @@ export function useArchive(
       const result = await preview(scope);
       if (attempt !== generation.current || key !== currentKey.current) return;
       if (result.status === "ready") setPlan(result.plan);
-      else setError(tt("archiveUnavailable"));
+      else setError(unavailable);
     } catch {
-      if (attempt === generation.current) setError(tt("archiveUnavailable"));
+      if (attempt === generation.current) setError(unavailable);
     } finally {
       if (attempt === generation.current) setPreviewPending(false);
     }
@@ -148,7 +157,7 @@ export function useArchive(
     try {
       setError(null);
       if (plan) {
-        if (ownHost !== scope.hostId) throw new Error(tt("archiveUnavailable"));
+        if (ownHost !== scope.hostId) throw new Error(unavailable);
         let approved = plan;
         if (consent) {
           // Re-check with consent: the sessions may have changed since the dialog opened.
@@ -173,13 +182,20 @@ export function useArchive(
           return;
         }
         if (result.status !== "ordinary" || plan.kind !== "ordinary" || evidence) {
-          setError(tt("archiveUnavailable")); setPlan(null);
+          setError(evidence || plan.kind !== "ordinary" ? tt("archiveUnavailable") : unavailable); setPlan(null);
           return;
         }
-      } else if (!remoteOrdinary || !ownHost || ownHost === scope.hostId || evidence || !await remoteArchiveIsOrdinary(scope)) {
-        setError(tt("archiveUnavailable")); setRemoteOrdinary(false); return;
+      } else {
+        const result = evidence ? "team" : !remoteOrdinary || !ownHost || ownHost === scope.hostId
+          ? "unavailable" : await checkRemoteArchive(scope, emptyLocal);
+        if (result !== "ordinary") {
+          setError(remoteError(result)); setRemoteOrdinary(false); return;
+        }
       }
       if (target.kind === "team") return;
+      if (key !== currentKey.current) {
+        setError(unavailable); setPlan(null); setRemoteOrdinary(false); return;
+      }
       ordinaryStarted = true;
       if (agent) {
         await paseo.agents.ref(agent).archive();
@@ -210,20 +226,21 @@ export function useArchive(
       if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
       else toast.show(t("archiveDone"));
     } catch (error: unknown) {
-      if (!ordinaryStarted) { setError(tt("archiveUnavailable")); setPlan(null); }
-      toast.error(ordinaryStarted && error instanceof Error ? error.message : !ordinaryStarted ? tt("archiveUnavailable") : t("archiveFailed"));
+      if (!ordinaryStarted) { setError(unavailable); setPlan(null); }
+      toast.error(ordinaryStarted && error instanceof Error ? error.message : !ordinaryStarted ? unavailable : t("archiveFailed"));
     } finally {
       inFlight.current = false;
       setPending(false);
       if (ordinaryStarted) setConfirming(false);
     }
     if (archived && project) openProject(project);
-  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, consent, extraIds, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key]);
+  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, consent, extraIds, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError]);
 
   return {
     confirming,
     pending,
-    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, error, remoteOrdinary,
+    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, remoteOrdinary,
+    error: confirming && previewKey.current !== key ? unavailable : error,
     confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (!!plan?.blockedReason && !consent),
     confirm,
   };
@@ -293,7 +310,9 @@ export function ArchiveModal({
     // Say what is in the way and the one thing to do about it (standards: cause + one action).
     warning = tt("archiveDescendantsConsent", { n: extras.length });
   } else if (state.plan?.blockedReason) {
-    warning = tt("archiveUnavailable") + " · " + tt(archiveBlockText[state.plan.blockedReason]);
+    const reason = state.plan.blockedReason;
+    warning = reason === "busy" ? tt("archiveBlockedBusy") : reason === "unavailable" ? t("workspaceBarCheckFailed")
+      : tt("archiveUnavailable") + " · " + tt(archiveBlockText[reason]);
   } else if (teamPlan) {
     warning = tt(teamPlan.kind === "close" ? "archiveTeamHint" : "archiveMemberHint", { n: teamPlan.agentIds.length + (teamPlan.extraAgentIds?.length ?? 0) });
   } else if (state.error && state.confirmHidden) {
@@ -307,6 +326,9 @@ export function ArchiveModal({
     const parts: string[] = [];
     if (target.kind === "workspace" && target.worktree) {
       parts.push(t(target.hasChanges ? "archiveWorktreeChanges" : "archiveWorktree"));
+    }
+    if (target.kind === "workspace" && !target.worktree && !target.rootAgent && !descendants) {
+      parts.push(t("workspaceBarArchive"));
     }
     if (worktrees > 0 && !state.remoteOrdinary) parts.push(t("archiveAdditionalWorktrees", { n: worktrees }));
     if (descendants > 0) parts.push(t("archiveDescendants", { n: descendants }));

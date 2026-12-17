@@ -73,6 +73,12 @@ export function useHideProject(reference: ProjectRef): HideProjectState {
   };
 }
 
+export function useUnhideProject() {
+  const unhide = useRpc(unhideProject);
+  const applyHidden = useApplyHidden();
+  return async (entry: HiddenProject) => applyHidden((await unhide(entry)).hiddenProjects);
+}
+
 /** The confirmation: what hiding does and does not touch. */
 export function HideProjectModal({
   name,
@@ -156,8 +162,7 @@ export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]
 function HiddenProjectRow({ entry, host, p }: { entry: HiddenProject; host: string | null; p: Palette }) {
   const { t } = useTranslation(sidebarText);
   const toast = useToast();
-  const unhide = useRpc(unhideProject);
-  const applyHidden = useApplyHidden();
+  const unhide = useUnhideProject();
   const [pending, setPending] = useState(false);
   // The name, when the project is still on that host; it may have been removed in Paseo since.
   // The same group's ref feeds the tile, so the row needs no second query.
@@ -171,7 +176,6 @@ function HiddenProjectRow({ entry, host, p }: { entry: HiddenProject; host: stri
     if (pending) return;
     setPending(true);
     unhide({ projectId: entry.projectId, hostId: entry.hostId })
-      .then(({ hiddenProjects }) => applyHidden(hiddenProjects))
       .catch((error: unknown) => toast.error(error instanceof Error && error.message ? error.message : t("unhideFailed")))
       .finally(() => setPending(false));
   };

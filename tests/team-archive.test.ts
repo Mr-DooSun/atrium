@@ -105,3 +105,15 @@ test("sessions opened under team sessions: empty ones go along, used ones need c
   // Archived sessions under the team are not in the way.
   assert.deepEqual(plan("team", a.id, [a, b], [...base, under("old", leader, {archivedAt: stamp, lastUserMessageAt: stamp})]).extraAgentIds, []);
 });
+
+test("an empty local checkout needs an actual team reference on its own host for team archive", () => {
+  const standalone = { ...ws("checkout"), workspaceKind: "local_checkout", title: "Aiur", status: "done" } as Workspace;
+  const unrelated = [team("Aiur"), team("other", "remote", "checkout", true)];
+  const ordinary = plan("workspace", standalone.id, unrelated, [], [standalone]);
+  assert.equal(ordinary.kind, "ordinary");
+  assert.equal(ordinary.blockedReason, null);
+  assert.deepEqual(ordinary.agentIds, []);
+  const owner = team("owner", "local", standalone.id, true);
+  assert.equal(plan("workspace", standalone.id, [...unrelated, owner], [], [standalone]).kind, "close");
+  assert.equal(plan("workspace", standalone.id, [team("legacy", "local", standalone.id)], [], [standalone]).blockedReason, "shared-workspace");
+});

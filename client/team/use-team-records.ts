@@ -11,48 +11,45 @@ type RecordState = { hostId: string; status: "loading" | "ready" | "error"; reco
 export function useTeamRecords(hostId: string) {
   const list = useRpc(listTeams);
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<RecordState>({ hostId, status: "loading", records: [] });
-  const events = useRef(0);
-  const mounted = useRef(false);
-  const removed = useRef<{ hostId: string; ids: Set<string> }>({ hostId, ids: new Set() });
-  if (removed.current.hostId !== hostId) removed.current = { hostId, ids: new Set() };
-  const route = useRef(hostId);
-  route.current = hostId;
-  const accept = useCallback((result: TeamListResult) => {
-    if (route.current !== hostId) return;
-    if (result.status !== "ready" || result.collection.hostId !== hostId) {
-      setState((current) => ({ hostId, status: "error", records: current.hostId === hostId ? current.records : [] }));
+  // A new subscription is a distinct route even on A → B → A or a retry on A. Do not
+  // unlock changes with the previous route's ready state before the new snapshot arrives.
+  const route = useRef({ hostId, attempt, sequence: 0, removed: new Set<string>() });
+  if (route.current.hostId !== hostId || route.current.attempt !== attempt) {
+    route.current = { hostId, attempt, sequence: 0, removed: route.current.hostId === hostId ? route.current.removed : new Set() };
+  }
+  const generation = route.current;
+  const mounted = useRef(true);
+  const [state, setState] = useState<RecordState & { generation: typeof generation }>({ hostId, generation, status: "loading", records: [] });
+  const current = useCallback(() => mounted.current && route.current === generation, [generation]);
+  const accept = useCallback((result: TeamListResult | null) => {
+    if (!current()) return;
+    if (result?.status !== "ready" || result.collection.hostId !== hostId || result.collection.teams.some(team => team.hostId !== hostId)) {
+      setState(previous => ({ hostId, generation, status: "error", records: previous.hostId === hostId ? previous.records : [] }));
       return;
     }
     // Collections are complete snapshots, not deltas. Missing IDs are deleted records.
     // A deleted local ID also stays absent if an in-flight older snapshot arrives.
-    const incoming = result.collection.teams.filter(team => team.hostId === hostId && !removed.current.ids.has(team.id));
+    const incoming = result.collection.teams.filter(team => !generation.removed.has(team.id));
     const incomingIds = new Set(incoming.map(team => team.id));
-    setState(current => ({ hostId, status: "ready", records: mergeTeamRecords(
-      current.records.filter(team => incomingIds.has(team.id)), incoming, hostId,
+    setState(previous => ({ hostId, generation, status: "ready", records: mergeTeamRecords(
+      previous.records.filter(team => incomingIds.has(team.id)), incoming, hostId,
     ) }));
-  }, [hostId]);
+  }, [hostId, generation, current]);
   const receive = useCallback((result: TeamListResult) => {
-    if (route.current !== hostId) return;
-    events.current++;
+    generation.sequence++;
     accept(result);
-  }, [accept, hostId]);
+  }, [accept, generation]);
   const fetchRecords = useCallback(async () => {
-    const snapshotEvent = events.current;
-    try {
-      const result = await list({ hostId });
-      if (!mounted.current || route.current !== hostId) return;
-      // A snapshot delivered after this fetch began is newer authority for the loading/error state.
-      if (snapshotEvent !== events.current) return;
-      accept(result);
-    } catch {
-      if (mounted.current && route.current === hostId && snapshotEvent === events.current) {
-        setState((current) => ({ hostId, status: "error", records: current.hostId === hostId ? current.records : [] }));
-      }
-    }
-  }, [accept, hostId, list]);
+    if (!current()) return;
+    // A later refresh, subscription event or mutation supersedes this request, even on failure.
+    const request = ++generation.sequence;
+    let result: TeamListResult | null;
+    try { result = await list({ hostId }); } catch { result = null; }
+    if (request === generation.sequence) accept(result);
+  }, [accept, hostId, list, generation, current]);
   const stream = useSubscription(teamSnapshots, { hostId, reconnect: attempt }, receive);
-  const disconnected = stream.status === "closed" || stream.status === "error" || state.status === "error";
+  const status = state.generation === generation ? state.status : "loading";
+  const disconnected = stream.status === "closed" || stream.status === "error" || status === "error";
   // A terminal SDK subscription does not automatically reconnect. Retain the last known records
   // while we reopen it on a bounded interval; a new generation receives an authoritative snapshot.
   useEffect(() => {
@@ -61,25 +58,25 @@ export function useTeamRecords(hostId: string) {
     return () => clearTimeout(timer);
   }, [disconnected, attempt, hostId]);
   const refresh = useCallback(async () => {
+    if (!current()) return;
     if (disconnected) setAttempt(value => value + 1);
-    await fetchRecords();
-  }, [disconnected, fetchRecords]);
+    else await fetchRecords();
+  }, [disconnected, fetchRecords, current]);
   useEffect(() => {
     mounted.current = true;
     void fetchRecords();
     return () => { mounted.current = false; };
-  }, [fetchRecords]);
+  }, [hostId, list, generation]);
   const applyRecord = useCallback((team: TeamRecord) => {
-    if (team.hostId !== hostId || route.current !== hostId || removed.current.ids.has(team.id)) return;
-    events.current++;
-    setState((current) => ({ hostId, status: "ready", records: mergeTeamRecords(current.records, [team], hostId) }));
-  }, [hostId]);
+    if (!current() || team.hostId !== hostId || generation.removed.has(team.id)) return;
+    generation.sequence++;
+    setState(previous => ({ ...previous, records: mergeTeamRecords(previous.records, [team], hostId) }));
+  }, [hostId, generation, current]);
   const removeRecord = useCallback((id: string) => {
-    if (route.current !== hostId) return;
-    events.current++;
-    removed.current.ids.add(id);
-    setState(current => ({ ...current, records: current.records.filter(team => team.id !== id) }));
-  }, [hostId]);
-  const current: RecordState = state.hostId === hostId ? state : { hostId, status: "loading", records: [] };
-  return { ...current, stream: stream.status, refresh, applyRecord, removeRecord };
+    if (!current()) return;
+    generation.sequence++;
+    generation.removed.add(id);
+    setState(previous => ({ ...previous, records: previous.records.filter(team => team.id !== id) }));
+  }, [generation, current]);
+  return { hostId, status, records: state.hostId === hostId ? state.records : [], stream: stream.status, refresh, applyRecord, removeRecord };
 }

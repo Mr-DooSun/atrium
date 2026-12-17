@@ -219,12 +219,19 @@ export type SidebarProjectRow<T> =
   | { kind: "project"; project: T };
 
 /** Insert headers as siblings. Changing hosts never moves a project's subtree into another wrapper. */
-export function sidebarProjectRows<T>(items: readonly T[], hostOf: (item: T) => string | null, hostOrder: readonly string[]): SidebarProjectRow<T>[] {
+export function sidebarProjectRows<T>(
+  items: readonly T[],
+  hostOf: (item: T) => string | null,
+  hostOrder: readonly string[],
+  selectedHostId: string | null = null,
+): SidebarProjectRow<T>[] {
   const projectRows = (items: readonly T[]): SidebarProjectRow<T>[] =>
     items.map((project) => ({ kind: "project", project }));
   if (hostOrder.length <= 1 && items.length) return projectRows(items);
-  return hostProjectSections(items, hostOf, hostOrder).flatMap(({ hostId, items }): SidebarProjectRow<T>[] => [
-    ...(hostId === null ? [] : [{ kind: "host" as const, hostId, empty: items.length === 0 }]),
-    ...projectRows(items),
-  ]);
+  return hostProjectSections(items, hostOf, hostOrder)
+    .filter(({ hostId }) => selectedHostId === null || hostId === selectedHostId)
+    .flatMap(({ hostId, items }): SidebarProjectRow<T>[] => [
+      ...(hostId === null ? [] : [{ kind: "host" as const, hostId, empty: items.length === 0 }]),
+      ...projectRows(items),
+    ]);
 }
