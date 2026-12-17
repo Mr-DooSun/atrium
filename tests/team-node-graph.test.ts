@@ -497,3 +497,25 @@ test("on a free canvas the map can be dragged off centre, but some of it always 
   assert.equal(mapLogic.canvasFit(base, 800, 600).free, true);
   assert.equal(mapLogic.plainFit(base).free, false);
 });
+
+test("independent chats wrap inside each project after the team's tree without moving its edges", () => {
+  const items = [
+    { id: "lead", parentId: null, groupKey: null, status: "idle", region: "one" },
+    { id: "child", parentId: "lead", groupKey: null, status: "idle", region: "one" },
+    ...Array.from({ length: 7 }, (_, i) => ({ id: String(i), parentId: null, groupKey: null,
+      status: "idle", standalone: true, region: i < 6 ? "one" : "two" })),
+  ];
+  const nodes = mapLogic.groupMapItems(items);
+  const regionOf = (node: (typeof nodes)[number]) => (node.kind === "item" ? node.item : node.members[0]!).region;
+  const { layout, regions } = mapLogic.regionLayout(mapLogic.layoutMap(nodes, "right"), regionOf, 800);
+  const at = (id: string) => layout.placements.find(item => item.node.id === id)!;
+  assert.equal(at("0").y, at("3").y);
+  assert.ok(at("0").y > at("child").y + at("child").height);
+  assert.ok(at("3").x + at("3").width <= layout.width - mapLogic.MAP_REGION.pad);
+  assert.ok(at("4").y > at("0").y + at("0").height);
+  assert.equal(at("4").x, at("0").x);
+  assert.ok(at("6").y > regions[1]!.rect.y);
+  assert.equal(layout.edges.length, 1);
+  const narrow = mapLogic.regionLayout(mapLogic.layoutMap(nodes, "down"), regionOf, 340);
+  assert.equal(new Set(narrow.layout.placements.map(item => item.y)).size, items.length);
+});

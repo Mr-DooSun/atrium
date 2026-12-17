@@ -22,14 +22,15 @@ export function onOpenTeamScreen(listener: Listener): () => void {
   return () => { listeners.delete(listener); };
 }
 
-const directoryListeners = new Set<() => void>();
+type DirectoryListener = (params?: Record<string, string>) => void;
+const directoryListeners = new Set<DirectoryListener>();
 
 /** Back to the team list from a team's own screen (screens get no openScreen of their own). */
-export function openTeamDirectory(): void {
-  for (const listener of [...directoryListeners]) listener();
+export function openTeamDirectory(params?: Record<string, string>): void {
+  for (const listener of [...directoryListeners]) listener(params);
 }
 
-export function onOpenTeamDirectory(listener: () => void): () => void {
+export function onOpenTeamDirectory(listener: DirectoryListener): () => void {
   directoryListeners.add(listener);
   return () => { directoryListeners.delete(listener); };
 }

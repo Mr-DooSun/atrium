@@ -1,3 +1,4 @@
+import { registerTeamHost } from "./client/team/host-routes";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { NestedSidebar } from "./client/nested-sidebar";
 import { sidebarText } from "./client/sidebar-strings";
@@ -22,12 +23,14 @@ export default function contribute(client: PluginClientContext) {
     Component: SidebarSettings,
   });
   const removeTeam = registerTeam(client);
+  const removeTeamHost = registerTeamHost(client);
   // Paseo's own sidebar rows get the worktree badge too; a toggle in its Show menu.
   const removeWorktreeBadge = registerWorktreeBadge(client);
   return () => {
     void removeSidebar();
     void removeSidebarSettings();
     removePanes();
+    removeTeamHost();
     removeTeam();
     removeWorktreeBadge();
   };

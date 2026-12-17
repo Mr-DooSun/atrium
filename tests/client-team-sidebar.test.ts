@@ -50,6 +50,33 @@ function client() {
   });
 }
 
+test("Start chat is an empty project hint, including when all sessions belong to a team", () => {
+  const { react } = createReact();
+  const { ProjectBlock } = loadClient("client/nested-sidebar.tsx", ["ProjectBlock"], {
+    react, modules: { "../shared/team/view": viewModel },
+  });
+  const ref = { hostId: team.hostId, id: team.projectId };
+  const leader: TreeNode = { kind: "agent", key: "leader", ownsWorkspace: false, children: [] };
+  const agents = new Map([[leader.key, { hostId: team.hostId, id: team.leader.agentId }]]);
+  function rows(roots: TreeNode[], teams: typeof team[], grouped = 0, creating = false) {
+    const partition = viewModel.partitionProjectTeams(ref, roots, indexTeamViews(teams), agents, new Map());
+    const tree = ProjectBlock({
+      project: { projectKey: ref.id, roots, grouped },
+      ctx: {
+        p, collapsed: new Set(), projectRefs: new Map([[ref.id, ref]]), projectTeams: new Map([[ref.id, partition]]),
+        projectTeamCreations: () => creating ? [{ team, status: {} }] : [],
+        hideTeamRow: () => false, subagentRunning: () => false, projectsGroup: () => "projects", rootGroup: () => "roots",
+      },
+    });
+    return findAll(tree, el => ["StartChatRow", "Node", "ProjectTeamBlock", "ProjectTeamCreationRow"].includes(typeName(el))).map(typeName);
+  }
+  assert.deepEqual(rows([leader], [team]), ["ProjectTeamBlock"]);
+  assert.deepEqual(rows([leader], []), ["Node"]);
+  assert.deepEqual(rows([], [], 1), []);
+  assert.deepEqual(rows([], [], 0, true), ["ProjectTeamCreationRow"]);
+  assert.deepEqual(rows([], []), ["StartChatRow"]);
+});
+
 test("both project heading and merged leader show partial failures", () => {
   const { TeamProjectHeading, TeamLeaderDetails } = client();
   const partial = { ...team, members: [

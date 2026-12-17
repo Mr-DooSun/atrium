@@ -8,6 +8,23 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- See requests for a reply and unconfirmed completions in the sidebar host picker, with totals across hosts and an indicator for incomplete data.
+- Search hosts in Agent Teams and browse separate maps for each host. Open standalone project sessions and General chats alongside teams, directly on the host where they run.
+
+- Add a workspace bar from the sidebar by choosing a host and an existing folder or project.
+- Filter projects, workspaces, session groups and General chats together from the top of the sidebar. Choose All hosts to restore the full list.
+
+### Changed
+
+- Move Collapse all and Expand all into the ⋯ menu beside Add and the host filter, freeing one row for the project tree.
+
+### Fixed
+
+- Hide the Start chat prompt when the project already shows team sessions or a team creation in progress.
+- Allow archiving a verified empty local checkout or folder on another host. Previously, the missing session alone caused a team management warning. Archiving keeps the source folder and its files.
+
 ## [0.40.0] - 2026-12-16
 
 ### Changed

@@ -30,6 +30,7 @@ function loadEntry(warnings: unknown[][] = []) {
   const entry = loadClient<Any>("index.client.tsx", [], {
     react, globals,
     modules: {
+      "./client/team/host-routes": { registerTeamHost: () => () => {} },
       "./client/nested-sidebar": { NestedSidebar: () => null },
       "./client/sidebar-strings": { sidebarText: message },
       "./client/panes": panes,
@@ -136,15 +137,17 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
 test("team menu opens its directory without a selected project or workspace, and clone routing preserves scope", () => {
   const { react } = createReact();
   let listener: ((target: Any) => void) | undefined;
-  let backListener: (() => void) | undefined;
+  let backListener: ((params?: Record<string, string>) => void) | undefined;
+  const hosts = [{ hostId: "host", status: "ready", records: [] }];
+  let selection: string | null = null;
   const team = loadClient<Any>("client/team/index.tsx", [], {
     react,
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow" },
-      "./use-team-records": { useTeamRecords: () => ({ status: "ready", stream: "live", records: [] }) },
+      "./host-routes": { useTeamHosts: () => hosts, getSidebarTeamHost: () => selection },
       "../theme": { palette: () => ({}) },
-      "./use-auto-teams": { useAutoTeams: () => ({ agents: [], teams: [] }) },
+      "./use-auto-teams": { useDirectoryAutoTeams: () => ({ agents: [], teams: [] }) },
       "./sidebar-logic": { sidebarMemberFailures: () => 0 },
       "./status": { sidebarTeamCounts: () => ({ working: 0, waiting: 0, failures: 0, done: 0 }) },
       "./strings": { teamText: message },
@@ -164,6 +167,14 @@ test("team menu opens its directory without a selected project or workspace, and
   assert.equal(menu.props.label, "agentTeam");
   menu.props.onPress();
   assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory" }));
+  hosts.push({ hostId: "second", status: "ready", records: [] });
+  // The sidebar selection is read at press time, independent of when the item last rendered.
+  selection = "second";
+  menu.props.onPress();
+  assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory", params: { initialHostId: "second" } }));
+  selection = null;
+  menu.props.onPress();
+  assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory", params: { initialHostId: "" } }));
   const active = team.TeamDirectorySidebarItem({ host: { id: "host" }, theme: { colors: {} }, currentScreen: { screenId: "team-directory" }, openScreen: () => undefined });
   assert.equal(active.props.active, true);
   const { client } = fakeClient();
@@ -173,6 +184,8 @@ test("team menu opens its directory without a selected project or workspace, and
   // A team screen's back button opens the list.
   backListener!();
   assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory" }));
+  backListener!({ initialHostId: "second" });
+  assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-directory", params: { initialHostId: "second" } }));
   listener!({ hostId: "host", projectId: "project", teamId: "source", clone: true });
   assert.equal(JSON.stringify(opens.shift()), JSON.stringify({ screenId: "team-create", params: { hostId: "host", projectId: "project", teamId: "source", clone: "true" } }));
   cleanup();

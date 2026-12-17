@@ -90,13 +90,21 @@ export function orderMembers(groups: readonly SessionGroup[], id: string, shown:
   });
 }
 
-/** The group moved one place up (-1) or down (+1). */
-export function moveGroup(groups: readonly SessionGroup[], id: string, delta: -1 | 1): SessionGroup[] {
+/** Move one place among visible groups, leaving every other group in its slot. */
+export function moveGroup(
+  groups: readonly SessionGroup[],
+  id: string,
+  delta: -1 | 1,
+  visibleIds?: ReadonlySet<string>,
+): SessionGroup[] {
   const list = [...groups];
   const from = list.findIndex((g) => g.id === id);
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= list.length) return list;
-  [list[from], list[to]] = [list[to], list[from]];
+  if (from < 0 || (visibleIds && !visibleIds.has(id))) return list;
+  for (let to = from + delta; to >= 0 && to < list.length; to += delta) {
+    if (visibleIds && !visibleIds.has(list[to].id)) continue;
+    [list[from], list[to]] = [list[to], list[from]];
+    break;
+  }
   return list;
 }
 

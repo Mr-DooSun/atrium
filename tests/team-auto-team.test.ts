@@ -1,8 +1,11 @@
+import { applySubagentEvent, type SubagentEvent } from "../client/subagent-rows-logic";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { autoAgentSnapshot, autoWorkCandidates, autoWorkKey, detectAutoTeams } from "../client/team/auto-team-logic";
 import { summarizeAutoCard } from "../client/team/directory-logic";
 import type { SubagentSummary } from "../shared/subagents/rpc";
+import * as autoLogic from "../client/team/auto-team-logic";
+import { createReact, loadClient, plain } from "./helpers/client-sandbox";
 
 type Snapshot = Parameters<typeof autoAgentSnapshot>[0];
 const agent = (id: string, parent: string | null = null, fields: Partial<Snapshot> = {}) => autoAgentSnapshot({
@@ -80,6 +83,37 @@ test("identical ids on different hosts cannot connect, even with a foreign paren
   for (const team of teams) assert.deepEqual(team.members.map(member => member.hostId), [team.leader.hostId]);
 });
 
+test("directory queries only selected hosts and never assigns local subagent work to a remote namesake", () => {
+  const sessions = ["host", "remote"].flatMap(hostId => ["root", "child"].map(id => ({
+    hostId, id, workspaceId: "shared", title: id, status: "idle", updatedAt: "2026-12-13T00:00:00Z",
+    labels: {}, metadata: {}, background: false, backgroundWork: { count: 0 }, attentionReason: null,
+    parentAgent: id === "child" ? { hostId, id: "root" } : null, parentAgentId: id === "child" ? "root" : null,
+  })));
+  const { useDirectoryAutoTeams } = loadClient<typeof import("../client/team/use-auto-teams")>("client/team/use-auto-teams.ts", [], {
+    modules: {
+      "@getpaseo/plugin/client": { useAgents: ({ hosts, groupBy }: { hosts: string[]; groupBy: (a: typeof sessions[number]) => string }) =>
+        sessions.filter(a => hosts.includes(a.hostId)).map(a => ({ key: groupBy(a) })) },
+      "../host-attention-feed": { useHostAttentionStates: () => new Map([["remote", { status: "ready",
+        agents: new Map([["child", { requests: ["pending"], reply: false, finished: false }]]) }]]) },
+      "./directory-subagents": { useRemoteSubagents: () => () => new Map() },
+      "../subagent-feed": { useExistingSubagents: () => new Map([["root", { runningTotal: 2 }]]) },
+      "./auto-team-logic": autoLogic,
+      "./background-work": { useShownBackgroundCounts: () => new Map() },
+    },
+  });
+  const teams = (...hosts: string[]) => plain(useDirectoryAutoTeams(hosts, "host").teams.map(team =>
+    [team.leader.hostId, team.leader.subagentCount, team.members[0]?.hostId]));
+  assert.deepEqual(plain(useDirectoryAutoTeams(["host", "remote"], "host").teams.map(team =>
+    [team.leader.hostId, team.members[0].status])), [["host", "idle"], ["remote", "blocked"]]);
+  const own = ["host", 2, "host"];
+  const remote = ["remote", 0, "remote"];
+  assert.deepEqual(teams("host", "remote"), [own, remote]);
+  assert.deepEqual(teams("host"), [own]);
+  assert.deepEqual(teams("remote"), [remote]);
+  assert.deepEqual(teams(), []);
+  assert.deepEqual(teams("host", "remote"), [own, remote]);
+});
+
 test("solo provider work uses only live own-host summaries and disappears on completion", () => {
   const summary: SubagentSummary = { parentId: "root", runningTotal: 8, running: [], failed: [], done: null };
   const summaries = new Map([["root", summary]]);
@@ -120,4 +154,38 @@ test("a team with children shows only confirmed shells and monitors, and stays a
   const team = detectAutoTeams([leader, child], new Map(), "host", new Map([[autoWorkKey(leader), 0]]))[0]!;
   assert.equal(team.leader.backgroundCount, 0);
   assert.equal(team.members.length, 1);
+});
+
+test("remote provider work follows the live installation even when its host ID stays the same", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const callbacks: Array<(event: SubagentEvent) => void> = [];
+  let released = 0;
+  const installation = () => ({
+    observeSubagents(receive: (event: SubagentEvent) => void) {
+      callbacks.push(receive);
+      return { ready: Promise.resolve(), async release() { released++; } };
+    },
+  });
+  let remote = installation();
+  const { useRemoteSubagents } = loadClient<typeof import("../client/team/directory-subagents")>("client/team/directory-subagents.ts", [], {
+    react, modules: {
+      "@getpaseo/plugin/client": { useSettings: () => ({ status: "ready" }) },
+      "../../shared/sidebar/settings-logic": { sidebarFeatures: () => ({ showSubagents: true }) },
+      "../subagent-rows-logic": { applySubagentEvent },
+      "./host-routes": { getTeamRoute: (id: string) => id === "B" ? remote : null },
+    },
+  });
+  const read = mount((ids: string[]) => useRemoteSubagents(ids, "A")("B").get("root")?.runningTotal, ["A", "B"]);
+  const event: SubagentEvent = { type: "snapshot", summaries: [{ parentId: "root", running: [], runningTotal: 1, failed: [], done: null }] };
+  callbacks[0](event);
+  assert.equal(read.tree(), 1);
+  remote = installation();
+  read.update(["A", "B"]);
+  callbacks[0](event);
+  assert.equal(read.tree(), undefined);
+  callbacks[1](event);
+  assert.equal(read.tree(), 1);
+  read.update(["A"]);
+  assert.equal(read.tree(), undefined);
+  assert.equal(released, 2);
 });

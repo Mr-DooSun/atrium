@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
-import { useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { useHosts, useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { KeyboardScrollView } from "../keyboard";
 import { cloneTeam, createTeam, previewTeamOrigin, saveTeamDraft } from "../../shared/team/rpc";
@@ -69,19 +69,40 @@ export function TeamScreen(props: TeamScreenProps) {
   </TeamCompactContext.Provider>;
 }
 
-function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenProps; p: Palette }) {
-  const { t } = useTranslation(teamText);
-  const projects = useProjects({ where: (project) => project.ref.hostId === scope.hostId && project.ref.id === scope.projectId });
-  if (projects.length !== 1) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
-  return <TeamProjectScreen scope={scope} props={props} p={p} projectRef={projects[0]} />;
+function backToDirectory(props: TeamScreenProps) {
+  if (props.params.returnHostId === undefined) openTeamDirectory();
+  else openTeamDirectory({ initialHostId: props.params.returnHostId });
 }
 
-function TeamProjectScreen({ scope, props, p, projectRef }: {
-  scope: Scope; props: TeamScreenProps; p: Palette; projectRef: ProjectRef;
+function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenProps; p: Palette }) {
+  const { t } = useTranslation(teamText);
+  const hosts = useHosts();
+  const matches = hosts.filter(host => host.serverId === scope.hostId);
+  const projects = useProjects({ where: (project) => project.ref.hostId === scope.hostId && project.ref.id === scope.projectId });
+  const label = matches[0]?.label || scope.hostId;
+  const hostLabel = hosts.some(host => host.serverId !== scope.hostId && (host.label || host.serverId) === label)
+    ? label + " · " + scope.hostId : label;
+  if (!props.tab && (matches.length !== 1 || matches[0].status !== "online" || projects.length !== 1)) {
+    const reason = matches.length !== 1 ? "hostUnavailable" : matches[0].status === "offline" ? "hostOffline" : "scopeUnavailable";
+    return <View style={{ padding: SPACE.lg, gap: SPACE.md }}>
+      <Note p={p} error>{hostLabel + " · " + t(reason)}</Note>
+      <Action p={p} label={t("backToTeams")} onPress={() => backToDirectory(props)} />
+    </View>;
+  }
+  if (projects.length !== 1) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
+  return <TeamProjectScreen scope={scope} props={props} p={p} projectRef={projects[0]}
+    hostLabel={!props.tab && hosts.length > 1 ? hostLabel : undefined} />;
+}
+
+function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
+  scope: Scope; props: TeamScreenProps; p: Palette; projectRef: ProjectRef; hostLabel?: string;
 }) {
   const { t } = useTranslation(teamText);
   const project = useProject(projectRef);
   const records = useTeamRecords(scope.hostId);
+  const disconnected = records.stream === "closed" || records.stream === "error";
+  const unavailable = records.status !== "ready" || (!props.tab && disconnected);
+  const navigation = !props.tab && unavailable ? undefined : props.navigation;
   const clone = useRpc(cloneTeam);
   const preferences = useSettings(teamAiSettings);
   const defaults = preferences.status === "ready" && preferences.values.last?.hostId === scope.hostId
@@ -130,7 +151,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   }, [tab, dirty, editorBusy, managementBusy, cloneBusy]);
   const cloneSelected = async () => {
     const source = cloneSource;
-    if (!source || dirty || !teams.some(team => team.id === source.id && team.revision === source.revision) || cloneBusyRef.current || editorBusy || managementBusy || records.status !== "ready") return;
+    if (!source || dirty || !teams.some(team => team.id === source.id && team.revision === source.revision) || cloneBusyRef.current || editorBusy || managementBusy || unavailable) return;
     cloneBusyRef.current = true;
     setCloneBusy(true);
     setCloneError(false);
@@ -146,7 +167,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
         setDirty(false);
         setCloneSource(null);
       } else {
-        if (result.status === "conflict" && result.team.id === source.id && result.team.hostId === scope.hostId) {
+        if (result.status === "conflict" && result.team.id === source.id && result.team.hostId === scope.hostId && result.team.projectId === scope.projectId) {
           records.applyRecord(result.team);
           setCloneSource(result.team);
         }
@@ -170,7 +191,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
   };
 
   const inset = props.layout?.compact ? 12 : 24;
-  const recordsStale = records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || records.stream === "closed" || records.stream === "error";
+  const recordsStale = records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || disconnected;
   // The create and configure screens scroll as one page with their title; only the management
   // view keeps its title and tabs above its own scroll.
   const editorShown = !(selectedId !== null && selected === null) && !(selected === null && preferences.status === "loading");
@@ -179,12 +200,13 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
     <View style={{ gap: 8 }}>
       {/* Where this team sits: back to the team list, then its project. */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, minWidth: 0 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("backToTeams")} onPress={openTeamDirectory} hitSlop={SPACE.sm}
+        <Pressable accessibilityRole="button" accessibilityLabel={t("backToTeams")} onPress={() => backToDirectory(props)} hitSlop={SPACE.sm}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: SPACE.xxs, marginLeft: -SPACE.xs, paddingVertical: SPACE.xxs, paddingHorizontal: SPACE.xs,
             borderRadius: 6, backgroundColor: pressed ? p.pressed : "transparent" })}>
           <Icon name="ChevronLeft" size={15} color={p.muted} />
           <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, fontWeight: "600" }}>{t("agentTeam")}</Text>
         </Pressable>
+        {hostLabel && <Text numberOfLines={1} style={{ color: p.muted, ...TYPE.meta, flexShrink: 1 }}>{hostLabel}</Text>}
         {project?.displayName ? <>
           <Text style={{ color: p.guide, ...TYPE.meta }}>/</Text>
           <Icon name="Folder" size={14} color={p.muted} />
@@ -196,8 +218,8 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
       </Text>}
     </View>
     {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
-    {selectedId === null && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
-    {(records.stream === "closed" || records.stream === "error") && <Note p={p}>{t("updatesUnavailable")}</Note>}
+    {(selectedId === null || selected) && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
+    {disconnected && <Note p={p}>{t("updatesUnavailable")}</Note>}
     {recordsStale && <Action label={t("refreshTeams")} p={p} quiet compact onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />}
     {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
       {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
@@ -215,7 +237,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
           scrollEventThrottle={64} onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
           {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
           <View onLayout={event => { managementTop.current = event.nativeEvent.layout.y; }}>
-          <TeamManagementView key={selected.id} team={selected} p={p} navigation={props.navigation} disabled={records.status !== "ready" || editorBusy || cloneBusy || editingConfiguration}
+          <TeamManagementView key={selected.id} team={selected} p={p} navigation={navigation} disabled={unavailable || editorBusy || cloneBusy || editingConfiguration}
             onRecord={records.applyRecord} onBusy={setManagementBusy} showConfiguration={false} onRevealDetails={revealDetails} />
           </View>
         </KeyboardScrollView>
@@ -225,8 +247,8 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
         : selected === null && preferences.status === "loading"
           ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
-            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={props.navigation} inset={inset} header={headerInEditor ? header : undefined}
-            disabled={records.status !== "ready" || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
+            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
+            disabled={unavailable || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
             onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>
     {cloneSource !== null && <Modal title={t("cloneTeam")} open onOpenChange={(open) => { if (!open && !cloneBusyRef.current) setCloneSource(null); }}>
@@ -235,7 +257,7 @@ function TeamProjectScreen({ scope, props, p, projectRef }: {
         {cloneError && <Note p={p} error>{t("operationFailed")}</Note>}
         {cloneSource && !teams.some(team => team.id === cloneSource.id && team.revision === cloneSource.revision) && <Note p={p} error>{t("conflict")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Action label={t("cloneTeam")} p={p} primary disabled={dirty || cloneBusy || records.status !== "ready" || !cloneSource || !teams.some(team => team.id === cloneSource.id && team.revision === cloneSource.revision)} onPress={() => void cloneSelected()} />
+          <Action label={t("cloneTeam")} p={p} primary disabled={dirty || cloneBusy || unavailable || !cloneSource || !teams.some(team => team.id === cloneSource.id && team.revision === cloneSource.revision)} onPress={() => void cloneSelected()} />
           <Action label={t("cancel")} p={p} disabled={cloneBusy} onPress={() => setCloneSource(null)} />
         </View>
       </Modal.Content>
@@ -293,6 +315,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const refresh = useRpc(refreshTeam);
   const updateComposition = useRpc(updateTeamComposition);
   const busyRef = useRef(false);
+  // Creating a draft and starting its planner are separate RPCs. Once the editor
+  // loses its route, a delayed create response must not start a session.
+  const plannerRequest = useRef(0);
+  useEffect(() => () => { plannerRequest.current++; }, [disabled, scope.hostId, scope.projectId]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | null>(null);
   // Goal images live only here until the team is created; the record then keeps file references.
@@ -391,9 +417,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     if (record || !composition || !executionPath || originLoading || !plannerAvailable) return;
     const values = composition;
     setRequestingProposal(true);
+    const request = ++plannerRequest.current;
     void perform(async () => {
       const created = await create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}), ...(images ? { images } : {}) });
-      if ((created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
+      if (request !== plannerRequest.current || (created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
           created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
       onRecord(created.team);
       setBaseline(created.team.composition);

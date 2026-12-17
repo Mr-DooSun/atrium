@@ -2,14 +2,14 @@
 // tree (its lead, then its members), stacked in the project's one node graph. Pure, so it can be
 // unit tested; the list draws it with `NodeGraph`.
 import type { TeamRecord } from "../../shared/team/model";
-import type { AutoTeam } from "./auto-team-logic";
+import type { AutoAgent, AutoTeam } from "./auto-team-logic";
 import { teamGraph, teamMapItems, teamRoleColorSlots } from "./dashboard-logic";
 import { roleColorSlots } from "./team-map-logic";
 import type { NodeGraphItem } from "./team-map-view";
 import { providerMark } from "../provider-icons";
 
 /** Which team a node belongs to, so pressing it opens that team. */
-export type ProjectMapTeam = { kind: "team"; id: string } | { kind: "auto"; id: string };
+export type ProjectMapTeam = { kind: "team"; id: string } | { kind: "auto"; id: string } | { kind: "session"; id: string };
 
 export type ProjectMapItem = NodeGraphItem & { team: ProjectMapTeam };
 
@@ -22,6 +22,7 @@ export interface ProjectMapWords {
   /** A state in words, for the accessibility label. */
   status(status: string): string;
   waiting: string;
+  chat?: string;
 }
 
 /** Node ids are kept apart per team: two teams can hold sessions with the same id. */
@@ -38,6 +39,7 @@ export function projectMapItems(
   autos: readonly { auto: AutoTeam; name: string }[],
   colors: readonly string[],
   words: ProjectMapWords,
+  sessions: readonly { session: AutoAgent; name: string }[] = [],
 ): ProjectMapItem[] {
   const items: ProjectMapItem[] = [];
   for (const { team, name } of teams) {
@@ -77,6 +79,14 @@ export function projectMapItems(
         team: owner,
       });
     }
+  }
+  for (const { session, name } of sessions) {
+    items.push({
+      id: JSON.stringify(["session", session.hostId, session.id]),
+      parentId: null, groupKey: null, roleColor: null, standalone: true,
+      label: name, status: session.status, statusLabel: [words.chat, words.status(session.status)].filter(Boolean).join(" · "),
+      provider: session.provider, team: { kind: "session", id: session.id },
+    });
   }
   return items;
 }

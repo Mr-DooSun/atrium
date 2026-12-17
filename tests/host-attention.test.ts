@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PluginHostSummary } from "@getpaseo/plugin/client";
+import { summarizeHostAttention, type AgentAttention, type AgentAttentionState } from "../client/host-attention";
+import type { TeamHost } from "../client/team/host-routes";
+import type { TeamRecord } from "../shared/team/model";
+import { createTeamDraft } from "../shared/team/lifecycle";
+import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox";
+
+const hosts: PluginHostSummary[] = [
+  { serverId: "A", label: "Studio", status: "online" },
+  { serverId: "B", label: "Studio", status: "online" },
+];
+const ai = { providerId: "fixture", modelId: null, thinkingOptionId: null, modeId: null };
+const createdAt = "2026-12-09T00:00:00.000Z";
+const session = (agentId: string, status: "idle" | "running" | "blocked" = "idle") =>
+  ({ id: "lead", agentId, workspaceId: "work", ai, status, createdAt });
+const draft = (hostId: string, id = "team"): TeamRecord => createTeamDraft({
+  id, hostId, projectId: "project", workspaceId: "work", createdAt,
+  composition: { name: "Delivery", goal: "Work", plannerAi: ai, leaderAi: ai, leaderInstructions: "Coordinate",
+    limits: { concurrentMembers: 5, totalMembers: 20, delegationDepth: 3 }, roles: [] },
+});
+const active = { ...draft("A"), status: "active", leader: session("shared", "blocked") } as const;
+const report = { ...draft("B"), status: "completion-pending", leader: session("shared"), completionReport: "Delivered" } as const;
+const reply = (...requests: string[]): AgentAttention => ({ requests, reply: true, finished: false });
+const finished: AgentAttention = { requests: [], reply: false, finished: true };
+const idle: AgentAttention = { requests: [], reply: false, finished: false };
+const ready = (agents: readonly (readonly [string, AgentAttention])[]): AgentAttentionState =>
+  ({ status: "ready", agents: new Map(agents) });
+const teamHosts = (a: readonly TeamRecord[], b: readonly TeamRecord[]): TeamHost[] => [
+  { hostId: "A", label: "Studio", status: "ready", records: a },
+  { hostId: "B", label: "Studio", status: "ready", records: b },
+];
+
+test("host counts deduplicate requests and reports within each host and keep same IDs separate across hosts", () => {
+  const agentStates = new Map([
+    ["A", ready([["shared", reply("request", "request")], ["chat", reply("request")], ["idle", idle]])],
+    ["B", ready([["shared", finished], ["chat", reply()]])],
+  ]);
+  const attention = summarizeHostAttention(hosts, agentStates, teamHosts([active], [report, report, active]));
+  assert.deepEqual(attention.byHost.get("A"), { reply: 2, finished: 0, issues: [] });
+  assert.deepEqual(attention.byHost.get("B"), { reply: 1, finished: 1, issues: [] });
+  assert.deepEqual(attention.all, { reply: 3, finished: 1, issues: [] });
+
+  const { react, mount } = createReact();
+  const { HostFilter } = loadClient<typeof import("../client/host-filter")>("client/host-filter.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + " " + params.n : key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }) },
+    },
+  });
+  const selection: (string | null)[] = [];
+  const initial = { hosts, attention, p: {} as never, selectedHostId: null as string | null, onSelect: (id: string | null) => selection.push(id) };
+  const filter = mount(HostFilter, initial);
+  const button = () => findAll(filter.tree(), el => el.props.accessibilityRole === "button")[0];
+  const radios = () => findAll(filter.tree(), el => el.props.accessibilityRole === "radio");
+  const radioLabels = () => radios().map(el => el.props.accessibilityLabel);
+  button().props.onPress();
+  assert.deepEqual(radioLabels(), [
+    "hostFilterAll, hostReplyCount 3, hostFinishedCount 1", "Studio · A, hostReplyCount 2",
+    "Studio · B, hostReplyCount 1, hostFinishedCount 1",
+  ]);
+  const labels = radioLabels();
+  radios()[2].props.onPress();
+  filter.update({ ...initial, selectedHostId: "B" });
+  assert.deepEqual(selection, ["B"]);
+  assert.match(button().props.accessibilityLabel, /Studio · B, hostReplyCount 1, hostFinishedCount 1/);
+  assert.equal(radios()[2].props.accessibilityState.checked, true);
+  button().props.onPress();
+  assert.deepEqual(radioLabels(), labels);
+  assert.deepEqual(findAll(radios()[2], el => typeName(el) === "HostAttentionMarks").map(el => el.props.attention), [attention.byHost.get("B")]);
+});
+
+test("responses, reviewed completions, approval and team closure update without counting stale sources", () => {
+  const proposal = { ...draft("A", "proposal"), planner: session("planner") };
+  const ended = { ...active, id: "ended", status: "closed" as const, leader: session("ended") };
+  const a = ready([["planner", finished], ["ended", finished], ["shared", idle], ["chat", finished]]);
+  const b = ready([["shared", finished]]);
+  const agents = new Map([["A", a], ["B", b]]);
+  const currentTeams = teamHosts([active, proposal, ended], [report]);
+  assert.deepEqual(summarizeHostAttention(hosts, agents, currentTeams).all, { reply: 1, finished: 2, issues: [] });
+
+  // User approves the draft, restarts the chat, and closes the reported team.
+  const changed = teamHosts([active, { ...proposal, status: "active" }, ended], [{ ...report, status: "closed" }]);
+  agents.set("A", ready([["chat", idle], ["ended", finished]]));
+  assert.deepEqual(summarizeHostAttention(hosts, agents, changed).all, { reply: 0, finished: 0, issues: [] });
+
+  agents.set("A", { status: "error" });
+  const failed = [{ ...currentTeams[0], status: "not-installed" as const }, { ...currentTeams[1], status: "error" as const }];
+  assert.deepEqual(summarizeHostAttention(hosts, agents, failed).byHost.get("A"),
+    { reply: 0, finished: 0, issues: ["session-error", "team-not-installed"] });
+  assert.deepEqual(summarizeHostAttention(hosts, agents, failed).byHost.get("B"),
+    { reply: 0, finished: 1, issues: ["team-error"] });
+  const offline = [hosts[0], { ...hosts[1], status: "offline" as const }];
+  assert.deepEqual(summarizeHostAttention(offline, agents, currentTeams).all,
+    { reply: 1, finished: 0, issues: ["session-error", "offline"] });
+});
+
+test("the marks display both nonzero counts and omit a zero count", () => {
+  const { react } = createReact();
+  const { HostAttentionMarks } = loadClient<typeof import("../client/marks")>("client/marks.tsx", [], {
+    react, modules: { "@getpaseo/plugin/client/ui": { Icon: "Icon" } },
+  });
+  const p = {} as never;
+  const ids = (el: unknown) => plain(findAll(el, item => item.props.testID).map(item => item.props.testID));
+  assert.deepEqual(ids(HostAttentionMarks({ attention: { reply: 1, finished: 1, issues: [] }, p })),
+    ["host-reply-count", "host-finished-count"]);
+  assert.deepEqual(ids(HostAttentionMarks({ attention: { reply: 2, finished: 0, issues: [] }, p })), ["host-reply-count"]);
+});
+
+test("consumers share host attention, release it when unused, and ignore obsolete updates", async () => {
+  type Snapshot = { entries: { agent: Record<string, unknown> }[]; pageInfo: { hasMore: boolean; nextCursor?: string } };
+  type Observer = { snapshot(snapshot: Snapshot): void; update(message: unknown): void; error(): void };
+  const observed = new Map<string, Observer>();
+  const requests: string[] = [];
+  const signals = new Map<string, AbortSignal>();
+  const initialAgent = { id: "shared", status: "running", requiresAttention: true, attentionReason: null,
+    pendingPermissions: [{ id: "one" }, { id: "two" }] };
+  const initial = { entries: [{ agent: initialAgent }], pageInfo: { hasMore: false } };
+  const { react, mount } = createReact({ runEffects: true });
+  const { useHostAttentionStates } = loadClient<typeof import("../client/host-attention-feed")>("client/host-attention-feed.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { getPaseoClient: (id: string) => ({ agents: { list: async ({ signal }: { signal: AbortSignal }) => {
+        requests.push(id);
+        signals.set(id, signal);
+        return { subscription: { subscribe: (observer: Observer) => {
+          observed.set(id, observer);
+          observer.snapshot(initial);
+        } } };
+      } } }) },
+    },
+    globals: { AbortController, setTimeout, clearTimeout },
+  });
+  const consumers = mount(({ sidebar, directory }: { sidebar: readonly string[]; directory: readonly string[] }) => ({
+    sidebar: useHostAttentionStates(sidebar),
+    directory: useHostAttentionStates(directory),
+  }), { sidebar: ["A", "B"], directory: ["A"] });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  await flush();
+  const observer = observed.get("A")!;
+  const counts = () => summarizeHostAttention(hosts, consumers.tree().directory, teamHosts([], [])).byHost.get("A");
+  const update = (agent: Record<string, unknown>) => observer.update({ type: "agent_update", payload: { kind: "upsert", agent } });
+
+  assert.deepEqual(requests, ["A", "B"]);
+  const aState = consumers.tree().directory.get("A");
+  assert.equal(aState.agents.get("shared").reply, true, "an open permission suffices without an attention reason");
+  assert.equal(consumers.tree().sidebar.get("A"), aState);
+  assert.equal(counts()?.reply, 2);
+  consumers.update({ sidebar: ["B"], directory: ["A"] });
+  assert.equal(consumers.tree().sidebar.has("A"), false);
+  assert.equal(signals.get("A")?.aborted, false);
+  assert.equal(signals.get("B")?.aborted, false);
+  assert.deepEqual(requests, ["A", "B"]);
+
+  update({ ...initialAgent, pendingPermissions: [{ id: "two" }] });
+  assert.equal(counts()?.reply, 1);
+  update({ ...initialAgent, pendingPermissions: [], requiresAttention: false });
+  assert.equal(counts()?.reply, 0);
+  update({ ...initialAgent, status: "idle", pendingPermissions: [], attentionReason: "finished" });
+  assert.equal(counts()?.finished, 1);
+  update({ ...initialAgent, status: "idle", pendingPermissions: [], attentionReason: "finished", requiresAttention: false });
+  assert.equal(counts()?.finished, 0);
+  update({ ...initialAgent, pendingPermissions: [], attentionReason: "finished" });
+  assert.equal(counts()?.finished, 0, "an active turn cannot retain an earlier finish");
+  observer.error();
+  assert.deepEqual(counts(), { reply: 0, finished: 0, issues: ["session-error"] });
+  observer.snapshot(initial);
+  assert.equal(counts()?.reply, 0);
+  consumers.update({ sidebar: ["B"], directory: [] });
+  assert.equal(signals.get("A")?.aborted, true);
+  assert.equal(consumers.tree().directory.has("A"), false);
+  assert.equal(signals.get("B")?.aborted, false);
+  assert.deepEqual(requests, ["A", "B"]);
+
+  consumers.update({ sidebar: ["B"], directory: ["A"] });
+  await flush();
+  assert.deepEqual(requests, ["A", "B", "A"]);
+  assert.equal(counts()?.reply, 2);
+  observer.update({ type: "agent_update", payload: { kind: "remove", agentId: "shared" } });
+  assert.equal(counts()?.reply, 2);
+  consumers.update({ sidebar: [], directory: [] });
+  assert.equal(signals.get("A")?.aborted, true);
+  assert.equal(signals.get("B")?.aborted, true);
+});

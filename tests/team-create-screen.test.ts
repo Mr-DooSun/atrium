@@ -218,6 +218,18 @@ test("feature description can create a draft and request a proposal with one act
   assert.equal(h.saved.at(-1)?.planner?.agentId, "agent-1");
 });
 
+test("a delayed draft cannot start its planner after the route loses authority", async () => {
+  const h = setup(null, true, { noWorkspaces: true });
+  h.field("goal").onChange("Implement a search feature");
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  const values = form.buildTeamComposition({ ...form.blankTeamForm(), goal: "Implement a search feature", plannerAi: ai })!;
+  h.setResult({ status: "saved", team: { ...draft("stable-draft", "host-1", "project-1", null), composition: values } });
+  h.action("startPlanner").onPress();
+  h.component.update({ ...h.props, disabled: true });
+  await flush();
+  assert.deepEqual(h.calls.map(call => call.name), ["team.create"]);
+});
+
 test("the planner has a separate start action; only a confirmed start action approves the team", async () => {
   const h = setup(draft());
   assert.equal(h.action("startTeam"), undefined, "team start isn't shown before a proposal");
@@ -336,6 +348,44 @@ test("workspace screen refuses a host mismatch before constructing the project-s
   assert.deepEqual(plain(findAll(screen.tree(), (el) => typeName(el) === "TeamProjectGate")[0]!.props.scope), {
     hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1", teamId: "team-1",
   });
+});
+
+test("detail and creation require one online host and an unambiguous project on that host", () => {
+  const { react, mount } = createReact();
+  const a = { serverId: "host-1", label: "Same", status: "online" };
+  const b = { ...a, serverId: "host-2" };
+  let hosts = [a, b];
+  const local = { ref: { hostId: a.serverId, id: scope.projectId } };
+  const foreign = { ref: { hostId: b.serverId, id: scope.projectId } };
+  let projects = [local, foreign];
+  const mod = loadClient<{ TeamProjectGate(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectGate"], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (key: string) => key }),
+        useHosts: () => hosts,
+        useProjects: ({ where }: { where: (p: typeof local) => boolean }) => projects.filter(where).map(p => p.ref),
+      },
+    },
+  });
+  const props = { scope, props: { params: {} }, p: palette };
+  const gate = mount(mod.TeamProjectGate, props);
+  const target = () => findAll(gate.tree(), el => typeName(el) === "TeamProjectScreen")[0]?.props;
+  assert.equal(target().projectRef, local.ref);
+  assert.equal(target().hostLabel, "Same · host-1");
+  hosts = [{ ...a, status: "offline" }, b];
+  gate.update(props);
+  assert.equal(target(), undefined);
+  assert.match(textOf(gate.tree()), /hostOffline/);
+  hosts = [a, a, b];
+  gate.update(props);
+  assert.equal(target(), undefined);
+  hosts = [a, b];
+  projects = [foreign];
+  gate.update(props);
+  assert.equal(target(), undefined);
+  projects = [local, foreign];
+  gate.update(props);
+  assert.equal(target().projectRef, local.ref);
 });
 
 test("native workspace panel scopes the team tab to the exact current host and workspace", () => {
@@ -512,6 +562,7 @@ test("team fields show required errors after blur and clear them when corrected"
 
 test("operating teams separate management and configuration while preserving editor state", () => {
   const { react, mount } = createReact();
+  let stream = "live";
   const record: TeamRecord = { ...planned(), status: "active" };
   const mod = loadClient<{ TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
     react,
@@ -525,11 +576,11 @@ test("operating teams separate management and configuration while preserving edi
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
       "./form": form, "./status": status, "./management-logic": managementLogic,
-      "./use-team-records": { useTeamRecords: () => ({ records: [record], status: "ready" }) },
+      "./use-team-records": { useTeamRecords: () => ({ records: [record], status: "ready", stream }) },
       "./management-panel": { TeamManagementView: "TeamManagementView" },
     },
   });
-  const props = { scope: { ...scope, teamId: record.id }, props: { params: {} }, p: palette, projectRef: {} };
+  const props = { scope: { ...scope, teamId: record.id }, props: { params: {}, navigation: { openAgent() {} } }, p: palette, projectRef: {} };
   const screen = mount(mod.TeamProjectScreen, props);
   const tab = (key: string) => findAll(screen.tree(), el => el.props.accessibilityRole === "tab" && findAll(el.props.children, child => child.props.children === key).length > 0)[0]!.props;
   const visible = (childName: string) => findAll(screen.tree(), el => el.props.style?.display !== undefined && findAll(el.props.children, child => typeName(child) === childName).length > 0)[0]!.props.style.display;
@@ -542,6 +593,14 @@ test("operating teams separate management and configuration while preserving edi
   tab("operateTab").onPress();
   assert.equal(visible("TeamEditor"), "none");
   assert.equal(findAll(screen.tree(), el => typeName(el) === "TeamEditor").length, 1);
+  stream = "closed";
+  screen.update(props);
+  for (const name of ["TeamManagementView", "TeamEditor"]) {
+    const surface = findAll(screen.tree(), el => typeName(el) === name)[0]!.props;
+    assert.equal(surface.disabled, true);
+    assert.equal(surface.navigation, undefined);
+  }
+  assert.match(textOf(screen.tree()), /updatesUnavailable/);
 });
 
 test("explicit draft detail delegates cancellation and refresh to the editor without duplicate bottom actions", async () => {

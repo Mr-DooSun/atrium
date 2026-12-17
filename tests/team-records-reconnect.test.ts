@@ -32,3 +32,61 @@ test("manual refresh reopens a terminal subscription generation without changing
   await h.tree().refresh();
   assert.equal(inputs.at(-1)?.reconnect, 1);
 });
+
+test("snapshots, overlapping refreshes and reconnects reject obsolete list and subscription results", async () => {
+  const { mount, react } = createReact({ runEffects: true });
+  const pending: Array<(result: rpc.TeamListResult) => void> = [];
+  const list = () => new Promise<rpc.TeamListResult>(resolve => pending.push(resolve));
+  let receive!: (result: rpc.TeamListResult) => void;
+  let stream = "live";
+  const mod = loadClient<typeof import("../client/team/use-team-records")>("client/team/use-team-records.ts", [], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useRpc: () => list,
+        useSubscription: (_contract: unknown, _input: unknown, callback: typeof receive) => {
+          receive = callback;
+          return { status: stream };
+        },
+      },
+      "../../shared/team/rpc": rpc, "./form": form,
+    },
+  });
+  const ready: rpc.TeamListResult = { status: "ready", collection: { version: 2, hostId: "a", teams: [] } };
+  const failed: rpc.TeamListResult = { status: "error", code: "host-unavailable" };
+  const view = mount<string>(mod.useTeamRecords, "a");
+  receive(ready);
+  pending.shift()!(failed);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(view.tree().status, "ready");
+
+  const older = view.tree().refresh();
+  const newer = view.tree().refresh();
+  pending.pop()!(ready);
+  await newer;
+  pending.pop()!(failed);
+  await older;
+  assert.equal(view.tree().status, "ready");
+
+  const beforeRetry = receive;
+  const inFlight = view.tree().refresh();
+  stream = "closed";
+  view.update("a");
+  await view.tree().refresh();
+  stream = "live";
+  view.update("a");
+  assert.equal(view.tree().status, "loading");
+  beforeRetry(ready);
+  pending.shift()!(ready);
+  await inFlight;
+  assert.equal(view.tree().status, "loading");
+  receive(ready);
+  const stale = receive;
+  view.update("b");
+  view.update("a");
+  stale(failed);
+  assert.equal(view.tree().status, "loading");
+  receive(ready);
+  for (const finish of pending) finish(failed);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(view.tree().status, "ready");
+});

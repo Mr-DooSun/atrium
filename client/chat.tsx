@@ -19,7 +19,7 @@ import {
   type AgentRef,
   type PluginSidebarViewProps,
 } from "@getpaseo/plugin/client";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { ensureChatDir } from "../shared/chat/rpc";
 import { CHAT_DIR_NAME, isChatFolder } from "../shared/chat/folder";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings";
@@ -125,6 +125,7 @@ export function ChatSection({
   view,
   p,
   chatDir,
+  selectedHostId = null,
   launcher,
   subagents,
   solo,
@@ -133,6 +134,7 @@ export function ChatSection({
   view: PluginSidebarViewProps;
   p: Palette;
   chatDir: string | null;
+  selectedHostId?: string | null;
   launcher: ChatLauncher;
   solo?: ReadonlyMap<string, readonly SoloNode[]>;
   /** A chat's subagents (own host only), from the sidebar's one stream; null when none show. */
@@ -148,11 +150,13 @@ export function ChatSection({
   const { compact } = view.layout;
   const [expanded, setExpanded] = useState(false);
   const [expandedHosts, setExpandedHosts] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    setExpanded(false);
+    setExpandedHosts((current) => current.size > 0 ? new Set() : current);
+  }, [selectedHostId]);
   const [limitOpen, setLimitOpen] = useState(false);
   const settings = useSettings(chatSettings);
   const limit = settings.status === "ready" ? settings.values.visibleChats : DEFAULT_CHAT_LIMIT;
-  const [selectedHost, setSelectedHost] = useState<string | null>(null);
-  const [filterOpen, setFilterOpen] = useState(false);
 
   const ownHost = useOwnHost();
   const workspaces = useWorkspaces({
@@ -160,7 +164,6 @@ export function ChatSection({
   });
   const hosts = useHosts();
   const multipleHosts = hosts.length > 1;
-  const filterHost = multipleHosts && hosts.some((host) => host.serverId === selectedHost) ? selectedHost : null;
   // Folded, the header stands in for its chats, as a folded project's header does: the most urgent
   // of Paseo's own state for the chat workspaces, one query per state in a fixed order. Only the
   // hosts the filter shows, so the mark and the count describe the same chats.
@@ -169,7 +172,7 @@ export function ChatSection({
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
         where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level &&
-          (filterHost === null || w.ref.hostId === filterHost),
+          (selectedHostId === null || w.ref.hostId === selectedHostId),
       }).length,
   );
   const hostLabel = (hostId: string) =>
@@ -203,8 +206,8 @@ export function ChatSection({
     orderBy: ["lastActivityAt", "desc"],
   });
 
-  const defaultHost = filterHost ?? ownHost;
-  const visibleHosts = hosts.filter((host) => filterHost === null || host.serverId === filterHost);
+  const defaultHost = selectedHostId ?? ownHost;
+  const visibleHosts = hosts.filter((host) => selectedHostId === null || host.serverId === selectedHostId);
   const visibleHostIds = new Set(visibleHosts.map((host) => host.serverId));
   const filteredChats = chats.filter((chat) => visibleHostIds.has(chat.hostId));
   const shownChats = compact || expanded ? filteredChats : filteredChats.slice(0, limit);
@@ -307,26 +310,6 @@ export function ChatSection({
           </Text>
           {!open && folded !== "done" ? <StatusMark bucket={folded} p={p} /> : null}
         </Pressable>
-        {open && multipleHosts ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("filterByHost")}
-            accessibilityHint={filterHost === null ? t("allHosts") : hostLabel(filterHost)}
-            accessibilityState={{ selected: filterHost !== null }}
-            hitSlop={4}
-            onPress={() => setFilterOpen(true)}
-            style={({ pressed }) => ({
-              width: 28,
-              height: 28,
-              borderRadius: 6,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: pressed ? p.pressed : filterHost !== null ? p.selected : "transparent",
-            })}
-          >
-            <Icon name="ListFilter" size={15} color={filterHost === null ? p.muted : p.foreground} />
-          </Pressable>
-        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("visibleChats")}
@@ -463,34 +446,6 @@ export function ChatSection({
           {!compact && count > limit ? moreButton(count - limit, expanded, () => setExpanded((current) => !current)) : null}
         </>
       ) : null}
-      <Modal title={t("filterByHost")} open={filterOpen && multipleHosts} onOpenChange={setFilterOpen}>
-        <Modal.Content contentContainerStyle={{ padding: 16, gap: 4 }}>
-          {[{ id: null, label: t("allHosts") }, ...hosts.map((host) => ({ id: host.serverId, label: hostLabel(host.serverId) }))].map(({ id, label }) => (
-            <Pressable
-              key={id ?? "all"}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: id === filterHost }}
-              onPress={() => {
-                if (id !== filterHost) resetExpansion();
-                setSelectedHost(id);
-                setFilterOpen(false);
-              }}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                paddingHorizontal: 12,
-                borderRadius: 8,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                backgroundColor: pressed ? p.pressed : id === filterHost ? p.selected : "transparent",
-              })}
-            >
-              <Text style={{ flex: 1, color: p.foreground, fontSize: 14 }}>{label}</Text>
-              {id === filterHost ? <Icon name="Check" size={16} color={p.foreground} /> : null}
-            </Pressable>
-          ))}
-        </Modal.Content>
-      </Modal>
     </View>
   );
 }

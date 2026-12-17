@@ -26,6 +26,10 @@ import { RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
+import { HostFilter } from "./host-filter";
+import { useHostAttentionStates } from "./host-attention-feed";
+import { summarizeHostAttention } from "./host-attention";
+import { getSidebarTeamHost, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
 import { isChatFolder } from "../shared/chat/folder";
 import {
   ArchiveModal,
@@ -43,6 +47,7 @@ import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./projec
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import type { PopupAnchor } from "./project-add-position";
 import { ChildAgentButton } from "./child-agent-button";
+import { WorkspaceBarButton } from "./workspace-bar";
 import { ProjectAddButton } from "./project-add-button";
 import { MoveButton, RowMenuButton, ProjectMenu, ReorderBar, SessionMenu, isPaneDrag, outsideSidebar, useProjectOrder } from "./project-order";
 import {
@@ -93,7 +98,6 @@ import {
   type SessionGroup,
 } from "../shared/session-groups";
 import { GroupMenu, GroupPicker, type GroupPick } from "./session-groups";
-import { usePendingPermissions } from "./pending-permissions";
 import { useWorktrees } from "./worktrees";
 import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./collapsed-store";
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
@@ -275,11 +279,12 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Every host's free chat folder lives in the pinned General section below, not in the tree.
   const chatDir = useChatDir();
   const hostChat = useStartChat(view, chatDir);
-  const pendingPermissions = usePendingPermissions();
-  const hasPendingPermission = useCallback(
-    (ref: AgentRef) => pendingPermissions.get(ref.hostId)?.has(ref.id) ?? false,
-    [pendingPermissions],
-  );
+  const hosts = useHosts();
+  const agentStates = useHostAttentionStates(hosts.filter(host => host.status === "online").map(host => host.serverId));
+  const hasPendingPermission = useCallback((ref: AgentRef) => {
+    const state = agentStates.get(ref.hostId);
+    return state?.status === "ready" && !!state.agents.get(ref.id)?.requests.length;
+  }, [agentStates]);
   const inTree = useCallback(
     (w: PluginWorkspaceSnapshot) => visibleWorkspace(w) && !isChatFolder(w.projectRootPath, chatDir),
     [chatDir],
@@ -401,8 +406,21 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   // With one host every project is on it, so it goes unsaid. With more, the list is split into a
   // section per host, in the app's host order, so every session sits under its host's name.
-  const hosts = useHosts();
   const hostSections = hosts.length > 1;
+  const teamHosts = useTeamHosts();
+  const hostAttention = useMemo(() => summarizeHostAttention(hosts, agentStates, teamHosts), [hosts, agentStates, teamHosts]);
+  const [hostSelection, setHostSelection] = useState<string | null>(getSidebarTeamHost);
+  const selectHost = useCallback((hostId: string | null) => {
+    setSidebarTeamHost(hostId);
+    setHostSelection(hostId);
+  }, []);
+  const selectedHostId = hostSections && hosts.some((host) => host.serverId === hostSelection && host.status === "online")
+    ? hostSelection
+    : null;
+  useEffect(() => {
+    setSidebarTeamHost(selectedHostId);
+    if (hostSelection !== selectedHostId) setHostSelection(selectedHostId);
+  }, [hostSelection, selectedHostId]);
   const hostLabel = useCallback(
     (hostId: string) => (hostSections ? (hosts.find((h) => h.serverId === hostId)?.label || hostId) : null),
     [hosts, hostSections],
@@ -517,12 +535,23 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     return hostSections && unit?.group ? unit.group.hostId : hostOf(key);
   }, [unitMap, hostSections, hostOf]);
   const projectRows = useMemo(
-    () => sidebarProjectRows(projectUnits, (unit) => unitHost(unit.key), hosts.map((host) => host.serverId)),
-    [projectUnits, unitHost, hosts],
+    () => sidebarProjectRows(projectUnits, (unit) => unitHost(unit.key), hosts.map((host) => host.serverId), selectedHostId),
+    [projectUnits, unitHost, hosts, selectedHostId],
   );
   const groupLists = useMemo(
     () => order.groups.map((group) => ({ group, nodes: split.groups.get(group.id) ?? [] })),
     [order.groups, split],
+  );
+  const visibleGroupLists = useMemo(() => {
+    if (selectedHostId === null) return groupLists;
+    return groupLists.map((entry) => ({
+      ...entry,
+      nodes: entry.nodes.filter(({ projectKey }) => projectRefs.get(projectKey)?.hostId === selectedHostId),
+    })).filter(({ nodes }) => nodes.length > 0);
+  }, [groupLists, projectRefs, selectedHostId]);
+  const visibleGroupIds = useMemo(
+    () => selectedHostId === null ? undefined : new Set(visibleGroupLists.map(({ group }) => group.id)),
+    [selectedHostId, visibleGroupLists],
   );
   const [picking, setPicking] = useState<GroupPick | null>(null);
   const pickGroup = useCallback((key: string, name: string) => setPicking({ key, name }), []);
@@ -755,18 +784,24 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       const land = landing(target, dy);
       if (!land) return;
       const shown = land.all.map((b) => b.key);
+      const id = sessionGroupId(target.group);
       if (isProjectsGroup(target.group)) {
         // Within the dragged project's host section; other hosts' places are left as they are.
         saveProjectSiblings(target.key, placeAt(shown, [], target.key, land.at));
-      } else if (sessionGroupId(target.group) !== null) {
-        // A group's own rows: their order is the group's member order.
-        order.saveGroups(orderMembers(order.groups, sessionGroupId(target.group)!, placeAt(shown, [], target.key, land.at)));
+      } else if (id !== null) {
+        const next = placeAt(shown, [], target.key, land.at);
+        // Refill the visible slots, keeping the other hosts' members in their saved positions.
+        order.saveGroups(selectedHostId === null
+          ? orderMembers(order.groups, id, next)
+          : order.groups.map((group) => group.id === id
+            ? { ...group, members: reorderGroupMembers(group.members, next) }
+            : group));
       } else {
         // Only the children shown now: archived sessions do not come back, so they need no place.
         order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
       }
     },
-    [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot],
+    [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId],
   );
   const dropMark = useMemo((): DropMark | null => {
     if (!drag || drag.intoGroup) return null;
@@ -960,7 +995,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     },
     [solo, subagentsOf, agentRefs, teamViews, teamWaitingHeaders],
   );
-  // Every tree drawn: the projects' and the session groups'.
+  // Active-session reveal and saved folds use the full tree across host selections.
   const allRoots = useMemo(
     () => [...treeBlocks.flatMap(foldRootsFor), ...groupLists.flatMap((g) => g.nodes.map((n) => n.node))],
     [treeBlocks, groupLists, foldRootsFor],
@@ -985,10 +1020,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // group are left as they are.
   const openRoots = useMemo(
     () => [
-      ...treeBlocks.filter((b) => !shown.has(b.projectKey) && !shown.has(projectGroupKey(projectGroupOf(b.projectKey)?.id ?? ""))).flatMap(foldRootsFor),
-      ...groupLists.filter((g) => !shown.has(sessionGroupKey(g.group.id))).flatMap((g) => g.nodes.map((n) => n.node)),
+      ...treeBlocks.filter((b) =>
+        (selectedHostId === null || projectRefs.get(b.projectKey)?.hostId === selectedHostId) &&
+        !shown.has(b.projectKey) && !shown.has(projectGroupKey(projectGroupOf(b.projectKey)?.id ?? "")),
+      ).flatMap(foldRootsFor),
+      ...visibleGroupLists.filter((g) => !shown.has(sessionGroupKey(g.group.id))).flatMap((g) => g.nodes.map((n) => n.node)),
     ],
-    [treeBlocks, groupLists, shown, projectGroupOf, foldRootsFor],
+    [treeBlocks, visibleGroupLists, shown, projectRefs, selectedHostId, projectGroupOf, foldRootsFor],
   );
   const bulkRows = useMemo(() => parentRowKeys(openRoots, hasSubagents), [openRoots, hasSubagents]);
   const anyOpen = useMemo(() => openParentRows(openRoots, hasSubagents, shown).length > 0, [openRoots, hasSubagents, shown]);
@@ -1136,14 +1174,37 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         overflow: "hidden",
       }}
     >
-    {/* The dev label rides on the fold bar; the reorder bar that replaces it has no room. */}
-    {devLabel && reordering ? (
-      <Text
-        accessibilityRole="header"
-        style={{ color: p.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 12, paddingVertical: 8 }}
-      >
-        {devLabel}
-      </Text>
+    {hostSections || !reordering ? (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingHorizontal: SPACE.xs }}>
+        {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} p={p} /> : null}
+        {!reordering ? (
+          <WorkspaceBarButton
+            p={p}
+            hidden={order.hidden}
+            selectedHostId={selectedHostId}
+            onHostSelected={selectHost}
+            onOpen={(workspace, project) => {
+              const group = projectGroupOf(project.key);
+              setRowsCollapsed(group ? [projectGroupKey(group.id), project.key] : [project.key], false);
+              view.navigation.openWorkspace(workspace);
+            }}
+          />
+        ) : null}
+        {!reordering ? (
+          <ListOptions
+            p={p}
+            removedProjects={order.hidden}
+            hasRows={bulkRows.length > 0}
+            anyOpen={anyOpen}
+            onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}
+            foldByDefault={foldByDefault}
+            canSetDefault={sidebarPrefs.status === "ready" && !sidebarPrefs.saving}
+            onSetDefault={(next) => {
+              if (sidebarPrefs.status === "ready") void sidebarPrefs.save({ ...sidebarPrefs.values, collapseParentsByDefault: next }, sidebarPrefs.revision);
+            }}
+          />
+        ) : null}
+      </View>
     ) : null}
     <View ref={frameRef} style={{ flex: 1 }} {...listResponder}>
     <ScrollView
@@ -1167,34 +1228,21 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       {reordering ? (
         <ReorderBar
           p={p}
-          canReset={order.saved.length > 0}
-          onReset={() => order.save([])}
+          canReset={selectedHostId === null && order.saved.length > 0}
+          onReset={() => { if (selectedHostId === null) order.save([]); }}
           onDone={() => setReordering(false)}
         />
-      ) : (
-        <FoldBar
-          p={p}
-          label={devLabel}
-          removedProjects={order.hidden}
-          hasRows={bulkRows.length > 0}
-          anyOpen={anyOpen}
-          onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}
-          foldByDefault={foldByDefault}
-          canSetDefault={sidebarPrefs.status === "ready" && !sidebarPrefs.saving}
-          onSetDefault={(next) => {
-            if (sidebarPrefs.status === "ready") void sidebarPrefs.save({ ...sidebarPrefs.values, collapseParentsByDefault: next }, sidebarPrefs.revision);
-          }}
-        />
-      )}
+      ) : null}
       {reordering
         ? null
-        : groupLists.map(({ group, nodes }, i) => (
+        : visibleGroupLists.map(({ group, nodes }, index) => (
             <GroupBlock
               key={group.id}
               group={group}
               nodes={nodes}
-              index={i}
-              last={groupLists.length - 1}
+              index={index}
+              last={visibleGroupLists.length - 1}
+              visibleGroupIds={visibleGroupIds}
               onSave={order.saveGroups}
               groups={order.groups}
               ctx={ctx}
@@ -1214,7 +1262,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </ScrollView>
     </View>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} launcher={hostChat} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
+    <ChatSection view={view} p={p} chatDir={chatDir} selectedHostId={selectedHostId} launcher={hostChat} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}
@@ -1238,12 +1286,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   );
 }
 
-/**
- * Above the tree, in the reorder bar's place: fold or open every row with child sessions or
- * subagents at once, and the device setting that starts such rows folded.
- */
-function FoldBar({
-  label: devText,
+/** Shared list actions stay beside the host filter even when the tree scrolls. */
+function ListOptions({
   removedProjects,
   hasRows,
   anyOpen,
@@ -1253,11 +1297,9 @@ function FoldBar({
   onSetDefault,
   p,
 }: {
-  /** The dev build's name, left of the buttons; absent in production. */
-  label?: string;
   /** Projects removed from the list can be explicitly added again from list options. */
   removedProjects: readonly HiddenProject[];
-  /** False when no visible row has children or subagents: only the menu shows, at the same height. */
+  /** Offer bulk folding only when the current view contains parent rows. */
   hasRows: boolean;
   /** Some visible parent row is open, so the button folds; otherwise it opens them all. */
   anyOpen: boolean;
@@ -1271,53 +1313,55 @@ function FoldBar({
   const { t } = useTranslation(sidebarText);
   const [menu, setMenu] = useState(false);
   const label = anyOpen ? t("collapseAll") : t("expandAll");
-  const quiet = ({ pressed }: { pressed: boolean }) => ({
+  const itemStyle = ({ pressed }: { pressed: boolean }) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: 4,
-    height: 24,
-    paddingHorizontal: 8,
-    borderRadius: 6,
+    gap: SPACE.md,
+    minHeight: TOUCH_TARGET,
+    padding: SPACE.md,
+    borderRadius: RADIUS.md,
     backgroundColor: pressed ? p.pressed : "transparent",
   });
   return (
-    <View
-      style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, height: 24, paddingRight: 4, marginBottom: 2 }}
-    >
-      {devText ? (
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
-          style={{ flex: 1, flexShrink: 1, color: p.muted, fontSize: 12, fontWeight: "600", paddingLeft: 4 }}
-        >
-          {devText}
-        </Text>
-      ) : null}
-      {hasRows ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={4} onPress={onFoldAll} style={quiet}>
-          <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={13} color={p.muted} />
-          <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12 }}>{label}</Text>
-        </Pressable>
-      ) : null}
+    <>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t("listOptions")}
         accessibilityState={{ expanded: menu }}
-        hitSlop={4}
         onPress={() => setMenu(true)}
-        style={(state) => ({ ...quiet(state), width: 24, paddingHorizontal: 0, justifyContent: "center" as const })}
+        style={({ pressed }) => ({
+          marginStart: "auto",
+          width: TOUCH_TARGET,
+          height: TOUCH_TARGET,
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: RADIUS.md,
+          backgroundColor: pressed || menu ? p.pressed : "transparent",
+        })}
       >
-        <Icon name="Ellipsis" size={14} color={p.muted} />
+        <Icon name="Ellipsis" size={17} color={p.muted} />
       </Pressable>
       <Modal
-        title={t("listOptions")}
+        title={devLabel ? devLabel + " · " + t("listOptions") : t("listOptions")}
         icon={<Icon name="ListTree" size={16} color={p.foreground} />}
         open={menu}
-        onOpenChange={(next) => {
-          if (!next) setMenu(false);
-        }}
+        onOpenChange={setMenu}
       >
         <Modal.Content>
+          {hasRows ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              onPress={() => {
+                setMenu(false);
+                onFoldAll();
+              }}
+              style={itemStyle}
+            >
+              <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={16} color={p.foreground} />
+              <Text style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{label}</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="checkbox"
             accessibilityLabel={t("collapseParentsByDefault")}
@@ -1327,25 +1371,16 @@ function FoldBar({
               setMenu(false);
               onSetDefault(!foldByDefault);
             }}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 12,
-              paddingHorizontal: 12,
-              paddingVertical: 12,
-              borderRadius: 8,
-              backgroundColor: pressed ? p.pressed : "transparent",
-              opacity: canSetDefault ? 1 : 0.4,
-            })}
+            style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : 0.4 })}
           >
-            <Icon name="ChevronsDownUp" size={16} color={p.foreground} />
-            <Text numberOfLines={2} style={{ flex: 1, color: p.foreground, fontSize: 14 }}>{t("collapseParentsByDefault")}</Text>
+            <Icon name="SlidersHorizontal" size={16} color={p.foreground} />
+            <Text numberOfLines={2} style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{t("collapseParentsByDefault")}</Text>
             {foldByDefault ? <Icon name="Check" size={16} color={p.foreground} /> : null}
           </Pressable>
           <HiddenProjects hidden={removedProjects} p={p} />
         </Modal.Content>
       </Modal>
-    </View>
+    </>
   );
 }
 
@@ -1506,7 +1541,8 @@ function ProjectBlock({
   const foldedCreation = !open && !ctx.reordering
     ? creations.find(({ status }) => status.activity === "generating")?.status
     : undefined;
-  const showStartChat = plain.length === 0 && !project.grouped;
+  const hasProjectRows = plain.length > 0 || teams.length > 0 || creations.length > 0;
+  const showStartChat = !hasProjectRows && !project.grouped;
   const projectsGroup = ctx.projectsGroup(project.projectKey);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
@@ -1542,7 +1578,7 @@ function ProjectBlock({
           ctx={ctx}
         />
       </DragTargetContext.Provider>
-      {open && (showStartChat || plain.length > 0 || teams.length > 0 || creations.length > 0) ? (
+      {open && (showStartChat || hasProjectRows) ? (
         // The project's line leaves its chevron and runs down to the first row.
         <View
           pointerEvents="none"
@@ -1558,7 +1594,7 @@ function ProjectBlock({
         />
       ) : null}
       {open && showStartChat ? (
-        <TrailContext.Provider value={{ continues: [], last: teams.length === 0 && creations.length === 0 }}>
+        <TrailContext.Provider value={{ continues: [], last: true }}>
           <StartChatRow reference={ref} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
@@ -1671,6 +1707,7 @@ function GroupBlock({
   nodes,
   index,
   last,
+  visibleGroupIds,
   groups,
   onSave,
   ctx,
@@ -1679,6 +1716,7 @@ function GroupBlock({
   nodes: readonly GroupedNode[];
   index: number;
   last: number;
+  visibleGroupIds?: ReadonlySet<string>;
   groups: readonly SessionGroup[];
   onSave(groups: readonly SessionGroup[]): void;
   ctx: Ctx;
@@ -1705,7 +1743,7 @@ function GroupBlock({
         open={menu}
         onClose={() => setMenu(false)}
         onRename={(name) => onSave(renameGroup(groups, group.id, name))}
-        onMove={(delta) => onSave(moveGroup(groups, group.id, delta))}
+        onMove={(delta) => onSave(moveGroup(groups, group.id, delta, visibleGroupIds))}
         canMoveUp={index > 0}
         canMoveDown={index < last}
         onDelete={() => onSave(deleteGroup(groups, group.id))}

@@ -111,7 +111,7 @@ export function displayedOrder(keys: readonly string[], saved: readonly string[]
   return [...fresh, ...named];
 }
 
-/** Reorder only the provided member folders, preserving every other project's slot. */
+/** Refill the provided members' slots in the new order, keeping every other key in place. */
 export function reorderGroupMembers(saved: readonly string[], members: readonly string[]): string[] {
   const memberSet = new Set(members);
   let index = 0;

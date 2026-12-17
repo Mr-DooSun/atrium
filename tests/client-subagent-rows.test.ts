@@ -21,7 +21,7 @@ import {
 } from "../client/subagent-rows-logic.ts";
 import { entryHolds, focusIndex, groupTools, type DisplayEntry } from "../client/panes/timeline.ts";
 import { alignOffset, createFocusScroll, FOCUS_ALIGN_MS, FOCUS_RETRY_MS } from "../client/panes/focus-scroll.ts";
-import { createReact, findAll, loadClient, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, stubModule, typeName } from "./helpers/client-sandbox.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
@@ -626,23 +626,24 @@ test("a folded General header follows the host filter, like its count (R3-S1)", 
   // Host a: a failed chat. Host b: idle, but its chat's subagents run.
   const subagents = (chat: { hostId: string }) =>
     chat.hostId === "b" ? { parentId: "cb", running: [], runningTotal: 1, failed: [], done: null } : null;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", selectedHostId: null as string | null, launcher: { startingHost: null }, subagents };
   const section = mount(ChatSection, props);
   const marks = () => findAll(section.tree(), (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
 
-  // Pick host b in the filter while open (the filter button only shows then), then fold.
-  const radio = (label: string) => findAll(section.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === label)[0];
-  radio("b").props.onPress();
+  const chatKeys = () => findAll(section.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.key);
+  assert.deepEqual(chatKeys(), ["a:ca", "b:cb"]);
+  section.update({ ...props, selectedHostId: "b" });
+  assert.deepEqual(chatKeys(), ["b:cb"]);
   collapsed = new Set(["atrium:general"]);
-  section.update(props);
+  section.update({ ...props, selectedHostId: "b" });
   assert.deepEqual(marks(), ["running"], "only host b: its running subagents, not host a's failure");
 
   // Host a only: its failure, and host b's subagents no longer count.
-  radio("a").props.onPress();
+  section.update({ ...props, selectedHostId: "a" });
   assert.deepEqual(marks(), ["failed"]);
 
   // All hosts: the most urgent of both.
-  radio("allHosts").props.onPress();
+  section.update(props);
   assert.deepEqual(marks(), ["failed"]);
   workspaces[0].indicator = "done";
   section.update(props);

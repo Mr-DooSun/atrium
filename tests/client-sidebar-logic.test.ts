@@ -7,6 +7,17 @@ import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-or
 import { createReact, findAll, loadClient, plain, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
+import * as sidebarTree from "../shared/tree.ts";
+import * as projectOrder from "../shared/project-order.ts";
+import * as projectGroups from "../shared/project-groups.ts";
+import * as sessionGroups from "../shared/session-groups.ts";
+import * as teamView from "../shared/team/view.ts";
+import * as sidebarSettingsLogic from "../shared/sidebar/settings-logic.ts";
+import * as teamSidebarLogic from "../client/team/sidebar-logic.ts";
+import * as sidebarVisibility from "../client/sidebar-visibility.ts";
+import * as sidebarCollapse from "../client/collapse-logic.ts";
+import * as sidebarSubagents from "../client/subagent-rows-logic.ts";
+
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 import * as naming from "../client/workspace-naming.ts";
 const source = (file: string) => readFileSync(file, "utf8");
@@ -505,11 +516,10 @@ test("an empty host header offers a chat on that host only and disables it offli
 });
 
 test("General saves the sidebar's chat limit and applies it after filtering", async () => {
-  const { react, mount } = createReact();
+  const { react, mount } = createReact({ runEffects: true });
   const hosts = ["a", "b"].map((serverId) => ({ serverId, label: serverId }));
   const chats = ["a", "b", "a", "b", "a", "a", "b"].map((hostId, id) => ({ hostId, id, key: String(id) }));
   let values = chatSettings.schema.parse({});
-  const modal = Object.assign(() => null, { Content: "ModalContent" });
   const { ChatSection } = loadClient("client/chat.tsx", [], {
     react,
     modules: {
@@ -531,7 +541,7 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
         useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? `${key} ${params.n}` : key }),
         useWorkspaces: () => [],
       },
-      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: modal, useToast: () => ({}) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", useToast: () => ({}) },
       "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
       "./collapsed-store": { useCollapsed: () => [new Set(), () => undefined] },
       "./look": { ROW: { minHeight: 36, paddingVertical: 8, gap: 2 } },
@@ -539,7 +549,7 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
       "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
-  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: { startingHost: null } };
+  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, selectedHostId: null as string | null, launcher: { startingHost: null } };
   const sidebar = mount(ChatSection, props);
   const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
   const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];
@@ -572,10 +582,12 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
   const firstHostToggle = findAll(sidebar.tree(), (el) => el.props.accessibilityHint === "a" && textOf(el) === "showLess")[0];
   firstHostToggle.props.onPress();
   assert.deepEqual(shown(), [0, 2, 1, 3, 6], "collapsing the first host leaves the other expanded");
-  const hostOption = findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === "a")[0];
-  hostOption.props.onPress();
+  sidebar.update({ ...props, selectedHostId: "a", view: { layout: { compact: true, platform: "ios" } } });
   assert.deepEqual(shown(), [0, 2]);
   assert.ok(button("showMore 2"));
+  button("showMore 2").props.onPress();
+  findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "title")[0].props.onPress();
+  assert.deepEqual(shown(), [0, 2], "toggling General still resets its expanded list");
 });
 
 test("General archives just the conversation, even when it is the last session in its workspace", () => {
@@ -602,4 +614,220 @@ test("General archives just the conversation, even when it is the last session i
   mount(ChatRow, { reference, family: () => ({ descendants: 0, activeBelow: false, emptiesWorkspace: true }),
     subagents: null, folded: false, view: { active: {}, layout: {}, navigation: { openProject() {} } }, p: {} });
   assert.deepEqual(targets, [{ kind: "agent", ref: reference, emptied: { refs: [], worktrees: 0 } }]);
+});
+
+test("the sidebar host selector scopes project trees, session groups and General with one selection", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const ref = (hostId: string, id: string) => ({ hostId, id, key: `${hostId}:${id}` });
+  const a = { ...ref("a", "project"), rootPath: "/repo", displayName: "Repo" };
+  const b = { ...a, ...ref("b", "project") };
+  const workspace = (project: typeof a, id: string) => ({
+    ref: ref(project.hostId, id), project, directory: "/repo", projectRootPath: project.rootPath,
+  });
+  const workspaces = [workspace(a, "local"), workspace(b, "local"), workspace(a, "worktree"), workspace(b, "worktree")];
+  const hostA = { serverId: "a", label: "Studio", status: "online" };
+  const hostB = { ...hostA, serverId: "b" };
+  let hosts = [hostA, hostB];
+  const query = <T,>(rows: T[], opts: { where?: (row: T) => boolean; groupBy?: (row: T) => string } = {}) => {
+    const visible = opts.where ? rows.filter(opts.where) : rows;
+    const keyOf = opts.groupBy;
+    const toRef = (row: T) => (row as { ref?: unknown }).ref ?? row;
+    if (!keyOf) return visible.map(toRef);
+    const groups = new Map<string, unknown[]>();
+    for (const row of visible) {
+      const key = keyOf(row);
+      groups.set(key, [...(groups.get(key) ?? []), toRef(row)]);
+    }
+    return [...groups].map(([key, items]) => ({ key, items }));
+  };
+  const writes: unknown[] = [];
+  const save = (value: unknown) => writes.push(value);
+  const mixed = { id: "mixed", name: "Mixed", members: ["b:worktree", "a:worktree"] };
+  const other = { id: "other", name: "Remote", members: ["b:grouped"] };
+  workspaces.push(workspace(b, "grouped"));
+  const hidden = [{ hostId: "b", projectId: "hidden" }];
+  const hiddenProject = { ...b, ...ref("b", "hidden"), rootPath: "/hidden" };
+  const order = {
+    saved: [projectOrderKey("b", "/repo"), projectOrderKey("a", "/repo")],
+    nodes: {}, groups: [mixed, other], projectGroups: [], projectNames: {}, hidden,
+    save, saveNodes: save, saveGroups: save,
+  };
+  const { NestedSidebar } = loadClient("client/nested-sidebar.tsx", [], {
+    react,
+    modules: {
+      "react-native": { ...Object.fromEntries(["View", "ScrollView", "Text", "Pressable"].map((name) => [name, name])),
+        PanResponder: { create: () => ({ panHandlers: {} }) },
+      },
+      "@getpaseo/plugin/client": stubModule({
+        useHosts: () => hosts,
+        useProjects: (opts: Parameters<typeof query<typeof a>>[1]) => query([a, b, hiddenProject], opts),
+        useWorkspaces: (opts: Parameters<typeof query<(typeof workspaces)[number]>>[1]) => query(workspaces, opts),
+        useAgents: () => [],
+        useSettings: () => ({ status: "ready", values: {} }),
+        useTranslation: () => ({ t: (key: string) => key }),
+      }),
+      "./collapsed-store": stubModule({
+        useCollapsed: () => [new Set(), save],
+        useExpanded: () => new Set(),
+        setRowsCollapsed: save,
+      }),
+      "./own-host": { useOwnHost: () => "a" },
+      "./look": stubModule({ palette: () => ({}) }),
+      "./worktrees": { useWorktrees: () => new Map() },
+      "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
+      "./project-order": stubModule({ useProjectOrder: () => order }),
+      "../shared/tree": sidebarTree,
+      "../shared/project-order": projectOrder,
+      "../shared/project-groups": projectGroups,
+      "../shared/session-groups": sessionGroups,
+      "../shared/team/view": teamView,
+      "../shared/sidebar/settings-logic": sidebarSettingsLogic,
+      "./team/sidebar-logic": teamSidebarLogic,
+      "./sidebar-visibility": sidebarVisibility,
+      "./collapse-logic": sidebarCollapse,
+      "./subagent-rows-logic": sidebarSubagents,
+    },
+  });
+  const active = { workspace: workspaces[1].ref };
+  const props = { active, theme: { colors: {} }, layout: { compact: false }, navigation: { openProject: save } };
+  const sidebar = mount(NestedSidebar, props);
+  const elements = (name: string) => findAll(sidebar.tree(), (el) => typeName(el) === name);
+  const toolbar = () => elements("View").find(({ props }) =>
+    Array.isArray(props.children) && props.children.includes(elements("WorkspaceBarButton")[0]));
+  const controls = () => plain(toolbar()?.props.children.filter(Boolean).map(typeName));
+  assert.deepEqual(controls(), ["HostFilter", "WorkspaceBarButton", "ListOptions"]);
+  assert.equal(findAll(elements("ScrollView")[0], el => typeName(el) === "ListOptions").length, 0);
+  const select = (hostId: string | null) => elements("HostFilter")[0].props.onSelect(hostId);
+  const projects = () => elements("ProjectBlock").map(({ props }) => [props.project.projectKey, ...props.project.roots.map((node: Any) => node.key)]);
+  const groups = () => elements("GroupBlock").map(({ props }) => [props.group.id, ...props.nodes.map((entry: Any) => entry.node.key)]);
+
+  assert.deepEqual(projects(), [["a:project", "a:local"], ["b:project", "b:local"]]);
+  assert.deepEqual(groups(), [["mixed", "b:worktree", "a:worktree"], ["other", "b:grouped"]]);
+  select("a");
+  assert.deepEqual(projects(), [["a:project", "a:local"]]);
+  assert.deepEqual(groups(), [["mixed", "a:worktree"]]);
+  assert.equal(elements("ChatSection")[0].props.selectedHostId, "a");
+  assert.equal(elements("WorkspaceBarButton")[0].props.selectedHostId, "a");
+  assert.equal(elements("TeamSidebarFeed")[0].props.hostId, "a");
+  elements("ProjectBlock")[0].props.ctx.startReorder();
+  assert.equal(elements("ListOptions").length, 0);
+  assert.equal(elements("ReorderBar")[0].props.canReset, false);
+  elements("ReorderBar")[0].props.onReset();
+  elements("ReorderBar")[0].props.onDone();
+
+  workspaces.push(workspace(a, "new-a"), workspace(b, "new-b"));
+  sidebar.update(props);
+  assert.deepEqual(projects(), [["a:project", "a:local", "a:new-a"]]);
+  elements("WorkspaceBarButton")[0].props.onHostSelected("b");
+  assert.deepEqual(projects(), [["b:project", "b:local", "b:new-b"]]);
+  assert.equal(elements("ChatSection")[0].props.selectedHostId, "b");
+  select(null);
+  assert.deepEqual(projects(), [["a:project", "a:local", "a:new-a"], ["b:project", "b:local", "b:new-b"]]);
+  assert.deepEqual(groups(), [["mixed", "b:worktree", "a:worktree"], ["other", "b:grouped"]]);
+
+  select("b");
+  hosts = [hostA, { ...hostB, status: "error" }];
+  sidebar.update(props);
+  assert.equal(elements("HostFilter")[0].props.selectedHostId, null, "the disconnected host is still listed");
+  assert.equal(elements("ChatSection")[0].props.selectedHostId, null);
+  assert.equal(elements("WorkspaceBarButton")[0].props.selectedHostId, null);
+  assert.equal(projects().length, 2);
+  hosts = [hostA, hostB];
+  sidebar.update(props);
+  assert.equal(elements("HostFilter")[0].props.selectedHostId, null, "reconnecting does not reapply the old filter");
+
+  select("b");
+  hosts = [hostA];
+  sidebar.update(props);
+  assert.equal(elements("HostFilter").length, 0);
+  assert.equal(elements("WorkspaceBarButton").length, 1);
+  assert.deepEqual(controls(), ["WorkspaceBarButton", "ListOptions"]);
+  assert.equal(elements("ChatSection")[0].props.selectedHostId, null);
+  hosts = [hostA, hostB];
+  sidebar.update(props);
+  assert.equal(elements("HostFilter")[0].props.selectedHostId, null);
+  assert.equal(props.active, active);
+  assert.deepEqual(writes, []);
+});
+
+test("list options contains the current bulk fold action and keeps preferences available without parent rows", () => {
+  const { react, mount } = createReact();
+  const Modal = Object.assign(() => null, { Content: "Content" });
+  const { ListOptions } = loadClient("client/nested-sidebar.tsx", ["ListOptions"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": stubModule({ useTranslation: () => ({ t: (key: string) => key }) }),
+      "@getpaseo/plugin/client/ui": stubModule({ Modal }),
+      "./dev-label": { devLabel: "Atrium Dev" },
+    },
+  });
+  const calls: (string | boolean)[] = [];
+  const props = {
+    p: {}, removedProjects: [], hasRows: true, anyOpen: true, foldByDefault: false, canSetDefault: true,
+    onFoldAll: () => calls.push("fold"), onSetDefault: (next: boolean) => calls.push(next),
+  };
+  const view = mount(ListOptions, props);
+  const menu = () => findAll(view.tree(), el => el.type === Modal)[0];
+  const open = () => findAll(view.tree(), el => el.props.accessibilityLabel === "listOptions")[0].props.onPress();
+  const item = (name: string) => findAll(menu(), el => el.props.accessibilityLabel === name)[0];
+  for (const anyOpen of [true, false]) {
+    view.update({ ...props, anyOpen });
+    open();
+    assert.equal(menu().props.open, true);
+    item(anyOpen ? "collapseAll" : "expandAll").props.onPress();
+    assert.equal(menu().props.open, false);
+  }
+  view.update({ ...props, hasRows: false });
+  open();
+  assert.equal(item("collapseAll"), undefined);
+  assert.equal(item("expandAll"), undefined);
+  assert.equal(findAll(menu(), el => typeName(el) === "HiddenProjects").length, 1);
+  item("collapseParentsByDefault").props.onPress();
+  assert.deepEqual(calls, ["fold", "fold", true]);
+});
+
+test("host selector radios distinguish identical labels and use server IDs", () => {
+  const { react, mount } = createReact();
+  const { HostFilter } = loadClient("client/host-filter.tsx", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }) },
+    },
+  });
+  const selected: (string | null)[] = [];
+  const props = {
+    hosts: [{ serverId: "a", label: "Studio", status: "online" }, { serverId: "b", label: "Studio", status: "online" }],
+    selectedHostId: null as string | null,
+    attention: { all: { reply: 0, finished: 0, issues: [] }, byHost: new Map() },
+    onSelect: (id: string | null) => selected.push(id),
+    p: {},
+  };
+  const filter = mount(HostFilter, props);
+  const elements = (role: string) => findAll(filter.tree(), (el) => el.props.accessibilityRole === role);
+  assert.equal(elements("button")[0].props["aria-expanded"], false);
+  elements("button")[0].props.onPress();
+  assert.equal(elements("button")[0].props.accessibilityState.expanded, true);
+  assert.equal(elements("button")[0].props["aria-expanded"], true);
+  const radios = () => elements("radio");
+  assert.deepEqual(radios().map(textOf), ["hostFilterAll", "Studio · a", "Studio · b"]);
+  assert.deepEqual(radios().map(radio => radio.props["aria-checked"]), [true, false, false]);
+  radios()[2].props.onPress();
+  filter.update({ ...props, selectedHostId: "b" });
+  assert.equal(radios()[2].props.accessibilityState.checked, true);
+  assert.deepEqual(radios().map(radio => radio.props["aria-checked"]), [false, false, true]);
+  assert.equal(elements("button")[0].props.accessibilityState.expanded, false);
+  assert.equal(elements("button")[0].props["aria-expanded"], false);
+  elements("button")[0].props.onPress();
+  radios()[0].props.onPress();
+  assert.deepEqual(selected, ["b", null]);
+
+  for (const status of ["offline", "idle", "connecting", "error"]) {
+    filter.update({ ...props, hosts: [props.hosts[0], { ...props.hosts[1], status }] });
+    assert.equal(radios()[0].props.disabled, false);
+    assert.equal(radios()[1].props.disabled, false);
+    assert.equal(radios()[2].props.disabled, true, status);
+    assert.equal(radios()[2].props.accessibilityState.disabled, true, status);
+    assert.equal(radios()[2].props.onPress, undefined, status);
+  }
 });

@@ -18,6 +18,8 @@ export type MapItem = {
   historical?: boolean;
   /** The AI app's own subagents running under it: a small mark and count beside the node, not nodes. */
   subagents?: number;
+  /** Independent chats follow the trees of their region and can share a row. */
+  standalone?: boolean;
 };
 
 export type MapItemNode<T extends MapItem = MapItem> = { kind: "item"; id: string; parentId: string | null; item: T };
@@ -477,14 +479,25 @@ export function regionLayout<N extends MapNode>(layout: MapLayout<N>, regionOf: 
   const order: string[] = [];
   const band = new Map<string, { top: number; bottom: number }>();
   const regionById = new Map<string, string>();
-  for (const placement of layout.placements) {
-    const key = regionOf(placement.node);
+  const width = Math.max(layout.width + 2 * pad, Math.floor(minWidth));
+  const columns = Math.floor((width - pad) / (MAP_NODE.width + pad));
+  const grids = new Map<string, { top: number; count: number }>();
+  const packed = layout.placements.map(original => {
+    const key = regionOf(original.node);
+    let placement = original;
+    if (layout.direction === "right" && columns > 1 && original.node.kind === "item" && original.node.item.standalone) {
+      const grid = grids.get(key) ?? { top: original.y, count: 0 };
+      const index = grid.count++;
+      grids.set(key, grid);
+      placement = { ...original, x: (index % columns) * (original.width + pad),
+        y: grid.top + Math.floor(index / columns) * (original.height + MAP_NODE.rowGap) };
+    }
     regionById.set(placement.node.id, key);
     const known = band.get(key);
     if (!known) { order.push(key); band.set(key, { top: placement.y, bottom: placement.y + placement.height }); }
     else { known.top = Math.min(known.top, placement.y); known.bottom = Math.max(known.bottom, placement.y + placement.height); }
-  }
-  const width = Math.max(layout.width + 2 * pad, Math.floor(minWidth));
+    return placement;
+  });
   const shift = new Map<string, number>();
   const regions: MapRegion[] = [];
   let cursor = 0;
@@ -496,7 +509,7 @@ export function regionLayout<N extends MapNode>(layout: MapLayout<N>, regionOf: 
     cursor += height + gap;
   }
   const move = <R extends MapRect>(rect: R, key: string): R => ({ ...rect, x: rect.x + pad, y: rect.y + shift.get(key)! });
-  const placements = layout.placements.map(placement => {
+  const placements = packed.map(placement => {
     const key = regionById.get(placement.node.id)!;
     return { ...move(placement, key), mark: placement.mark ? move(placement.mark, key) : null };
   });

@@ -5,6 +5,7 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../shared/project-rpc";
+import type { HostAttention } from "./host-attention";
 import { SPACE, RADIUS, TYPE } from "./tokens";
 import { ROW, TITLE_LINE, showsFolderChip, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
 import { providerMark } from "./provider-icons";
@@ -79,6 +80,25 @@ export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
       style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}
     >
       {mark}
+    </View>
+  );
+}
+
+/** The filter row provides the full accessible label for these visual marks. */
+export function HostAttentionMarks({ attention, p }: { attention: HostAttention; p: Palette }) {
+  if (!attention.reply && !attention.finished && !attention.issues.length) return null;
+  const count = (icon: string, color: string, n: number, testID: string) => (
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xxs }}>
+      <Icon name={icon} size={12} color={color} />
+      <Text style={{ ...TYPE.caption, color, fontVariant: ["tabular-nums"] }}>{n}</Text>
+    </View>
+  );
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: SPACE.xs }}>
+      {attention.reply > 0 ? count("MessageCircleQuestion", p.warning, attention.reply, "host-reply-count") : null}
+      {attention.finished > 0 ? count("CircleCheck", p.success, attention.finished, "host-finished-count") : null}
+      {attention.issues.length ? <Icon name="CircleHelp" size={12} color={p.muted} /> : null}
     </View>
   );
 }

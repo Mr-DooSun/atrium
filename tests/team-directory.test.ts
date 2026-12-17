@@ -5,13 +5,15 @@ import { createTeamDraft } from "../shared/team/lifecycle";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord } from "../shared/team/model";
 import * as model from "../shared/team/model";
 import * as view from "../shared/team/view";
-import * as operations from "../shared/team/operations-rpc";
+import type { TeamHost } from "../client/team/host-routes";
 import * as sidebarLogic from "../client/team/sidebar-logic";
 import * as dashboardLogic from "../client/team/dashboard-logic";
 import * as projectMapLogic from "../client/team/project-map-logic.ts";
 import * as status from "../client/team/status";
 import * as form from "../client/team/form";
 import * as openBus from "../client/team/open-bus";
+import * as managementLogic from "../client/team/management-logic";
+import * as chatFolder from "../shared/chat/folder";
 import * as autoLogic from "../client/team/auto-team-logic";
 import * as directoryLogic from "../client/team/directory-logic";
 
@@ -24,8 +26,8 @@ function fixture(id: string, projectId: string, status: TeamRecord["status"], ho
 }
 let motionAllowed = true;
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-function setup(locale?: string, agents: any[] = []) {
-  const { react, mount } = createReact();
+function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [], initialHostId = "") {
+  const { react, mount } = createReact({ runEffects: true });
   let listStatus: "ready" | "loading" | "error" = "ready";
   let stream: "live" | "closed" | "error" = "live";
   let records = [fixture("alpha", "p1", "draft"), fixture("beta", "p2", "active"), fixture("ended", "p2", "closed"), fixture("foreign", "p2", "active", "other")];
@@ -33,6 +35,33 @@ function setup(locale?: string, agents: any[] = []) {
   let inspectionRows: any[] = [];
   let workspaceSnapshots: any[] = [];
   let projectSnapshots = [{ id: "p1", displayName: "One", rootPath: "/one" }, { id: "p2", displayName: "Two", rootPath: "/two" }];
+  const opened: Record<string,string>[] = [];
+  const getHosts = (): TeamHost[] => [{ hostId: "host", label: "Laptop", records, status: stream === "live" ? listStatus : "error" }, ...extraHosts];
+  const makeRoute = (hostId: string) => ({
+    open(input: Record<string,string>) {
+      assert.equal(input.hostId, hostId);
+      opened.push(plain(input));
+      openBus.openTeamScreen(hostId, input.projectId, input.workspaceId, input.teamId);
+    },
+    async inspect(input: { hostId: string }) {
+      assert.equal(input.hostId, hostId);
+      calls.push(["team.worktree.inspect", plain(input)]);
+      return { status: "ready", worktrees: inspectionRows };
+    },
+    async clean(input: { hostId: string }) {
+      assert.equal(input.hostId, hostId);
+      calls.push(["team.worktree.clean", plain(input)]);
+      return { status: "error", code: "invalid-state" };
+    },
+    async remove(input: { hostId: string; id: string }) {
+      assert.equal(input.hostId, hostId);
+      calls.push(["team.record.delete", plain(input)]);
+      if (hostId === "host") records = records.filter(team => team.id !== input.id);
+      return { status: "deleted" };
+    },
+    refresh() {},
+  });
+  const routes = new Map(getHosts().map(host => [host.hostId, makeRoute(host.hostId)]));
   const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
     react, modules: {
       "@getpaseo/plugin/client": {
@@ -40,36 +69,36 @@ function setup(locale?: string, agents: any[] = []) {
         // The list view by default here: these tests read the cards. The map view has its own test.
         useSettings: () => ({ status: "ready", values: { view: directoryView.current }, revision: 1, save: async () => true }),
         useAgents: ({ where, groupBy }: any) => agents.filter(where).flatMap(agent => [groupBy(agent)].flat().map(key => ({ key, items: [agent.ref] }))),
-        useProjects: ({ groupBy }: any) => projectSnapshots.map(project => ({ key: groupBy(project), items: [{ id: project.id }] })),
-        useWorkspaces: ({ where, groupBy }: any) => workspaceSnapshots.filter(where).map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
-        useRpc: (contract: { name: string }) => async (input: unknown) => {
-          calls.push([contract.name, plain(input)]);
-          return contract.name === "team.worktree.inspect" ? { status: "ready", worktrees: inspectionRows } : contract.name === "team.record.delete" ? { status: "deleted" } : { status: "error", code: "invalid-state" };
-        },
+        useProjects: ({ groupBy }: any) => getHosts().flatMap(({ hostId }) => projectSnapshots.map(project =>
+          ({ key: groupBy(project), items: [{ hostId, id: project.id }] }))),
+        useWorkspaces: ({ groupBy }: any) => workspaceSnapshots.map(snapshot => ({ key: groupBy(snapshot), items: [snapshot.ref] })),
       },
+      "./host-routes": { useTeamHosts: getHosts, getTeamRoute: (id: string) => routes.get(id) ?? null },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView", TextInput: "TextInput", Icon: "Icon" },
-      "../../shared/team/view": view, "../../shared/team/model": model, "../../shared/team/operations-rpc": operations,
+      "../../shared/team/view": view, "../../shared/team/model": model,
       "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
+      "./management-logic": managementLogic, "../../shared/chat/folder": chatFolder,
       "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map() },
       // The shared hook, read from the same live sessions the list would have read itself.
-      "./use-auto-teams": { useAutoTeams: (hostId: string) => {
-        const snapshots = agents.filter(agent => agent.hostId === hostId).map(agent => autoLogic.autoAgentSnapshot(agent)).filter(agent => agent !== null);
+      "./use-auto-teams": { useDirectoryAutoTeams: (hostIds: string[], hostId: string) => {
+        const snapshots = agents.filter(agent => hostIds.includes(agent.hostId)).map(agent => autoLogic.autoAgentSnapshot(agent)).filter(agent => agent !== null);
         return { agents: snapshots, teams: autoLogic.detectAutoTeams(snapshots, new Map(), hostId) };
       } },
-      "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status, "./open-bus": openBus, "./use-team-records": { useTeamRecords: () => ({ status: listStatus, stream, records, removeRecord: (id: string) => { records = records.filter(team => team.id !== id); }, refresh: async () => {} }) },
+      "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status,
       "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
       "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
     },
   });
-  const screen = mount(mod.Directory, { navigation: { openAgent: (input: unknown) => calls.push(plain(input)) }, host: { id: "host" }, theme: { colors: {} }, params: { projectId: "p2" } });
+  const screen = mount(mod.Directory, { navigation: { openAgent: (input: unknown) => calls.push(plain(input)) }, host: { id: "host" }, theme: { colors: {} }, params: { initialHostId, projectId: "p2" } });
   const elements = (name: string) => findAll(screen.tree(), el => typeName(el) === name);
   const action = (label: string) => elements("Action").filter(el => el.props.label === label);
   const titles = () => elements("View").filter(el => el.props.testID === "team-directory-row").map(el => findAll(el.props.children, child => typeName(child) === "Text")[0]?.props.children);
   // Secondary actions live in each row's ⋯ menu (standards §3); entries are plain objects.
   const menu = (index = 0) => (elements("ActionMenu")[index]!.props.items as any[]).filter(Boolean);
   const item = (label: string, index = 0) => menu(index).find(entry => entry.label === label)!;
-  const search = (value: string) => elements("TextInput")[0]!.props.onChangeText(value);
-  return { screen, calls, action, elements, titles, menu, item, search, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
+  const search = (value: string) => elements("TextInput").find(el => el.props.accessibilityLabel === "directorySearch")!.props.onChangeText(value);
+  const picker = (mode = "filter") => elements("Pressable").find(el => el.props.testID === "directory-host-" + mode)!.props;
+  return { screen, calls, picker, opened, routes, action, elements, titles, menu, item, search, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
 }
 test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
   const h = setup();
@@ -210,13 +239,14 @@ test("the directory keeps two scopes and no competing refresh or manage action i
   assert.ok(!h.menu().some(entry => entry.label === "manageTeam"));
 });
 
-test("a lost stream retains last known teams and reveals a refresh action", () => {
+test("a lost stream excludes stale teams from live counts and reveals a refresh action", () => {
   const h = setup();
   h.setAvailability("ready", "closed");
   h.search(" ");
-  assert.deepEqual(h.titles(), ["alpha", "beta"]);
+  assert.deepEqual(h.titles(), []);
+  assert.ok(h.elements("Pressable").some(el => el.props.accessibilityLabel === "directoryCurrent (—)"));
   assert.equal(h.action("refreshTeams").length, 1);
-  assert.ok(h.elements("Note").some(el => el.props.children === "updatesUnavailable"));
+  assert.ok(h.elements("Note").some(el => el.props.children === "teamsLoadFailed"));
 });
 
 test("planning drafts distinguish running, blocked and ready proposals", () => {
@@ -450,4 +480,222 @@ test("map view groups cards by project and filters the cards and map by waiting 
   } finally {
     directoryView.current = "list";
   }
+});
+
+function secondHost(): TeamHost {
+  return { hostId: "other", label: "Laptop", status: "ready",
+    records: [fixture("alpha", "p1", "draft", "other"), fixture("ended", "p2", "closed", "other")] };
+}
+
+test("all → A → B → all scopes tabs, map, search and route even with identical host, team and project names and IDs", () => {
+  const h = setup("en", [], [secondHost()]);
+  const button = (label: string) => h.elements("Pressable").find(el => el.props.accessibilityLabel === label)!.props;
+  const press = (label: string) => button(label).onPress();
+  assert.equal(h.picker()["aria-expanded"], false);
+  assert.equal(h.elements("Pressable").some(el => el.props.accessibilityLabel === "Laptop · host"), false);
+  h.picker().onPress();
+  assert.equal(h.picker()["aria-expanded"], true);
+  assert.equal(button("hostFilterAll")["aria-checked"], true);
+  assert.equal(button("Laptop · host")["aria-checked"], false);
+  assert.deepEqual(h.titles(), ["alpha", "beta", "alpha"]);
+  press("Laptop · host");
+  assert.equal(h.picker()["aria-expanded"], false);
+  h.picker().onPress();
+  assert.equal(button("hostFilterAll")["aria-checked"], false);
+  assert.equal(button("Laptop · host")["aria-checked"], true);
+  assert.deepEqual(h.titles(), ["alpha", "beta"]);
+  press("Laptop · other");
+  assert.deepEqual(h.titles(), ["alpha"]);
+  h.search("One");
+  h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+  h.elements("TeamDirectoryCard")[0]!.props.onPress();
+  assert.deepEqual(h.opened[0], { hostId: "other", projectId: "p1", returnHostId: "other", teamId: "alpha" });
+  h.picker().onPress();
+  press("hostFilterAll");
+  assert.deepEqual(h.elements("ProjectPanel").map(el => el.props.name), ["One", "One"]);
+  h.elements("TeamDirectoryCard")[1]!.props.onPress();
+  assert.equal(h.opened[1].hostId, "other");
+  assert.equal(h.opened[1].returnHostId, "");
+  h.search("");
+  assert.equal(button("directoryCurrent (3)")["aria-selected"], true);
+  assert.equal(button("directoryEnded (2)")["aria-selected"], false);
+  press("directoryEnded (2)");
+  assert.equal(button("directoryCurrent (3)")["aria-selected"], false);
+  assert.equal(button("directoryEnded (2)")["aria-selected"], true);
+  assert.deepEqual(h.titles(), ["ended", "ended"]);
+});
+
+test("a disconnected selection falls back to all, and reconnect never restores a stale filter or duplicates its teams", () => {
+  const host = secondHost();
+  const h = setup("en", [], [host], "other");
+  assert.deepEqual(h.titles(), ["alpha"]);
+  host.status = "offline";
+  h.search(" ");
+  assert.deepEqual(h.titles(), ["alpha", "beta"]);
+  assert.ok(h.elements("Note").some(el => el.props.children === "hostOffline"));
+  host.status = "ready";
+  h.search("");
+  assert.deepEqual(h.titles(), ["alpha", "beta", "alpha"]);
+  for (const [status, label] of [["not-installed", "hostNotInstalled"], ["unavailable", "hostUnavailable"], ["loading", "loadingTeams"], ["error", "teamsLoadFailed"]] as const) {
+    host.status = status;
+    h.search(" ".repeat(label.length));
+    assert.deepEqual(h.titles(), ["alpha", "beta"]);
+    assert.ok(h.elements("Note").some(el => el.props.children === label));
+  }
+  host.status = "ready";
+  host.records = [];
+  h.search("");
+  assert.ok(h.elements("Note").some(el => el.props.children === "directoryEmptyCurrent"));
+});
+
+test("creation requires a host and its project, invalidates a previous selection, and rejects a replaced route", () => {
+  const h = setup("en", [], [secondHost()]);
+  const radio = (label: string) => h.elements("Pressable").filter(el => el.props.accessibilityLabel === label).at(-1)!.props;
+  const choose = (label: string) => {
+    if (label.startsWith("Laptop")) h.picker("create").onPress();
+    radio(label).onPress();
+  };
+  const create = () => h.action("createTeam")[0]!.props;
+  h.action("newTeam")[0]!.props.onPress();
+  assert.equal(create().disabled, true);
+  choose("Laptop · host");
+  assert.equal(h.picker("create").accessibilityLabel, "chooseHost · Laptop · host");
+  assert.equal(radio("Two")["aria-checked"], false);
+  choose("Two");
+  assert.equal(radio("Two")["aria-checked"], true);
+  assert.equal(create().disabled, false);
+  choose("Laptop · other");
+  assert.equal(radio("Two")["aria-checked"], false);
+  assert.equal(create().disabled, true);
+  choose("Two");
+  const stale = create();
+  const route = h.routes.get("other")!;
+  h.routes.set("other", { ...route });
+  stale.onPress();
+  assert.equal(h.opened.length, 0);
+  choose("Laptop · other");
+  choose("One");
+  create().onPress();
+  assert.deepEqual(h.opened, [{ hostId: "other", projectId: "p1", returnHostId: "" }]);
+});
+
+test("worktree inspection and deletion use only the original host and a confirmation expires with the route", async () => {
+  const h = setup("en", [], [secondHost()]);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "directoryEnded (2)")!.props.onPress();
+  h.item("directoryInspect", 1).onPress();
+  await flush();
+  assert.deepEqual(h.calls, [["team.worktree.inspect", { hostId: "other", id: "ended" }]]);
+  h.item("directoryDelete", 1).onPress();
+  h.routes.delete("other");
+  h.search(" ");
+  const confirm = h.action("directoryDelete").at(-1)!;
+  assert.equal(confirm.props.disabled, true);
+  confirm.props.onPress();
+  await flush();
+  assert.equal(h.calls.length, 1);
+});
+
+test("an approval and two blocked sessions across hosts contribute three replies to the summary and waiting filter", () => {
+  const blocked = { id: "lead", workspaceId: null, agentId: "agent", status: "blocked" as const, ai, createdAt: now };
+  const other = secondHost();
+  other.records = [{ ...fixture("permission", "p1", "active", "other"), leader: blocked },
+    fixture("report", "p1", "completion-pending", "other")];
+  const h = setup("en", [], [other]);
+  const draft = fixture("approval", "p1", "draft");
+  h.setRecords([{ ...draft, planner: { ...blocked, status: "idle" }, composition: { ...draft.composition, leaderInstructions: "Lead" } },
+    { ...fixture("permission", "p1", "active"), leader: blocked }]);
+  h.search(" ");
+  const summary = () => h.elements("DirectorySummary")[0]!.props;
+  assert.equal(summary().totals.waiting, 3);
+  assert.equal(summary().totals.done, 1);
+  summary().onWaitingOnly(true);
+  assert.deepEqual(h.titles(), ["approval", "permission", "permission"]);
+  h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+  assert.deepEqual(h.elements("TeamDirectoryCard").map(card => card.props.waiting), [1, 1, 1]);
+  h.picker().onPress();
+  h.elements("Pressable").find(el => el.props.accessibilityLabel === "Laptop · host")!.props.onPress();
+  assert.equal(summary().totals.waiting, 2);
+  assert.equal(summary().totals.done, 0);
+});
+
+test("host search narrows a long host list without filtering team results until selection", () => {
+  const hosts = Array.from({ length: 40 }, (_, i) => ({ ...secondHost(), label: "Studio " + i, hostId: "studio-" + i, records: [] }));
+  const h = setup("en", [], hosts);
+  h.picker().onPress();
+  const query = (value: string) => h.elements("TextInput").find(input => input.props.accessibilityLabel === "directoryHostSearch")!.props.onChangeText(value);
+  query("absent");
+  assert.ok(h.elements("Note").some(el => el.props.children === "directoryHostEmpty"));
+  query(" studio 37 ");
+  const choices = h.elements("Pressable").filter(el => el.props.accessibilityRole === "radio");
+  assert.deepEqual(choices.map(el => el.props.accessibilityLabel), ["Studio 37"]);
+  assert.deepEqual(h.titles(), ["alpha", "beta"]);
+  choices[0]!.props.onPress();
+  assert.deepEqual(h.titles(), []);
+  assert.equal(h.picker().accessibilityLabel, "hostFilterTitle · Studio 37");
+  h.picker().onPress();
+  assert.equal(h.elements("Pressable").filter(el => el.props.accessibilityRole === "radio").length, 42);
+});
+
+test("standalone project and General chats open on their own host even without a team route", () => {
+  const root = { id: "same", hostId: "host", workspaceId: "workspace", title: "Sketch", labels: {}, metadata: {},
+    parentAgent: null, updatedAt: now, status: "idle", backgroundWork: { count: 0 } };
+  const remote = { ...secondHost(), status: "unavailable" as TeamHost["status"] };
+  const h = setup("en", [root, { ...root, hostId: "other", attentionReason: "permission" }], [remote]);
+  h.routes.delete("other");
+  h.setWorkspaces([
+    { ref: { hostId: "host", id: "workspace" }, projectId: "p1", directory: "/one" },
+    { ref: { hostId: "other", id: "workspace" }, projectId: "general", directory: "/home/user/.paseo-chat" },
+  ]);
+  h.search("sketch");
+  assert.deepEqual(h.titles(), ["Sketch", "Sketch"]);
+  assert.equal(h.elements("ActionMenu").length, 0);
+  assert.equal(h.elements("DirectorySummary")[0]!.props.totals.waiting, 1);
+  const buttons = h.elements("Pressable").filter(el => el.props.accessibilityLabel?.startsWith("Sketch"));
+  assert.match(buttons[0]!.props.accessibilityLabel, /directoryChat · One/);
+  assert.match(buttons[1]!.props.accessibilityLabel, /directoryChat · title/);
+  buttons[0]!.props.onPress();
+  h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+  const maps = h.elements("NodeGraph");
+  assert.equal(maps.length, 2);
+  assert.equal(h.elements("TeamDirectoryCard").length, 0);
+  assert.notEqual(maps[0]!.props.items[0].id, maps[1]!.props.items[0].id);
+  h.elements("DirectorySummary")[0]!.props.onWaitingOnly(true);
+  const [graph] = h.elements("NodeGraph");
+  assert.equal(h.elements("NodeGraph").length, 1);
+  const [item] = graph!.props.items;
+  assert.equal(item.team.kind, "session");
+  assert.match(item.statusLabel, /directoryChat/);
+  graph!.props.onOpen({ kind: "item", item });
+  assert.deepEqual(h.calls, [{ serverId: "host", agentId: "same" }, { serverId: "other", agentId: "same" }]);
+  assert.equal(h.opened.length, 0);
+  remote.status = "offline";
+  h.search("sketch ");
+  assert.equal(h.elements("NodeGraph").length, 0);
+});
+
+test("team leaders, auto roots, children and archived or background sessions are never repeated as chats", () => {
+  const root = { id: "root", hostId: "host", workspaceId: "workspace", title: "Auto", labels: {}, metadata: {},
+    parentAgent: null, updatedAt: now, status: "idle", backgroundWork: { count: 0 } };
+  const h = setup("en", [root, { ...root, id: "child", parentAgent: root }, { ...root, id: "team-lead" },
+    { ...root, id: "archived", archivedAt: now }, { ...root, id: "bg", background: true },
+    { ...root, id: "team-lead", hostId: "other", title: "Chat" }], [secondHost()]);
+  h.setRecords([{ ...fixture("Team", "p1", "active"),
+    leader: { id: "lead", agentId: "team-lead", workspaceId: "workspace", createdAt: now, status: "idle", ai } }]);
+  h.search(" ");
+  assert.deepEqual(h.titles(), ["Team", "Auto", "alpha", "Chat"]);
+  h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+  assert.deepEqual(h.elements("TeamDirectoryCard").map(el => el.props.name), ["Team", "Auto", "alpha"]);
+  assert.equal(h.elements("NodeGraph").flatMap(el => el.props.items).filter(item => item.team.kind === "session").length, 1);
+});
+
+test("General appears once per host when chats have different project references", () => {
+  const chat = { id: "a", workspaceId: "w1", hostId: "host", title: "Chat", labels: {}, metadata: {},
+    parentAgent: null, updatedAt: now, status: "idle", backgroundWork: { count: 0 } };
+  const h = setup("en", [chat, { ...chat, id: "b", workspaceId: "w2" }]);
+  h.setWorkspaces(["w1", "w2"].map(id => ({ ref: { hostId: "host", id }, projectId: "p-" + id, directory: "/user/.paseo-chat" })));
+  h.search("Chat");
+  h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+  const items = h.elements("NodeGraph")[0]!.props.items;
+  assert.equal(items.length, 2);
+  assert.equal(items[0].region, items[1].region);
 });

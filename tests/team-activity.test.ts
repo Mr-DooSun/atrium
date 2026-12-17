@@ -78,14 +78,15 @@ test("project creation rows follow durable progress and stay within their host a
   }
 });
 
-function loadSidebarItem(state: { records: TeamRecord[]; stream: string; autos: { teams: unknown[]; agents: { status: string }[] } }) {
+function loadSidebarItem(state: { records: TeamRecord[]; stream: string; autos: { teams: unknown[]; agents: { status: string }[] };
+    others?: { hostId: string; status: string; records: TeamRecord[] }[] }) {
   const { react, mount } = createReact();
   const { TeamDirectorySidebarItem } = loadClient<{ TeamDirectorySidebarItem(props: unknown): any }>("client/team/index.tsx", [], {
     react, modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow", Icon: "Icon" },
-      "./use-team-records": { useTeamRecords: () => ({ status: "ready", stream: state.stream, records: state.records }) },
-      "./use-auto-teams": { useAutoTeams: () => state.autos },
+      "./host-routes": { useTeamHosts: () => [{ hostId: "host", status: state.stream === "live" ? "ready" : "error", records: state.records }, ...(state.others ?? [])] },
+      "./use-auto-teams": { useDirectoryAutoTeams: () => state.autos },
       "./directory-logic": { summarizeAutoCard: (team: { activity: string }) => ({ activity: team.activity }) },
       "./count-ring": { CountRing: "CountRing" },
       "./sidebar-logic": { sidebarMemberFailures },
@@ -97,7 +98,7 @@ function loadSidebarItem(state: { records: TeamRecord[]; stream: string; autos: 
 
 test("the sidebar row shows each count with its own mark: failures, answers owed, then a ring with the teams at work", () => {
   const state = { records: [planning("running"), { ...active("running"), id: "working" }, { ...active("blocked"), id: "blocked" }] as TeamRecord[],
-    stream: "live", autos: { teams: [] as unknown[], agents: [] as { status: string }[] } };
+    stream: "live", autos: { teams: [] as unknown[], agents: [] as { hostId: string; status: string }[] } };
   const { mount, TeamDirectorySidebarItem } = loadSidebarItem(state);
   const opens: unknown[] = [];
   const props = { host: { id: "host" }, theme: { colors: {} }, currentScreen: null, openScreen: (value: unknown) => opens.push(plain(value)) };
@@ -110,8 +111,8 @@ test("the sidebar row shows each count with its own mark: failures, answers owed
   const ring = findAll(h.tree().props.trailing, el => typeName(el) === "CountRing")[0]!;
   assert.deepEqual([ring.props.count, ring.props.color], [2, "#0000ff"]);
   // Automatic teams at work count too, and every session outside a team that waits for an answer.
-  state.autos = { teams: [{ activity: "working" }, { activity: "working" }, { activity: "reply" }, { activity: "idle" }],
-    agents: [{ status: "blocked" }, { status: "running" }, { status: "blocked" }] };
+  state.autos = { teams: ["working", "working", "reply", "idle"].map(activity => ({ activity, leader: { hostId: "host" } })),
+    agents: ["blocked", "running", "blocked"].map(status => ({ status, hostId: "host" })) };
   h.update(props);
   assert.equal(label(), "waitingCount:3, teamsWorking:4");
   // Failures lead; a failed member counts with failed teams.
@@ -121,10 +122,14 @@ test("the sidebar row shows each count with its own mark: failures, answers owed
   h.update(props);
   assert.deepEqual(shown(), ["team-sidebar-failures", "team-sidebar-working"]);
   assert.equal(label(), "teamsFailed:2, teamsWorking:1");
-  // A lead's report shows only when nothing else does.
+  // A lead's report stays visible alongside requests and ongoing work.
   state.records = [{ ...active("idle"), status: "completion-pending" }];
   h.update(props);
   assert.deepEqual(shown(), ["team-sidebar-done"]);
+  state.records.push({ ...active("blocked"), id: "waiting" }, { ...active("running"), id: "working" });
+  h.update(props);
+  assert.deepEqual(shown(), ["team-sidebar-waiting", "team-sidebar-working", "team-sidebar-done"]);
+  assert.equal(label(), "waitingCount:1, teamsWorking:1, statusCompletionPending 1");
   // Idle teams need nothing from the user, so the row stays quiet.
   state.records = [active("idle")]; h.update(props);
   assert.equal(h.tree().props.trailing, undefined);
@@ -134,6 +139,26 @@ test("the sidebar row shows each count with its own mark: failures, answers owed
   assert.equal(h.tree().props.trailing, undefined);
   h.tree().props.onPress();
   assert.deepEqual(opens, [{ screenId: "team-directory" }]);
+});
+
+test("one menu counts identical team IDs once per ready host and keeps healthy marks on partial failure", () => {
+  const second = { hostId: "remote", status: "ready", records: [{ ...active("running"), hostId: "remote" }] };
+  const state = { records: [active("failed")], stream: "live", others: [second],
+    autos: { teams: [{ activity: "working", leader: { hostId: "remote" } }], agents: [{ status: "blocked", hostId: "remote" }] } };
+  const { mount, TeamDirectorySidebarItem } = loadSidebarItem(state);
+  const props = { host: { id: "host" }, theme: { colors: {} }, currentScreen: null };
+  const h = mount(TeamDirectorySidebarItem, props);
+  const label = () => h.tree().props.trailing.props.accessibilityLabel;
+  assert.equal(label(), "teamsFailed:1, waitingCount:1, teamsWorking:2");
+  for (const [status, notice] of Object.entries({ offline: "hostOffline", error: "updatesUnavailable",
+    "not-installed": "hostNotInstalled", unavailable: "hostUnavailable", loading: "loadingTeams" })) {
+    second.status = status;
+    h.update(props);
+    assert.equal(label(), "teamsFailed:1, remote · " + notice);
+  }
+  second.status = "ready";
+  h.update(props);
+  assert.equal(label(), "teamsFailed:1, waitingCount:1, teamsWorking:2");
 });
 
 test("generation indicator uses an animated native spinner rather than a static status dot", () => {

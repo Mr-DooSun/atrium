@@ -65,6 +65,15 @@ test("ordering members keeps the ones not shown now at the end", () => {
   assert.deepEqual(orderMembers(groups, "a", ["z", "x", "y"])[0].members, ["z", "x", "y", "gone"]);
 });
 
+test("moving a group while filtered keeps other groups in their saved slots", () => {
+  const groups = [g("a", ["a:one"]), g("foreign", ["b:one"]), g("mixed", ["a:two", "b:two"]), g("empty", [])];
+  const visible = new Set(["a", "mixed"]);
+  assert.deepEqual(moveGroup(groups, "mixed", -1, visible), [groups[2], groups[1], groups[0], groups[3]]);
+  assert.deepEqual(moveGroup(groups, "a", 1, visible), [groups[2], groups[1], groups[0], groups[3]]);
+  assert.deepEqual(moveGroup(groups, "mixed", 1, visible), groups);
+  assert.deepEqual(moveGroup(groups, "foreign", 1, visible), groups);
+});
+
 test("cleanGroups drops bad entries, repeated ids and a key in a second group", () => {
   const cleaned = cleanGroups([
     g("a", ["x", "x", "y"]),
