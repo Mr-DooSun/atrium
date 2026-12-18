@@ -2,7 +2,7 @@ import { access, copyFile, link, mkdir, readFile, rename, unlink, writeFile } fr
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getProjectOrder, projectOrderKey, projectNamesSchema, setProjectName, setNodeOrder, setProjectOrder } from "../shared/project-order";
+import { getProjectOrder, projectOrderChanges, projectOrderKey, projectNamesSchema, setProjectName, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
 import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import { cleanGroups, setSessionGroups, type SessionGroup } from "../shared/session-groups";
@@ -91,12 +91,24 @@ async function write(stored: Stored) {
   await rename(tmp, FILE);
 }
 
+// Sidebars watching this daemon's preferences hear of every write (projectOrderChanges).
+const boot = `${process.pid}-${Date.now().toString(36)}`;
+let revision = 0;
+const watchers = new Set<(event: { boot: string; revision: number }) => void>();
+function changed() {
+  revision++;
+  for (const watcher of [...watchers]) watcher({ boot, revision });
+}
+
 // Changes run one at a time: each reads the file, changes one part, and writes it back.
 let queue: Promise<unknown> = Promise.resolve();
 function update(change: (stored: Stored) => void | boolean, strictRead = false): Promise<Stored> {
   const next = queue.then(async () => {
     const stored = await read(strictRead);
-    if (change(stored) !== false) await write(stored);
+    if (change(stored) !== false) {
+      await write(stored);
+      changed();
+    }
     return stored;
   });
   queue = next.catch(() => {});
@@ -138,8 +150,32 @@ export async function pruneDeletedProject(hostId: string, projectId: string, roo
   }, true);
 }
 
+/** Thrown when a whole-list save was made from a list the daemon no longer holds. */
+export const PREFERENCES_CHANGED = "Sidebar preferences were changed elsewhere; reload them and try again.";
+
+/** Same JSON, whatever order an object's keys came in. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v);
+}
+
+function expect(current: unknown, expected: unknown): void {
+  if (expected !== undefined && canonical(current) !== canonical(expected)) throw new Error(PREFERENCES_CHANGED);
+}
+
 export function registerProjectOrder(server: PluginServerContext) {
   server.handle(getProjectOrder, async () => read());
+  server.handle(projectOrderChanges, (_input, { push, signal }) => {
+    if (signal.aborted) return;
+    const watcher = (event: { boot: string; revision: number }) => {
+      if (!signal.aborted) void push(event).catch(() => {});
+    };
+    watchers.add(watcher);
+    signal.addEventListener("abort", () => watchers.delete(watcher), { once: true });
+    watcher({ boot, revision });
+  });
   server.handle(setProjectName, async ({ hostId, rootPath, name }) => {
     await update((stored) => {
       const key = projectOrderKey(hostId, rootPath);
@@ -148,8 +184,9 @@ export function registerProjectOrder(server: PluginServerContext) {
     }, true);
     return { name };
   });
-  server.handle(setProjectOrder, async ({ order }) => {
+  server.handle(setProjectOrder, async ({ order, expected }) => {
     await update((stored) => {
+      expect(stored.order, expected);
       stored.order = order;
     });
     return { order };
@@ -161,12 +198,16 @@ export function registerProjectOrder(server: PluginServerContext) {
     });
     return { ok: true as const };
   });
-  server.handle(setProjectGroups, async ({ groups }) => {
-    await update((stored) => { stored.projectGroups = cleanProjectGroups(groups); });
+  server.handle(setProjectGroups, async ({ groups, expected }) => {
+    await update((stored) => {
+      expect(stored.projectGroups, expected && cleanProjectGroups(expected));
+      stored.projectGroups = cleanProjectGroups(groups);
+    });
     return { ok: true as const };
   });
-  server.handle(setSessionGroups, async ({ groups }) => {
+  server.handle(setSessionGroups, async ({ groups, expected }) => {
     await update((stored) => {
+      expect(stored.groups, expected && cleanGroups(expected));
       stored.groups = cleanGroups(groups);
     });
     return { ok: true as const };

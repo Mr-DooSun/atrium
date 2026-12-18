@@ -8,8 +8,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getProjectOrder, setNodeOrder, setProjectOrder } from "../shared/project-order.ts";
+import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectOrder } from "../shared/project-order.ts";
 import { hiddenProjectKey, hideProject, removeProject, unhideProject } from "../shared/project-rpc.ts";
+import { setSessionGroups } from "../shared/session-groups.ts";
+import { setProjectGroups } from "../shared/project-groups.ts";
 
 type Handler = (input: unknown, context?: unknown) => Promise<unknown>;
 interface Hidden { hostId: string; projectId: string }
@@ -225,6 +227,54 @@ describe("project hide / unhide / remove", () => {
       }
       assert.equal(readFileSync(store, "utf8"), before);
     });
+  });
+
+  test("watching sidebars hear of every saved change, and stop hearing once released", async () => {
+    const events: { boot: string; revision: number }[] = [];
+    const stop = new AbortController();
+    await handlers.get(projectOrderChanges.name)!({}, { push: async (event: { boot: string; revision: number }) => void events.push(event), signal: stop.signal });
+    assert.equal(events.length, 1, "the current revision when the subscription opens");
+    await hide({ projectId: "watched", hostId: "srv_a" }, A);
+    await call(setProjectOrder, { order: ["x"] });
+    assert.equal(events.length, 3);
+    assert.ok(events.every((e) => e.boot === events[0].boot));
+    assert.ok(events[1].revision > events[0].revision && events[2].revision > events[1].revision);
+    stop.abort();
+    await unhide({ projectId: "watched", hostId: "srv_a" }, A);
+    assert.equal(events.length, 3);
+  });
+
+  test("two apps editing different hosts' sections from the same order: the later one is refused, not silently applied", async () => {
+    const a = (root: string) => JSON.stringify(["srv_a", root]);
+    const b = (root: string) => JSON.stringify(["srv_b", root]);
+    await call(setProjectOrder, { order: [a("/1"), b("/1"), a("/2"), b("/2")] });
+    const shown = (await getOrder()).order;
+    // App 1 swaps host a's projects; app 2, still showing the old order, swaps host b's.
+    await call(setProjectOrder, { order: [a("/2"), b("/1"), a("/1"), b("/2")], expected: shown });
+    await assert.rejects(call(setProjectOrder, { order: [a("/1"), b("/2"), a("/2"), b("/1")], expected: shown }), /changed elsewhere/);
+    assert.deepEqual(onDisk().order, [a("/2"), b("/1"), a("/1"), b("/2")], "app 1's change is kept");
+    // Read again, app 2's change goes through.
+    const fresh = (await getOrder()).order;
+    await call(setProjectOrder, { order: [a("/2"), b("/2"), a("/1"), b("/1")], expected: fresh });
+    assert.deepEqual(onDisk().order, [a("/2"), b("/2"), a("/1"), b("/1")]);
+    // An older client without `expected` still writes as before.
+    await call(setProjectOrder, { order: [a("/1")] });
+    assert.deepEqual(onDisk().order, [a("/1")]);
+  });
+
+  test("session and folder groups are refused the same way, whatever order the keys come in", async () => {
+    const sessionGroups = (groups: unknown, expected?: unknown) => call(setSessionGroups, setSessionGroups.input.parse({ groups, ...(expected ? { expected } : {}) }));
+    const folderGroups = (groups: unknown, expected?: unknown) => call(setProjectGroups, setProjectGroups.input.parse({ groups, ...(expected ? { expected } : {}) }));
+    await sessionGroups([{ id: "g", name: "G", members: ["srv_a:1"] }]);
+    await folderGroups([{ id: "f", name: "F", hostId: "srv_a", members: ["/1"] }]);
+    const base = await getOrder() as unknown as { groups: unknown[]; projectGroups: unknown[] };
+    // Same groups, keys in another order: accepted.
+    await sessionGroups([{ id: "g", name: "G", members: ["srv_a:1", "srv_b:2"] }], [{ members: ["srv_a:1"], name: "G", id: "g" }]);
+    await assert.rejects(sessionGroups([{ id: "h", name: "H", members: [] }, ...base.groups as never[]], base.groups), /changed elsewhere/);
+    assert.deepEqual(onDisk().groups, [{ id: "g", name: "G", members: ["srv_a:1", "srv_b:2"] }]);
+    await folderGroups([{ id: "f", name: "F", hostId: "srv_a", members: ["/1", "/2"] }], base.projectGroups);
+    await assert.rejects(folderGroups([], base.projectGroups), /changed elsewhere/);
+    assert.deepEqual(onDisk().projectGroups, [{ id: "f", name: "F", hostId: "srv_a", members: ["/1", "/2"] }]);
   });
 
   test("no path ever runs a CLI or touches any Paseo SDK API", async () => {

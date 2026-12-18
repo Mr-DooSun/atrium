@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { usePaseo, useTranslation, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { TITLE_LINE, type Palette } from "./look";
+import { refreshSidebarDirectory } from "./sidebar-directory";
 import { sidebarText } from "./sidebar-strings";
 
 /** Longest display name the dialog takes. */
@@ -39,27 +40,36 @@ export function useRename(ref: WorkspaceRef | null, current: string | null): Ren
   const paseo = usePaseo();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
-  const [editing, setEditing] = useState(false);
+  const key = ref && JSON.stringify([ref.hostId, ref.id]);
+  const [requested, setRequested] = useState<string | null>(null);
+  const editing = !!requested && requested === key;
+  const activeKey = useRef<string | null>(null);
+  activeKey.current = editing ? key : null;
+  const saving = useRef(false);
   const [pending, setPending] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const save = useCallback(() => {
-    if (!ref || pending) return;
+  const save = useCallback(async () => {
+    if (!ref?.hostId || !editing || activeKey.current !== key || saving.current) return;
     const next = draft.trim() || null;
     if (next === current) {
-      setEditing(false);
+      setRequested(null);
       return;
     }
+    saving.current = true;
     setPending(true);
-    paseo.workspaces
-      .ref(ref)
-      .setTitle(next)
-      .then(() => setEditing(false))
-      .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : t("renameFailed"));
-      })
-      .finally(() => setPending(false));
-  }, [paseo, ref, current, draft, pending, toast, t]);
+    try {
+      // Host resolution itself can throw synchronously after a disconnect.
+      await paseo.workspaces.ref(ref).setTitle(next);
+      setRequested(null);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : t("renameFailed"));
+    } finally {
+      saving.current = false;
+      setPending(false);
+      refreshSidebarDirectory(ref.hostId);
+    }
+  }, [paseo, ref, current, draft, editing, key, toast, t]);
 
   return {
     editing,
@@ -67,11 +77,11 @@ export function useRename(ref: WorkspaceRef | null, current: string | null): Ren
     draft,
     setDraft,
     begin: useCallback(() => {
-      if (!ref) return;
+      if (!ref?.hostId || saving.current) return;
       setDraft(current ?? "");
-      setEditing(true);
-    }, [ref, current]),
-    cancel: useCallback(() => setEditing(false), []),
+      setRequested(key);
+    }, [ref, current, key]),
+    cancel: useCallback(() => setRequested(null), []),
     save,
   };
 }

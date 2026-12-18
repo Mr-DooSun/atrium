@@ -124,6 +124,12 @@ test("closing a team archives sessions opened under it first, leaf-first, only w
   assert.equal(refused.status,"error"); assert.deepEqual(archived,[]);
   const agreed = await preview({...target, includeDescendants:true});
   assert.equal(agreed.blockedReason,null);
+  // The parent ID is unchanged; consent must not override a cross-host link.
+  agents.get("helper")!.labels["paseo.parent-server-id"] = "foreign-host";
+  const changed = executeTeamArchive.output.parse(await call(executeTeamArchive.name, { ...target, includeDescendants:true, plan:agreed }));
+  assert.equal(changed.status, "error");
+  assert.deepEqual(archived, []);
+  agents.get("helper")!.labels["paseo.parent-server-id"] = hostId;
   const result=executeTeamArchive.output.parse(await call(executeTeamArchive.name,{...target, includeDescendants:true, plan:agreed}));
   assert.ok(result.status==="completed" && result.team.status==="closed");
   // Leaf-first: the helper, then the tab it was opened from, then the team's own sessions.

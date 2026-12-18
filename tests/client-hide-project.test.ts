@@ -1,6 +1,7 @@
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
+import * as visibility from "../client/sidebar-visibility.ts";
 import * as projectRpc from "../shared/project-rpc.ts";
 import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
 
@@ -47,6 +48,7 @@ describe("useHideProject and the hidden list", () => {
         },
         "@getpaseo/plugin/client/ui": { useToast: () => ({ error: (message: string) => toasts.push(message) }), Icon: "Icon", Modal: "Modal" },
         "../shared/project-rpc": projectRpc,
+        "./sidebar-visibility": visibility,
         "./project-order": { PROJECT_ORDER_KEY: ORDER_KEY },
         "./project-tile": { ProjectTile: "ProjectTile" },
         "./archive": { ArchiveModal: "ArchiveModal" },
@@ -201,6 +203,11 @@ describe("useHideProject and the hidden list", () => {
       assert.deepEqual(open(hiddenOf(["srv_a", "p1"], ["srv_b", "p1"], ["srv_z", "p2"], ["srv_c", "p3"])), [
         ["p1", "Laptop"], ["p1", "Server"], ["p2", "unnamedHost"], ["p3", "unnamedHost"],
       ]);
+    });
+
+    test("same-name hosts with the same hidden project ID can be told apart", () => {
+      hosts = [{ serverId: "a", label: "Studio" }, { serverId: "b", label: "Studio" }];
+      assert.deepEqual(open(hiddenOf(["a", "p"], ["b", "p"])), [["p", "Studio · a"], ["p", "Studio · b"]]);
     });
 
     test("a single host: host is null on every row, even for a project of an unknown host", () => {

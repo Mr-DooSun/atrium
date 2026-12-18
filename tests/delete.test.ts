@@ -203,6 +203,19 @@ describe("agent.delete", () => {
     assert.deepEqual(r, { ok: false, code: "other-host", detail: (r as { detail: string }).detail });
     assert.deepEqual(calls(), []);
   });
+  test("a foreign parent matching a local descendant blocks the entire delete before CLI", async () => {
+    const tree = [
+      { id: "root", status: "idle" },
+      { id: "kid", status: "idle", labels: { "paseo.parent-agent-id": "root", "paseo.parent-server-id": "host-1" } },
+      { id: "foreign", status: "idle", labels: { "paseo.parent-agent-id": "kid", "paseo.parent-server-id": "host-2" } },
+    ];
+    seed(tree);
+    const result = await handleAgentDelete({ agentId: "root", hostId: "host-1" }, ctx());
+    assert.equal(result.ok, false);
+    assert.deepEqual(calls(), []);
+    assert.deepEqual(collectDescendants("root", tree, "host-1").map(a => a.id), ["kid", "root"]);
+    assert.deepEqual(state().agents, tree);
+  });
   test("no context: fails closed as other-host", async () => {
     const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" });
     assert.equal(r.ok === false && r.code, "other-host");
@@ -413,6 +426,15 @@ describe("project.delete", () => {
     const r = await handleProjectDelete({ projectId: "proj", hostId: "host-2" }, ctx());
     assert.equal(r.ok === false && r.code, "other-host");
     assert.deepEqual(calls(), []);
+  });
+  test("project deletion cannot cascade onto an agent linked to another host", async () => {
+    seed({ agents: [
+      { id: "root", workspaceId: "w1", status: "idle" },
+      { id: "remote-child", workspaceId: "outside", status: "idle", labels: { "paseo.parent-agent-id": "root", "paseo.parent-server-id": "host-2" } },
+    ] });
+    const result = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(result.ok, false);
+    assert.deepEqual(destructive(), []);
   });
   test("missing PASEO_HOME fails closed", async () => {
     delete process.env.PASEO_HOME;

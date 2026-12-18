@@ -103,3 +103,38 @@ test("reload replaces the route, and late identification after cleanup never re-
   assert.throws(() => route.open({ hostId: "A" }));
   assert.equal(registry.snapshot("A", "Mac", true).records[0].id, "new");
 });
+
+test("an old installation identifying last must not replace the reloaded host", async t => {
+  const registry = createHostRegistry();
+  const old = installation("A");
+  const latest = installation("A");
+  let identify!: (result: { hostId: string }) => void;
+  const pending = new Promise<{ hostId: string }>(resolve => { identify = resolve; });
+  t.after(registry.install({ ...old.client, rpc: () => pending } as unknown as PluginClientContext));
+  t.after(registry.install(latest.client));
+  await Promise.resolve();
+  registry.setOnline(new Set(["A"]));
+  latest.feeds[0].receive(snapshot("A", ["new"]));
+  const route = registry.route("A")!;
+  identify({ hostId: "A" });
+  await Promise.resolve();
+  registry.setOnline(new Set(["A"]));
+  assert.equal(registry.route("A"), route);
+  assert.equal(registry.snapshot("A", "Same", true).records[0]?.id, "new");
+  assert.equal(old.feeds.length, 0);
+});
+
+test("a closed team stream invalidates open confirmations even when host status stays online", async t => {
+  const registry = createHostRegistry();
+  const a = installation("A");
+  t.after(registry.install(a.client));
+  await Promise.resolve();
+  registry.setOnline(new Set(["A"]));
+  a.feeds[0].receive(snapshot("A", ["id"]));
+  const old = registry.route("A")!;
+  a.feeds[0].close();
+  registry.route("A")!.refresh();
+  a.feeds[1].receive(snapshot("A", ["id"]));
+  await assert.rejects(old.remove({ hostId: "A", id: "id", expectedRevision: 1 }));
+  assert.equal(a.calls.length, 1);
+});

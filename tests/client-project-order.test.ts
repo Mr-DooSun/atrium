@@ -17,6 +17,8 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
   let toasts: string[];
   let sends: { rpc: string; input: Any; reject: (e?: Error) => void; resolve: () => void }[];
   let failNow: boolean;
+  let feed: { input: Any; onEvent: (event: unknown) => void } | null;
+  let query: Any;
 
   function hook() {
     const { react, mount } = createReact();
@@ -33,9 +35,10 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     const mod = loadClient<Any>("client/project-order.tsx", ["useProjectOrder"], {
       react,
       modules: {
-        "@tanstack/react-query": { useQuery: () => ({ data: cache }), useQueryClient: () => queryClient },
+        "@tanstack/react-query": { useQuery: (options: Any) => { query = options; return { data: cache }; }, useQueryClient: () => queryClient },
         "@getpaseo/plugin/client": {
-          useRpc: (rpc: { name: string }) => send(rpc.name),
+          useRpc: (rpc: { name: string }) => rpc.name === "project.order.get" ? async () => ({ order: ["server"], nodes: {} }) : send(rpc.name),
+          useSubscription: (_contract: unknown, input: Any, onEvent: (event: unknown) => void) => { feed = { input, onEvent }; return { status: "live" }; },
           useTranslation: () => ({ t: (key: string) => key }),
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: "Modal", useToast: () => ({ error: (m: string) => toasts.push(m) }) },
@@ -50,7 +53,7 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
 
   beforeEach(() => {
     cache = { order: ["a", "b"], nodes: { g: ["x", "y"] }, hiddenProjects: [] };
-    invalidated = []; toasts = []; sends = []; failNow = false;
+    invalidated = []; toasts = []; sends = []; failNow = false; feed = null; query = null;
   });
 
   test("it reads the saved order, nodes and hidden list; hidden is [] from an older server", () => {
@@ -63,7 +66,7 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
   test("save shows the new order at once and sends exactly it", () => {
     hook().tree().save(["b", "a"]);
     assert.deepEqual(plain(cache.order), ["b", "a"]);
-    assert.deepEqual(plain(sends.map((s) => [s.rpc, s.input])), [["project.order.set", { order: ["b", "a"] }]]);
+    assert.deepEqual(plain(sends.map((s) => [s.rpc, s.input])), [["project.order.set", { order: ["b", "a"], expected: ["a", "b"] }]]);
   });
 
   test("a successful save leaves the cache alone: no rollback, no refetch, no toast", async () => {
@@ -138,6 +141,57 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     assert.equal(toasts.length, 1);
   });
 
+  test("a late failure of an older save does not undo a newer save of the same part", async () => {
+    const view = hook();
+    view.tree().save(["b", "a"]);
+    view.tree().save(["a", "b", "c"]);
+    sends[0].reject();
+    await flush();
+    assert.deepEqual(plain(cache.order), ["a", "b", "c"], "the newer order stays on screen");
+    assert.deepEqual(toasts, ["orderFailed"]);
+    assert.deepEqual(invalidated, [], "nothing is read back while a write is in flight");
+    sends[1].resolve();
+    await flush();
+    assert.deepEqual(plain(invalidated), [KEY], "the daemon's copy is read once the writes settle");
+  });
+
+  test("another client's save is read at once; while this one writes, an older answer cannot replace the shown order", async () => {
+    const view = hook();
+    assert.ok(feed, "the sidebar watches the daemon's changes");
+    feed!.onEvent({ boot: "b", revision: 3 });
+    assert.deepEqual(plain(invalidated), [KEY]);
+    invalidated = [];
+    view.tree().save(["b", "a"]);
+    // A read that started before the save answers with the old order.
+    assert.deepEqual(plain((await query.queryFn()).order), ["b", "a"]);
+    feed!.onEvent({ boot: "b", revision: 4 });
+    assert.deepEqual(invalidated, []);
+    sends[0].resolve();
+    await flush();
+    assert.deepEqual(plain(invalidated), [KEY]);
+    assert.deepEqual(plain((await query.queryFn()).order), ["server"], "with nothing in flight the daemon's copy is taken");
+  });
+
+  test("project names hold reads back until the rename settles, then read the daemon's copy", async () => {
+    const view = hook();
+    const renamed = view.tree().saveProjectName("h1", "/repo", "Repo");
+    assert.equal(sends[0].rpc, "project.name.set");
+    feed!.onEvent({ boot: "b", revision: 1 });
+    assert.deepEqual(invalidated, []);
+    sends[0].resolve();
+    await renamed.catch(() => {});
+    assert.deepEqual(plain(invalidated), [KEY]);
+  });
+
+  test("each save names what it was made from: the shown order, including this client's own saves still in flight", () => {
+    const view = hook();
+    cache.groups = [{ id: "s", name: "S", members: ["a:1"] }];
+    view.tree().save(["b", "a"]);
+    view.tree().save(["a", "b", "c"]);
+    view.tree().saveGroups([{ id: "s", name: "S", members: ["a:1", "b:2"] }]);
+    assert.deepEqual(plain(sends.map((s) => s.input.expected)), [["a", "b"], ["b", "a"], [{ id: "s", name: "S", members: ["a:1"] }]]);
+  });
+
   test("immediate project group changes use the latest cache and serialize rapid writes", async () => {
     const group = { id: "g", name: "Old", hostId: "h1", members: ["/a"] };
     cache.projectGroups = [group];
@@ -151,7 +205,9 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     assert.equal(sends.length, 1);
     sends[0].resolve();
     await flush();
-    assert.deepEqual(plain(sends[1].input), { groups: latest });
+    // Made from what the first write confirmed, so another app's save in between is not dropped.
+    assert.deepEqual(plain(sends[0].input.expected), [group]);
+    assert.deepEqual(plain(sends[1].input), { groups: latest, expected: [{ ...group, name: "New" }] });
     sends[1].resolve();
     await flush();
     assert.deepEqual(plain(cache.projectGroups), latest);

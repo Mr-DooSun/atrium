@@ -1,3 +1,4 @@
+import { agentFamily } from "../../shared/agent-family";
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import { hasTeamOwnershipHint, type TeamArchiveTarget } from "../../shared/team/archive-rpc";
 
@@ -10,7 +11,8 @@ import { hasTeamOwnershipHint, type TeamArchiveTarget } from "../../shared/team/
  * - "busy": something is running or waiting for permission; never archived from here.
  * - "unavailable": missing data, failed or looping reads; never permission.
  */
-export type RemoteArchiveCheck = "ordinary" | "team" | "busy" | "unavailable";
+export type RemoteArchivePlan = { kind: "ordinary" | "team"; family: string };
+export type RemoteArchiveCheck = RemoteArchivePlan | "busy" | "unavailable";
 
 type RemoteClient = ReturnType<typeof getPaseoClient>;
 type RemoteAgent = Awaited<ReturnType<RemoteClient["agents"]["list"]>>["entries"][number]["agent"];
@@ -19,12 +21,17 @@ async function listAllAgents(client: RemoteClient): Promise<RemoteAgent[] | null
   const agents: RemoteAgent[] = [];
   let cursor: string | undefined;
   const cursors = new Set<string>();
+  const ids = new Set<string>();
   do {
     const page = await client.agents.list({
       filter: { includeArchived: true, includeBackground: true, includeInternal: true },
       includeBackground: true, page: { limit: 200, cursor },
     });
-    agents.push(...page.entries.map(entry => entry.agent));
+    for (const { agent } of page.entries) {
+      if (!agent.id || ids.has(agent.id)) return null;
+      ids.add(agent.id);
+      agents.push(agent);
+    }
     if (page.pageInfo.hasMore === false && !page.pageInfo.nextCursor) break;
     if (page.pageInfo.hasMore !== true) return null;
     cursor = page.pageInfo.nextCursor ?? undefined;
@@ -38,7 +45,7 @@ const busyAgent = (agent: RemoteAgent) => !agent.archivedAt && (agent.status ===
   !!agent.activeTurn || !!agent.pendingPermissions?.length || agent.attentionReason === "permission");
 
 /** An empty local project root must still be one on the second read. */
-export async function checkRemoteArchive(target: TeamArchiveTarget, emptyLocal: boolean): Promise<RemoteArchiveCheck> {
+export async function checkRemoteArchive(target: TeamArchiveTarget, emptyLocal: boolean, rootId?: string): Promise<RemoteArchiveCheck> {
   if (target.kind === "team") return "unavailable";
   try {
     const client = getPaseoClient(target.hostId);
@@ -58,21 +65,17 @@ export async function checkRemoteArchive(target: TeamArchiveTarget, emptyLocal: 
       team ||= hasTeamOwnershipHint(workspace);
       if (workspace.status === "running" || workspace.status === "needs_input") return "busy";
       if (!["done", "attention", "failed"].includes(workspace.status)) return "unavailable";
-      return team ? "team" : "ordinary";
+      return { kind: team ? "team" : "ordinary", family: "[]" };
     }
     if (!roots.length) return "unavailable";
-    const affected = new Set(roots.map(agent => agent.id));
-    // Real parent links, not the sidebar's presentation tree.
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const agent of agents) {
-        const parent = (agent as typeof agent & { parentAgentId?: string }).parentAgentId ?? agent.labels?.["paseo.parent-agent-id"];
-        if (parent && affected.has(parent) && !affected.has(agent.id)) {
-          affected.add(agent.id); changed = true;
-        }
-      }
-    }
-    const selected = agents.filter(agent => affected.has(agent.id));
+    // A workspace row with one root is permission for that family only. An unrelated
+    // idle session may have opened in the same workspace since the sidebar rendered.
+    if (target.kind === "workspace" && !roots.some(agent => agent.id === rootId)) return "unavailable";
+    const family = agentFamily([rootId ?? target.id], agents, target.hostId);
+    if (family.collision) return "unavailable";
+    const selected = family.members.filter(agent => !agent.archivedAt);
+    const affected = new Set(selected.map(agent => agent.id));
+    if (roots.some(agent => !affected.has(agent.id))) return "unavailable";
     if (selected.some(busyAgent)) return "busy";
     let team = selected.some(hasTeamOwnershipHint);
     const workspaces = new Set(selected.map(agent => agent.workspaceId));
@@ -80,10 +83,14 @@ export async function checkRemoteArchive(target: TeamArchiveTarget, emptyLocal: 
     for (const id of workspaces) {
       if (!id) return "unavailable";
       const workspace = await client.workspaces.ref(id).refresh();
-      if (!workspace || workspace.id !== id) return "unavailable";
+      if (!workspace || workspace.id !== id || workspace.archivingAt) return "unavailable";
+      if (target.kind === "workspace" && id === target.id &&
+          (workspace.status === "running" || workspace.status === "needs_input")) return "busy";
       team ||= hasTeamOwnershipHint(workspace);
     }
-    return team ? "team" : "ordinary";
+    // Include placement because a newly moved child can change which checkouts are emptied.
+    const placement = selected.map(agent => JSON.stringify([agent.id, agent.workspaceId])).sort();
+    return { kind: team ? "team" : "ordinary", family: JSON.stringify(placement) };
   } catch { return "unavailable"; }
 }
 
@@ -97,7 +104,11 @@ export async function checkRemoteEmptied(hostId: string, id: string): Promise<bo
     const agents = await listAllAgents(client);
     if (!agents || agents.some(agent => agent.workspaceId === id && !agent.archivedAt)) return false;
     const workspace = await client.workspaces.ref(id).refresh();
-    if (!workspace || workspace.id !== id || workspace.archivingAt || workspace.internal) return false;
-    return workspace.status !== "running" && workspace.status !== "needs_input";
+    if (!workspace || workspace.id !== id || workspace.archivingAt || workspace.internal || workspace.background) return false;
+    // An idle team session can be archived remotely. Its managed checkout belongs to the
+    // team lifecycle and cannot be removed as a side effect of ordinary cleanup.
+    if (hasTeamOwnershipHint(workspace) || (workspace.workspaceKind === "worktree" &&
+        agents.some(agent => agent.workspaceId === id && hasTeamOwnershipHint(agent)))) return false;
+    return ["done", "attention", "failed"].includes(workspace.status);
   } catch { return false; }
 }

@@ -10,6 +10,7 @@ import { ArchiveModal, type ArchiveState } from "./archive";
 import { deleteFailureText, deleteMayBePartial, sessionDeleteWarning } from "./delete-logic";
 import { TITLE_LINE, type Palette } from "./look";
 import { PROJECT_ORDER_KEY } from "./project-order";
+import { refreshSidebarDirectory } from "./sidebar-directory";
 import { sidebarText } from "./sidebar-strings";
 
 export interface DeleteState extends ArchiveState {
@@ -31,7 +32,11 @@ export function useDelete(
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
-  const [confirming, setConfirming] = useState(false);
+  const key = target && JSON.stringify([target.hostId, target.kind, target.kind === "session" ? target.agentId : target.projectId]);
+  const [requested, setRequested] = useState<string | null>(null);
+  const confirming = !!requested && requested === key;
+  const activeKey = useRef<string | null>(null);
+  activeKey.current = confirming ? key : null;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -42,8 +47,8 @@ export function useDelete(
   }, [queryClient]);
 
   const confirm = useCallback(async () => {
-    if (!target || inFlight.current) return;
-    if (!target.hostId) {
+    if (!target || !confirming || activeKey.current !== key || inFlight.current) return;
+    if (!target.hostId || (project && project.hostId !== target.hostId)) {
       setError(t("deleteFailed"));
       return;
     }
@@ -57,7 +62,7 @@ export function useDelete(
           : await removeProject({ projectId: target.projectId, hostId: target.hostId });
       if (result.ok) {
         refresh();
-        setConfirming(false);
+        setRequested(null);
         const kept = target.kind === "session" ? (result.keptWorkspaces ?? 0) : 0;
         if (kept > 0) toast.show(t("deleteSessionKept", { n: kept }));
         else toast.show(t(target.kind === "session" ? "deleteSessionDone" : "deleteWorkspaceDone"));
@@ -67,12 +72,15 @@ export function useDelete(
         setError(deleteFailureText(result, t));
       }
     } catch (failure: unknown) {
+      // A lost reply may follow a successful or partial delete.
+      refresh();
       setError(failure instanceof Error && failure.message ? failure.message : t("deleteFailed"));
     } finally {
       inFlight.current = false;
       setPending(false);
+      refreshSidebarDirectory(target.hostId);
     }
-  }, [target, removeAgent, removeProject, refresh, toast, project, openProject, t]);
+  }, [target, confirming, key, removeAgent, removeProject, refresh, toast, project, openProject, t]);
 
   return {
     confirming,
@@ -81,9 +89,9 @@ export function useDelete(
     begin: useCallback(() => {
       if (!target) return;
       setError(null);
-      setConfirming(true);
-    }, [target]),
-    cancel: useCallback(() => setConfirming(false), []),
+      setRequested(key);
+    }, [target, key]),
+    cancel: useCallback(() => setRequested(null), []),
     confirm,
   };
 }

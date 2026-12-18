@@ -117,3 +117,24 @@ test("an empty local checkout needs an actual team reference on its own host for
   assert.equal(plan("workspace", standalone.id, [...unrelated, owner], [], [standalone]).kind, "close");
   assert.equal(plan("workspace", standalone.id, [team("legacy", "local", standalone.id)], [], [standalone]).blockedReason, "shared-workspace");
 });
+
+test("a cross-host parent collision blocks ordinary archive and cannot be consented into team cleanup", () => {
+  const owner = team("a");
+  const [leader] = ids(owner);
+  const child = (server: string) => agent("child", "elsewhere", {
+    labels: { "paseo.parent-agent-id": leader, "paseo.parent-server-id": server },
+  });
+  const agents = [agent(leader), child("remote")];
+  for (const kind of ["agent", "workspace"] as const) {
+    const ordinary = plan(kind, kind === "agent" ? leader : "shared", [], agents);
+    assert.equal(ordinary.blockedReason, "foreign-descendants");
+    assert.deepEqual(ordinary.agentIds, [leader]);
+  }
+  const blocked = calculateTeamArchive({ hostId: "local", kind: "team", id: owner.id, includeDescendants: true }, [owner], agents, [ws("shared")]);
+  assert.equal(blocked.blockedReason, "foreign-descendants");
+  assert.deepEqual(blocked.extraAgentIds, []);
+  assert.equal(plan("agent", "unrelated", [], [...agents, agent("unrelated")]).blockedReason, null);
+  const permitted = plan("team", owner.id, [owner], [agent(leader), child("local")]);
+  assert.equal(permitted.blockedReason, null);
+  assert.deepEqual(permitted.extraAgentIds, ["child"]);
+});

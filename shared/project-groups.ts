@@ -13,7 +13,9 @@ export type ProjectGroup = z.infer<typeof projectGroupSchema>;
 export const projectGroupsSchema = z.array(projectGroupSchema).max(100);
 export const setProjectGroups = defineRpc({
   name: "project.groups.set",
-  input: z.object({ groups: projectGroupsSchema }),
+  // `expected`: the groups this change was made from. When the daemon holds others (another app
+  // saved meanwhile), nothing is written and the call fails. Absent: written as is (older clients).
+  input: z.object({ groups: projectGroupsSchema, expected: projectGroupsSchema.optional() }),
   output: z.object({ ok: z.literal(true) }),
 });
 

@@ -29,7 +29,7 @@ import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat
 import { HostFilter } from "./host-filter";
 import { useHostAttentionStates } from "./host-attention-feed";
 import { summarizeHostAttention } from "./host-attention";
-import { getSidebarTeamHost, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
+import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
 import { isChatFolder } from "../shared/chat/folder";
 import {
   ArchiveModal,
@@ -42,6 +42,7 @@ import { RenameModal, renameFallback, useRename, useProjectRename } from "./rena
 import { DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
+import { useSidebarDirectory } from "./sidebar-directory";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
@@ -103,7 +104,7 @@ import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
 import { sidebarFeatures } from "../shared/sidebar/settings-logic";
-import { displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
+import { sidebarHostName, displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
 import { useSubagentMap } from "./subagent-feed";
@@ -185,6 +186,9 @@ interface Ctx {
   projectRefs: ReadonlyMap<string, ProjectRef>;
   agentRefs: ReadonlyMap<string, AgentRef>;
   hasPendingPermission(ref: AgentRef): boolean;
+  /** False once the workspace's host directory says it is gone, though Paseo still lists it. */
+  liveWorkspace(ref: WorkspaceRef): boolean;
+  workspaceName: ReturnType<typeof useSidebarDirectory>["workspaceName"];
   agentWorkspace: ReadonlyMap<string, string>;
   collapsed: ReadonlySet<string>;
   toggle(key: string): void;
@@ -241,6 +245,12 @@ interface Ctx {
   projectTeams: ReadonlyMap<string, ReturnType<typeof partitionProjectTeams>>;
   projectTeamCreations: ReturnType<typeof indexProjectTeamCreations>;
   teamHost: string | null;
+  /**
+   * Opens a team's management screen through the installation of the team's own host: this one's
+   * screen bus for its own host, a verified registry route for another. Undefined when no
+   * installation on that host is ready to take it.
+   */
+  openTeam(team: TeamRecord): (() => void) | undefined;
 }
 
 /** Group keys → member keys, plus a key → ref lookup. */
@@ -285,21 +295,26 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const state = agentStates.get(ref.hostId);
     return state?.status === "ready" && !!state.agents.get(ref.id)?.requests.length;
   }, [agentStates]);
+  // Paseo's rows can outlive a session archived on another host or client; each online host's own
+  // directory, once complete, has the last word on which of its sessions and workspaces exist.
+  const directory = useSidebarDirectory();
   const inTree = useCallback(
-    (w: PluginWorkspaceSnapshot) => visibleWorkspace(w) && !isChatFolder(w.projectRootPath, chatDir),
-    [chatDir],
+    (w: PluginWorkspaceSnapshot) =>
+      visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isChatFolder(w.projectRootPath, chatDir),
+    [chatDir, directory],
   );
+  const liveAgent = useCallback((a: PluginAgentSnapshot) => visibleAgent(a) && directory.hasAgent(a.ref), [directory]);
   // Agents only reach the tree through their workspace, so filtering workspaces is enough.
   // Ordered lists, then the same entities grouped by each relation the tree needs.
   const workspaceOrder = useWorkspaces({ where: inTree, orderBy: ["createdAt", "desc"] });
-  const agentOrder = useAgents({ where: visibleAgent, orderBy: ["createdAt", "asc"] });
+  const agentOrder = useAgents({ where: liveAgent, orderBy: ["createdAt", "asc"] });
   const byProject = useWorkspaces({ where: inTree, groupBy: (w) => w.project.key });
   const byCreator = useWorkspaces({
     where: inTree,
     groupBy: (w) => w.parentAgent?.key ?? ROOT,
   });
-  const byWorkspace = useAgents({ where: visibleAgent, groupBy: (a) => a.workspace.key });
-  const byParent = useAgents({ where: visibleAgent, groupBy: (a) => a.parentAgent?.key ?? ROOT });
+  const byWorkspace = useAgents({ where: liveAgent, groupBy: (a) => a.workspace.key });
+  const byParent = useAgents({ where: liveAgent, groupBy: (a) => a.parentAgent?.key ?? ROOT });
   // Every project, empty ones included: a project whose sessions are all archived keeps its block.
   const projects = useProjects({
     where: (pr) => !isChatFolder(pr.rootPath, chatDir),
@@ -331,7 +346,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, [workspaceOrder, agentOrder, byProject, byCreator, byWorkspace, byParent]);
 
   const worktrees = useWorktrees({ enabled: showWorktreeBadges });
-  const agentsByCwd = useAgents({ where: visibleAgent, groupBy: (a) => a.cwd });
+  const agentsByCwd = useAgents({ where: liveAgent, groupBy: (a) => a.cwd });
   const workspacesByDir = useWorkspaces({ where: inTree, groupBy: (w) => w.directory });
   const rowCheckouts = useMemo(() => {
     const map = new Map<string, { key: string; info: Extract<WorktreeInfo, { kind: "git" }> }>();
@@ -422,7 +437,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (hostSelection !== selectedHostId) setHostSelection(selectedHostId);
   }, [hostSelection, selectedHostId]);
   const hostLabel = useCallback(
-    (hostId: string) => (hostSections ? (hosts.find((h) => h.serverId === hostId)?.label || hostId) : null),
+    (hostId: string) => (hostSections ? sidebarHostName(hosts, hostId) : null),
     [hosts, hostSections],
   );
   const hostOf = useCallback(
@@ -466,14 +481,31 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const teamGeneration = currentTeamSnapshot.generation;
   const setTeams = useCallback((records: readonly TeamRecord[]) =>
     setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
-  const teamViews = useMemo(() => indexSidebarTeamViews(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
+  // Other hosts' teams come from their own Atrium installation (a ready, verified registry
+  // source), so their sessions read the same here as in that host's own sidebar: grouped in their
+  // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
+  const teamRecords = useMemo(() => {
+    const own = currentTeamSnapshot.hostId;
+    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== own)
+      .flatMap(host => host.records.filter(team => team.hostId === host.hostId));
+    return remote.length ? [...currentTeamSnapshot.records, ...remote] : currentTeamSnapshot.records;
+  }, [currentTeamSnapshot, teamHosts]);
+  const teamViews = useMemo(() => indexSidebarTeamViews(teamRecords), [teamRecords]);
 
-  const projectTeamCreations = useMemo(() => indexProjectTeamCreations(currentTeamSnapshot.records), [currentTeamSnapshot.records]);
+  const projectTeamCreations = useMemo(() => indexProjectTeamCreations(teamRecords), [teamRecords]);
 
   const hideTeamRow = useMemo(() => {
-    const hidden = excludedTeamRows(currentTeamSnapshot.records, teamViews);
+    const hidden = excludedTeamRows(teamRecords, teamViews);
     return (node: TreeNode) => hidden(node, agentRefs, workspaceRefs);
-  }, [currentTeamSnapshot.records, teamViews, agentRefs, workspaceRefs]);
+  }, [teamRecords, teamViews, agentRefs, workspaceRefs]);
+  const openTeam = useCallback((team: TeamRecord) => {
+    if (ownHost !== null && team.hostId === ownHost) return () => openManagedTeam(team);
+    if (!teamHosts.some(host => host.hostId === team.hostId && host.status === "ready")) return undefined;
+    return () => {
+      // Looked up on press: a route from before a reconnect refuses to open.
+      try { getTeamRoute(team.hostId)?.open(teamScreenParams(team)); } catch { /* the host just went away */ }
+    };
+  }, [ownHost, teamHosts]);
 
   const teamsForBlocks = useCallback((blocks: readonly { projectKey: string; roots: readonly TreeNode[] }[]) => {
     const map = new Map<string, ReturnType<typeof partitionProjectTeams>>();
@@ -963,7 +995,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     (agentKey: string) => showSubagents ? summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost) : null,
     [showSubagents, subagentMap, agentRefs, ownHost],
   );
-  const activityGroups = useAgents({ groupBy: a => soloActivityGroups(a, isAgentTurnActive(a.status)) });
+  const activityGroups = useAgents({ where: liveAgent, groupBy: a => soloActivityGroups(a, isAgentTurnActive(a.status)) });
   const solo = useMemo(() => soloActivityByParent(
     agentOrder, activityGroups, subagentMap, showSubagents ? ownHost : null,
     ref => !!teamViews.byAgent(ref.hostId, ref.id),
@@ -982,8 +1014,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Until the setting is known, remember opens: one made while it loads must not be lost if it's on.
   const remember = sidebarPrefs.status !== "ready" || foldByDefault;
   const teamWaitingHeaders = useMemo(() => new Set(
-    currentTeamSnapshot.records.filter(team => teamViews.inProject(team.hostId, team.projectId).some(visible => visible.id === team.id) && !team.leader?.agentId && waitingRoles(team).length > 0).map(projectTeamRowKey),
-  ), [currentTeamSnapshot.records, teamViews]);
+    teamRecords.filter(team => teamViews.inProject(team.hostId, team.projectId).some(visible => visible.id === team.id) && !team.leader?.agentId && waitingRoles(team).length > 0).map(projectTeamRowKey),
+  ), [teamRecords, teamViews]);
   const hasSubagents = useCallback(
     (node: TreeNode) => {
       if (teamWaitingHeaders.has(node.key)) return true;
@@ -1103,6 +1135,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     agentRefs,
     agentWorkspace,
     hasPendingPermission,
+    liveWorkspace: directory.hasWorkspace,
+    workspaceName: directory.workspaceName,
     collapsed: shown,
     toggle,
     expanded,
@@ -1146,6 +1180,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     projectTeams,
     projectTeamCreations,
     teamHost: ownHost,
+    openTeam,
   };
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
@@ -1388,8 +1423,9 @@ function ListOptions({
 function HostHeader({ hostId, first, empty, launcher, ctx }: {
   hostId: string; first: boolean; empty: boolean; launcher: ChatLauncher; ctx: Ctx;
 }) {
-  const host = useHosts().find((item) => item.serverId === hostId);
-  const label = host?.label || hostId;
+  const hosts = useHosts();
+  const host = hosts.find((item) => item.serverId === hostId);
+  const label = sidebarHostName(hosts, hostId);
   const { p } = ctx;
   const { t } = useTranslation(sidebarText);
   const online = host?.status === "online";
@@ -1463,7 +1499,7 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const target = useMemo(() => ({ group: ctx.projectsGroup(unit.key), key: unit.key }), [ctx.projectsGroup, unit.key]);
   const source = useDragSource(target, ctx);
   const keys = useMemo(() => new Set(unit.blocks.map((block) => block.projectKey)), [unit.blocks]);
-  const urgency = useUrgentInProjects(keys, !open);
+  const urgency = useUrgentInProjects(keys, !open, ctx);
   const agents = new Set<string>();
   if (!open) for (const block of unit.blocks) for (const node of block.roots) {
     const agent = nodeAgentKey(node);
@@ -1626,9 +1662,10 @@ function ProjectBlock({
 function ProjectTeamCreationRow({ team, status, ctx }: { team: TeamRecord; status: TeamCreationStatus; ctx: Ctx }) {
   const { t } = useTranslation(teamText);
   const name = team.composition.name;
+  const open = ctx.openTeam(team);
   return (
     <DragTargetContext.Provider value={null}>
-      <Row depth={0} active={false} label={[name, t(status.label)].join(" · ")} onPress={() => openManagedTeam(team)} ctx={ctx}>
+      <Row depth={0} active={false} label={[name, t(status.label)].join(" · ")} onPress={open ?? (() => {})} ctx={ctx}>
         {() => <>
           <Glyph name="Users" ctx={ctx} />
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -1667,7 +1704,9 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   const archive = useArchive({ kind: "team", ref: { hostId: team.hostId, id: team.id }, emptied: NO_EMPTIED }, null, ctx.view.navigation.openProject);
   const { t: tt } = useTranslation(teamText);
-  const canArchive = !["closed", "cancelled"].includes(team.status);
+  // Closing a team goes through its own host's daemon; this sidebar's RPCs reach only its own.
+  const canArchive = team.hostId === ctx.teamHost && !["closed", "cancelled"].includes(team.status);
+  const manage = ctx.openTeam(team);
 
   if (leader) return (
     <TeamTreeContext.Provider value={key}>
@@ -1678,10 +1717,10 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   return (
     <View>
       <ArchiveModal state={archive} title={team.composition.name} warning={tt("archiveChecking")} danger={true} p={ctx.p} />
-      <SessionMenu anchor={menu} open={menu !== null} onClose={() => setMenu(null)} onManageTeam={() => openManagedTeam(team)} archiveTeamKind="close" onArchive={canArchive ? archive.begin : undefined} p={ctx.p} />
+      <SessionMenu anchor={menu} open={menu !== null} onClose={() => setMenu(null)} onManageTeam={manage} archiveTeamKind="close" onArchive={canArchive ? archive.begin : undefined} p={ctx.p} />
       <TrailContext.Provider value={{ continues: [], last }}>
         <DragTargetContext.Provider value={null}>
-          <Row depth={0} active={false} label={team.composition.name} onPress={() => openManagedTeam(team)} onLongPress={event => setMenu(menuAnchor(event))} ctx={ctx}>
+          <Row depth={0} active={false} label={team.composition.name} onPress={manage ?? (() => {})} onLongPress={event => setMenu(menuAnchor(event))} ctx={ctx}>
             {() => <><TeamProjectHeading team={team} open={open} foldable={foldable} toggleLabel={t(open ? "collapse" : "expand")} onToggle={ctx.guard(() => ctx.toggle(key))} p={ctx.p} /><RowMenuButton onPress={ctx.guard(setMenu)} p={ctx.p} /></>}
           </Row>
         </DragTargetContext.Provider>
@@ -2310,17 +2349,18 @@ function useUrgentBelow(node: TreeNode, folded: boolean, ctx: Ctx): Bucket {
 }
 
 /** The same for a folded project: Paseo's own state of each of its workspaces. */
-function useUrgentInProject(reference: ProjectRef, folded: boolean): Bucket {
-  return useUrgentInProjects(new Set([reference.key]), folded);
+function useUrgentInProject(reference: ProjectRef, folded: boolean, ctx: Ctx): Bucket {
+  return useUrgentInProjects(new Set([reference.key]), folded, ctx);
 }
 
-function useUrgentInProjects(keys: ReadonlySet<string>, folded: boolean): Bucket {
+function useUrgentInProjects(keys: ReadonlySet<string>, folded: boolean, ctx: Ctx): Bucket {
   const counts = URGENT.map(
     (level) =>
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
         where: (w) =>
-          folded && keys.has(w.project.key) && !w.background && !w.archivingAt && w.indicator === level,
+          folded && keys.has(w.project.key) && !w.background && !w.archivingAt && w.indicator === level
+          && ctx.liveWorkspace(w.ref),
       }).length,
   );
   return URGENT[counts.findIndex((n) => n > 0)] ?? "done";
@@ -2352,9 +2392,21 @@ function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
   return useMemo(() => ({ refs, worktrees }), [refs, worktrees]);
 }
 
+/** Remote actions archive an idle session only. Closing its team requires the owning daemon. */
+function archiveMenuKind(membership: ReturnType<TeamViewIndex["byAgent"]>, ownHost: string | null) {
+  if (!membership) return undefined;
+  return membership.team.hostId === ownHost && (membership.kind === "leader" || membership.kind === "planner")
+    ? "close" : "member";
+}
+
 function openManagedTeam(team: TeamRecord) {
   // Team management is a full-screen destination; ordinary leader/member rows still open chats.
   openTeamScreen(team.hostId, team.projectId, team.workspaceId ?? undefined, team.id);
+}
+
+/** The team screen's params for a team, as this installation's screen bus sends them. */
+function teamScreenParams(team: TeamRecord): Record<string, string> {
+  return { hostId: team.hostId, projectId: team.projectId, ...(team.workspaceId ? { workspaceId: team.workspaceId } : {}), teamId: team.id };
 }
 
 function WorkspaceRow({
@@ -2382,10 +2434,11 @@ function WorkspaceRow({
   fixed: boolean;
 }) {
   const reference = ctx.workspaceRefs.get(node.key);
+  const confirmed = reference && ctx.workspaceName(reference);
   const ws = useWorkspace(reference ?? node.key, (w) => ({
-    label: w.title ?? w.name,
-    title: w.title,
-    customTitle: workspaceCustomTitle(w),
+    label: confirmed ? confirmed.title ?? confirmed.name : w.title ?? w.name,
+    title: confirmed ? confirmed.title : w.title,
+    customTitle: workspaceCustomTitle({ title: confirmed ? confirmed.title : w.title, branch: w.branch }),
     project: w.project,
     branch: w.branch,
     directory: w.directory,
@@ -2458,7 +2511,7 @@ function WorkspaceRow({
   if (!ws || !reference || label === undefined || (node.agentKey && !rootAgent)) return null;
   const { p } = ctx;
   const canOpenTeam = ctx.teamHost === reference.hostId;
-  const manageTeam = membership && canOpenTeam ? () => openManagedTeam(membership.team) : undefined;
+  const manageTeam = membership ? ctx.openTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : (mergedLeader ? countDescendants(foldNode) : childAgents.size) + countSubagentsUnder(foldNode, ctx.subagents);
   const belowLine = belowSummary({
     open,
@@ -2535,7 +2588,7 @@ function WorkspaceRow({
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, label)}
       onManageTeam={manageTeam}
       onCreateTeam={canOpenTeam && rootAgent && !membership ? () => openTeamScreen(reference.hostId, ws.project.id, undefined, undefined, undefined, rootAgent.id) : undefined}
-      archiveTeamKind={membership?.kind === "leader" || membership?.kind === "planner" ? "close" : membership ? "member" : undefined}
+      archiveTeamKind={archiveMenuKind(membership, ctx.teamHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -2659,9 +2712,7 @@ function AgentRow({
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   if (!agent || !reference) return null;
   const { p } = ctx;
-  const manageTeam = membership && ctx.teamHost === reference.hostId
-    ? () => openManagedTeam(membership.team)
-    : undefined;
+  const manageTeam = membership ? ctx.openTeam(membership.team) : undefined;
   const hidden = open ? 0 : countDescendants(foldNode) + countSubagentsUnder(foldNode, ctx.subagents);
   const belowLine = belowSummary({
     open,
@@ -2727,7 +2778,7 @@ function AgentRow({
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
       onCreateTeam={ctx.teamHost === reference.hostId && workspace && !membership ? () => openTeamScreen(reference.hostId, workspace.project.id, undefined, undefined, undefined, reference.id) : undefined}
-      archiveTeamKind={membership?.kind === "leader" || membership?.kind === "planner" ? "close" : membership ? "member" : undefined}
+      archiveTeamKind={archiveMenuKind(membership, ctx.teamHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -2915,7 +2966,7 @@ function ProjectRow({
   const dragTarget = useContext(DragTargetContext);
   const dragSource = useDragSource(dragTarget, ctx);
   // Folded, the header stands in for its rows: it shows the most urgent state among them.
-  const workspaceUrgency = useUrgentInProject(reference, !open);
+  const workspaceUrgency = useUrgentInProject(reference, !open, ctx);
   const urgent = hasPendingPermission ? "needs_input" : mostUrgent(workspaceUrgency, subagentsRunning ? "running" : null);
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeKey = ctx.view.active.workspace?.key ?? null;

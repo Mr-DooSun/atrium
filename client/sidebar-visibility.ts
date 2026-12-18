@@ -125,3 +125,15 @@ export function reorderProjectUnits(saved: readonly string[], visibleRoots: read
   const untouched = new Set(saved.filter((key) => !visible.has(key)));
   return reorderSection(saved, visibleRoots, host, untouched);
 }
+
+/** Use the same disambiguator as the host picker when two machines have the same label. */
+export function sidebarHostName(
+  hosts: readonly { serverId: string; label: string }[],
+  hostId: string,
+  fallback = hostId,
+): string {
+  const label = hosts.find(host => host.serverId === hostId)?.label.trim();
+  if (!label) return fallback;
+  return hosts.some(host => host.serverId !== hostId && host.label.trim() === label)
+    ? `${label} · ${hostId}` : label;
+}

@@ -1,3 +1,4 @@
+import { agentFamily } from "../shared/agent-family";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { createTeamStore, teamStorePath } from "./team/store";
 import { plannedAgentId, plannedTeamWorkspaceId, plannedWorktreeWorkspaceId } from "./team/sessions";
@@ -35,34 +36,15 @@ function refuse(code: DeleteErrorCode, detail: string): never {
   throw new DeleteRefusal(code, detail);
 }
 
-/** Returns leaf-first order; malformed cycles are visited just once. */
-export function collectDescendants<T extends DeleteAgentRecord>(rootId: string, agents: readonly T[]): T[] {
-  const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  if (!byId.has(rootId)) return [];
-  const children = new Map<string, T[]>();
-  for (const agent of agents) {
-    const parent = (agent.parentAgentId ?? agent.labels?.["paseo.parent-agent-id"])?.trim();
-    if (!parent || parent === agent.id) continue;
-    const siblings = children.get(parent) ?? [];
-    siblings.push(agent);
-    children.set(parent, siblings);
-  }
-  const seen = new Set<string>();
-  const ordered: T[] = [];
-  // Iterative traversal avoids a stack overflow in a very deep delegation tree.
-  const pending = [{ agent: byId.get(rootId)!, expanded: false }];
-  while (pending.length) {
-    const { agent, expanded } = pending.pop()!;
-    if (expanded) {
-      ordered.push(agent);
-      continue;
-    }
-    if (seen.has(agent.id)) continue;
-    seen.add(agent.id);
-    pending.push({ agent, expanded: true });
-    for (const child of children.get(agent.id) ?? []) pending.push({ agent: child, expanded: false });
-  }
-  return ordered;
+/** Leaf-first local descendants. Mutations also check the daemon's cascade scope. */
+export function collectDescendants<T extends DeleteAgentRecord>(rootId: string, agents: readonly T[], hostId?: string): T[] {
+  return agentFamily([rootId], agents, hostId).members;
+}
+
+function deleteFamily(hostId: string, roots: string[], agents: readonly DeleteAgentRecord[]) {
+  const family = agentFamily(roots, agents, hostId);
+  if (family.collision) refuse("cli-failed", "A session on another host has the same parent ID. Deletion was blocked.");
+  return family.members;
 }
 
 /** Archived/closed agents cannot have an active turn. Unknown statuses fail closed. */
@@ -206,7 +188,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
   const { agentId, hostId } = agentDeleteInputSchema.parse(input);
   return guardedDelete(hostId, context, async (paseo) => {
     const cli = await cliRunner();
-    const targets = collectDescendants(agentId, await listAgents(paseo));
+    const targets = deleteFamily(hostId, [agentId], await listAgents(paseo));
     if (!targets.length) refuse("not-found", "Session not found.");
     checkAgents(targets);
     await checkTeamDelete(paseo, targets);
@@ -222,7 +204,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
     for (const target of targets) {
       // The CLI itself may interrupt an agent. Revalidate immediately and check for newly
       // created descendants before each destructive command, not only once for the parent.
-      const remaining = collectDescendants(agentId, await listAgents(paseo));
+      const remaining = deleteFamily(hostId, [agentId], await listAgents(paseo));
       checkAgents(remaining);
       await checkTeamDelete(paseo, remaining);
       const expected = new Set(targets.map((agent) => agent.id).filter((id) => !deleted.includes(id)));
@@ -328,7 +310,7 @@ export async function handleProjectDelete(input: z.infer<typeof projectDeleteInp
       const all = await listAgents(paseo);
       const agents = all.filter((agent) => agent.workspaceId && ids.has(agent.workspaceId));
       checkAgents(agents);
-      await checkTeamDelete(paseo, agents.flatMap(agent => collectDescendants(agent.id, all)));
+      await checkTeamDelete(paseo, deleteFamily(hostId, agents.map(agent => agent.id), all));
       if (workspaces.some(hasTeamOwnershipHint) || (await recordedTeams(paseo)).some(team => team.projectId === projectId || [...ids].some(id => teamWorkspaceProtected(team, id))))
         refuse("cli-failed", "Manage the project's teams before removing the project.");
     };

@@ -263,6 +263,7 @@ export function registerChat(server: PluginServerContext) {
       if (cursor && seenCursors.has(cursor)) throw new Error("Paseo returned a repeated agent page cursor.");
       if (cursor) seenCursors.add(cursor);
     } while (cursor);
-    return { links: computeChatLinks(agentIds, [...agents.values()]) };
+    // A parent that lives on another host is not the same-id agent here: needs this daemon's id.
+    return { links: computeChatLinks(agentIds, [...agents.values()], await ownHostId(paseo)) };
   });
 }

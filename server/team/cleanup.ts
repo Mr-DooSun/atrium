@@ -2,7 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { TeamMember, TeamRecord, TeamSession, TeamWorktree } from "../../shared/team/model";
-import { collectDescendants } from "../delete";
+import { agentFamily } from "../../shared/agent-family";
 import { failure, run } from "../core/exec";
 import { ownHostId } from "../core/host-id";
 import type { TeamClosureIssue, TeamWorktreeInspectionSchema } from "../../shared/team/operations-rpc";
@@ -282,7 +282,8 @@ export async function inspectRecordedClosure(options: TeamClosureOptions, team: 
         if (!terminalSession(session)) report("pending");
         continue;
       }
-      if (collectDescendants(id, snapshot).some(child => child.id !== id && !child.archivedAt && !ownedIds.has(child.id))) report("descendants");
+      const family = agentFamily([id], snapshot, hostId);
+      if (family.collision || family.members.some(child => child.id !== id && !child.archivedAt && !ownedIds.has(child.id))) report("descendants");
       else report("pending");
     } catch (error) {
       report(error instanceof TeamSdkError && error.code === "ownership-mismatch" ? "ownership" : "lookup");
@@ -425,7 +426,8 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
         }
         continue;
       }
-      if (collectDescendants(id, snapshot).some(child => child.id !== id && !child.archivedAt)) continue;
+      const family = agentFamily([id], snapshot, hostId);
+      if (family.collision || family.members.some(child => child.id !== id && !child.archivedAt)) continue;
       let actual: Awaited<ReturnType<Adapter["archive"]>>;
       try { actual = await adapter.archive(target); } catch { continue; }
       if (actual.status !== "archived" || actual.agentId !== id || actual.workspaceId !== target.workspaceId) continue;

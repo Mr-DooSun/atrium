@@ -113,3 +113,19 @@ test("a delayed subscription allows retry without inserting a synthetic workspac
   assert.equal(d.byLabel("workspaceBarAdd").disabled, false);
   assert.deepEqual(d.calls, [["open", "left", "/tmp/tool-aiur"]]);
 });
+
+test("a disconnected host cannot unhide a project or navigate with an earlier open reply", async () => {
+  const d = dialog();
+  d.byLabel("Desktop · right").onPress();
+  d.change("/right");
+  const request = d.add();
+  d.hosts[1].status = "offline";
+  d.state.update(undefined);
+  d.hosts[1].status = "online";
+  d.state.update(undefined);
+  await request;
+  assert.deepEqual(d.calls, [["open", "right", "/right"]]);
+  assert.equal(d.byLabel("workspaceBarAdd").disabled, false);
+  await d.add();
+  assert.deepEqual(d.calls.slice(-2), ["close", ["navigate", "right:ws", "right:same"]]);
+});

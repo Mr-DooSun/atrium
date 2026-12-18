@@ -389,7 +389,14 @@ test("session reconciliation verifies the real parent against immutable metadata
   const leaderId = (await f.adapter.createSession(leader)).agentId;
   const memberId = (await f.adapter.createSession(member)).agentId;
   const original = f.agents.get(memberId)!;
+  f.agents.set(memberId, { ...original, labels: { ...original.labels, "paseo.parent-server-id": hostId } });
+  assert.equal((await f.adapter.reconcileSession(member))?.agentId, memberId);
+  f.agents.set(memberId, { ...original, labels: { ...original.labels, "paseo.parent-server-id": "host-B" } });
+  await assert.rejects(f.adapter.archive(member), errorCode("ownership-mismatch"));
+  await assert.rejects(f.adapter.archive(leader), errorCode("has-descendants"));
+  assert.deepEqual(f.archived, []);
   const invalid: Partial<Agent>[] = [
+    { labels: { ...original.labels, "paseo.parent-server-id": "host-B" } },
     { labels: { ...original.labels, "paseo.parent-agent-id": "unrelated-parent" } },
     { labels: {} },
   ];

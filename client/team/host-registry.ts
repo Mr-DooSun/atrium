@@ -40,6 +40,10 @@ export function createHostRegistry() {
   const sources = new Map<string, Source>();
   const listeners = new Set<() => void>();
   let revision = 0;
+  // An installation can still be waiting for its first successful identity RPC
+  // when its replacement is already live. Installation order wins, not reply order.
+  let serial = 0;
+  const newest = new Map<string, number>();
   function notify() {
     revision++;
     for (const listener of listeners) listener();
@@ -65,6 +69,7 @@ export function createHostRegistry() {
       function fail() {
         if (!active()) return;
         reset();
+        source.route = makeRoute();
         source.state = { status: "error", records: [] };
         retry = setTimeout(connect, retryMs);
         notify();
@@ -143,6 +148,7 @@ export function createHostRegistry() {
   }
 
   function install(client: PluginClientContext) {
+    const order = ++serial;
     let removed = false;
     let detach: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -151,6 +157,8 @@ export function createHostRegistry() {
         const { hostId } = await client.rpc(projectWorktrees, { cwds: [] });
         if (removed) return;
         if (hostId) {
+          if ((newest.get(hostId) ?? 0) > order) return;
+          newest.set(hostId, order);
           detach = attach(client, hostId);
           return;
         }

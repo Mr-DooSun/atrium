@@ -1,13 +1,13 @@
 // Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { projectAddPosition, type PopupAnchor } from "./project-add-position";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRpc, useTranslation } from "@getpaseo/plugin/client";
+import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { getProjectOrder, setNodeOrder, setProjectOrder, setProjectName, projectOrderKey, type NodeOrders } from "../shared/project-order";
+import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectOrder, setProjectName, projectOrderKey, type NodeOrders } from "../shared/project-order";
 import { cleanProjectGroups, setProjectGroups, type ProjectGroup } from "../shared/project-groups";
 import type { HiddenProject } from "../shared/project-rpc";
 import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
@@ -22,6 +22,8 @@ const NO_NODES: NodeOrders = {};
 const NO_HIDDEN: readonly HiddenProject[] = [];
 const NO_GROUPS: readonly SessionGroup[] = [];
 const NO_PROJECT_GROUPS: readonly ProjectGroup[] = [];
+/** After the change feed closes (daemon restart, lost connection), it is opened again this soon. */
+export const ORDER_FEED_RETRY_MS = 5_000;
 
 export interface Saved {
   order: readonly string[];
@@ -64,45 +66,92 @@ export function useProjectOrder(): ProjectOrder {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
+  // While this sidebar's own writes are in flight, the daemon's copy is not read back: an answer
+  // from before them would put the old order on screen. Whatever asked for it meanwhile (another
+  // client's change, a failure) is read once the last write settles.
+  const writes = useRef({ pending: 0, stale: false });
+  const refresh = useCallback(() => {
+    if (writes.current.pending > 0) writes.current.stale = true;
+    else void queryClient.invalidateQueries({ queryKey: KEY });
+  }, [queryClient]);
+  const begin = useCallback(() => {
+    writes.current.pending++;
+    void queryClient.cancelQueries({ queryKey: KEY });
+  }, [queryClient]);
+  const end = useCallback((stale: boolean) => {
+    const w = writes.current;
+    w.pending = Math.max(0, w.pending - 1);
+    if (stale) w.stale = true;
+    if (w.pending === 0 && w.stale) {
+      w.stale = false;
+      void queryClient.invalidateQueries({ queryKey: KEY });
+    }
+  }, [queryClient]);
   const query = useQuery({
     queryKey: KEY,
-    queryFn: (): Promise<Saved> => get({}),
+    queryFn: async (): Promise<Saved> => {
+      const saved = await get({});
+      const held = queryClient.getQueryData<Saved>(KEY);
+      if (writes.current.pending > 0 && held) {
+        writes.current.stale = true;
+        return held;
+      }
+      return saved;
+    },
     staleTime: 30_000,
     retry: 2,
   });
+  // Saves from other clients reach this one as they happen, not on the next focus or mount.
+  const [attempt, setAttempt] = useState(0);
+  const feed = useSubscription(projectOrderChanges, { attempt }, refresh);
+  useEffect(() => {
+    if (feed.status !== "closed" && feed.status !== "error") return;
+    const timer = setTimeout(() => setAttempt((n) => n + 1), ORDER_FEED_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [feed.status]);
   // Shown at once; put back if the daemon does not take it. Only what this change touched is put
   // back, onto whatever the cache holds by then: a hide/unhide answered in the meantime (its
-  // hiddenProjects) or another save must not be undone with it. Then the daemon's copy is fetched.
+  // hiddenProjects) or another save must not be undone with it. A failure that comes after a newer
+  // save of the same part puts nothing back: the newer one stands. Then the daemon's copy is read.
+  const latest = useRef(new Map<string, number>());
   const optimistic = useCallback(
     (
+      part: string,
       change: (current: Saved) => Saved,
       revert: (current: Saved, previous: Saved) => Saved,
-      send: () => Promise<unknown>,
+      send: (previous: Saved) => Promise<unknown>,
       failed: "orderFailed" | "groupsFailed" = "orderFailed",
     ) => {
+      const id = (latest.current.get(part) ?? 0) + 1;
+      latest.current.set(part, id);
+      begin();
       const previous = queryClient.getQueryData<Saved>(KEY) ?? { order: NONE, nodes: NO_NODES };
       queryClient.setQueryData<Saved>(KEY, change(previous));
-      send().catch(() => {
+      send(previous).then(() => end(false), () => {
         const current = queryClient.getQueryData<Saved>(KEY);
-        if (current) queryClient.setQueryData<Saved>(KEY, revert(current, previous));
-        void queryClient.invalidateQueries({ queryKey: KEY });
+        if (current && latest.current.get(part) === id) queryClient.setQueryData<Saved>(KEY, revert(current, previous));
         toast.error(t(failed));
+        end(true);
       });
     },
-    [queryClient, toast, t],
+    [queryClient, toast, t, begin, end],
   );
   const save = useCallback(
     (order: readonly string[]) =>
       optimistic(
+        "order",
         (current) => ({ ...current, order: [...order] }),
         (current, previous) => ({ ...current, order: previous.order }),
-        () => set({ order: [...order] }),
+        // Made from the order shown: if another app saved since, the daemon refuses it rather than
+        // dropping that save (another host's section, say), and the order is read again.
+        (previous) => set({ order: [...order], expected: [...previous.order] }),
       ),
     [optimistic, set],
   );
   const saveNodes = useCallback(
     (group: string, order: readonly string[]) =>
       optimistic(
+        `nodes:${group}`,
         (current) => ({ ...current, nodes: { ...current.nodes, [group]: [...order] } }),
         (current, previous) => ({ ...current, nodes: withGroup(current.nodes, group, previous.nodes[group]) }),
         () => setNodes({ group, order: [...order] }),
@@ -112,9 +161,13 @@ export function useProjectOrder(): ProjectOrder {
   const saveGroups = useCallback(
     (groups: readonly SessionGroup[]) =>
       optimistic(
+        "groups",
         (current) => ({ ...current, groups: [...groups] }),
         (current, previous) => ({ ...current, groups: previous.groups }),
-        () => setGroups({ groups: groups.map((g) => ({ ...g, members: [...g.members] })) }),
+        (previous) => setGroups({
+          groups: groups.map((g) => ({ ...g, members: [...g.members] })),
+          expected: (previous.groups ?? NO_GROUPS).map((g) => ({ ...g, members: [...g.members] })),
+        }),
         "groupsFailed",
       ),
     [optimistic, setGroups],
@@ -128,9 +181,10 @@ export function useProjectOrder(): ProjectOrder {
     const result = change(before);
     if (!result) return;
     const next = cleanProjectGroups(result);
-    void queryClient.cancelQueries({ queryKey: KEY });
-    queryClient.setQueryData<Saved>(KEY, { ...previous, projectGroups: next });
     const writes = groupWrites.current;
+    if (!writes.running) begin();
+    else void queryClient.cancelQueries({ queryKey: KEY });
+    queryClient.setQueryData<Saved>(KEY, { ...previous, projectGroups: next });
     writes.pending = next;
     if (writes.running) return;
     writes.running = true;
@@ -140,7 +194,7 @@ export function useProjectOrder(): ProjectOrder {
         const groups = writes.pending;
         writes.pending = null;
         try {
-          await setFolderGroups({ groups });
+          await setFolderGroups({ groups, expected: confirmed.map((g) => ({ ...g, members: [...g.members] })) });
           confirmed = groups;
         } catch {
           // A queued snapshot already includes prior changes. Only roll back if the latest save fails.
@@ -151,22 +205,26 @@ export function useProjectOrder(): ProjectOrder {
         }
       }
       writes.running = false;
-      void queryClient.invalidateQueries({ queryKey: KEY });
+      end(true);
     })();
-  }, [queryClient, setFolderGroups, toast, t]);
+  }, [queryClient, setFolderGroups, toast, t, begin, end]);
   const saveProjectName = useCallback(async (hostId: string, rootPath: string, name: string | null) => {
-    const result = await setName({ hostId, rootPath, name });
-    const key = projectOrderKey(hostId, rootPath);
-    await queryClient.cancelQueries({ queryKey: KEY });
-    queryClient.setQueryData<Saved>(KEY, (current) => {
-      const base = current ?? { order: NONE, nodes: NO_NODES };
-      const names = { ...base.projectNames };
-      if (result.name === null) delete names[key];
-      else names[key] = result.name;
-      return { ...base, projectNames: names };
-    });
-    void queryClient.invalidateQueries({ queryKey: KEY });
-  }, [setName, queryClient]);
+    begin();
+    try {
+      const result = await setName({ hostId, rootPath, name });
+      const key = projectOrderKey(hostId, rootPath);
+      await queryClient.cancelQueries({ queryKey: KEY });
+      queryClient.setQueryData<Saved>(KEY, (current) => {
+        const base = current ?? { order: NONE, nodes: NO_NODES };
+        const names = { ...base.projectNames };
+        if (result.name === null) delete names[key];
+        else names[key] = result.name;
+        return { ...base, projectNames: names };
+      });
+    } finally {
+      end(true);
+    }
+  }, [setName, queryClient, begin, end]);
   return {
     projectNames: query.data?.projectNames ?? {},
     saveProjectName,

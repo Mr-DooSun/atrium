@@ -9,8 +9,8 @@ export interface AgentAttention {
 }
 
 export type AgentAttentionState =
-  | { status: "ready"; agents: ReadonlyMap<string, AgentAttention> }
-  | { status: "loading" | "error" };
+  | { status: "ready"; ids?: ReadonlySet<string>; agents: ReadonlyMap<string, AgentAttention> }
+  | { status: "loading" | "error"; ids?: ReadonlySet<string> };
 
 export interface HostAttention {
   reply: number;

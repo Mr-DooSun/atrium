@@ -1,7 +1,7 @@
 import { previewTeamArchive, executeTeamArchive, type TeamArchiveTarget, type TeamArchivePlan } from "../../shared/team/archive-rpc";
 import { decodeGoalImages } from "./attachments";
 import { calculateTeamArchive } from "./archive";
-import { collectDescendants } from "../delete";
+import { agentFamily } from "../../shared/agent-family";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
 import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
@@ -125,11 +125,13 @@ export function registerTeam(server: PluginServerContext) {
   /** Sessions opened under the team's sessions go first, leaf-first: Paseo's archive cascades
    * down the parent chain and a team session with live children refuses to archive. The plan was
    * just re-verified; each one is re-read so nothing that started working since is archived. */
-  async function archiveExtraSessions(context: PluginHandlerContext, plan: TeamArchivePlan) {
+  async function archiveExtraSessions(context: PluginHandlerContext, hostId: string, plan: TeamArchivePlan) {
     if (!plan.extraAgentIds.length) return;
     const wanted = new Set(plan.extraAgentIds);
     const agents = await allAgents(context.paseo);
-    const order = [...new Set(plan.agentIds.flatMap(id => collectDescendants(id, agents).map(agent => agent.id)).filter(id => wanted.has(id)))];
+    const family = agentFamily(plan.agentIds, agents, hostId);
+    if (family.collision) throw new TeamOperationError("request-conflict");
+    const order = family.members.map(agent => agent.id).filter(id => wanted.has(id));
     if (order.length !== wanted.size) throw new TeamOperationError("request-conflict");
     for (const id of order) {
       const handle = context.paseo.agents.ref(id);
@@ -137,6 +139,13 @@ export function registerTeam(server: PluginServerContext) {
       if (!agent || agent.id !== id) throw new TeamOperationError("request-conflict");
       if (agent.archivedAt) continue;
       if (!["idle", "closed", "error"].includes(agent.status) || agent.activeTurn || agent.pendingPermissions?.length) throw new TeamOperationError("request-conflict");
+      // Earlier leaf archives can take time. Re-check the remaining cascade before
+      // each operation, including children that arrived since the approved plan.
+      const snapshot = await allAgents(context.paseo);
+      const latest = agentFamily(plan.agentIds, snapshot, hostId);
+      if (latest.collision || !latest.members.some(agent => agent.id === id) ||
+          agentFamily([id], snapshot, hostId).members.some(child => child.id !== id && !child.archivedAt))
+        throw new TeamOperationError("request-conflict");
       await handle.archive();
     }
   }
@@ -166,7 +175,7 @@ export function registerTeam(server: PluginServerContext) {
             ...("roleId" in session ? { roleId: session.roleId } : {}), ...(session.parentAgentId ? { parentAgentId: session.parentAgentId } : {}) }, true);
           if (!actual || actual.agentId !== id || !["idle", "failed"].includes(actual.status)) throw new TeamOperationError("request-conflict");
         }
-        await archiveExtraSessions(context, latest);
+        await archiveExtraSessions(context, target.hostId, latest);
       };
       const result = latest.kind === "close"
         ? await operations.command(team.id, latest.revision, team.status === "draft" ? "cancel" : "close", precondition)

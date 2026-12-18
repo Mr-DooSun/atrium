@@ -22,7 +22,8 @@ export const sessionGroupsSchema = z.array(sessionGroupSchema).max(MAX_GROUPS);
 /** Replaces every group at once: the groups' order is their order in the sidebar. */
 export const setSessionGroups = defineRpc({
   name: "session.groups.set",
-  input: z.object({ groups: sessionGroupsSchema }),
+  // `expected`: the groups this change was made from; a mismatch writes nothing and fails.
+  input: z.object({ groups: sessionGroupsSchema, expected: sessionGroupsSchema.optional() }),
   output: z.object({ ok: z.literal(true) }),
 });
 

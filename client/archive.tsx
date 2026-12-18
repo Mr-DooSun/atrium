@@ -5,8 +5,9 @@ import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
+import { refreshSidebarDirectory } from "./sidebar-directory";
 import { useOwnHost } from "./own-host";
-import { checkRemoteArchive, checkRemoteEmptied } from "./team/remote-archive";
+import { checkRemoteArchive, checkRemoteEmptied, type RemoteArchivePlan } from "./team/remote-archive";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
   "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
@@ -95,14 +96,19 @@ export function useArchive(
   const extraTitles = extraIds.map(id => { const title = titleOf(id); return title === id ? tt("archiveUntitledSession") : title; });
   // The only block the user can resolve here: agree to archive those sessions along.
   const consent = plan?.blockedReason === "foreign-descendants" && extraIds.length > 0;
-  const [remoteOrdinary, setRemoteOrdinary] = useState(false);
+  const [remotePlan, setRemotePlan] = useState<RemoteArchivePlan | null>(null);
+  const remoteOrdinary = !!remotePlan;
   const [remoteTeam, setRemoteTeam] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
   const emptyWorkspace = target?.kind === "workspace" && !target.rootAgent;
   const emptyLocal = emptyWorkspace && !target.worktree && !target.emptied.refs.length;
-  const key = target ? JSON.stringify([target.ref.hostId, target.kind, target.ref.id,
+  const root = target?.kind === "workspace" ? target.rootAgent : null;
+  const sameHost = !!target?.ref.hostId && (!root || root.hostId === target.ref.hostId) &&
+    (!project || project.hostId === target.ref.hostId) && target.emptied.refs.every(ref => ref.hostId === target.ref.hostId);
+  const key = target ? JSON.stringify([target.ref.hostId, target.kind, target.ref.id, sameHost,
+    target.emptied.refs.map(ref => ref.id).sort(), target.emptied.worktrees, affectedAgentKeys && [...affectedAgentKeys].sort(),
     target.kind === "workspace" && [target.rootAgent?.id, target.worktree, target.hasChanges, emptyLocal]]) : "";
   const unavailable = t("workspaceBarCheckFailed");
   const remoteError = useCallback((reason: Awaited<ReturnType<typeof checkRemoteArchive>>) =>
@@ -115,8 +121,9 @@ export function useArchive(
     if (!scope || inFlight.current) return;
     const attempt = ++generation.current;
     previewKey.current = key;
-    setConfirming(true); setPlan(null); setRemoteOrdinary(false); setRemoteTeam(false); setError(null);
+    setConfirming(true); setPlan(null); setRemotePlan(null); setRemoteTeam(false); setError(null);
     setPreviewPending(false);
+    if (!sameHost) { setError(unavailable); return; }
     if (ownHost !== scope.hostId) {
       // Team sessions on another host can still be archived (see checkRemoteArchive); only a
       // whole team has to be closed by the Atrium on its own host.
@@ -126,12 +133,12 @@ export function useArchive(
         return;
       }
       setPreviewPending(true);
-      const result = await checkRemoteArchive(scope, emptyLocal);
+      const result = await checkRemoteArchive(scope, emptyLocal, root?.id);
       if (attempt !== generation.current) return;
       setPreviewPending(false);
       if (key !== currentKey.current) return;
-      if (result === "ordinary" || result === "team") { setRemoteOrdinary(true); setRemoteTeam(result === "team" || evidence); }
-      else setError(remoteError(result));
+      if (typeof result !== "string") { setRemotePlan(result); setRemoteTeam(result.kind === "team" || evidence); }
+      else { setError(remoteError(result)); refreshSidebarDirectory(scope.hostId); }
       return;
     }
     setPreviewPending(true);
@@ -140,8 +147,9 @@ export function useArchive(
       if (attempt !== generation.current || key !== currentKey.current) return;
       if (result.status === "ready") setPlan(result.plan);
       else setError(unavailable);
+      if (result.status !== "ready" || result.plan.blockedReason === "unavailable") refreshSidebarDirectory(scope.hostId);
     } catch {
-      if (attempt === generation.current) setError(unavailable);
+      if (attempt === generation.current) { setError(unavailable); refreshSidebarDirectory(scope.hostId); }
     } finally {
       if (attempt === generation.current) setPreviewPending(false);
     }
@@ -149,11 +157,13 @@ export function useArchive(
   const cancel = () => {
     if (inFlight.current) return;
     generation.current++;
-    setConfirming(false); setPreviewPending(false); setPlan(null); setRemoteOrdinary(false); setRemoteTeam(false); setError(null);
+    previewKey.current = "";
+    setConfirming(false); setPreviewPending(false); setPlan(null); setRemotePlan(null); setRemoteTeam(false); setError(null);
   };
 
   const confirm = useCallback(async () => {
-    if (!target || !scope || inFlight.current || previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (plan?.blockedReason && !consent)) return;
+    if (!target || !scope || !sameHost || inFlight.current || previewPending || previewKey.current !== key ||
+        currentKey.current !== key || (!plan && !remoteOrdinary) || (plan?.blockedReason && !consent)) return;
     inFlight.current = true;
     setPending(true);
     const agent = target.kind === "workspace" ? target.rootAgent : target.kind === "agent" ? target.ref : null;
@@ -163,19 +173,23 @@ export function useArchive(
       setError(null);
       if (plan) {
         if (ownHost !== scope.hostId) throw new Error(unavailable);
+        if (plan.kind === "ordinary" && (agent ? !plan.agentIds.includes(agent.id) : plan.agentIds.length > 0)) {
+          setError(unavailable); setPlan(null); return;
+        }
         let approved = plan;
         if (consent) {
           // Re-check with consent: the sessions may have changed since the dialog opened.
           const checked = await preview({ ...scope, includeDescendants: true });
-          if (checked.status !== "ready" || checked.plan.blockedReason ||
-              JSON.stringify(checked.plan.extraAgentIds) !== JSON.stringify(extraIds)) {
-            setError(tt("archiveUnavailable")); setPlan(checked.status === "ready" ? checked.plan : null);
+          if (key !== currentKey.current || checked.status !== "ready" || checked.plan.blockedReason ||
+              JSON.stringify({ ...checked.plan, blockedReason: null }) !== JSON.stringify({ ...plan, blockedReason: null })) {
+            setError(tt("archiveUnavailable")); setPlan(null);
             return;
           }
           approved = checked.plan;
         }
         const result = await execute({ ...scope, ...(consent ? { includeDescendants: true } : {}), plan: approved });
         if (result.status === "completed" && (plan.kind === "close" ? result.team.status === "closed" || result.team.status === "cancelled" : plan.kind === "member" && [...result.team.members, ...result.team.previousLeaders, result.team.planner].some(session => session?.id === plan.sessionId && ["archived", "removed", "cancelled"].includes(session.status)))) {
+          previewKey.current = "";
           toast.show(tt(plan.kind === "close" ? "archiveTeamDone" : "archiveMemberDone"));
           setConfirming(false);
           if (project) openProject(project);
@@ -191,24 +205,34 @@ export function useArchive(
           return;
         }
       } else {
-        const result = !remoteOrdinary || !ownHost || ownHost === scope.hostId
-          ? "unavailable" : await checkRemoteArchive(scope, emptyLocal);
-        if (result !== "ordinary" && result !== "team") {
-          setError(remoteError(result)); setRemoteOrdinary(false); setRemoteTeam(false); return;
+        const result = !remotePlan || !ownHost || ownHost === scope.hostId
+          ? "unavailable" : await checkRemoteArchive(scope, emptyLocal, root?.id);
+        if (typeof result === "string" || result.family !== remotePlan?.family) {
+          setError(remoteError(result)); setRemotePlan(null); setRemoteTeam(false); return;
         }
         // Found to be team-owned only now: show what that means and let the user confirm again.
-        if ((result === "team" || evidence) && !remoteTeam) { setRemoteTeam(true); return; }
+        if ((result.kind === "team" || evidence) && !remoteTeam) { setRemoteTeam(true); return; }
       }
       if (target.kind === "team") return;
       if (key !== currentKey.current) {
-        setError(unavailable); setPlan(null); setRemoteOrdinary(false); setRemoteTeam(false); return;
+        setError(unavailable); setPlan(null); setRemotePlan(null); setRemoteTeam(false); return;
       }
+      // After a cascade, re-check every workspace on its owner. Even an idle session
+      // that arrived between preview and cleanup must keep the workspace alive.
+      const stillEmpty = async (ref: WorkspaceRef) => {
+        if (scope.hostId !== ownHost) return checkRemoteEmptied(scope.hostId, ref.id);
+        const extra = { hostId: scope.hostId, kind: "workspace" as const, id: ref.id };
+        const check = await preview(extra);
+        return check.status === "ready" && check.plan.kind === "ordinary" && !check.plan.blockedReason &&
+          !check.plan.agentIds.length && (await execute({ ...extra, plan: check.plan })).status === "ordinary";
+      };
       ordinaryStarted = true;
       if (agent) {
         await paseo.agents.ref(agent).archive();
         archived = true;
       }
       if (target.kind === "workspace") {
+        if (agent && !await stillEmpty(target.ref)) throw new Error(unavailable);
         const result = await paseo.workspaces.ref(target.ref).archive();
         if (result.error) throw new Error(result.error);
         archived = true;
@@ -218,19 +242,9 @@ export function useArchive(
       // archived here, so a failure on one of these is reported apart and the rest still go.
       let failed = 0;
       for (const ref of target.emptied.refs) {
-        if (ownHost !== ref.hostId) {
-          // Another host: the team RPC cannot reach it, so a fresh read must show it empty and idle.
-          if (!ownHost || !await checkRemoteEmptied(ref.hostId, ref.id)) { failed++; continue; }
-        } else {
-          try {
-            const extra = { hostId: ref.hostId, kind: "workspace" as const, id: ref.id };
-            const check = await preview(extra);
-            if (check.status !== "ready" || check.plan.kind !== "ordinary" || check.plan.blockedReason ||
-                (await execute({ ...extra, plan: check.plan })).status !== "ordinary") { failed++; continue; }
-          } catch { failed++; continue; }
-        }
-        const result = await paseo.workspaces.ref(ref).archive().catch(() => ({ error: "failed" }));
-        if (result.error) failed += 1;
+        try {
+          if (!await stillEmpty(ref) || (await paseo.workspaces.ref(ref).archive()).error) failed++;
+        } catch { failed++; }
       }
       if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
       else toast.show(t("archiveDone"));
@@ -240,10 +254,12 @@ export function useArchive(
     } finally {
       inFlight.current = false;
       setPending(false);
-      if (ordinaryStarted) setConfirming(false);
+      if (ordinaryStarted) { previewKey.current = ""; setConfirming(false); }
+      // An RPC can reject after the daemon already archived some or all of the family.
+      refreshSidebarDirectory(scope.hostId);
     }
     if (archived && project) openProject(project);
-  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, consent, extraIds, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError, remoteTeam]);
+  }, [paseo, target, scope, sameHost, root, project, openProject, toast, t, tt, plan, consent, remoteOrdinary, remotePlan, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError, remoteTeam]);
 
   return {
     confirming,

@@ -14,17 +14,19 @@ const workspaceTarget: ArchiveTarget = { kind: "workspace", ref: workspace, root
 async function archive(target: ArchiveTarget, failure?: "agent" | "workspace") {
   const { react, mount } = createReact();
   const calls: unknown[] = [];
+  const refreshed: string[] = [];
   const { useArchive } = loadClient<{
     useArchive(target: ArchiveTarget, project: ProjectRef, openProject: (ref: ProjectRef) => void): ArchiveState;
   }>("client/archive.tsx", [], {
     react,
     modules: {
       "../shared/team/archive-rpc": { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint },
+      "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
       "./own-host": { useOwnHost: () => "host" },
       "@getpaseo/plugin/client": {
         useAgents: () => [],
         useWorkspaces: () => [],
-        useRpc: (contract: {name: string}) => async () => contract.name === "team.archive.preview" ? { status: "ready", plan: { kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: ["agent"], blockedReason: null } } : { status: "ordinary" },
+        useRpc: (contract: {name: string}) => async () => contract.name === "team.archive.preview" ? { status: "ready", plan: { kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: calls.includes("archive agent") ? [] : ["agent"], blockedReason: null } } : { status: "ordinary" },
         useTranslation: () => ({ t: (key: string) => key }),
         usePaseo: () => ({
           agents: { ref: () => ({ archive: async () => {
@@ -42,24 +44,27 @@ async function archive(target: ArchiveTarget, failure?: "agent" | "workspace") {
   });
   const state = mount(() => useArchive(target, project, (ref) => calls.push(["new workspace", ref])), undefined);
   await state.tree().begin();
-  return { calls, state };
+  return { calls, state, refreshed };
 }
 
 test("archiving a chat workspace opens the project’s new-workspace composer after both archive operations", async () => {
-  const { calls, state } = await archive(workspaceTarget);
+  const { calls, state, refreshed } = await archive(workspaceTarget);
   await state.tree().confirm();
+  assert.deepEqual(refreshed, ["host"]);
   assert.deepEqual(calls, ["archive agent", "archive workspace", ["new workspace", project]]);
   assert.equal(state.tree().confirming, false);
 });
 
 test("a workspace archive failure still opens a fresh composer if the agent was archived", async () => {
-  const { calls, state } = await archive(workspaceTarget, "workspace");
+  const { calls, state, refreshed } = await archive(workspaceTarget, "workspace");
   await state.tree().confirm();
+  assert.deepEqual(refreshed, ["host"]);
   assert.deepEqual(calls, ["archive agent", "archive workspace", "workspace archive failed", ["new workspace", project]]);
 });
 
 test("a failed chat archive leaves the current screen in place", async () => {
-  const { calls, state } = await archive({ kind: "agent", ref: agent, emptied }, "agent");
+  const { calls, state, refreshed } = await archive({ kind: "agent", ref: agent, emptied }, "agent");
   await state.tree().confirm();
+  assert.deepEqual(refreshed, ["host"]);
   assert.deepEqual(calls, ["archive agent", "agent archive failed"]);
 });

@@ -1,6 +1,6 @@
 import type { TeamRecord } from "../../shared/team/model";
 import { hasTeamOwnershipHint, type TeamArchivePlan, type TeamArchiveTarget } from "../../shared/team/archive-rpc";
-import { collectDescendants } from "../delete";
+import { agentFamily } from "../../shared/agent-family";
 import { allAgents, allWorkspaces } from "./cleanup";
 import { sessionEntries } from "./operations";
 import { plannedAgentId, plannedTeamWorkspaceId, plannedWorktreeWorkspaceId } from "./sessions";
@@ -44,14 +44,15 @@ export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly 
     team = matches[0];
   }
   const active = agents.filter(agent => !agent.archivedAt);
-  const descendants = (id: string) => collectDescendants(id, agents).filter(agent => !agent.archivedAt);
   if (!team) {
     const agent = agents.find(a => a.id === target.id);
     const workspace = workspaces.find(w => w.id === target.id);
     if (target.kind === "agent" && !agent || target.kind === "workspace" && !workspace) return plain("unavailable");
-    const affected = target.kind === "agent" ? descendants(target.id) : active.filter(a => a.workspaceId === target.id);
+    const roots = target.kind === "agent" ? [target.id] : active.filter(a => a.workspaceId === target.id).map(a => a.id);
     // Workspace rows may first archive their root, which cascades across workspaces.
-    const all = [...new Map(affected.flatMap(a => descendants(a.id)).map(a => [a.id, a])).values()];
+    const family = agentFamily(roots, agents, target.hostId);
+    const all = family.members.filter(a => !a.archivedAt);
+    if (family.collision) return plain("foreign-descendants", all.map(a => a.id));
     if (all.some(a => members(a.id).length || hasTeamOwnershipHint(a) || a.workspaceId && owners(a.workspaceId).length) ||
         target.kind === "agent" && !!agent && hasTeamOwnershipHint(agent) || target.kind === "workspace" && !!workspace && hasTeamOwnershipHint(workspace))
       return plain(target.kind === "workspace" ? "shared-workspace" : "foreign-descendants", all.map(a => a.id));
@@ -70,7 +71,10 @@ export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly 
   if (selected.some(r => r.session.agentId !== null && r.session.agentId !== r.agentId) ||
       actual.some(a => members(a.id).length !== 1 || selected.find(r => r.agentId === a.id)?.session.workspaceId !== a.workspaceId))
     return {...plan, blockedReason: "ambiguous"};
-  const extra = [...new Map(actual.flatMap(a => descendants(a.id)).filter(child => !ids.has(child.id)).map(a => [a.id, a])).values()];
+  const family = agentFamily(plan.agentIds, agents, target.hostId);
+  // A cross-host cascade is never eligible for the extra-session consent flow.
+  if (family.collision) return { ...plan, blockedReason: "foreign-descendants" };
+  const extra = family.members.filter(child => !child.archivedAt && !ids.has(child.id));
   // Another team's session (or one claiming to be) under ours is never archived along.
   if (extra.some(a => members(a.id).length || hasTeamOwnershipHint(a) || !!a.workspaceId && owners(a.workspaceId).some(other => other.id !== team!.id)))
     return {...plan, blockedReason: "foreign-descendants"};

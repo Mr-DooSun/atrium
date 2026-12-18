@@ -35,43 +35,103 @@ export function parseCollapsed(text: string | null): ReadonlySet<string> {
   }
 }
 
-function read(key = STORAGE_KEY): ReadonlySet<string> {
+// Every Atrium installation (one per connected host with Atrium) is its own bundle, and Paseo
+// shows the sidebar of whichever it lists first, so the shown one can change between hosts. All
+// of them share this device's storage. State lives in one object per JS realm, and every change
+// starts from what storage holds now: a set kept per bundle and written whole would drop the
+// rows another installation folded (it read storage before them).
+interface Store {
+  collapsed: ReadonlySet<string>;
+  expanded: ReadonlySet<string>;
+  /** Text last read from or written to each key; other text there was written by someone else. */
+  readonly seen: Map<string, string | null>;
+  readonly listeners: Set<() => void>;
+}
+const STORE = Symbol.for("github.com/Mr-DooSun/atrium/sidebar-collapsed/v1");
+
+function text(key: string): string | null | undefined {
   try {
-    return parseCollapsed(storage()?.getItem(key) ?? null);
+    const s = storage();
+    return s ? s.getItem(key) : undefined;
   } catch {
-    return new Set();
+    return undefined;
   }
 }
 
-let collapsed: ReadonlySet<string> = read();
-let expanded: ReadonlySet<string> = read(EXPANDED_STORAGE_KEY);
-const listeners = new Set<() => void>();
+function createStore(): Store {
+  const seen = new Map<string, string | null>();
+  const load = (key: string) => {
+    const saved = text(key);
+    if (saved !== undefined) seen.set(key, saved);
+    return parseCollapsed(saved ?? null);
+  };
+  return { collapsed: load(STORAGE_KEY), expanded: load(EXPANDED_STORAGE_KEY), seen, listeners: new Set() };
+}
 
-function set(next: ReadonlySet<string>) {
-  collapsed = next.size > MAX_COLLAPSED ? new Set([...next].slice(-MAX_COLLAPSED)) : next;
+const scope = globalThis as typeof globalThis & { [STORE]?: Store };
+const store: Store = (scope[STORE] ??= createStore());
+
+/**
+ * Takes in what another installation (or an older bundle without the shared store) wrote since
+ * this realm last looked. When storage cannot be read, or a write failed and nobody wrote since,
+ * the in-memory sets stand. True when anything changed.
+ */
+function sync(): boolean {
+  let changed = false;
+  for (const [key, field] of [[STORAGE_KEY, "collapsed"], [EXPANDED_STORAGE_KEY, "expanded"]] as const) {
+    const saved = text(key);
+    if (saved === undefined || (store.seen.has(key) && store.seen.get(key) === saved)) continue;
+    store.seen.set(key, saved);
+    const next = parseCollapsed(saved);
+    const prev = store[field];
+    if (next.size !== prev.size || [...next].some((k) => !prev.has(k))) {
+      store[field] = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function save(key: string, keys: Iterable<string>) {
+  const value = JSON.stringify([...keys]);
   try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify([...collapsed]));
+    const s = storage();
+    if (!s) return;
+    s.setItem(key, value);
+    store.seen.set(key, value);
   } catch {
     // Quota or private mode: the in-memory set still works.
   }
-  for (const listener of [...listeners]) listener();
+}
+
+function notify() {
+  for (const listener of [...store.listeners]) listener();
+}
+
+function set(next: ReadonlySet<string>) {
+  store.collapsed = next.size > MAX_COLLAPSED ? new Set([...next].slice(-MAX_COLLAPSED)) : next;
+  save(STORAGE_KEY, store.collapsed);
+  notify();
 }
 
 export function toggleCollapsed(key: string): void {
-  const next = new Set(collapsed);
+  sync();
+  const next = new Set(store.collapsed);
   if (next.has(key)) next.delete(key);
   else next.add(key);
   set(next);
 }
 
 function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
+  store.listeners.add(listener);
+  // A sidebar shown again (or another installation's, after a host switch) starts from storage.
+  if (sync()) notify();
   return () => {
-    listeners.delete(listener);
+    store.listeners.delete(listener);
   };
 }
 
-const get = () => collapsed;
+const get = () => store.collapsed;
 
 export function useCollapsed(): [ReadonlySet<string>, (key: string) => void] {
   const value = useSyncExternalStore(subscribe, get, get);
@@ -80,13 +140,10 @@ export function useCollapsed(): [ReadonlySet<string>, (key: string) => void] {
 
 function updateRows(keys: readonly string[], folded: boolean, opts: { bulk: boolean; remember?: boolean }): void {
   if (!keys.length) return;
-  const next = foldRows({ collapsed: [...collapsed], expanded: [...expanded] }, keys, folded, MAX_COLLAPSED, opts);
-  expanded = new Set(next.expanded);
-  try {
-    storage()?.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(next.expanded));
-  } catch {
-    // Quota or private mode: the in-memory set still works.
-  }
+  sync();
+  const next = foldRows({ collapsed: [...store.collapsed], expanded: [...store.expanded] }, keys, folded, MAX_COLLAPSED, opts);
+  store.expanded = new Set(next.expanded);
+  save(EXPANDED_STORAGE_KEY, store.expanded);
   set(new Set(next.collapsed));
 }
 
@@ -99,7 +156,7 @@ export function setRowCollapsed(key: string, folded: boolean, opts?: { remember?
   updateRows([key], folded, { ...opts, bulk: false });
 }
 
-const getExpanded = () => expanded;
+const getExpanded = () => store.expanded;
 
 export function useExpanded(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, getExpanded, getExpanded);

@@ -1,3 +1,4 @@
+import { agentFamily } from "../shared/agent-family";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentRef, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
@@ -30,11 +31,14 @@ interface HarnessOptions {
 function harness(options: HarnessOptions = {}) {
   const { react, mount } = createReact();
   const calls: unknown[][] = [];
+  const refreshed: string[] = [];
+  const archived = new Set<string>();
   const remote = loadClient<{ checkRemoteArchive: typeof import("../client/team/remote-archive").checkRemoteArchive }>("client/team/remote-archive.ts", [], {
     modules: {
+      "../../shared/agent-family": { agentFamily },
       "../../shared/team/archive-rpc": { hasTeamOwnershipHint },
       "@getpaseo/plugin/client": { getPaseoClient: () => ({
-        agents: { list: async () => ({ entries: (options.rawAgents ?? []).map(agent => ({ agent: { status: "idle", activeTurn: null, pendingPermissions: [], ...agent } })), pageInfo: { hasMore: false } }) },
+        agents: { list: async () => ({ entries: (options.rawAgents ?? []).map(agent => ({ agent: { status: "idle", activeTurn: null, pendingPermissions: [], ...agent, ...(archived.has(agent.id) ? { archivedAt: "2026-12-01" } : {}) } })), pageInfo: { hasMore: false } }) },
         workspaces: { ref: (id: string) => ({ refresh: async () => {
           calls.push(["remote refresh", id]);
           return options.remoteWorkspace ? options.remoteWorkspace(id) : options.rawWorkspace ?? null;
@@ -47,6 +51,7 @@ function harness(options: HarnessOptions = {}) {
     modules: {
       "../shared/team/archive-rpc": { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint },
       "./team/remote-archive": remote,
+      "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
       "./own-host": { useOwnHost: () => options.ownHost === undefined ? hostId : options.ownHost },
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string) => key }),
@@ -56,14 +61,16 @@ function harness(options: HarnessOptions = {}) {
           const input = plain(raw);
           if (definition === previewTeamArchive) {
             calls.push(["preview", input]);
-            return options.preview ? options.preview(input) : { status: "ready", plan: options.plan ?? ordinary };
+            if (options.preview) return options.preview(input);
+            const ids = input.id === other.id || archived.has(agent.id) ? [] : [agent.id];
+            return { status: "ready", plan: options.plan ?? { ...ordinary, agentIds: ids } };
           }
           assert.equal(definition, executeTeamArchive);
           calls.push(["execute", input]);
           return options.execute ? options.execute(input) : { status: "ordinary" };
         },
         usePaseo: () => ({
-          agents: { ref: (ref: AgentRef) => ({ archive: async () => { calls.push(["agent archive", ref.id]); } }) },
+          agents: { ref: (ref: AgentRef) => ({ archive: async () => { calls.push(["agent archive", ref.id]); archived.add(ref.id); } }) },
           workspaces: { ref: (ref: WorkspaceRef) => ({ refresh: async () => options.rawWorkspace ?? null, archive: async () => { calls.push(["workspace archive", ref.id]); return { error: null }; } }) },
         }),
       },
@@ -71,7 +78,7 @@ function harness(options: HarnessOptions = {}) {
     },
   });
   const state = mount((current: ArchiveTarget) => useArchive(current, project, ref => calls.push(["open", ref.id])), options.target ?? target);
-  return { calls, state, begin: async () => { await state.tree().begin(); }, confirm: async () => { await state.tree().confirm(); } };
+  return { calls, state, refreshed, begin: async () => { await state.tree().begin(); }, confirm: async () => { await state.tree().confirm(); } };
 }
 const operations = (calls: unknown[][]) => calls.filter(call => ["agent archive", "workspace archive", "success", "open"].includes(String(call[0])));
 
@@ -112,6 +119,7 @@ test("partial closure is not successful and a retry starts with fresh preview ra
   assert.deepEqual(operations(h.calls), []);
   assert.equal(h.state.tree().confirming, true);
   assert.equal(h.state.tree().error, "archiveTeamPending");
+  assert.deepEqual(h.refreshed, [hostId]);
   assert.equal(h.state.tree().confirmHidden, true);
   plan = { ...close, revision: 12, agentIds: [agent.id] };
   await h.begin(); await h.confirm();
@@ -193,11 +201,12 @@ test("cancel while preview is in flight cannot apply the old plan", async () => 
 
 
 test("ordinary archive retains an emptied workspace which is now team-owned", async () => {
-  const h = harness({ preview: input => ({ status: "ready", plan: input.id === other.id ? close : ordinary }) });
+  let primary = 0;
+  const h = harness({ preview: input => ({ status: "ready", plan: input.id === other.id ? close : ++primary === 1 ? ordinary : { ...ordinary, agentIds: [] } }) });
   await h.begin(); await h.confirm();
   assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
   assert.ok(h.calls.some(call => call[0] === "error" && call[1] === "archiveEmptiedFailed"));
-  assert.equal(h.calls.filter(call => call[0] === "execute").length, 1);
+  assert.equal(h.calls.some(call => call[0] === "execute" && (call[1] as {id: string}).id === other.id), false);
 });
 
 test("remote workspace ownership hint blocks ordinary fallback even with no visible member", async () => {
@@ -223,7 +232,7 @@ test("a stale preview cannot be applied after the target changes", async () => {
 test("remote ordinary workspace needs fresh raw evidence both at preview and confirmation, and archives what it emptied", async () => {
   const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: id => ({ id, status: "done" }) });
   await h.begin(); assert.equal(h.state.tree().confirmHidden, false); await h.confirm();
-  assert.deepEqual(h.calls.filter(call => call[0] === "remote refresh").map(call => call[1]), [workspace.id, workspace.id, other.id]);
+  assert.deepEqual(h.calls.filter(call => call[0] === "remote refresh").map(call => call[1]), [workspace.id, workspace.id, workspace.id, other.id]);
   assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"], ["open", project.id]]);
 });
 
@@ -265,7 +274,7 @@ test("a whole team on another host is sent to that host's Atrium", async () => {
   assert.deepEqual(operations(h.calls), []);
 });
 
-test("remote team ownership discovered after confirmation is shown asks again before any archive", async () => {
+test("remote team ownership discovered at confirmation requires consent and preserves the managed checkout", async () => {
   let reads = 0;
   const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: id => id === workspace.id && ++reads === 1 ? { id } : { id, metadata: { "atrium.team.workspace": {} } } });
   await h.begin(); assert.equal(h.state.tree().remoteTeam, false); await h.confirm();
@@ -273,7 +282,8 @@ test("remote team ownership discovered after confirmation is shown asks again be
   assert.equal(h.state.tree().remoteTeam, true);
   assert.equal(h.state.tree().confirmHidden, false);
   await h.confirm();
-  assert.deepEqual(operations(h.calls).slice(0, 2), [["agent archive", agent.id], ["workspace archive", workspace.id]]);
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["open", project.id]]);
+  assert.deepEqual(h.refreshed, [hostId, hostId]);
 });
 
 test("remote workspace with no current occupants or failed raw lookup cannot fall through", async () => {
@@ -357,4 +367,115 @@ test("an empty remote worktree stays protected with specific guidance even if th
   await h.begin(); await h.confirm();
   assert.equal(h.state.tree().error, "workspaceBarRemoteWorktree");
   assert.deepEqual(operations(h.calls), []);
+});
+
+test("a mixed-host root or cleanup list cannot authorize an archive, even for matching IDs", async () => {
+  for (const mixed of [
+    { ...target, rootAgent: { ...agent, hostId: "other-host" } },
+    { ...target, emptied: { refs: [{ ...other, hostId: "other-host" }], worktrees: 1 } },
+  ] as ArchiveTarget[]) {
+    const h = harness({ target: mixed });
+    await h.begin(); await h.confirm();
+    assert.deepEqual(operations(h.calls), []);
+    assert.equal(h.state.tree().confirmHidden, true);
+  }
+});
+
+test("changing which workspaces will be emptied invalidates an open confirmation", async () => {
+  const h = harness();
+  await h.begin();
+  h.state.update({ ...target, emptied: { refs: [{ ...other, id: "replacement" }], worktrees: 1 } });
+  await h.confirm();
+  assert.deepEqual(operations(h.calls), []);
+});
+
+test("a new idle session in a local cleanup workspace is kept and the host reconciles", async () => {
+  let primary = 0;
+  const h = harness({ preview: input => ({ status: "ready", plan: input.id === other.id
+    ? { ...ordinary, agentIds: ["new"] } : ++primary === 1 ? ordinary : { ...ordinary, agentIds: [] } }) });
+  await h.begin(); await h.confirm();
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+  assert.ok(h.calls.some(c => c[0] === "error" && c[1] === "archiveEmptiedFailed"));
+  assert.deepEqual(h.refreshed, [hostId]);
+});
+
+test("the remote root must still occupy this workspace and have no unrelated siblings", async () => {
+  for (const mode of ["replace", "add"]) {
+    const rawAgents = [{ id: agent.id, workspaceId: workspace.id }];
+    const h = harness({ ownHost: "other-host", rawAgents, remoteWorkspace: id => ({ id, status: "done" }) });
+    await h.begin();
+    if (mode === "replace") rawAgents.length = 0;
+    rawAgents.push({ id: "replacement", workspaceId: workspace.id });
+    await h.confirm();
+    assert.deepEqual(operations(h.calls), []);
+    assert.deepEqual(h.refreshed, [hostId]);
+  }
+});
+
+test("remote emptied team worktrees remain available to the team", async () => {
+  const h = harness({ ownHost: "other-host",
+    rawAgents: [{ id: agent.id, workspaceId: workspace.id }],
+    remoteWorkspace: id => id === other.id ? { id, workspaceKind: "worktree", status: "done", metadata: { "atrium.team.workspace": {} } } : { id, status: "done" },
+  });
+  await h.begin(); await h.confirm();
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+  assert.deepEqual(h.refreshed, [hostId]);
+});
+
+test("an idle descendant added on the remote host after preview needs a new confirmation", async () => {
+  const rawAgents: NonNullable<HarnessOptions["rawAgents"]> = [{ id: agent.id, workspaceId: workspace.id }];
+  const h = harness({ ownHost: "other-host", rawAgents, remoteWorkspace: id => ({ id, status: "done" }) });
+  await h.begin();
+  rawAgents.push({ id: "new", workspaceId: other.id, labels: { "paseo.parent-agent-id": agent.id } });
+  await h.confirm();
+  assert.deepEqual(operations(h.calls), []);
+  assert.equal(h.state.tree().confirmHidden, true);
+  assert.deepEqual(h.refreshed, [hostId]);
+});
+
+test("a replacement occupant after the session archive keeps the primary workspace", async () => {
+  let reads = 0;
+  const h = harness({ preview: () => ({ status: "ready", plan: ++reads === 1 ? ordinary : { ...ordinary, agentIds: ["new"] } }) });
+  await h.begin(); await h.confirm();
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["open", project.id]]);
+  assert.ok(h.calls.some(c => c[0] === "error"));
+  assert.deepEqual(h.refreshed, [hostId]);
+});
+
+test("a consent check cannot switch the team version behind the same extra IDs", async () => {
+  const asking = { ...close, extraAgentIds: ["helper"], blockedReason: "foreign-descendants" as const };
+  const h = harness({ preview: input => ({ status: "ready", plan: "includeDescendants" in input
+    ? { ...asking, revision: close.revision! + 1, blockedReason: null } : asking }) });
+  await h.begin(); await h.confirm();
+  assert.equal(h.calls.some(c => c[0] === "execute"), false);
+  assert.deepEqual(operations(h.calls), []);
+});
+
+test("a queued confirm cannot reuse a cancelled or completed preview", async () => {
+  const h = harness();
+  await h.begin();
+  const cancelled = h.state.tree().confirm;
+  h.state.tree().cancel();
+  await cancelled();
+  assert.deepEqual(operations(h.calls), []);
+  await h.begin();
+  const accepted = h.state.tree().confirm;
+  await Promise.all([accepted(), accepted()]);
+  await accepted();
+  assert.equal(h.calls.filter(c => c[0] === "agent archive").length, 1);
+  assert.deepEqual(h.refreshed, [hostId]);
+});
+
+test("remote cascade checks the actual target host and blocks foreign collisions even at confirmation", async () => {
+  const rawAgents: NonNullable<HarnessOptions["rawAgents"]> = [
+    { id: agent.id, workspaceId: workspace.id },
+    { id: "local", workspaceId: other.id, labels: { "paseo.parent-agent-id": agent.id, "paseo.parent-server-id": hostId } },
+  ];
+  const h = harness({ ownHost: "other-host", rawAgents, remoteWorkspace: id => ({ id, status: "done" }) });
+  await h.begin();
+  assert.equal(h.state.tree().confirmHidden, false);
+  rawAgents[1].labels!["paseo.parent-server-id"] = "other-host";
+  await h.confirm();
+  assert.deepEqual(operations(h.calls), []);
+  assert.equal(h.state.tree().confirmHidden, true);
 });

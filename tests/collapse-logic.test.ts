@@ -197,6 +197,70 @@ describe("row collapse store", () => {
     assert.deepEqual([...load(saved).useExpanded()], ["c", "d"]);
   });
 
+  test("installations sharing the device's storage keep each other's folds", () => {
+    // Two hosts with Atrium: two bundles, both loaded before either folds anything.
+    const saved = new Map<string, string>();
+    const a = load(saved);
+    const b = load(saved);
+    const rowA = JSON.stringify(["host-a", "/repos/demo"]);
+    const rowB = JSON.stringify(["host-b", "/repos/demo"]);
+    a.setRowCollapsed(rowA, true);
+    b.setRowCollapsed(rowB, true);
+    assert.deepEqual(JSON.parse(saved.get(collapsedKey)!), [rowA, rowB]);
+    assert.deepEqual([...load(saved).useCollapsed()[0]], [rowA, rowB]);
+    // Toggles and expansions start from storage too.
+    a.toggleCollapsed("atrium:general");
+    b.setRowCollapsed(rowA, false);
+    assert.deepEqual(JSON.parse(saved.get(collapsedKey)!), [rowB, "atrium:general"]);
+    assert.deepEqual(JSON.parse(saved.get(expandedKey)!), [rowA]);
+    a.setRowsCollapsed([rowB], false);
+    assert.deepEqual(JSON.parse(saved.get(expandedKey)!), [rowA, rowB]);
+    assert.deepEqual([...a.useExpanded()], [rowA, rowB]);
+  });
+
+  test("a sidebar shown again reads what another installation saved meanwhile", () => {
+    const saved = new Map<string, string>();
+    const subscribed: Array<() => void> = [];
+    const react = {
+      useSyncExternalStore: (subscribe: (listener: () => void) => () => void, get: () => unknown) => {
+        subscribed.push(subscribe(() => {}));
+        return get();
+      },
+      useCallback: <T>(fn: T) => fn,
+    };
+    const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) };
+    const a = load(saved);
+    // b is loaded (and its sidebar hidden) before a folds the row.
+    const b = loadClient<typeof import("../client/collapsed-store")>("client/collapsed-store.ts", [], {
+      react, modules: { "./collapse-logic": { foldRows } }, globals: { localStorage: storage },
+    });
+    a.setRowCollapsed("row", true);
+    a.setRowCollapsed("open", false);
+    assert.deepEqual([...b.useCollapsed()[0]], ["row"]);
+    assert.deepEqual([...b.useExpanded()], ["open"]);
+    for (const unsubscribe of subscribed) unsubscribe();
+  });
+
+  test("a failed write keeps the in-memory fold until someone else writes", () => {
+    const saved = new Map<string, string>();
+    let full = false;
+    const storage = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { if (full) throw new Error("quota"); saved.set(key, value); },
+    };
+    const store = loadClient<typeof import("../client/collapsed-store")>("client/collapsed-store.ts", [], {
+      modules: { "./collapse-logic": { foldRows } }, globals: { localStorage: storage },
+    });
+    full = true;
+    store.setRowCollapsed("a", true);
+    store.setRowCollapsed("b", true);
+    assert.deepEqual([...store.useCollapsed()[0]], ["a", "b"]);
+    full = false;
+    saved.set(collapsedKey, '["z"]');
+    store.setRowCollapsed("c", true);
+    assert.deepEqual([...store.useCollapsed()[0]], ["z", "c"]);
+  });
+
   test("expanded storage uses the same malformed input and cap rules", () => {
     const saved = new Map([[expandedKey, "not json"]]);
     const store = load(saved);

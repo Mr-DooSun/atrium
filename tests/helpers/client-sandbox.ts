@@ -40,6 +40,7 @@ export interface Mounted<P> {
   /** Renders again with new props. */
   update(props: P): Any;
   renders(): number;
+  unmount(): void;
 }
 
 /** A synchronous hook runtime: state setters re-render at once; effects run only when explicitly opted in. */
@@ -113,7 +114,17 @@ export function createReact({ runEffects = false } = {}) {
     effects.clear(); pendingEffects.clear();
     rerender = render;
     render();
-    return { tree: () => tree, update: (next) => { current = next; render(); return tree; }, renders: () => renders };
+    return {
+      tree: () => tree,
+      update: (next) => { current = next; render(); return tree; },
+      renders: () => renders,
+      unmount() {
+        rerender = null;
+        for (const effect of effects.values()) effect.cleanup?.();
+        effects.clear();
+        pendingEffects.clear();
+      },
+    };
   }
   return { react, mount };
 }

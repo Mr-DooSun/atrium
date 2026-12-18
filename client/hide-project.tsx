@@ -7,6 +7,7 @@
 import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
+import { sidebarHostName } from "./sidebar-visibility";
 import { useHosts, useProjects, useRpc, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { hideProject, unhideProject, type HiddenProject } from "../shared/project-rpc";
@@ -148,8 +149,8 @@ export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]
             <HiddenProjectRow
               key={`${entry.hostId}\u0000${entry.projectId}`}
               entry={entry}
-              // Never the raw server id (standards §1.4).
-              host={hosts.length > 1 ? hosts.find((h) => h.serverId === entry.hostId)?.label?.trim() || t("unnamedHost") : null}
+              // Keep the unnamed-host fallback for absent or unlabeled machines.
+              host={hosts.length > 1 ? sidebarHostName(hosts, entry.hostId, t("unnamedHost")) : null}
               p={p}
             />
           ))

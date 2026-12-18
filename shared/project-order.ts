@@ -2,7 +2,7 @@
 // every depth. Kept on the daemon so every client shows the same order. Projects are named by host
 // and root folder (`projectOrderKey`), so a project removed and added again keeps its place, and the
 // same folder on two hosts is two places; sessions by their entity key.
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { TreeNode } from "./tree";
 import { hiddenProjectSchema, projectHostIdSchema } from "./project-rpc";
@@ -28,6 +28,18 @@ export const getProjectOrder = defineRpc({
     projectGroups: projectGroupsSchema.default([]),
     projectNames: projectNamesSchema.default({}),
   }),
+});
+
+/**
+ * Tells a sidebar that this daemon's saved preferences changed, so it reads them again: another
+ * client (another device, or the same app reconnected) may have saved meanwhile. One event when
+ * the subscription opens, then one per change. `boot` changes when the daemon restarts; within one
+ * boot `revision` only grows. `attempt` only makes a new subscription after one closed.
+ */
+export const projectOrderChanges = defineSubscription({
+  name: "project.order.changes",
+  input: z.object({ attempt: z.number().int().nonnegative().optional() }),
+  event: z.object({ boot: z.string().min(1).max(64), revision: z.number().int().nonnegative() }),
 });
 
 /** Change only one host/root alias; null restores the native project name. */
@@ -102,9 +114,15 @@ export function nodesFor(nodes: NodeOrders, group: string, legacyGroup: string):
   return { ...nodes, [group]: nodes[legacyGroup] };
 }
 
+/**
+ * Replaces the whole project order. `expected` is the order this change was made from: when the
+ * daemon holds another (another app saved meanwhile, perhaps in another host's section), nothing is
+ * written and the call fails, so that save is not silently lost; the client reads the order again.
+ * Without `expected` (older clients) the order is written as is.
+ */
 export const setProjectOrder = defineRpc({
   name: "project.order.set",
-  input: z.object({ order: Order }),
+  input: z.object({ order: Order, expected: Order.optional() }),
   output: z.object({ order: Order }),
 });
 

@@ -294,6 +294,50 @@ test("watchOtherWindows follows another window's save, ignores unrelated or iden
   }
 });
 
+test("two installations in one window share a device's storage: the second one's save keeps the first one's panes", async () => {
+  const storage = fakeStorage();
+  const first = await load(storage);
+  const second = await load(storage);
+  const stops = [first.store.watchOtherWindows(), second.store.watchOtherWindows()];
+  try {
+    let heard = 0;
+    second.subscribe(() => heard++);
+    first.store.setPanes([p("a")]);
+    assert.deepEqual(keys(second.store.getPanes()), ["a"], "the other installation takes it in at once");
+    assert.ok(heard > 0);
+    second.store.setPanes((prev) => [...prev, p("b")]);
+    assert.deepEqual(keys(second.store.getPanes()), ["a", "b"]);
+    assert.deepEqual(keys(first.store.getPanes()), ["a", "b"]);
+    const saved = JSON.parse(storage.data.get("atrium.panes.v1") ?? "[]") as unknown[][];
+    assert.deepEqual(saved.map((e) => e[2]), ["a", "b"]);
+    // Focus travels the same way (so do tiles, saved splits and the return history).
+    first.store.setFocusedKey("a");
+    assert.equal(second.store.getFocusedKey(), "a");
+    first.store.setPanes([]);
+    assert.deepEqual(second.store.getPanes(), []);
+  } finally {
+    for (const stop of stops) stop();
+  }
+});
+
+test("an installation that is not watching is not told, but its saves still reach the watching ones", async () => {
+  const storage = fakeStorage();
+  const watching = await load(storage);
+  const idle = await load(storage);
+  const stop = watching.store.watchOtherWindows();
+  try {
+    idle.store.setPanes([p("x")]);
+    assert.deepEqual(keys(watching.store.getPanes()), ["x"]);
+    watching.store.setPanes((prev) => [...prev, p("a")]);
+    assert.deepEqual(keys(idle.store.getPanes()), ["x"], "an installation that never asked hears nothing");
+    stop();
+    idle.store.setPanes([p("y")]);
+    assert.deepEqual(keys(watching.store.getPanes()), ["x", "a"], "stopped: no longer told");
+  } finally {
+    stop();
+  }
+});
+
 test("watchOtherWindows registers nothing without storage, and is harmless without window events", async () => {
   const win = fakeWindow();
   try {
