@@ -7,6 +7,8 @@ import type { TeamRecord } from "../shared/team/model";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox";
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
 const hosts: PluginHostSummary[] = [
   { serverId: "A", label: "Studio", status: "online" },
   { serverId: "B", label: "Studio", status: "online" },
@@ -287,4 +289,65 @@ test("a team leader offers team close wherever its host's Atrium is reachable, e
   assert.equal(archiveMenuKind(view, (host: string) => host === "B"), "member");
   assert.equal(archiveMenuKind({ team: { hostId: "A" }, kind: "member" }, () => true), "member");
   assert.equal(archiveMenuKind(undefined, () => true), undefined);
+});
+
+test("a stale directory re-reads once instead of hiding a new session and workspace forever", async t => {
+  // The directory stream went quiet (a resumed phone, a relay that dropped updates): it never
+  // receives the upsert for a session created afterwards, while Paseo's own snapshot lists it.
+  const listed = { agents: ["old"], workspaces: ["old-ws"] };
+  const calls = { agents: 0, workspaces: 0 };
+  const timers: (() => void)[] = [];
+  const { react, mount } = createReact({ runEffects: true });
+  const page = (kind: "agents" | "workspaces") => {
+    calls[kind]++;
+    const entries = kind === "agents"
+      ? listed.agents.map(id => ({ agent: { id, pendingPermissions: [] } }))
+      : listed.workspaces.map(id => ({ id, name: id, title: null }));
+    return { subscription: { async release() {}, subscribe(o: { snapshot(page: unknown): void }) {
+      o.snapshot({ entries, pageInfo: { hasMore: false } });
+    } } };
+  };
+  const sdk = {
+    useHosts: () => [hosts[0]],
+    getPaseoClient: () => ({
+      agents: { list: async () => page("agents") },
+      workspaces: { list: async () => page("workspaces") },
+    }),
+  };
+  const opts = { react, globals: { AbortController, setTimeout: (fn: () => void) => { timers.push(fn); return 0; }, clearTimeout() {} },
+    modules: { "@getpaseo/plugin/client": sdk } };
+  const feed = loadClient("client/host-attention-feed.tsx", [], opts);
+  const sidebar = loadClient<typeof import("../client/sidebar-directory")>("client/sidebar-directory.ts", [], {
+    ...opts, modules: { ...opts.modules, "./host-attention-feed": feed },
+  });
+  const mounted = mount(sidebar.useSidebarDirectory, undefined);
+  t.after(() => mounted.unmount());
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  await settle();
+  const agent = { hostId: "A", id: "new" } as Any;
+  const workspace = { hostId: "A", id: "new-ws" } as Any;
+  assert.equal(mounted.tree().hasAgent({ hostId: "A", id: "old" } as Any), true);
+  // Unknown to the complete directory: hidden at first, with one re-check scheduled per id.
+  assert.equal(mounted.tree().hasAgent(agent), false);
+  assert.equal(mounted.tree().hasWorkspace(workspace), false);
+  mounted.tree().hasAgent(agent);
+  assert.equal(timers.length, 2);
+  listed.agents.push("new");
+  listed.workspaces.push("new-ws");
+  for (const run of timers.splice(0)) run();
+  await settle();
+  await settle();
+  assert.deepEqual(calls, { agents: 2, workspaces: 2 });
+  assert.equal(mounted.tree().hasAgent(agent), true);
+  assert.equal(mounted.tree().hasWorkspace(workspace), true);
+  // A real ghost stays hidden and is re-read only once.
+  const ghost = { hostId: "A", id: "ghost" } as Any;
+  assert.equal(mounted.tree().hasAgent(ghost), false);
+  for (const run of timers.splice(0)) run();
+  await settle();
+  await settle();
+  assert.equal(mounted.tree().hasAgent(ghost), false);
+  mounted.tree().hasAgent(ghost);
+  assert.equal(timers.length, 0);
+  assert.equal(calls.agents, 3);
 });

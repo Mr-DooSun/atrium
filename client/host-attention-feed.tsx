@@ -251,6 +251,28 @@ export function refreshHostDirectories(hostId: string) {
   observations.workspaces.get(hostId)?.refresh();
 }
 
+// How long an SDK row may be missing from a complete directory before the directory is re-read.
+// A healthy stream delivers the matching upsert well within this window.
+export const RECONCILE_DELAY_MS = 1500;
+const reconciled = { agents: new Map<string, Set<string>>(), workspaces: new Map<string, Set<string>>() };
+
+/** Paseo lists a row this host's complete directory has never confirmed. Either the directory
+ * stream went stale (a mobile app resumed, a relay dropped updates without an error) and the row
+ * is new, or the row is a ghost the directory already dropped. After a short grace period re-read
+ * the directory once. Each id is checked once per host, so a real ghost cannot cause a loop. */
+export function reconcileDirectory(hostId: string, kind: "agents" | "workspaces", id: string) {
+  const seen = reconciled[kind].get(hostId) ?? new Set<string>();
+  if (seen.has(id)) return;
+  seen.add(id);
+  reconciled[kind].set(hostId, seen);
+  setTimeout(() => {
+    const observation = observations[kind].get(hostId);
+    const ids = observation?.state.ids;
+    if (!observation || !ids || ids.has(id)) return;
+    observation.refresh();
+  }, RECONCILE_DELAY_MS);
+}
+
 function observeSharedHost(hostId: string, kind: Kind): HostObservation {
   const listeners = new Set<Listener>();
   let state: DirectoryState = { status: "loading" };
