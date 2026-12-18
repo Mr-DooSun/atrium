@@ -22,6 +22,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Keep empty team worktrees out of active chats when the remote team registry is unavailable. A leftover team label still protects the folder during archive.
 - Move retained, idle worktrees into Completed workspaces after their last session is archived on another device. Restoring a session brings the row back without removing the folder.
 - Keep folded rows and open panes when the sidebar switches between Atrium installations. Distinguish hosts with the same display name.
 - Let a sidebar session drop onto a Panes screen from another installation. Exclude archived sessions from family suggestions.

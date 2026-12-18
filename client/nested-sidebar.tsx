@@ -80,7 +80,7 @@ import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
-import { indexProjectTeamCreations, excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
+import { indexProjectTeamCreations, indexWorkspaceClaims, excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
 import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamRoleGroupHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { openTeamScreen } from "./team/open-bus";
 import { TeamGeneratingIndicator, useMotionAllowed } from "./team/activity-indicator";
@@ -340,10 +340,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, []);
   // Archiving from another client can leave an active worktree with the last
   // session's title. Exclude it before tree building, including manual groups.
+  // A team label still protects the folder at archive time. On its own it
+  // does not mean that a live chat or a team row exists to open.
+  const teamClaims = useMemo(() => indexWorkspaceClaims(teamRecords), [teamRecords]);
   const completed = useWorkspaces({
     where: w => w.kind === "worktree" && projectWorkspace(w) && !w.pinnedAt &&
       w.status === "done" && w.indicator === "done" && !occupied.has(w.ref.key) &&
-      !hasTeamOwnershipHint(w) && !teamViews.inWorkspace(w.hostId, w.id).length &&
+      !teamClaims(w.ref) &&
       terminals.get(w.hostId)?.has(w.id) === false && history.get(w.hostId)?.ids?.has(w.id) === true,
     orderBy: ["createdAt", "desc"], groupBy: w => w.project.key,
   });
@@ -523,9 +526,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const projectTeamCreations = useMemo(() => indexProjectTeamCreations(teamRecords), [teamRecords]);
 
   const hideTeamRow = useMemo(() => {
-    const hidden = excludedTeamRows(teamRecords, teamViews);
+    const hidden = excludedTeamRows(teamRecords, teamViews, teamClaims);
     return (node: TreeNode) => hidden(node, agentRefs, workspaceRefs);
-  }, [teamRecords, teamViews, agentRefs, workspaceRefs]);
+  }, [teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs]);
   const openTeam = useCallback((team: TeamRecord) => {
     if (ownHost !== null && team.hostId === ownHost) return () => openManagedTeam(team);
     if (!teamHosts.some(host => host.hostId === team.hostId && host.status === "ready")) return undefined;

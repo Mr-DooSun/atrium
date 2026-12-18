@@ -9,6 +9,8 @@ import * as tree from "../shared/tree.ts";
 import * as projectOrder from "../shared/project-order.ts";
 import * as projectGroups from "../shared/project-groups.ts";
 import * as sessionGroups from "../shared/session-groups.ts";
+import { createTeamDraft } from "../shared/team/lifecycle.ts";
+import type { TeamRecord } from "../shared/team/model.ts";
 import * as teamView from "../shared/team/view.ts";
 import * as settings from "../shared/sidebar/settings-logic.ts";
 import * as teamSidebar from "../client/team/sidebar-logic.ts";
@@ -96,7 +98,7 @@ function host(hostId: string) {
     },
   });
   return {
-    hostId, project, workspace, agents, listeners, failNext, history,
+    hostId, project, workspace, agents, listeners, failNext, history, teams: [] as TeamRecord[],
     api: { agents: directory("agents"), workspaces: directory("workspaces") },
     publish(id: string, archivedNow: boolean) {
       if (archivedNow) archived.add(id);
@@ -112,7 +114,7 @@ function host(hostId: string) {
   };
 }
 
-function sidebar(own: string, configured: ReturnType<typeof host>[]) {
+function sidebar(own: string, configured: ReturnType<typeof host>[], unavailable?: string) {
   const { react, mount } = createReact({ runEffects: true });
   let online = [...configured];
   const sdk = stubModule({
@@ -137,7 +139,9 @@ function sidebar(own: string, configured: ReturnType<typeof host>[]) {
     "./worktrees": { useWorktrees: () => new Map() },
     "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
     "./project-order": stubModule({ useProjectOrder: () => ({ saved: [], nodes: {}, groups: [], projectGroups: [], projectNames: {}, hidden: [] }) }),
-    "./team/host-routes": stubModule({ useTeamHosts: () => [] }),
+    "./team/host-routes": stubModule({ useTeamHosts: () => configured.map(h => ({
+      hostId: h.hostId, status: h.hostId === unavailable ? "unavailable" : "ready", records: h.teams,
+    })) }),
     "../shared/team/archive-rpc": archive,
     "../shared/tree": tree, "../shared/project-order": projectOrder, "../shared/project-groups": projectGroups,
     "../shared/session-groups": sessionGroups, "../shared/team/view": teamView, "../shared/sidebar/settings-logic": settings,
@@ -170,6 +174,7 @@ function sidebar(own: string, configured: ReturnType<typeof host>[]) {
       return keys.sort();
     },
     connect(hosts: typeof configured) { online = [...hosts]; mounted.update(props); },
+    teamReady() { unavailable = undefined; mounted.update(props); },
     refresh: (id: string) => sidebarDirectory.refreshSidebarDirectory(id),
     unmount: mounted.unmount,
   };
@@ -274,6 +279,13 @@ test("new, pinned, busy and team worktrees stay in the active list", async t => 
   Object.assign(pinned.workspace, { pinnedAt: "today" });
   busy.workspace.indicator = "running";
   Object.assign(team.workspace, { labels: { "atrium.team-id": "team" } });
+  const ai = { providerId: "fixture", modelId: null, thinkingOptionId: null, modeId: null };
+  team.teams.push({ ...createTeamDraft({
+    id: "team", hostId: team.hostId, projectId: team.project.id, workspaceId: team.workspace.id,
+    createdAt: "2026-12-18T00:00:00.000Z",
+    composition: { name: "Team", goal: "Work", plannerAi: ai, leaderAi: ai, leaderInstructions: "",
+      limits: { concurrentMembers: 5, totalMembers: 20, delegationDepth: 3 }, roles: [] },
+  }), status: "active" });
   const hosts = [empty, pinned, busy, team];
   for (const h of hosts) for (const agent of h.agents) h.publish(agent.id, true);
   const app = sidebar("empty", hosts);
@@ -282,4 +294,29 @@ test("new, pinned, busy and team worktrees stay in the active list", async t => 
   for (const h of hosts) app.terminals(h.hostId, []);
   assert.deepEqual(app.completed(), []);
   assert.deepEqual(app.rows(), hosts.map(h => h.workspace.key).sort());
+});
+
+test("team labels without a reachable team registry cannot resurrect archived chats on a third host", async t => {
+  const a = host("A"), b = host("B"), remote = host("C");
+  for (const h of [a, b, remote]) Object.assign(h.workspace, { labels: ["atrium.team-id"] });
+  const app = sidebar("A", [a, b, remote], "C");
+  t.after(() => app.unmount());
+  await flush();
+  app.terminals("C", []);
+  remote.publish("child", true);
+  assert.ok(app.rows().includes(remote.workspace.key));
+  remote.publish("parent", true);
+  assert.deepEqual(app.completed(), [remote.workspace.key]);
+  assert.ok(!app.rows().includes(remote.workspace.key));
+  assert.ok(app.rows().includes(a.workspace.key) && app.rows().includes(b.workspace.key));
+  app.connect([a, b]);
+  app.connect([remote, b, a]);
+  await flush();
+  app.terminals("C", []);
+  assert.deepEqual(app.completed(), [remote.workspace.key]);
+  app.teamReady();
+  assert.deepEqual(app.completed(), [remote.workspace.key], "an empty team registry is not a session restore");
+  remote.publish("parent", false);
+  assert.deepEqual(app.completed(), []);
+  assert.ok(app.rows().includes(remote.workspace.key));
 });
