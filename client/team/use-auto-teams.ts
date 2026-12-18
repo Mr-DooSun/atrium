@@ -21,8 +21,9 @@ export function useDirectoryAutoTeams(hostIds: readonly string[], ownHostId: str
   // The lightweight agent snapshot can still say running while the provider has a pending
   // permission. Read that request from the same host-specific feed as the filter.
   const attention = useHostAttentionStates(hostIds);
-  const agents = groups.map(group => {
-    const agent = JSON.parse(group.key) as AutoAgent;
+  const agents = groups.map(group => JSON.parse(group.key) as AutoAgent).filter(agent =>
+    attention.get(agent.hostId)?.ids?.has(agent.id) ?? true,
+  ).map(agent => {
     const state = attention.get(agent.hostId);
     const pending = state?.status === "ready" && state.agents.get(agent.id);
     return pending && (pending.requests.length || pending.reply) ? { ...agent, status: "blocked" as const } : agent;

@@ -15,6 +15,7 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { chatLinks } from "../../shared/chat/rpc";
 import { panesText } from "../chat-strings";
 import { palette, type Palette } from "../look";
+import { useSidebarDirectory } from "../sidebar-directory";
 import { RADIUS, SPACE, TYPE } from "../tokens";
 import { onOpenInPanes, registerDropZone, useSessionDrag, type Rect, type SessionDragPayload } from "./drop-bus";
 import {
@@ -131,7 +132,10 @@ export function PanesScreen(props: PluginScreenProps) {
   }, [paramAgents]);
 
   // ── Family links: live parent map from client state, chatLinks for the rest ──
-  const byParent = useAgents({ where: (a) => !a.background, groupBy: (a) => a.parentAgent?.key ?? "" });
+  // An agent archived from another client can linger in the SDK's rows; the host's own directory
+  // decides, or the family offer would add a pane for a session that is gone.
+  const directory = useSidebarDirectory();
+  const byParent = useAgents({ where: (a) => !a.background && directory.hasAgent(a.ref), groupBy: (a) => a.parentAgent?.key ?? "" });
   const { parentByKey, allAgents, keyById } = useMemo(() => {
     const parentByKey = new Map<string, string>();
     const allAgents: AgentRef[] = [];

@@ -1,3 +1,4 @@
+import { hasLocalParentHost } from "../agent-family";
 import type { ChatItem } from "./rpc";
 
 type TimelineEntry = {
@@ -207,14 +208,20 @@ export function toChatItem({ item, seqStart, timestamp, seqEnd }: TimelineEntry)
   }
 }
 
-/** Computes links from the directory, including relatives outside the requested set. */
+/**
+ * Computes links from this daemon's directory, including relatives outside the requested set.
+ * `hostId` is the daemon's own host id (null when it could not be determined).
+ */
 export function computeChatLinks(
   agentIds: readonly string[],
   agents: readonly AgentWithLabels[],
+  hostId: string | null = null,
 ): ChatLink[] {
   const parents = new Map<string, string>();
   const children = new Map<string, string[]>();
-  for (const { id, labels } of agents) {
+  for (const agent of agents) {
+    if (!hasLocalParentHost(agent, hostId ?? undefined)) continue;
+    const { id, labels } = agent;
     const parent = labels?.["paseo.parent-agent-id"]?.trim();
     if (!parent || parent === id) continue;
     parents.set(id, parent);

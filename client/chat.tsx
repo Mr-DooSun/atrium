@@ -24,6 +24,8 @@ import { ensureChatDir } from "../shared/chat/rpc";
 import { CHAT_DIR_NAME, isChatFolder } from "../shared/chat/folder";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings";
 import { useOwnHost } from "./own-host";
+import { sidebarHostName } from "./sidebar-visibility";
+import { useSidebarDirectory } from "./sidebar-directory";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
@@ -79,10 +81,23 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
     setStartingHost(null);
   }, []);
 
+  // Which start is current. A host that drops (or is removed) while its folder is being opened ends
+  // that start for good: an answer that arrives after it reconnects (same host id) must not
+  // navigate the user.
+  const attempt = useRef(0);
+  const startingEntry = hosts.find((item) => item.serverId === startingHost);
+  const startingGone = startingHost !== null &&
+    (startingEntry === undefined || (startingEntry.status !== undefined && startingEntry.status !== "online"));
+  useEffect(() => {
+    if (!startingGone) return;
+    attempt.current += 1;
+    finish();
+  }, [startingGone, finish]);
+
   const pendingProject = openingProject && projects.find((item) =>
     item.hostId === openingProject.hostId && item.id === openingProject.id);
   useEffect(() => {
-    if (!openingProject) return;
+    if (!openingProject || startingGone) return;
     if (pendingProject) {
       finish();
       view.navigation.openProject(pendingProject);
@@ -93,7 +108,7 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
       toast.error(t("openFailed"));
     }, 5000);
     return () => clearTimeout(timer);
-  }, [openingProject, pendingProject, view.navigation, toast, t, finish]);
+  }, [openingProject, pendingProject, startingGone, view.navigation, toast, t, finish]);
 
   const start = async (hostId: string) => {
     if (busy.current) return;
@@ -103,13 +118,17 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
       return;
     }
     busy.current = true;
+    const mine = ++attempt.current;
     setStartingHost(hostId);
     try {
       const path = hostId === ownHost ? chatDir ?? (await ensure({})).path : `~/${CHAT_DIR_NAME}`;
+      if (attempt.current !== mine) return;
       const workspace = await getPaseoClient(hostId).workspaces.open(path);
+      if (attempt.current !== mine) return;
       if (!workspace.projectId) throw new Error(t("openFailed"));
       setOpeningProject({ hostId, id: workspace.projectId });
     } catch (error: unknown) {
+      if (attempt.current !== mine) return;
       finish();
       const message = error instanceof Error ? error.message : t("openFailed");
       const host = hosts.find((item) => item.serverId === hostId)?.label || hostId;
@@ -159,6 +178,9 @@ export function ChatSection({
   const limit = settings.status === "ready" ? settings.values.visibleChats : DEFAULT_CHAT_LIMIT;
 
   const ownHost = useOwnHost();
+  // The host's own list can contradict what the SDK still holds (an archive made on another
+  // client): the displayed rows follow it, while the delete scope below keeps the SDK's full view.
+  const directory = useSidebarDirectory();
   const workspaces = useWorkspaces({
     where: (w) => isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt,
   });
@@ -172,11 +194,9 @@ export function ChatSection({
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
         where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level &&
-          (selectedHostId === null || w.ref.hostId === selectedHostId),
+          directory.hasWorkspace(w.ref) && (selectedHostId === null || w.ref.hostId === selectedHostId),
       }).length,
   );
-  const hostLabel = (hostId: string) =>
-    hosts.find((host) => host.serverId === hostId)?.label || hostId;
   const workspaceKeys = useMemo(() => new Set(workspaces.map((w) => w.key)), [workspaces]);
   // Every active agent in the chat folder, sub-agents included, for the delete scope.
   const byWorkspace = useAgents({
@@ -202,7 +222,8 @@ export function ChatSection({
   }, [byParent, byWorkspace, activeKeys]);
   // One conversation per root agent; sub-agents it starts open from its own tabs.
   const chats = useAgents({
-    where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !a.parentAgent,
+    where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !a.parentAgent &&
+      directory.hasAgent(a.ref) && directory.hasWorkspace(a.workspace),
     orderBy: ["lastActivityAt", "desc"],
   });
 
@@ -394,7 +415,7 @@ export function ChatSection({
               const hostExpanded = expandedHosts.has(hostId);
               const shown = compact && !hostExpanded ? hostChats.slice(0, limit) : hostChats;
               const remaining = hostChats.length - limit;
-              const label = hostLabel(hostId);
+              const label = sidebarHostName(hosts, hostId);
               return (
                 <View key={hostId} style={compact ? { marginBottom: ROW.gap } : undefined}>
                   {multipleHosts ? (

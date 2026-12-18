@@ -4,7 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { deleteIdSchema } from "../../shared/delete-rpc";
 import { AiSelectionSchema, TeamIdSchema, type AiSelection, type TeamSessionStatus } from "../../shared/team/model";
-import { collectDescendants } from "../delete";
+import { agentFamily, hasLocalParentHost } from "../../shared/agent-family";
 import { run, failure } from "../core/exec";
 import { ownHostId } from "../core/host-id";
 import { paseoHomeArgs, resolvePaseoCommand } from "../core/paseo-bin";
@@ -238,6 +238,7 @@ function validateWorktreeTarget(target: TeamWorktreeTarget): void {
 }
 
 function verifySessionRuntime(agent: AgentSnapshot, metadata: z.infer<typeof sessionMetadataSchema>, forArchive = false): boolean {
+  if (!hasLocalParentHost(agent, metadata.hostId)) return false;
   const actualParent = agent.labels["paseo.parent-agent-id"] ?? null;
   // Paseo removes the live parent label when archiving a subagent. The
   // persisted metadata still identifies its original parent. Only accept an
@@ -694,9 +695,9 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     // ours. The public archive RPC has no atomic descendant precondition, so an external
     // agent created after this preflight cannot be ruled out by Atrium alone.
     const id = found.observation.agentId;
-    const descendants = collectDescendants(id, await listAllAgents());
+    const { members: descendants, collision } = agentFamily([id], await listAllAgents(), hostId);
     if (!descendants.some((agent) => agent.id === id)) refuse("agent-unavailable");
-    if (descendants.some((agent) => agent.id !== id && !agent.archivedAt)) refuse("has-descendants");
+    if (collision || descendants.some((agent) => agent.id !== id && !agent.archivedAt)) refuse("has-descendants");
     if (requireIdle) {
       const latest = await requireSession(target, true);
       if (latest.observation.status === "archived") return latest.observation;

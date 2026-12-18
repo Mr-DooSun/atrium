@@ -54,7 +54,9 @@ function getHistory() { return history; }
 export function useReturnHistory() { return useSyncExternalStore(subscribe, getHistory, getHistory); }
 function writeHistory(next: readonly PaneLayout[]) {
   history = next;
-  try { storage()?.setItem(HISTORY_KEY, JSON.stringify(history)); } catch { /* device storage unavailable */ }
+  const text = JSON.stringify(history);
+  try { storage()?.setItem(HISTORY_KEY, text); } catch { /* device storage unavailable */ }
+  announce(HISTORY_KEY, text);
   for (const listener of [...listeners]) listener();
 }
 export function pushReturnLayout(layout: PaneLayout) {
@@ -72,7 +74,9 @@ function getGroups() { return groups; }
 export function usePaneGroups() { return useSyncExternalStore(subscribe, getGroups, getGroups); }
 export function setPaneGroups(update: (groups: readonly PaneGroupSnapshot[]) => readonly PaneGroupSnapshot[]) {
   groups = update(groups);
-  try { storage()?.setItem(GROUPS_KEY, serializePaneGroups(groups)); } catch { /* device storage unavailable */ }
+  const text = serializePaneGroups(groups);
+  try { storage()?.setItem(GROUPS_KEY, text); } catch { /* device storage unavailable */ }
+  announce(GROUPS_KEY, text);
   for (const listener of [...listeners]) listener();
 }
 const listeners = new Set<() => void>();
@@ -121,13 +125,17 @@ export function applyHostLayout(hostId: string, layout: ReturnType<typeof layout
 
 
 function persist() {
+  const written: [string, string][] = [
+    [STORAGE_KEY, serializePanes(panes, widths)],
+    [TILES_KEY, serializeTiles(tiles)],
+    [FOCUS_KEY, focusedKey ?? ""],
+  ];
   try {
-    storage()?.setItem(STORAGE_KEY, serializePanes(panes, widths));
-    storage()?.setItem(TILES_KEY, serializeTiles(tiles));
-    storage()?.setItem(FOCUS_KEY, focusedKey ?? "");
+    for (const [key, text] of written) storage()?.setItem(key, text);
   } catch {
     // Quota or private mode: the in-memory list still works.
   }
+  for (const [key, text] of written) announce(key, text);
   for (const listener of [...listeners]) listener();
 }
 
@@ -173,6 +181,7 @@ export function setTiles(next: Tile | null): void {
   } catch {
     // Quota or private mode: the in-memory layout still works.
   }
+  announce(TILES_KEY, text);
   for (const listener of [...listeners]) listener();
 }
 
@@ -227,6 +236,23 @@ function onStorage(event: { key?: string | null; newValue?: string | null }) {
   for (const listener of [...listeners]) listener();
 }
 
+// Every Atrium installation (one per connected host) is its own bundle with its own copy of this
+// store, in the same window and on the same device storage. The browser's `storage` event does
+// not reach the window that wrote, so installations tell each other through one set per JS realm:
+// whoever saved announces the text it saved, and the others take it in as another window's save.
+// A copy that never calls watchOtherWindows (an inactive installation) neither listens nor is told.
+type Peer = (event: { key: string; newValue: string | null }) => void;
+const BUS = Symbol.for("github.com/Mr-DooSun/atrium/panes-store-peers/v1");
+const scope = globalThis as typeof globalThis & { [BUS]?: Set<Peer> };
+const peers: Set<Peer> = (scope[BUS] ??= new Set());
+
+function announce(key: string, newValue: string) {
+  for (const peer of [...peers]) {
+    if (peer === onStorage) continue;
+    try { peer({ key, newValue }); } catch { /* one installation failing must not stop the others */ }
+  }
+}
+
 type EventTarget = {
   addEventListener?(type: string, listener: (event: never) => void): void;
   removeEventListener?(type: string, listener: (event: never) => void): void;
@@ -238,13 +264,20 @@ type EventTarget = {
  */
 export function watchOtherWindows(): () => void {
   const target = globalThis as EventTarget;
+  let listening = false;
   try {
-    if (typeof target.addEventListener !== "function" || !storage()) return () => {};
-    target.addEventListener("storage", onStorage);
+    if (!storage()) return () => {};
+    peers.add(onStorage);
+    if (typeof target.addEventListener === "function") {
+      target.addEventListener("storage", onStorage);
+      listening = true;
+    }
   } catch {
-    return () => {};
+    // No window events: the other installations of this window still reach us.
   }
   return () => {
+    peers.delete(onStorage);
+    if (!listening) return;
     try {
       target.removeEventListener?.("storage", onStorage);
     } catch {

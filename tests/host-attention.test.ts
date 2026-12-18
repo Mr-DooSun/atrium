@@ -184,3 +184,104 @@ test("consumers share host attention, release it when unused, and ignore obsolet
   assert.equal(signals.get("A")?.aborted, true);
   assert.equal(signals.get("B")?.aborted, true);
 });
+
+test("directory snapshots are atomic across pages and sequence checks are per entity and stream", async () => {
+  type Observer = { snapshot(page: unknown): void; update(message: unknown): void; error(): void };
+  const streams: Observer[] = [];
+  const released: number[] = [];
+  const agent = (id: string) => ({ agent: { id, pendingPermissions: [] } });
+  const page = (...ids: string[]) => ({ entries: ids.map(agent), pageInfo: { hasMore: false } });
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { react, mount } = createReact({ runEffects: true });
+  const api = { agents: {
+    async list(options: { scope: string; page: { cursor?: string }; sync?: object }) {
+      assert.equal(options.scope, "active");
+      if (options.page.cursor) return pending;
+      assert.deepEqual(plain(options.sync), {});
+      const index = streams.length;
+      return { subscription: {
+        subscribe(observer: Observer) { streams.push(observer); },
+        async release() { released.push(index); },
+      } };
+    },
+  } };
+  const feed = loadClient<typeof import("../client/host-attention-feed")>("client/host-attention-feed.tsx", [], {
+    react, modules: { "@getpaseo/plugin/client": { getPaseoClient: () => api } }, globals: { AbortController },
+  });
+  const mounted = mount((hosts: string[]) => feed.useHostAttentionStates(hosts), ["A"]);
+  const flush = () => new Promise<void>(done => setImmediate(done));
+  const members = () => [...(mounted.tree().get("A")?.ids ?? [])].sort();
+  await flush();
+  const first = streams[0];
+  const update = (id: string, seq: number, exists: boolean, generation = "one") =>
+    first.update({ type: "agent_update", payload: { generation, seq, ...(exists ?
+      { kind: "upsert", ...agent(id) } : { kind: "remove", agentId: id }) } });
+  first.snapshot({ ...page("a"), pageInfo: { hasMore: true, nextCursor: "next" }, sync: { generation: "one", headSeq: 10 } });
+  update("a", 14, false);
+  update("b", 12, false);
+  update("a", 13, true);
+  update("a", 14, true);
+  update("c", 9, false);
+  assert.equal(mounted.tree().get("A").status, "loading");
+  finish(page("b", "c"));
+  await flush();
+  assert.deepEqual(members(), ["c"]);
+  update("a", 15, true);
+  assert.deepEqual(members(), ["a", "c"]);
+  update("c", 1, false, "two");
+  await flush();
+  assert.deepEqual(released, [0]);
+  streams[1].snapshot(page("b"));
+  update("a", 16, true);
+  assert.deepEqual(members(), ["b"]);
+  mounted.update([]);
+  assert.deepEqual(released, [0, 1]);
+});
+
+test("a workspace rename and reset survive stream failure and ignore late or foreign titles", async t => {
+  type Observer = { snapshot(page: unknown): void; update(message: unknown): void; error(): void };
+  const observers = new Map<string, Observer>();
+  const { react, mount } = createReact({ runEffects: true });
+  const sdk = {
+    useHosts: () => hosts,
+    getPaseoClient: (id: string) => ({
+      agents: { list: async () => ({ subscription: { subscribe() {}, async release() {} } }) },
+      workspaces: { list: async () => ({ subscription: {
+        async release() {},
+        subscribe(o: Observer) {
+          observers.set(id, o);
+          o.snapshot({ entries: [{ id: "w", title: id, name: id }], pageInfo: { hasMore: false } });
+        },
+      } }) },
+    }),
+  };
+  const opts = { react, globals: { AbortController }, modules: { "@getpaseo/plugin/client": sdk } };
+  const feed = loadClient("client/host-attention-feed.tsx", [], opts);
+  const sidebar = loadClient<typeof import("../client/sidebar-directory")>("client/sidebar-directory.ts", [], {
+    ...opts, modules: { ...opts.modules, "./host-attention-feed": feed },
+  });
+  const mounted = mount(sidebar.useSidebarDirectory, undefined);
+  t.after(() => mounted.unmount());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const read = (hostId: string) => plain(mounted.tree().workspaceName({ hostId, id: "w" }));
+  const update = (seq: number, title: string | null) => observers.get("A")!.update({
+    type: "workspace_update", payload: { kind: "upsert", seq, workspace: { id: "w", name: title ?? "main", title } },
+  });
+  update(2, "new");
+  update(1, "old");
+  assert.deepEqual(read("A"), { name: "new", title: "new" });
+  update(3, null);
+  assert.deepEqual(read("A"), { name: "main", title: null });
+  observers.get("A")!.error();
+  assert.deepEqual(read("A"), { name: "main", title: null });
+  assert.deepEqual(read("B"), { name: "B", title: "B" });
+});
+
+test("archiving a remote team leader is labeled as a session action", () => {
+  const { archiveMenuKind } = loadClient("client/nested-sidebar.tsx", ["archiveMenuKind"]);
+  const view = { team: { hostId: "A" }, kind: "leader" };
+  assert.equal(archiveMenuKind(view, "A"), "close");
+  assert.equal(archiveMenuKind(view, "B"), "member");
+  assert.equal(archiveMenuKind(undefined, "B"), undefined);
+});

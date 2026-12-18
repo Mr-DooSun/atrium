@@ -77,6 +77,7 @@ function WorkspaceBarDialog({ p, selectedHostId, onHostSelected, hidden, onOpen,
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const generation = useRef(0);
   const unhide = useUnhideProject();
   const projects = useProjects({
     where: pr => pr.hostId === hostId && !isChatFolder(pr.rootPath, null),
@@ -97,12 +98,18 @@ function WorkspaceBarDialog({ p, selectedHostId, onHostSelected, hidden, onOpen,
     setError(message);
   };
   useEffect(() => {
-    if (opening && project && workspace) {
+    // A new connection to the same server has the same IDs. An old request
+    // must not change visibility or navigate when that connection comes up.
+    if (!online && busy.current) fail(t("workspaceBarOffline"));
+    return () => { generation.current++; };
+  }, [hostId, online]);
+  useEffect(() => {
+    if (online && opening && project && workspace) {
       if (selectedHostId && selectedHostId !== opening.hostId) onHostSelected?.(opening.hostId);
       onClose();
       onOpen(workspace, project);
     }
-  }, [opening, project, workspace, selectedHostId, onHostSelected, onClose, onOpen]);
+  }, [online, opening, project, workspace, selectedHostId, onHostSelected, onClose, onOpen]);
   const syncError = t("workspaceBarSync");
   useEffect(() => {
     if (!opening) return;
@@ -118,20 +125,22 @@ function WorkspaceBarDialog({ p, selectedHostId, onHostSelected, hidden, onOpen,
       setError(t("workspaceBarFailed"));
       return;
     }
+    const attempt = ++generation.current;
     busy.current = true;
     setPending(true);
     setError("");
     try {
       // open reuses the local checkout for this host/path, without creating a session.
       const { id, projectId } = await getPaseoClient(hostId).workspaces.open(folder);
+      if (generation.current !== attempt) return;
       if (!id || !projectId) return fail(t("workspaceBarFailed"));
       if (hidden.some(entry => entry.hostId === hostId && entry.projectId === projectId)) {
         try { await unhide({ hostId, projectId }); }
-        catch { return fail(t("unhideFailed")); }
+        catch { if (generation.current === attempt) fail(t("unhideFailed")); return; }
       }
-      setOpening({ hostId, projectId, id });
+      if (generation.current === attempt) setOpening({ hostId, projectId, id });
     } catch {
-      fail(t("workspaceBarFailed"));
+      if (generation.current === attempt) fail(t("workspaceBarFailed"));
     }
   };
   const disabled = pending || !online || !path.trim();

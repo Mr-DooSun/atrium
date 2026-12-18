@@ -22,6 +22,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Keep empty team worktrees out of active chats when the remote team registry is unavailable. A leftover team label still protects the folder during archive.
+- Move retained, idle worktrees into Completed workspaces after their last session is archived on another device. Restoring a session brings the row back without removing the folder.
+- Keep folded rows and open panes when the sidebar switches between Atrium installations. Distinguish hosts with the same display name.
+- Let a sidebar session drop onto a Panes screen from another installation. Exclude archived sessions from family suggestions.
+- Reconcile sessions, General chats and workspace titles with the host that owns them after an archive, restore, rename or reconnect.
+- Keep unrelated sessions and team workspaces safe when an archive target changes during confirmation or another host uses the same parent ID.
+- Show teams from connected Atrium installations and open their management screen on the owning host. Ignore late replies from disconnected hosts when opening chats and workspaces.
+- Refresh sidebar preferences when another client saves to the same daemon. Reject conflicting order and group edits so they can be retried without overwriting another client's changes.
 - Hide the Start chat prompt when the project already shows team sessions or a team creation in progress.
 - Allow archiving a verified empty local checkout or folder on another host. Previously, the missing session alone caused a team management warning. Archiving keeps the source folder and its files.
 - Allow archiving an idle agent team session on another host. Previously it always failed with "Archive unavailable. Check team management and try again." The dialog now says it is a team session on another host, and that host's team records it as archived. Busy sessions are still refused, and a whole team on another host is closed from Atrium on that host.

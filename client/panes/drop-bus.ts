@@ -36,15 +36,6 @@ export interface DropZone {
   onHover?(p: SessionDragPayload | null, at?: { x: number; y: number }): void | boolean;
 }
 
-const zones = new Map<string, DropZone>();
-let current: SessionDragPayload | null = null;
-/** Zone rects measured when the drag began, refreshed while it moves. */
-let rects = new Map<string, Rect>();
-let hovered: string | null = null;
-/** The hovered zone refused the drop at the last point. */
-let refused = false;
-let measuring = false;
-const dragListeners = new Set<() => void>();
 /** Where the pointer is during a drag (page coordinates), and whether a zone is under it. */
 export interface SessionDragPoint {
   x: number;
@@ -53,16 +44,47 @@ export interface SessionDragPoint {
   /** The zone under the pointer said it can't take the drop there. */
   refused?: boolean;
 }
-let point: SessionDragPoint | null = null;
-const pointListeners = new Set<() => void>();
 
-function notifyPoint() {
-  for (const listener of [...pointListeners]) listener();
+// Every Atrium installation (one per connected host) is its own bundle with its own copy of this
+// module, yet the sidebar that starts a drag belongs to one of them and the panes screen that takes
+// the drop to another. The drag itself (zones, the drag in progress, hover, pointer) therefore lives
+// in one object per JS realm. Opening from a menu, pane focus requests and the subagent dock stay
+// per bundle: the listener of each installation already opens its own screen.
+interface DragState {
+  /** Registered zones by `owner + id`: two bundles may both number their zones from 1. */
+  zones: Map<string, DropZone>;
+  current: SessionDragPayload | null;
+  /** Zone rects measured when the drag began, refreshed while it moves (by zone key). */
+  rects: Map<string, Rect>;
+  hovered: string | null;
+  /** The hovered zone refused the drop at the last point. */
+  refused: boolean;
+  measuring: boolean;
+  point: SessionDragPoint | null;
+  /** Bumped by every beginSessionDrag; work started for an older drag must not touch a newer one. */
+  generation: number;
+  moves: number;
+  owners: number;
+  dragListeners: Set<() => void>;
+  pointListeners: Set<() => void>;
 }
+const DRAG = Symbol.for("github.com/Mr-DooSun/atrium/panes-drag/v1");
+const scope = globalThis as typeof globalThis & { [DRAG]?: DragState };
+const S: DragState = (scope[DRAG] ??= {
+  zones: new Map(), current: null, rects: new Map(), hovered: null, refused: false, measuring: false,
+  point: null, generation: 0, moves: 0, owners: 0, dragListeners: new Set(), pointListeners: new Set(),
+});
+/** This copy of the module, so its zone ids never meet another bundle's. */
+const owner = ++S.owners;
+const keyOf = (zone: Pick<DropZone, "id">) => `${owner}\u0000${zone.id}`;
+
 const openListeners = new Set<(p: SessionDragPayload) => void>();
+function notifyPoint() {
+  for (const listener of [...S.pointListeners]) listener();
+}
 
 function notifyDrag() {
-  for (const listener of [...dragListeners]) listener();
+  for (const listener of [...S.dragListeners]) listener();
 }
 
 export function contains(rect: Rect, x: number, y: number): boolean {
@@ -70,11 +92,12 @@ export function contains(rect: Rect, x: number, y: number): boolean {
 }
 
 /** The zone under the point; the most recently registered wins when zones overlap. */
-function zoneAt(measured: ReadonlyMap<string, Rect>, x: number, y: number): DropZone | null {
-  const ids = [...zones.keys()].reverse();
-  for (const id of ids) {
-    const rect = measured.get(id);
-    if (rect && contains(rect, x, y)) return zones.get(id) ?? null;
+function zoneAt(measured: ReadonlyMap<string, Rect>, x: number, y: number): { key: string; zone: DropZone } | null {
+  const keys = [...S.zones.keys()].reverse();
+  for (const key of keys) {
+    const rect = measured.get(key);
+    const zone = S.zones.get(key);
+    if (rect && zone && contains(rect, x, y)) return { key, zone };
   }
   return null;
 }
@@ -107,86 +130,89 @@ export async function measureZone(zone: Pick<DropZone, "measure">, timeoutMs = M
 async function measureAll(): Promise<Map<string, Rect>> {
   const out = new Map<string, Rect>();
   await Promise.all(
-    [...zones.values()].map(async (zone) => {
+    [...S.zones].map(async ([key, zone]) => {
       const rect = await measureZone(zone);
-      if (rect) out.set(zone.id, rect);
+      // Gone, or replaced under the same key, while it measured: the answer is not its successor's.
+      if (rect && S.zones.get(key) === zone) out.set(key, rect);
     }),
   );
   return out;
 }
 
-/** Bumped by every beginSessionDrag; work started for an older drag must not touch a newer one. */
-let generation = 0;
-
 function refreshRects() {
-  if (measuring) return;
-  measuring = true;
-  const gen = generation;
+  if (S.measuring) return;
+  S.measuring = true;
+  const gen = S.generation;
   void measureAll()
     .then((next) => {
-      if (current && gen === generation) rects = next;
+      if (S.current && gen === S.generation) S.rects = next;
     })
     .finally(() => {
-      measuring = false;
+      // A newer drag reset the flag and may be measuring on its own: not this run's to clear.
+      if (gen === S.generation) S.measuring = false;
     });
 }
 
-function setHovered(next: DropZone | null, at?: { x: number; y: number }) {
-  const prevId = hovered;
-  hovered = next?.id ?? null;
-  if (prevId && prevId !== hovered) zones.get(prevId)?.onHover?.(null);
-  refused = false;
-  if (next && current) refused = next.onHover?.(current, at) === false;
+function setHovered(next: { key: string; zone: DropZone } | null, at?: { x: number; y: number }) {
+  const prevKey = S.hovered;
+  S.hovered = next?.key ?? null;
+  if (prevKey && prevKey !== S.hovered) S.zones.get(prevKey)?.onHover?.(null);
+  S.refused = false;
+  if (next && S.current) S.refused = next.zone.onHover?.(S.current, at) === false;
 }
 
 export function registerDropZone(zone: DropZone): () => void {
-  zones.set(zone.id, zone);
-  if (current) refreshRects();
+  const key = keyOf(zone);
+  S.zones.set(key, zone);
+  if (S.current) refreshRects();
   return () => {
-    if (zones.get(zone.id) !== zone) return;
-    zones.delete(zone.id);
-    rects.delete(zone.id);
-    if (hovered === zone.id) hovered = null;
+    if (S.zones.get(key) !== zone) return;
+    S.zones.delete(key);
+    S.rects.delete(key);
+    if (S.hovered === key) S.hovered = null;
   };
 }
 
 export function hasDropZones(): boolean {
-  return zones.size > 0;
+  return S.zones.size > 0;
 }
 
 export function beginSessionDrag(p: SessionDragPayload): void {
-  generation++;
-  measuring = false;
-  current = p;
-  rects = new Map();
-  hovered = null;
-  point = null;
+  S.generation++;
+  S.measuring = false;
+  S.current = p;
+  S.rects = new Map();
+  S.hovered = null;
+  S.point = null;
   refreshRects();
   notifyDrag();
   notifyPoint();
 }
 
-let moves = 0;
 export function moveSessionDrag(pageX: number, pageY: number): void {
-  if (!current) return;
+  if (!S.current) return;
   // Zones scroll and resize; re-measure now and then rather than on every frame.
-  if (++moves % 10 === 0) refreshRects();
-  setHovered(zoneAt(rects, pageX, pageY), { x: pageX, y: pageY });
-  point = hovered !== null && refused ? { x: pageX, y: pageY, overZone: true, refused: true } : { x: pageX, y: pageY, overZone: hovered !== null };
+  if (++S.moves % 10 === 0) refreshRects();
+  setHovered(zoneAt(S.rects, pageX, pageY), { x: pageX, y: pageY });
+  S.point = S.hovered !== null && S.refused ? { x: pageX, y: pageY, overZone: true, refused: true } : { x: pageX, y: pageY, overZone: S.hovered !== null };
   notifyPoint();
 }
 
 export async function endSessionDrag(pageX: number | null, pageY: number | null): Promise<boolean> {
-  const payload = current;
+  const payload = S.current;
   if (!payload) return false;
-  const gen = generation;
+  const gen = S.generation;
   let accepted = false;
   if (pageX !== null && pageY !== null) {
     // Measure fresh: the cached rects may be stale or still pending.
-    const zone = zoneAt(await measureAll(), pageX, pageY);
-    if (zone) {
+    const measured = await measureAll();
+    // Another drag began (in any installation) while this one measured: its zones were measured
+    // for a drag that is over, so nothing is dropped.
+    if (gen !== S.generation) return false;
+    const hit = zoneAt(measured, pageX, pageY);
+    if (hit) {
       try {
-        zone.onDrop(payload, { x: pageX, y: pageY });
+        hit.zone.onDrop(payload, { x: pageX, y: pageY });
         accepted = true;
       } catch {
         accepted = false;
@@ -194,25 +220,25 @@ export async function endSessionDrag(pageX: number | null, pageY: number | null)
     }
   }
   // A new drag began while this one was measuring: leave the new one alone.
-  if (gen !== generation) return accepted;
+  if (gen !== S.generation) return accepted;
   setHovered(null);
-  current = null;
-  rects = new Map();
-  moves = 0;
-  point = null;
+  S.current = null;
+  S.rects = new Map();
+  S.moves = 0;
+  S.point = null;
   notifyDrag();
   notifyPoint();
   return accepted;
 }
 
 export function getSessionDrag(): SessionDragPayload | null {
-  return current;
+  return S.current;
 }
 
 export function subscribeSessionDrag(listener: () => void): () => void {
-  dragListeners.add(listener);
+  S.dragListeners.add(listener);
   return () => {
-    dragListeners.delete(listener);
+    S.dragListeners.delete(listener);
   };
 }
 
@@ -222,13 +248,13 @@ export function useSessionDrag(): SessionDragPayload | null {
 }
 
 export function getSessionDragPoint(): SessionDragPoint | null {
-  return point;
+  return S.point;
 }
 
 export function subscribeSessionDragPoint(listener: () => void): () => void {
-  pointListeners.add(listener);
+  S.pointListeners.add(listener);
   return () => {
-    pointListeners.delete(listener);
+    S.pointListeners.delete(listener);
   };
 }
 
@@ -324,18 +350,18 @@ export function usePaneFocus(agentKey: string): PaneFocus | null {
 
 /** Test helper: forget every zone, listener and drag. */
 export function resetDropBus(): void {
-  generation++;
+  S.generation++;
   focusRequest = null;
   focusListeners.clear();
-  zones.clear();
-  rects = new Map();
-  current = null;
-  hovered = null;
-  measuring = false;
-  moves = 0;
-  point = null;
+  S.zones.clear();
+  S.rects = new Map();
+  S.current = null;
+  S.hovered = null;
+  S.measuring = false;
+  S.moves = 0;
+  S.point = null;
   pending.length = 0;
-  dragListeners.clear();
-  pointListeners.clear();
+  S.dragListeners.clear();
+  S.pointListeners.clear();
   openListeners.clear();
 }

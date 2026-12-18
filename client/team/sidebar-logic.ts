@@ -36,31 +36,44 @@ export function indexProjectTeamCreations(records: readonly TeamRecord[]) {
   return (project: Ref): readonly ProjectTeamCreation[] => projects.get(identity(project.hostId, project.id)) ?? [];
 }
 
-/** Hide only sessions that the persisted team roster explicitly owns. A currently visible
- * membership always wins over old records, and host collisions never count as ownership. */
-export function excludedTeamRows(records: readonly TeamRecord[], visible: TeamViewIndex) {
-  const excludedAgents = new Map<string, Set<string>>();
-  const excludedWorkspaces = new Map<string, Set<string>>();
-  const workspaceClaims = new Map<string, Set<string>>();
-  const add = (map: Map<string, Set<string>>, key: string, owner: string) => {
-    const owners = map.get(key) ?? new Set<string>();
-    owners.add(owner);
-    map.set(key, owners);
-  };
+function addOwner(map: Map<string, Set<string>>, key: string, owner: string) {
+  const owners = map.get(key) ?? new Set<string>();
+  owners.add(owner);
+  map.set(key, owners);
+}
+
+/** A checkout label can outlive the entire team. Only records from that
+ * workspace's host put it under the team sidebar's presentation rules. */
+export function indexWorkspaceClaims(records: readonly TeamRecord[]) {
+  const claims = new Map<string, Set<string>>();
   for (const team of records) {
     const owner = identity(team.hostId, team.id);
-    // Even a legacy primary binding can belong to another team. Claim it for ambiguity
-    // checks, but never infer exclusive ownership from that binding.
-    if (team.workspaceId) add(workspaceClaims, identity(team.hostId, team.workspaceId), owner);
+    // Include legacy primary bindings for ambiguity checks, not exclusive ownership.
+    if (team.workspaceId) addOwner(claims, identity(team.hostId, team.workspaceId), owner);
+    for (const tree of team.worktrees) {
+      if (!tree.workspaceId || tree.status === "cancelled" || tree.status === "deleted") continue;
+      addOwner(claims, identity(team.hostId, tree.workspaceId), owner);
+    }
+  }
+  return (ref: Ref) => claims.get(identity(ref.hostId, ref.id))?.size ?? 0;
+}
+
+/** Hide only sessions that the persisted team roster explicitly owns. A currently visible
+ * membership always wins over old records, and host collisions never count as ownership. */
+export function excludedTeamRows(records: readonly TeamRecord[], visible: TeamViewIndex, claims = indexWorkspaceClaims(records)) {
+  const excludedAgents = new Map<string, Set<string>>();
+  const excludedWorkspaces = new Map<string, Set<string>>();
+  for (const team of records) {
+    const owner = identity(team.hostId, team.id);
     for (const session of [team.planner, team.leader, ...team.previousLeaders, ...team.members]) {
       if (session?.agentId && !visible.byAgent(team.hostId, session.agentId)) {
-        add(excludedAgents, identity(team.hostId, session.agentId), owner);
+        addOwner(excludedAgents, identity(team.hostId, session.agentId), owner);
       }
     }
     if (team.workspaceId && team.workspaceOwnership === "dedicated" &&
         ["configuring", "ended"].includes(teamListCategory(team)) &&
         visible.inWorkspace(team.hostId, team.workspaceId).length === 0) {
-      add(excludedWorkspaces, identity(team.hostId, team.workspaceId), owner);
+      addOwner(excludedWorkspaces, identity(team.hostId, team.workspaceId), owner);
     }
     // Additional worktree records are explicit ownership, independent of session membership.
     // An archived member can leave an empty workspace with retained work; the directory
@@ -68,9 +81,8 @@ export function excludedTeamRows(records: readonly TeamRecord[], visible: TeamVi
     for (const worktree of team.worktrees) {
       if (!worktree.workspaceId || worktree.status === "cancelled" || worktree.status === "deleted") continue;
       const key = identity(team.hostId, worktree.workspaceId);
-      add(workspaceClaims, key, owner);
       if (visible.inWorkspace(team.hostId, worktree.workspaceId).length === 0) {
-        add(excludedWorkspaces, key, owner);
+        addOwner(excludedWorkspaces, key, owner);
       }
     }
   }
@@ -82,7 +94,7 @@ export function excludedTeamRows(records: readonly TeamRecord[], visible: TeamVi
       const ref = agentKey ? agentRefs.get(agentKey) : workspaceRefs.get(row.key);
       if (!ref) return undefined;
       const key = identity(ref.hostId, ref.id);
-      if (!agentKey && workspaceClaims.get(key)?.size !== 1) return undefined;
+      if (!agentKey && claims(ref) !== 1) return undefined;
       const owners = (agentKey ? excludedAgents : excludedWorkspaces).get(key);
       if (owners?.size !== 1) return undefined;
       return owners.values().next().value;

@@ -78,6 +78,7 @@ describe("delete-logic", () => {
 describe("useDelete", () => {
   let calls: [string, unknown][];
   let invalidated: unknown[];
+  let refreshed: string[];
   let toasts: string[];
   let opened: unknown[];
   let impl: (name: string, input: Any) => Promise<Any>;
@@ -98,6 +99,7 @@ describe("useDelete", () => {
         "../shared/delete-rpc": deleteRpc,
         "./archive": { ArchiveModal: "ArchiveModal" },
         "./delete-logic": logic,
+        "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
         "./look": { TITLE_LINE: 1 },
         "./project-order": { PROJECT_ORDER_KEY: ORDER_KEY },
         "./sidebar-strings": { sidebarText: {} },
@@ -105,13 +107,13 @@ describe("useDelete", () => {
     });
     return { mod, mount };
   }
-  beforeEach(() => { calls = []; invalidated = []; toasts = []; opened = []; impl = async () => ({ ok: true, deleted: ["x"] }); });
+  beforeEach(() => { calls = []; invalidated = []; refreshed = []; toasts = []; opened = []; impl = async () => ({ ok: true, deleted: ["x"] }); });
   const session = { kind: "session", agentId: "a1", hostId: "h1" };
   const projectT = { kind: "project", projectId: "p1", hostId: "h1" };
 
   test("session success: agent.delete, invalidates PROJECT_ORDER_KEY, closes, toasts, opens project", async () => {
     const { mod, mount } = load();
-    const proj = { id: "p1" };
+    const proj = { id: "p1", hostId: "h1" };
     const hook = mount(() => mod.useDelete(session, proj, (r: unknown) => opened.push(r)), undefined);
     hook.tree().begin();
     assert.equal(hook.tree().confirming, true);
@@ -119,6 +121,7 @@ describe("useDelete", () => {
     await flush();
     assert.deepEqual(plain(calls), [["agent.delete", { agentId: "a1", hostId: "h1" }]]);
     assert.deepEqual(invalidated[0], ORDER_KEY);
+    assert.deepEqual(refreshed, ["h1"]);
     assert.equal(hook.tree().confirming, false);
     assert.deepEqual(toasts, ["deleteSessionDone"]);
     assert.deepEqual(plain(opened), [proj]);
@@ -130,6 +133,7 @@ describe("useDelete", () => {
     await flush();
     assert.deepEqual(plain(calls), [["project.delete", { projectId: "p1", hostId: "h1" }]]);
     assert.deepEqual(invalidated[0], ORDER_KEY);
+    assert.deepEqual(refreshed, ["h1"]);
     assert.deepEqual(toasts, ["deleteWorkspaceDone"]);
     assert.deepEqual(opened, []);
   });
@@ -166,6 +170,8 @@ describe("useDelete", () => {
     hook.tree().begin(); hook.tree().confirm();
     await flush();
     assert.equal(hook.tree().error, "rpc down");
+    assert.deepEqual(refreshed, ["h1"]);
+    assert.equal(invalidated.length, 2);
     impl = async () => { throw new Error(""); };
     hook.tree().confirm();
     await flush();
@@ -185,10 +191,23 @@ describe("useDelete", () => {
     impl = () => new Promise((r) => { release = () => r({ ok: true, deleted: [] }); });
     const { mod, mount } = load();
     const hook = mount(() => mod.useDelete(session, null, () => {}), undefined);
+    hook.tree().begin();
     hook.tree().confirm(); await flush();
     hook.tree().confirm(); await flush();
     release(); await flush();
     assert.equal(calls.length, 1);
+  });
+  test("a confirmation cannot follow the same session ID onto another host", async () => {
+    const { mod, mount } = load();
+    const hook = mount((target: typeof session) => mod.useDelete(target, null, () => {}), session);
+    hook.tree().begin();
+    const stale = hook.tree().confirm;
+    hook.update({ ...session, hostId: "h2" });
+    await stale();
+    assert.equal(hook.tree().confirming, false);
+    await hook.tree().confirm();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(refreshed, []);
   });
   test("no target: begin/confirm do nothing", async () => {
     const { mod, mount } = load();

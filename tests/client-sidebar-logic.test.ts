@@ -5,6 +5,7 @@ import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
 import { createReact, findAll, loadClient, plain, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
 import * as sidebarTree from "../shared/tree.ts";
@@ -483,6 +484,7 @@ test("an empty host header offers a chat on that host only and disables it offli
   const { HostHeader } = loadClient<Any>("client/nested-sidebar.tsx", ["HostHeader"], {
     react,
     modules: {
+      "./sidebar-visibility": sidebarVisibility,
       "@getpaseo/plugin/client": {
         useHosts: () => [host],
         useTranslation: () => ({ t: (key: string) => key }),
@@ -523,6 +525,7 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
   const { ChatSection } = loadClient("client/chat.tsx", [], {
     react,
     modules: {
+      "./sidebar-visibility": sidebarVisibility,
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => query.groupBy ? [] : chats,
         useHosts: () => hosts,
@@ -642,6 +645,9 @@ test("the sidebar host selector scopes project trees, session groups and General
   };
   const writes: unknown[] = [];
   const save = (value: unknown) => writes.push(value);
+  // Rows a host's own directory no longer lists, though the SDK snapshot still has them.
+  const gone = new Set<string>();
+  const directory = () => ({ hasAgent: () => true, hasWorkspace: (r: { key: string }) => !gone.has(r.key) });
   const mixed = { id: "mixed", name: "Mixed", members: ["b:worktree", "a:worktree"] };
   const other = { id: "other", name: "Remote", members: ["b:grouped"] };
   workspaces.push(workspace(b, "grouped"));
@@ -672,6 +678,8 @@ test("the sidebar host selector scopes project trees, session groups and General
         setRowsCollapsed: save,
       }),
       "./own-host": { useOwnHost: () => "a" },
+      "./sidebar-directory": { useSidebarDirectory: directory },
+      "./team/host-routes": stubModule({ useTeamHosts: () => [] }),
       "./look": stubModule({ palette: () => ({}) }),
       "./worktrees": { useWorktrees: () => new Map() },
       "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
@@ -725,6 +733,15 @@ test("the sidebar host selector scopes project trees, session groups and General
   assert.deepEqual(projects(), [["a:project", "a:local", "a:new-a"], ["b:project", "b:local", "b:new-b"]]);
   assert.deepEqual(groups(), [["mixed", "b:worktree", "a:worktree"], ["other", "b:grouped"]]);
 
+  // Host b's directory drops two of its workspaces (one shares its id with a workspace on a).
+  gone.add("b:local").add("b:worktree");
+  sidebar.update(props);
+  assert.deepEqual(projects(), [["a:project", "a:local", "a:new-a"], ["b:project", "b:new-b"]]);
+  assert.deepEqual(groups(), [["mixed", "a:worktree"], ["other", "b:grouped"]]);
+  gone.clear();
+  sidebar.update(props);
+  assert.deepEqual(groups(), [["mixed", "b:worktree", "a:worktree"], ["other", "b:grouped"]]);
+
   select("b");
   hosts = [hostA, { ...hostB, status: "error" }];
   sidebar.update(props);
@@ -748,6 +765,96 @@ test("the sidebar host selector scopes project trees, session groups and General
   assert.equal(elements("HostFilter")[0].props.selectedHostId, null);
   assert.equal(props.active, active);
   assert.deepEqual(writes, []);
+});
+
+test("another host's ready team records shape its rows, and its team opens through that host's installation", () => {
+  const { react, mount } = createReact({ runEffects: true });
+  const ref = (hostId: string, id: string) => ({ hostId, id, key: `${hostId}:${id}` });
+  const project = (hostId: string) => ({ ...ref(hostId, "project"), rootPath: "/repo", displayName: "Repo" });
+  const [pa, pb] = [project("a"), project("b")];
+  const workspace = (pr: typeof pa, id: string) => ({ ref: ref(pr.hostId, id), project: pr, directory: "/repo", projectRootPath: "/repo" });
+  // Same ids on both hosts: only b's team owns b's rows.
+  const workspaces = [workspace(pa, "w-lead"), workspace(pa, "w-ended"), workspace(pb, "w-lead"), workspace(pb, "w-ended")];
+  const agent = (ws: (typeof workspaces)[number], id: string) => ({ ref: ref(ws.ref.hostId, id), workspace: ws.ref, parentAgent: null, cwd: "/repo", background: false });
+  const agents = [agent(workspaces[0], "lead"), agent(workspaces[2], "lead")];
+  const ai = { providerId: "fixture", modelId: null, thinkingOptionId: null, modeId: null };
+  const time = "2026-12-18T00:00:00.000Z";
+  const draft = (id: string, workspaceId: string) => createTeamDraft({
+    id, hostId: "b", projectId: "project", workspaceId, createdAt: time,
+    composition: { name: id, goal: "Work", plannerAi: ai, leaderAi: ai, leaderInstructions: "",
+      limits: { concurrentMembers: 5, totalMembers: 20, delegationDepth: 3 }, roles: [] },
+  });
+  const active = { ...draft("active", "w-lead"), status: "active" as const,
+    leader: { id: "leader", agentId: "lead", workspaceId: "w-lead", ai, status: "idle" as const, createdAt: time } };
+  const ended = { ...draft("ended", "w-ended"), status: "closed" as const, workspaceOwnership: "dedicated" as const, closedAt: time };
+  const hostA = { serverId: "a", label: "A", status: "online" };
+  const hostB = { serverId: "b", label: "B", status: "online" };
+  let teamHosts = [{ hostId: "a", label: "A", status: "ready", records: [] }, { hostId: "b", label: "B", status: "ready", records: [active, ended] }];
+  const opened: unknown[] = [];
+  const query = <T,>(rows: T[], opts: { where?: (row: T) => boolean; groupBy?: (row: T) => string | string[] } = {}) => {
+    const visible = opts.where ? rows.filter(opts.where) : rows;
+    const toRef = (row: T) => (row as { ref?: unknown }).ref ?? row;
+    if (!opts.groupBy) return visible.map(toRef);
+    const groups = new Map<string, unknown[]>();
+    for (const row of visible) {
+      const keys: unknown = opts.groupBy(row);
+      for (const key of Array.isArray(keys) ? keys : [keys]) groups.set(key, [...(groups.get(key) ?? []), toRef(row)]);
+    }
+    return [...groups].map(([key, items]) => ({ key, items }));
+  };
+  const order = { saved: [], nodes: {}, groups: [], projectGroups: [], projectNames: {}, hidden: [], save() {}, saveNodes() {}, saveGroups() {} };
+  const { NestedSidebar } = loadClient("client/nested-sidebar.tsx", [], {
+    react,
+    modules: {
+      "react-native": { ...Object.fromEntries(["View", "ScrollView", "Text", "Pressable"].map((name) => [name, name])),
+        PanResponder: { create: () => ({ panHandlers: {} }) } },
+      "@getpaseo/plugin/client": stubModule({
+        useHosts: () => [hostA, hostB],
+        useProjects: (opts: never) => query([pa, pb], opts),
+        useWorkspaces: (opts: never) => query(workspaces, opts),
+        useAgents: (opts: never) => query(agents, opts),
+        useSettings: () => ({ status: "ready", values: {} }),
+        useTranslation: () => ({ t: (key: string) => key }),
+      }),
+      "./collapsed-store": stubModule({ useCollapsed: () => [new Set(), () => {}], useExpanded: () => new Set() }),
+      "./own-host": { useOwnHost: () => "a" },
+      "./sidebar-directory": { useSidebarDirectory: () => ({ hasAgent: () => true, hasWorkspace: () => true }) },
+      "./team/host-routes": stubModule({
+        useTeamHosts: () => teamHosts,
+        getTeamRoute: (hostId: string) => ({ open: (params: unknown) => opened.push([hostId, params]) }),
+      }),
+      "./look": stubModule({ palette: () => ({}) }),
+      "./worktrees": { useWorktrees: () => new Map() },
+      "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
+      "./project-order": stubModule({ useProjectOrder: () => order }),
+      "../shared/tree": sidebarTree,
+      "../shared/project-order": projectOrder,
+      "../shared/project-groups": projectGroups,
+      "../shared/session-groups": sessionGroups,
+      "../shared/team/view": teamView,
+      "../shared/sidebar/settings-logic": sidebarSettingsLogic,
+      "./team/sidebar-logic": teamSidebarLogic,
+      "./sidebar-visibility": sidebarVisibility,
+      "./collapse-logic": sidebarCollapse,
+      "./subagent-rows-logic": sidebarSubagents,
+    },
+  });
+  const props = { active: {}, theme: { colors: {} }, layout: { compact: false }, navigation: {} };
+  const sidebar = mount(NestedSidebar, props);
+  const ctx = () => findAll(sidebar.tree(), (el) => typeName(el) === "ProjectBlock")[0].props.ctx;
+  const node = (key: string) => ({ kind: "workspace", key, agentKey: null, ownsWorkspace: true, children: [] });
+  assert.equal(ctx().hideTeamRow(node("b:w-ended")), true, "b's ended dedicated workspace is no stray row");
+  assert.equal(ctx().hideTeamRow(node("a:w-ended")), false, "the same id on a is a plain workspace");
+  assert.equal(ctx().teams.byAgent("b", "lead")?.team.id, "active");
+  assert.equal(ctx().teams.byAgent("a", "lead"), undefined);
+  ctx().openTeam(active)();
+  assert.deepEqual(plain(opened), [["b", { hostId: "b", projectId: "project", workspaceId: "w-lead", teamId: "active" }]]);
+  // Not ready (loading, reconnecting, not installed): nothing is borrowed from a stale snapshot.
+  teamHosts = [teamHosts[0], { ...teamHosts[1], status: "loading", records: [] }];
+  sidebar.update(props);
+  assert.equal(ctx().openTeam(active), undefined);
+  assert.equal(ctx().hideTeamRow(node("b:w-ended")), false);
+  assert.equal(ctx().teams.byAgent("b", "lead"), undefined);
 });
 
 test("list options contains the current bulk fold action and keeps preferences available without parent rows", () => {

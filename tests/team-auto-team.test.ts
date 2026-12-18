@@ -89,11 +89,12 @@ test("directory queries only selected hosts and never assigns local subagent wor
     labels: {}, metadata: {}, background: false, backgroundWork: { count: 0 }, attentionReason: null,
     parentAgent: id === "child" ? { hostId, id: "root" } : null, parentAgentId: id === "child" ? "root" : null,
   })));
+  const live = new Set(["root", "child"]);
   const { useDirectoryAutoTeams } = loadClient<typeof import("../client/team/use-auto-teams")>("client/team/use-auto-teams.ts", [], {
     modules: {
       "@getpaseo/plugin/client": { useAgents: ({ hosts, groupBy }: { hosts: string[]; groupBy: (a: typeof sessions[number]) => string }) =>
         sessions.filter(a => hosts.includes(a.hostId)).map(a => ({ key: groupBy(a) })) },
-      "../host-attention-feed": { useHostAttentionStates: () => new Map([["remote", { status: "ready",
+      "../host-attention-feed": { useHostAttentionStates: () => new Map([["remote", { status: "ready", ids: live,
         agents: new Map([["child", { requests: ["pending"], reply: false, finished: false }]]) }]]) },
       "./directory-subagents": { useRemoteSubagents: () => () => new Map() },
       "../subagent-feed": { useExistingSubagents: () => new Map([["root", { runningTotal: 2 }]]) },
@@ -111,6 +112,9 @@ test("directory queries only selected hosts and never assigns local subagent wor
   assert.deepEqual(teams("host"), [own]);
   assert.deepEqual(teams("remote"), [remote]);
   assert.deepEqual(teams(), []);
+  live.delete("child");
+  assert.deepEqual(teams("host", "remote"), [own], "a stale child must not keep the remote auto-team visible");
+  live.add("child");
   assert.deepEqual(teams("host", "remote"), [own, remote]);
 });
 
