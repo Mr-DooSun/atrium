@@ -4,6 +4,7 @@ import { createReact, findAll, loadClient, stubModule, typeName } from "./helper
 import * as collapse from "../client/collapse-logic.ts";
 import { projectOrderKey } from "../shared/project-order.ts";
 
+import * as archive from "../shared/team/archive-rpc.ts";
 import * as tree from "../shared/tree.ts";
 import * as projectOrder from "../shared/project-order.ts";
 import * as projectGroups from "../shared/project-groups.ts";
@@ -59,45 +60,49 @@ function sdkQuery<T extends { ref: Ref }>(rows: T[], options: Query<T> = {}) {
 function host(hostId: string) {
   const project = { ...ref("project", hostId, "project"), ref: ref("project", hostId, "project"), rootPath: "/repos/demo" };
   const workspace = { ...ref("workspace", hostId, "workspace"), ref: ref("workspace", hostId, "workspace"), directory: project.rootPath,
-    projectRootPath: project.rootPath, project: project.ref };
+    projectRootPath: project.rootPath, project: project.ref, kind: "worktree", status: "done", indicator: "done" };
   const agents = ["parent", "child"].map(id => ({
     ...ref("agent", hostId, id), ref: ref("agent", hostId, id), cwd: workspace.directory, workspace: workspace.ref,
     workspaceId: workspace.id, parentAgent: id === "child" ? ref("agent", hostId, "parent") : null,
     pendingPermissions: [], status: "idle",
   }));
   type Observer = { snapshot(value: unknown): void; update(value: unknown): void };
+  const history = new Set<Observer>();
   const listeners = { agents: new Set<Observer>(), workspaces: new Set<Observer>() };
   const archived = new Set<string>();
   const failNext = new Set<keyof typeof listeners>();
   const directory = (kind: keyof typeof listeners) => ({
-    list: async ({ signal, subscribe }: { signal?: AbortSignal; subscribe?: object } = {}) => {
+    list: async ({ signal, subscribe, filter }: { signal?: AbortSignal; subscribe?: object; filter?: { includeArchived?: boolean } } = {}) => {
+      const all = filter?.includeArchived;
+      const live = all ? history : listeners[kind];
       if (failNext.delete(kind)) throw new Error("Fixture directory request failed");
       const entries = kind === "agents"
-        ? agents.filter(agent => !archived.has(agent.id)).map(agent => ({ agent }))
+        ? agents.filter(agent => all || !archived.has(agent.id)).map(agent => ({ agent: { ...agent, archivedAt: archived.has(agent.id) ? "today" : null } }))
         : archived.has(workspace.id) ? [] : [workspace];
       const page = { entries, pageInfo: { hasMore: false, nextCursor: null } };
       if (!subscribe) return page;
       let held: Observer | undefined;
-      const release = () => { if (held) listeners[kind].delete(held); };
+      const release = () => { if (held) live.delete(held); };
       return { ...page, subscription: {
         release: async () => release(),
         subscribe(observer: Observer) {
           held = observer;
-          listeners[kind].add(observer);
+          live.add(observer);
           signal?.addEventListener("abort", release, { once: true });
           observer.snapshot(page);
-          return () => listeners[kind].delete(observer);
+          return () => live.delete(observer);
         },
       } };
     },
   });
   return {
-    hostId, project, workspace, agents, listeners, failNext,
+    hostId, project, workspace, agents, listeners, failNext, history,
     api: { agents: directory("agents"), workspaces: directory("workspaces") },
     publish(id: string, archivedNow: boolean) {
       if (archivedNow) archived.add(id);
       else archived.delete(id);
       const agent = agents.find(agent => agent.id === id);
+      if (agent) for (const observer of history) observer.update({ type: "agent_update", payload: { kind: "upsert", agent: { ...agent, archivedAt: archivedNow ? "today" : null } } });
       const payload = agent
         ? archivedNow ? { kind: "remove", agentId: id } : { kind: "upsert", agent }
         : archivedNow ? { kind: "remove", id } : { kind: "upsert", workspace };
@@ -133,6 +138,7 @@ function sidebar(own: string, configured: ReturnType<typeof host>[]) {
     "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
     "./project-order": stubModule({ useProjectOrder: () => ({ saved: [], nodes: {}, groups: [], projectGroups: [], projectNames: {}, hidden: [] }) }),
     "./team/host-routes": stubModule({ useTeamHosts: () => [] }),
+    "../shared/team/archive-rpc": archive,
     "../shared/tree": tree, "../shared/project-order": projectOrder, "../shared/project-groups": projectGroups,
     "../shared/session-groups": sessionGroups, "../shared/team/view": teamView, "../shared/sidebar/settings-logic": settings,
     "./team/sidebar-logic": teamSidebar, "./sidebar-visibility": visibility, "./collapse-logic": collapse, "./subagent-rows-logic": subagents,
@@ -145,6 +151,14 @@ function sidebar(own: string, configured: ReturnType<typeof host>[]) {
   const props = { active: {}, layout: { compact: false }, theme: { colors: {} }, navigation: {} };
   const mounted = mount(NestedSidebar, props);
   return {
+    completed() {
+      return findAll(mounted.tree(), el => typeName(el) === "CompletedWorkspaces")
+        .flatMap(el => el.props.refs.map((r: Ref) => r.key)).sort();
+    },
+    terminals(id: string, keys: string[] | null) {
+      const observer = findAll(mounted.tree(), el => typeName(el) === "WorkspaceTerminalObserver" && el.props.hostId === id)[0];
+      observer?.props.onChange(id, keys ? new Set(keys) : null);
+    },
     rows() {
       const keys: string[] = [];
       function visit(node: tree.TreeNode) {
@@ -216,4 +230,56 @@ test("a failed directory refresh preserves visible SDK rows and a retry ignores 
   assert.ok(!app.rows().includes(child.key));
   a.publish(child.id, false);
   assert.deepEqual(app.rows(), before);
+});
+
+test("archiving only sessions leaves the worktree in Completed until a restore, including after reconnect", async t => {
+  const a = host("A"), b = host("B");
+  const apps = [sidebar("A", [a, b]), sidebar("B", [b, a])];
+  t.after(() => {
+    apps.forEach(app => app.unmount());
+    assert.equal(a.history.size + b.history.size, 0);
+  });
+  await flush();
+  for (const app of apps) app.terminals("A", []);
+  a.publish("child", true);
+  for (const app of apps) assert.ok(app.rows().includes(a.workspace.key), "a sibling still owns it");
+  a.publish("parent", true);
+  await flush();
+  for (const app of apps) {
+    assert.ok(!app.rows().includes(a.workspace.key), "the old workspace title must not impersonate an active session");
+    assert.deepEqual(app.completed(), [a.workspace.key]);
+    assert.ok(app.rows().includes(b.workspace.key));
+    app.terminals("A", ["workspace"]);
+    assert.ok(app.rows().includes(a.workspace.key), "live terminal");
+    app.terminals("A", null);
+    assert.ok(app.rows().includes(a.workspace.key), "terminal visibility unknown");
+    app.terminals("A", []);
+  }
+  apps[1].connect([b]);
+  assert.deepEqual(apps[1].completed(), []);
+  apps[1].connect([a, b]);
+  await flush();
+  apps[1].terminals("A", []);
+  assert.deepEqual(apps[1].completed(), [a.workspace.key]);
+  a.publish("parent", false);
+  for (const app of apps) {
+    assert.deepEqual(app.completed(), []);
+    assert.ok(app.rows().includes(a.workspace.key));
+  }
+});
+
+test("new, pinned, busy and team worktrees stay in the active list", async t => {
+  const empty = host("empty"), pinned = host("pinned"), busy = host("busy"), team = host("team");
+  empty.agents.splice(0);
+  Object.assign(pinned.workspace, { pinnedAt: "today" });
+  busy.workspace.indicator = "running";
+  Object.assign(team.workspace, { labels: { "atrium.team-id": "team" } });
+  const hosts = [empty, pinned, busy, team];
+  for (const h of hosts) for (const agent of h.agents) h.publish(agent.id, true);
+  const app = sidebar("empty", hosts);
+  t.after(() => app.unmount());
+  await flush();
+  for (const h of hosts) app.terminals(h.hostId, []);
+  assert.deepEqual(app.completed(), []);
+  assert.deepEqual(app.rows(), hosts.map(h => h.workspace.key).sort());
 });

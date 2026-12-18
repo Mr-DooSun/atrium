@@ -27,7 +27,8 @@ import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBuck
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
 import { HostFilter } from "./host-filter";
-import { useHostAttentionStates } from "./host-attention-feed";
+import { CompletedWorkspaces, WorkspaceTerminalObserver } from "./completed-worktrees";
+import { useHostAttentionStates, useWorktreeHistory } from "./host-attention-feed";
 import { summarizeHostAttention } from "./host-attention";
 import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
 import { isChatFolder } from "../shared/chat/folder";
@@ -298,12 +299,57 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Paseo's rows can outlive a session archived on another host or client; each online host's own
   // directory, once complete, has the last word on which of its sessions and workspaces exist.
   const directory = useSidebarDirectory();
-  const inTree = useCallback(
-    (w: PluginWorkspaceSnapshot) =>
-      visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isChatFolder(w.projectRootPath, chatDir),
-    [chatDir, directory],
-  );
+  const teamHosts = useTeamHosts();
+  // Own-host team records partition the presentation without changing actual parent links.
+  const ownHost = useOwnHost();
+  const [teamSnapshot, setTeamSnapshot] = useState<TeamSidebarSnapshot>(() => ({ hostId: ownHost, generation: 0, records: [] }));
+  // Reset before committing a render for a different host, including A → offline → A.
+  const currentTeamSnapshot = resetTeamSidebarHost(teamSnapshot, ownHost);
+  if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
+  const teamGeneration = currentTeamSnapshot.generation;
+  const setTeams = useCallback((records: readonly TeamRecord[]) =>
+    setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
+  // Other hosts' teams come from their own Atrium installation (a ready, verified registry
+  // source), so their sessions read the same here as in that host's own sidebar: grouped in their
+  // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
+  const teamRecords = useMemo(() => {
+    const own = currentTeamSnapshot.hostId;
+    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== own)
+      .flatMap(host => host.records.filter(team => team.hostId === host.hostId));
+    return remote.length ? [...currentTeamSnapshot.records, ...remote] : currentTeamSnapshot.records;
+  }, [currentTeamSnapshot, teamHosts]);
+  const teamViews = useMemo(() => indexSidebarTeamViews(teamRecords), [teamRecords]);
+
   const liveAgent = useCallback((a: PluginAgentSnapshot) => visibleAgent(a) && directory.hasAgent(a.ref), [directory]);
+  const byWorkspace = useAgents({ where: liveAgent, groupBy: (a) => a.workspace.key });
+  const occupied = useMemo(() => new Set(byWorkspace.map(group => group.key)), [byWorkspace]);
+  const projectWorkspace = useCallback((w: PluginWorkspaceSnapshot) =>
+    visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isChatFolder(w.projectRootPath, chatDir), [chatDir, directory]);
+  const worktreeHosts = useWorkspaces({
+    where: w => w.kind === "worktree" && projectWorkspace(w), groupBy: w => w.hostId,
+  });
+  const history = useWorktreeHistory(worktreeHosts.map(group => group.key));
+  const [terminals, setTerminals] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const onTerminals = useCallback((hostId: string, ids: ReadonlySet<string> | null) => {
+    setTerminals(current => {
+      const next = new Map(current);
+      if (ids) next.set(hostId, ids);
+      else next.delete(hostId);
+      return next;
+    });
+  }, []);
+  // Archiving from another client can leave an active worktree with the last
+  // session's title. Exclude it before tree building, including manual groups.
+  const completed = useWorkspaces({
+    where: w => w.kind === "worktree" && projectWorkspace(w) && !w.pinnedAt &&
+      w.status === "done" && w.indicator === "done" && !occupied.has(w.ref.key) &&
+      !hasTeamOwnershipHint(w) && !teamViews.inWorkspace(w.hostId, w.id).length &&
+      terminals.get(w.hostId)?.has(w.id) === false && history.get(w.hostId)?.ids?.has(w.id) === true,
+    orderBy: ["createdAt", "desc"], groupBy: w => w.project.key,
+  });
+  const completedKeys = useMemo(() => new Set(completed.flatMap(group => group.items.map(r => r.key))), [completed]);
+  const inTree = useCallback((w: PluginWorkspaceSnapshot) => projectWorkspace(w) && !completedKeys.has(w.ref.key),
+    [projectWorkspace, completedKeys]);
   // Agents only reach the tree through their workspace, so filtering workspaces is enough.
   // Ordered lists, then the same entities grouped by each relation the tree needs.
   const workspaceOrder = useWorkspaces({ where: inTree, orderBy: ["createdAt", "desc"] });
@@ -313,7 +359,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     where: inTree,
     groupBy: (w) => w.parentAgent?.key ?? ROOT,
   });
-  const byWorkspace = useAgents({ where: liveAgent, groupBy: (a) => a.workspace.key });
   const byParent = useAgents({ where: liveAgent, groupBy: (a) => a.parentAgent?.key ?? ROOT });
   // Every project, empty ones included: a project whose sessions are all archived keeps its block.
   const projects = useProjects({
@@ -422,7 +467,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // With one host every project is on it, so it goes unsaid. With more, the list is split into a
   // section per host, in the app's host order, so every session sits under its host's name.
   const hostSections = hosts.length > 1;
-  const teamHosts = useTeamHosts();
   const hostAttention = useMemo(() => summarizeHostAttention(hosts, agentStates, teamHosts), [hosts, agentStates, teamHosts]);
   const [hostSelection, setHostSelection] = useState<string | null>(getSidebarTeamHost);
   const selectHost = useCallback((hostId: string | null) => {
@@ -459,6 +503,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [allBlocks, savedOrder, rootOf],
   );
   const hiddenProjects = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
+  const completedRows = useMemo(() => visibleProjectBlocks(
+    completed.map(group => ({ projectKey: group.key, items: group.items })), projectRefs, hiddenProjects,
+  ).flatMap(group => group.items).filter(ref => !selectedHostId || ref.hostId === selectedHostId),
+  [completed, projectRefs, hiddenProjects, selectedHostId]);
   const blocks = useMemo(() => {
     const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenProjects);
     // A hand-set order, when there is one, wins over recent work, for projects and the sessions
@@ -471,26 +519,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     // Hosts in the app's order, a host it no longer lists last; projects keep their order inside.
     return sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId));
   }, [allBlocks, projectRefs, hiddenProjects, savedOrder, rootOf, rootGroup, nodeOrders, hostSections, hosts, hostOf]);
-
-  // Own-host team records partition the presentation without changing actual parent links.
-  const ownHost = useOwnHost();
-  const [teamSnapshot, setTeamSnapshot] = useState<TeamSidebarSnapshot>(() => ({ hostId: ownHost, generation: 0, records: [] }));
-  // Reset before committing a render for a different host, including A → offline → A.
-  const currentTeamSnapshot = resetTeamSidebarHost(teamSnapshot, ownHost);
-  if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
-  const teamGeneration = currentTeamSnapshot.generation;
-  const setTeams = useCallback((records: readonly TeamRecord[]) =>
-    setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
-  // Other hosts' teams come from their own Atrium installation (a ready, verified registry
-  // source), so their sessions read the same here as in that host's own sidebar: grouped in their
-  // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
-  const teamRecords = useMemo(() => {
-    const own = currentTeamSnapshot.hostId;
-    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== own)
-      .flatMap(host => host.records.filter(team => team.hostId === host.hostId));
-    return remote.length ? [...currentTeamSnapshot.records, ...remote] : currentTeamSnapshot.records;
-  }, [currentTeamSnapshot, teamHosts]);
-  const teamViews = useMemo(() => indexSidebarTeamViews(teamRecords), [teamRecords]);
 
   const projectTeamCreations = useMemo(() => indexProjectTeamCreations(teamRecords), [teamRecords]);
 
@@ -1209,6 +1237,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         overflow: "hidden",
       }}
     >
+    {worktreeHosts.map(({ key }) => <WorkspaceTerminalObserver key={key} hostId={key} onChange={onTerminals} />)}
     {hostSections || !reordering ? (
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingHorizontal: SPACE.xs }}>
         {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} p={p} /> : null}
@@ -1294,6 +1323,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
           </Fragment>
         );
       })}
+      {!reordering && <CompletedWorkspaces refs={completedRows} view={view} p={p} hostLabel={hostLabel} />}
     </ScrollView>
     </View>
     </View>
@@ -2523,7 +2553,10 @@ function WorkspaceRow({
   });
   const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
-  const canArchive = !!target && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
+  // Remote folder removal has no session to confirm. Keep the safety check in
+  // useArchive too, in case a row changes while its menu is open.
+  const remoteEmptyWorktree = !rootAgent && ws.kind === "worktree" && reference.hostId !== ownHost;
+  const canArchive = !!target && !remoteEmptyWorktree && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,

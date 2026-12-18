@@ -21,12 +21,13 @@ function sameAttention(previous: AgentAttention | undefined, next: AgentAttentio
     previous.requests.length === next.requests.length && previous.requests.every((id, i) => id === next.requests[i]);
 }
 
-type Kind = "agents" | "workspaces";
+type Kind = "agents" | "workspaces" | "history";
 type WorkspacePage = Awaited<ReturnType<ReturnType<typeof getPaseoClient>["workspaces"]["list"]>>;
 type Page = Snapshot | WorkspacePage;
 type WorkspaceName = { title: string | null; name: string };
 export type DirectoryState = AgentAttentionState & { names?: ReadonlyMap<string, WorkspaceName> };
-type Change = { id: string; present: boolean; attention?: AgentAttention; name?: WorkspaceName };
+type Placement = { workspaceId: string; archived: boolean };
+type Change = { id: string; placement?: Placement; present: boolean; attention?: AgentAttention; name?: WorkspaceName };
 
 function workspaceChange(workspace: WorkspacePage["entries"][number]): Change {
   const { id, title, name, archivingAt, background, internal } = workspace;
@@ -36,6 +37,23 @@ function workspaceChange(workspace: WorkspacePage["entries"][number]): Change {
 
 function agentChange(agent: Agent): Change {
   return { id: agent.id, present: !agent.archivedAt && !agent.internal && !agent.background, attention: attentionOf(agent) };
+}
+
+// A workspace can survive an archive initiated outside this sidebar. Keep only the
+// host-local session placements, never titles, messages or a second copy of the snapshots.
+function historyChange(agent: Agent): Change {
+  const archived = !!agent.archivedAt;
+  const placement = agent.workspaceId && (!archived || (!agent.internal && !agent.background))
+    ? { workspaceId: agent.workspaceId, archived } : undefined;
+  return { id: agent.id, present: !!placement, placement };
+}
+
+function completedIds(placements: ReadonlyMap<string, Placement>) {
+  const history = new Set<string>();
+  const active = new Set<string>();
+  for (const { workspaceId, archived } of placements.values()) (archived ? history : active).add(workspaceId);
+  for (const id of active) history.delete(id);
+  return history;
 }
 
 function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryState) => void) {
@@ -57,6 +75,7 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
     let ids: Set<string> | undefined;
     let attention = new Map<string, AgentAttention>();
     let names = new Map<string, WorkspaceName>();
+    const placements = new Map<string, Placement>();
     let generation: string | undefined;
     let floor = 0;
     const sequences = new Map<string, number>();
@@ -74,6 +93,15 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
         return;
       }
       const { id, present } = change;
+      if (kind === "history") {
+        const previous = placements.get(id);
+        if (previous?.workspaceId === change.placement?.workspaceId && previous?.archived === change.placement?.archived) return;
+        if (change.placement) placements.set(id, change.placement);
+        else placements.delete(id);
+        ids = completedIds(placements);
+        onChange({ status: "ready", agents: attention, ids });
+        return;
+      }
       const previous = names.get(id);
       const renamed = previous?.title !== change.name?.title || previous?.name !== change.name?.name;
       const markChanged = !sameAttention(attention.get(id), change.attention);
@@ -103,9 +131,13 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
       // Without sync the daemon sends unversioned events. An empty cursor asks for
       // a complete snapshot on every (re)connect, followed by versioned changes.
       const options = { page: { limit: 200 }, sync: {}, subscribe: {}, signal };
-      const { subscription } = kind === "agents"
-        ? await api.agents.list({ ...options, scope: "active" })
-        : await api.workspaces.list(options);
+      // Filtered history cannot use the active directory's sync cursor.
+      const history = { filter: { includeArchived: true, includeBackground: true }, includeBackground: true, signal };
+      const { subscription } = kind === "history"
+        ? await api.agents.list({ ...history, page: options.page, subscribe: {} })
+        : kind === "agents"
+          ? await api.agents.list({ ...options, scope: "active" })
+          : await api.workspaces.list(options);
       if (signal.aborted) {
         await subscription.release();
         return;
@@ -130,9 +162,10 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
         update(message) {
           if (signal.aborted) return;
           let change: Change;
-          if (message.type === "agent_update" && kind === "agents") {
+          if (message.type === "agent_update" && kind !== "workspaces") {
             const u = message.payload;
-            change = u.kind === "upsert" ? agentChange(u.agent) : { id: u.agentId, present: false };
+            change = u.kind === "remove" ? { id: u.agentId, present: false }
+              : kind === "history" ? historyChange(u.agent) : agentChange(u.agent);
           } else if (message.type === "workspace_update" && kind === "workspaces") {
             const u = message.payload;
             change = u.kind === "upsert" ? workspaceChange(u.workspace) : { id: u.id, present: false };
@@ -154,7 +187,13 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
         const next = new Set<string>();
         const marks = new Map<string, AgentAttention>();
         const titles = new Map<string, WorkspaceName>();
-        function apply({ id, present, attention, name }: Change) {
+        placements.clear();
+        function apply({ id, present, attention, name, placement }: Change) {
+          if (kind === "history") {
+            if (placement) placements.set(id, placement);
+            else placements.delete(id);
+            return;
+          }
           if (name) titles.set(id, name);
           else titles.delete(id);
           if (present) next.add(id);
@@ -166,23 +205,25 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
         let page = first;
         while (!signal.aborted && current === version) {
           for (const entry of page.entries) {
-            if ("agent" in entry) apply(agentChange(entry.agent));
+            if ("agent" in entry) apply(kind === "history" ? historyChange(entry.agent) : agentChange(entry.agent));
             else apply(workspaceChange(entry));
           }
           if (!page.pageInfo.hasMore) {
             for (const change of pending) apply(change);
             pending = [];
-            ids = next;
+            ids = kind === "history" ? completedIds(placements) : next;
             attention = marks;
             names = titles;
-            onChange({ status: "ready", agents: marks, ids: next, names });
+            onChange({ status: "ready", agents: marks, ids, names });
             return;
           }
           const cursor = page.pageInfo.nextCursor;
           if (!cursor || cursors.has(cursor)) throw new Error("Invalid directory cursor");
           cursors.add(cursor);
           const options = { page: { limit: 200, cursor }, signal };
-          page = kind === "agents" ? await api.agents.list({ ...options, scope: "active" }) : await api.workspaces.list(options);
+          page = kind === "history" ? await api.agents.list({ ...history, page: options.page })
+            : kind === "agents" ? await api.agents.list({ ...options, scope: "active" })
+            : await api.workspaces.list(options);
         }
       }
     } catch {
@@ -202,10 +243,11 @@ type HostObservation = {
   refresh: () => void;
 };
 
-const observations = { agents: new Map<string, HostObservation>(), workspaces: new Map<string, HostObservation>() };
+const observations = { history: new Map<string, HostObservation>(), agents: new Map<string, HostObservation>(), workspaces: new Map<string, HostObservation>() };
 
 export function refreshHostDirectories(hostId: string) {
   observations.agents.get(hostId)?.refresh();
+  observations.history.get(hostId)?.refresh();
   observations.workspaces.get(hostId)?.refresh();
 }
 
@@ -238,6 +280,10 @@ function retainHost(hostId: string, kind: Kind, listener: Listener): () => void 
 /** Consumers pass online host IDs. Overlapping selections share one owned subscription per host. */
 export function useHostAttentionStates(hostIds: readonly string[]) {
   return useDirectoryStates(hostIds, "agents");
+}
+
+export function useWorktreeHistory(hostIds: readonly string[]) {
+  return useDirectoryStates(hostIds, "history");
 }
 
 export function useWorkspaceStates(hostIds: readonly string[]) {

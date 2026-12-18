@@ -22,6 +22,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Move retained, idle worktrees into Completed workspaces after their last session is archived on another device. Restoring a session brings the row back without removing the folder.
 - Keep folded rows and open panes when the sidebar switches between Atrium installations. Distinguish hosts with the same display name.
 - Let a sidebar session drop onto a Panes screen from another installation. Exclude archived sessions from family suggestions.
 - Reconcile sessions, General chats and workspace titles with the host that owns them after an archive, restore, rename or reconnect.
