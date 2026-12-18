@@ -24,6 +24,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Hide the Start chat prompt when the project already shows team sessions or a team creation in progress.
 - Allow archiving a verified empty local checkout or folder on another host. Previously, the missing session alone caused a team management warning. Archiving keeps the source folder and its files.
+- Allow archiving an idle agent team session on another host. Previously it always failed with "Archive unavailable. Check team management and try again." The dialog now says it is a team session on another host, and that host's team records it as archived. Busy sessions are still refused, and a whole team on another host is closed from Atrium on that host.
+- Archive the workspaces a session on another host leaves empty, after checking again that each has no live or busy session. Previously they stayed behind and showed as ghost sessions on mobile.
 
 ## [0.40.0] - 2026-12-16
 

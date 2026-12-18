@@ -6,7 +6,7 @@ import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { useOwnHost } from "./own-host";
-import { checkRemoteArchive } from "./team/remote-archive";
+import { checkRemoteArchive, checkRemoteEmptied } from "./team/remote-archive";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
   "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
@@ -44,6 +44,8 @@ export interface ArchiveState {
   /** Blocked only until the user agrees to archive those sessions too. */
   consent?: boolean;
   remoteOrdinary?: boolean;
+  /** The remote archive offered is of an idle team session; the dialog says what that means. */
+  remoteTeam?: boolean;
   previewPending?: boolean;
   error?: string | null;
   confirmHidden?: boolean;
@@ -94,6 +96,7 @@ export function useArchive(
   // The only block the user can resolve here: agree to archive those sessions along.
   const consent = plan?.blockedReason === "foreign-descendants" && extraIds.length > 0;
   const [remoteOrdinary, setRemoteOrdinary] = useState(false);
+  const [remoteTeam, setRemoteTeam] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
@@ -103,7 +106,7 @@ export function useArchive(
     target.kind === "workspace" && [target.rootAgent?.id, target.worktree, target.hasChanges, emptyLocal]]) : "";
   const unavailable = t("workspaceBarCheckFailed");
   const remoteError = useCallback((reason: Awaited<ReturnType<typeof checkRemoteArchive>>) =>
-    reason === "team" ? tt("archiveUnavailable") : reason === "busy" ? tt("archiveBlockedBusy") : unavailable, [tt, unavailable]);
+    reason === "busy" ? tt("archiveBlockedBusy") : unavailable, [tt, unavailable]);
   const currentKey = useRef(key);
   currentKey.current = key;
   const previewKey = useRef("");
@@ -112,11 +115,13 @@ export function useArchive(
     if (!scope || inFlight.current) return;
     const attempt = ++generation.current;
     previewKey.current = key;
-    setConfirming(true); setPlan(null); setRemoteOrdinary(false); setError(null);
+    setConfirming(true); setPlan(null); setRemoteOrdinary(false); setRemoteTeam(false); setError(null);
     setPreviewPending(false);
     if (ownHost !== scope.hostId) {
-      if (!ownHost || (emptyWorkspace && !emptyLocal) || evidence || scope.kind === "team") {
-        setError(evidence || scope.kind === "team" ? tt("archiveUnavailable")
+      // Team sessions on another host can still be archived (see checkRemoteArchive); only a
+      // whole team has to be closed by the Atrium on its own host.
+      if (!ownHost || (emptyWorkspace && !emptyLocal) || scope.kind === "team") {
+        setError(ownHost && scope.kind === "team" ? tt("archiveRemoteTeamHost")
           : ownHost && emptyWorkspace && target.worktree ? t("workspaceBarRemoteWorktree") : unavailable);
         return;
       }
@@ -125,7 +130,7 @@ export function useArchive(
       if (attempt !== generation.current) return;
       setPreviewPending(false);
       if (key !== currentKey.current) return;
-      if (result === "ordinary") setRemoteOrdinary(true);
+      if (result === "ordinary" || result === "team") { setRemoteOrdinary(true); setRemoteTeam(result === "team" || evidence); }
       else setError(remoteError(result));
       return;
     }
@@ -144,7 +149,7 @@ export function useArchive(
   const cancel = () => {
     if (inFlight.current) return;
     generation.current++;
-    setConfirming(false); setPreviewPending(false); setPlan(null); setRemoteOrdinary(false); setError(null);
+    setConfirming(false); setPreviewPending(false); setPlan(null); setRemoteOrdinary(false); setRemoteTeam(false); setError(null);
   };
 
   const confirm = useCallback(async () => {
@@ -186,15 +191,17 @@ export function useArchive(
           return;
         }
       } else {
-        const result = evidence ? "team" : !remoteOrdinary || !ownHost || ownHost === scope.hostId
+        const result = !remoteOrdinary || !ownHost || ownHost === scope.hostId
           ? "unavailable" : await checkRemoteArchive(scope, emptyLocal);
-        if (result !== "ordinary") {
-          setError(remoteError(result)); setRemoteOrdinary(false); return;
+        if (result !== "ordinary" && result !== "team") {
+          setError(remoteError(result)); setRemoteOrdinary(false); setRemoteTeam(false); return;
         }
+        // Found to be team-owned only now: show what that means and let the user confirm again.
+        if ((result === "team" || evidence) && !remoteTeam) { setRemoteTeam(true); return; }
       }
       if (target.kind === "team") return;
       if (key !== currentKey.current) {
-        setError(unavailable); setPlan(null); setRemoteOrdinary(false); return;
+        setError(unavailable); setPlan(null); setRemoteOrdinary(false); setRemoteTeam(false); return;
       }
       ordinaryStarted = true;
       if (agent) {
@@ -211,8 +218,10 @@ export function useArchive(
       // archived here, so a failure on one of these is reported apart and the rest still go.
       let failed = 0;
       for (const ref of target.emptied.refs) {
-        if (ownHost !== ref.hostId) { failed++; continue; }
-        if (ownHost === ref.hostId) {
+        if (ownHost !== ref.hostId) {
+          // Another host: the team RPC cannot reach it, so a fresh read must show it empty and idle.
+          if (!ownHost || !await checkRemoteEmptied(ref.hostId, ref.id)) { failed++; continue; }
+        } else {
           try {
             const extra = { hostId: ref.hostId, kind: "workspace" as const, id: ref.id };
             const check = await preview(extra);
@@ -234,12 +243,12 @@ export function useArchive(
       if (ordinaryStarted) setConfirming(false);
     }
     if (archived && project) openProject(project);
-  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, consent, extraIds, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError]);
+  }, [paseo, target, scope, project, openProject, toast, t, tt, plan, consent, extraIds, remoteOrdinary, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError, remoteTeam]);
 
   return {
     confirming,
     pending,
-    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, remoteOrdinary,
+    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, remoteOrdinary, remoteTeam,
     error: confirming && previewKey.current !== key ? unavailable : error,
     confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (!!plan?.blockedReason && !consent),
     confirm,
@@ -298,7 +307,7 @@ export function ArchiveModal({
   const { t } = useTranslation(sidebarText);
   const { t: tt } = useTranslation(teamText);
   const teamPlan = state.plan && state.plan.kind !== "ordinary" ? state.plan : null;
-  danger = teamPlan ? true : danger;
+  danger = teamPlan || state.remoteTeam ? true : danger;
   const l = labels ?? (teamPlan ? { heading: tt(teamPlan.kind === "close" ? "archiveTeamTitle" : "archiveSession"), icon: "Archive",
     confirm: tt(state.consent ? "archiveWithDescendants" : teamPlan.kind === "close" ? "archiveTeam" : "archiveSession"), pending: t("archiving"), cancel: t("cancel") }
     : { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") });
@@ -330,9 +339,10 @@ export function ArchiveModal({
     if (target.kind === "workspace" && !target.worktree && !target.rootAgent && !descendants) {
       parts.push(t("workspaceBarArchive"));
     }
-    if (worktrees > 0 && !state.remoteOrdinary) parts.push(t("archiveAdditionalWorktrees", { n: worktrees }));
+    if (state.remoteTeam) parts.unshift(tt("archiveRemoteTeam"));
+    if (worktrees > 0) parts.push(t("archiveAdditionalWorktrees", { n: worktrees }));
     if (descendants > 0) parts.push(t("archiveDescendants", { n: descendants }));
-    if (refs.length > 0) parts.push(state.remoteOrdinary ? tt("archiveRemotePreserved", { n: refs.length }) : t("archiveEmptied", { n: refs.length }));
+    if (refs.length > 0) parts.push(t("archiveEmptied", { n: refs.length }));
     // One line per consequence: run together, the folder warnings got lost among the counts.
     warning = parts.length ? parts.map((part) => `• ${part}`).join("\n") : t("archiveMove");
   }

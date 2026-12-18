@@ -163,7 +163,7 @@ test("sessions opened under the team can be archived along only after the user a
   assert.equal(changed.calls.some(call => call[0] === "execute"), false);
 });
 
-test("unavailable RPC, unknown host and remote team evidence fail closed", async () => {
+test("unavailable RPC, unknown host and a remote read with no live session fail closed", async () => {
   for (const opts of [
     { preview: () => { throw Error("RPC unsupported"); } },
     { ownHost: null },
@@ -220,24 +220,64 @@ test("a stale preview cannot be applied after the target changes", async () => {
 });
 
 
-test("remote ordinary workspace needs fresh raw evidence both at preview and confirmation", async () => {
-  const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], rawWorkspace: { id: workspace.id } });
+test("remote ordinary workspace needs fresh raw evidence both at preview and confirmation, and archives what it emptied", async () => {
+  const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: id => ({ id, status: "done" }) });
   await h.begin(); assert.equal(h.state.tree().confirmHidden, false); await h.confirm();
-  assert.equal(h.calls.filter(call => call[0] === "remote refresh").length, 2);
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+  assert.deepEqual(h.calls.filter(call => call[0] === "remote refresh").map(call => call[1]), [workspace.id, workspace.id, other.id]);
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"], ["open", project.id]]);
 });
 
-test("remote workspace ownership discovered after confirmation is shown prevents every archive", async () => {
-  let reads = 0;
-  const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: () => ++reads === 1 ? { id: workspace.id } : { id: workspace.id, metadata: { "atrium.team.workspace": {} } } });
-  await h.begin(); assert.equal(h.state.tree().confirmHidden, false); await h.confirm();
-  assert.deepEqual(operations(h.calls), []);
+test("a remote emptied workspace which still has a live session or is busy is kept", async () => {
+  for (const opts of [
+    { rawAgents: [{ id: agent.id, workspaceId: workspace.id }, { id: "helper", workspaceId: other.id }], remoteWorkspace: (id: string) => ({ id, status: "done" }) },
+    { rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: (id: string) => ({ id, status: id === other.id ? "running" : "done" }) },
+  ]) {
+    const h = harness({ ownHost: "other-host", ...opts });
+    await h.begin(); await h.confirm();
+    assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+    assert.ok(h.calls.some(call => call[0] === "error" && call[1] === "archiveEmptiedFailed"));
+  }
+});
+
+test("an idle remote team session can be archived once the dialog has said it is a team session", async () => {
+  const teamAgent = { id: agent.id, workspaceId: workspace.id, labels: { "atrium.team-id": "team" } };
+  const h = harness({ ownHost: "other-host", rawAgents: [teamAgent], remoteWorkspace: id => ({ id, status: "done" }),
+    agents: [{ ...teamAgent, hostId, ref: agent }] });
+  await h.begin();
+  assert.equal(h.state.tree().remoteTeam, true);
+  assert.equal(h.state.tree().confirmHidden, false);
+  await h.confirm();
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"], ["open", project.id]]);
+});
+
+test("a busy remote team session is never archived", async () => {
+  const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id, status: "running", labels: { "atrium.team-id": "team" } }], remoteWorkspace: id => ({ id }) });
+  await h.begin(); await h.confirm();
+  assert.equal(h.state.tree().error, "archiveBlockedBusy");
   assert.equal(h.state.tree().confirmHidden, true);
+  assert.deepEqual(operations(h.calls), []);
+});
+
+test("a whole team on another host is sent to that host's Atrium", async () => {
+  const h = harness({ ownHost: "other-host", target: { kind: "team", ref: { hostId, id: "team" }, emptied: { refs: [], worktrees: 0 } } as unknown as ArchiveTarget });
+  await h.begin(); await h.confirm();
+  assert.equal(h.state.tree().error, "archiveRemoteTeamHost");
+  assert.deepEqual(operations(h.calls), []);
+});
+
+test("remote team ownership discovered after confirmation is shown asks again before any archive", async () => {
+  let reads = 0;
+  const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: id => id === workspace.id && ++reads === 1 ? { id } : { id, metadata: { "atrium.team.workspace": {} } } });
+  await h.begin(); assert.equal(h.state.tree().remoteTeam, false); await h.confirm();
+  assert.deepEqual(operations(h.calls), []);
+  assert.equal(h.state.tree().remoteTeam, true);
+  assert.equal(h.state.tree().confirmHidden, false);
+  await h.confirm();
+  assert.deepEqual(operations(h.calls).slice(0, 2), [["agent archive", agent.id], ["workspace archive", workspace.id]]);
 });
 
 test("remote workspace with no current occupants or failed raw lookup cannot fall through", async () => {
-  for (const opts of [ { rawAgents: [] }, { rawAgents: [{ id: agent.id, workspaceId: workspace.id }], rawWorkspace: null },
-    { rawAgents: [{ id: agent.id, workspaceId: workspace.id }], rawWorkspace: { id: workspace.id, metadata: { "atrium.team.workspace": {} } } } ]) {
+  for (const opts of [ { rawAgents: [] }, { rawAgents: [{ id: agent.id, workspaceId: workspace.id }], rawWorkspace: null } ]) {
     const h = harness({ ownHost: "other-host", ...opts });
     await h.begin(); await h.confirm();
     assert.deepEqual(operations(h.calls), []);
@@ -282,12 +322,12 @@ test("an empty workspace preview never authorizes archiving a session that appea
   assert.deepEqual(operations(changed.calls), []);
 });
 
-test("only a verified local root qualifies, and even archived team sessions block the empty fallback", async () => {
+test("only a verified local root qualifies; archived team sessions make the empty fallback a team archive", async () => {
   for (const change of [
     { id: "different" }, { workspaceKind: "worktree", diffStat: { additions: 1 } },
     { project: { checkout: { isPaseoOwnedWorktree: true } } }, { gitRuntime: { isPaseoOwnedWorktree: true } },
     { background: true }, { workspaceDirectory: "/tmp/elsewhere" }, { status: "running" }, { status: "needs_input" },
-    { metadata: undefined }, { metadata: { "atrium.team.workspace": {} } },
+    { metadata: undefined },
   ]) {
     const h = harness({ target: standalone, ownHost: "different", remoteWorkspace: () => ({ ...rawLocal, ...change }) });
     await h.begin(); await h.confirm();
@@ -296,9 +336,10 @@ test("only a verified local root qualifies, and even archived team sessions bloc
   }
   const h = harness({ target: standalone, ownHost: "different", remoteWorkspace: () => rawLocal,
     rawAgents: [{ id: agent.id, workspaceId: workspace.id, labels: { "atrium.team-id": "owner" }, archivedAt: "2026-12-01" }] });
-  await h.begin(); await h.confirm();
-  assert.equal(h.state.tree().error, "archiveUnavailable");
-  assert.deepEqual(operations(h.calls), []);
+  await h.begin();
+  assert.equal(h.state.tree().remoteTeam, true);
+  await h.confirm();
+  assert.deepEqual(operations(h.calls), [["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
 });
 
 test("unknown host and owner RPC failure do not misdirect a standalone row to team management", async () => {
