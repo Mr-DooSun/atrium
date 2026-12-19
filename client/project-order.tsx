@@ -1,10 +1,10 @@
 // Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { projectAddPosition, type PopupAnchor } from "./project-add-position";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectOrder, setProjectName, projectOrderKey, type NodeOrders } from "../shared/project-order";
@@ -14,6 +14,9 @@ import { setSessionGroups, type SessionGroup } from "../shared/session-groups";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
+import { useOwnHost } from "./own-host";
+import { getReadyTeamRoute, useTeamHosts } from "./team/host-routes";
+import { mergeSettings, nodeGroupHost, settingsOwner, splitOrder, splitProjectGroups, staleCopies } from "./project-order-hosts";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
 const KEY = PROJECT_ORDER_KEY;
@@ -56,6 +59,27 @@ export interface ProjectOrder {
   saveProjectName(hostId: string, rootPath: string, name: string | null): Promise<void>;
 }
 
+/** Where another host's settings are cached; a prefix match of PROJECT_ORDER_KEY, so one refresh reads all. */
+export const hostSettingsKey = (hostId: string) => [...KEY, "host", hostId] as const;
+
+interface SettingsCalls {
+  get(input: Record<string, never>): Promise<Saved>;
+  setOrder(input: { order: string[]; expected?: string[] }): Promise<unknown>;
+  setNodes(input: { group: string; order: string[] }): Promise<unknown>;
+  setProjectGroups(input: { groups: ProjectGroup[]; expected?: ProjectGroup[] }): Promise<unknown>;
+  setName(input: { hostId: string; rootPath: string; name: string | null }): Promise<{ name: string | null }>;
+}
+
+/** Each write goes to the daemon that owns it; failures revert only what that daemon refused. */
+interface Edit {
+  host: string;
+  change(current: Saved): Saved;
+  revert(current: Saved, previous: Saved): Saved;
+  send(previous: Saved): Promise<unknown>;
+}
+
+const copyGroups = (groups: readonly ProjectGroup[]) => groups.map((g) => ({ ...g, members: [...g.members] }));
+
 export function useProjectOrder(): ProjectOrder {
   const get = useRpc(getProjectOrder);
   const set = useRpc(setProjectOrder);
@@ -66,7 +90,25 @@ export function useProjectOrder(): ProjectOrder {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
-  // While this sidebar's own writes are in flight, the daemon's copy is not read back: an answer
+  // The drawing daemon's file. Before it names itself, it is the only file (the old behavior).
+  const ownHost = useOwnHost();
+  const self = ownHost ?? "";
+  const teamHosts = useTeamHosts();
+  const remotes = useMemo(() => ownHost === null ? [] :
+    teamHosts.filter((host) => host.status === "ready" && host.hostId !== ownHost).map((host) => host.hostId), [teamHosts, ownHost]);
+  const remoteKey = remotes.join("\n");
+  const cacheKey = useCallback((host: string) => host === self ? KEY : hostSettingsKey(host), [self]);
+  const local: SettingsCalls = useMemo(() => ({
+    get: (input) => get(input), setOrder: (input) => set(input), setNodes: (input) => setNodes(input),
+    setProjectGroups: (input) => setFolderGroups(input), setName: (input) => setName(input),
+  }), [get, set, setNodes, setFolderGroups, setName]);
+  const calls = useCallback((host: string): SettingsCalls => {
+    if (host === self) return local;
+    const route = getReadyTeamRoute(host);
+    if (!route) throw new Error("Host settings unavailable");
+    return route.settings as unknown as SettingsCalls;
+  }, [self, local]);
+  // While this sidebar's own writes are in flight, the daemons' copies are not read back: an answer
   // from before them would put the old order on screen. Whatever asked for it meanwhile (another
   // client's change, a failure) is read once the last write settles.
   const writes = useRef({ pending: 0, stale: false });
@@ -87,19 +129,28 @@ export function useProjectOrder(): ProjectOrder {
       void queryClient.invalidateQueries({ queryKey: KEY });
     }
   }, [queryClient]);
+  const read = useCallback((key: readonly unknown[], fetch: () => Promise<Saved>) => async (): Promise<Saved> => {
+    const saved = await fetch();
+    const held = queryClient.getQueryData<Saved>(key);
+    if (writes.current.pending > 0 && held) {
+      writes.current.stale = true;
+      return held;
+    }
+    return saved;
+  }, [queryClient]);
   const query = useQuery({
     queryKey: KEY,
-    queryFn: async (): Promise<Saved> => {
-      const saved = await get({});
-      const held = queryClient.getQueryData<Saved>(KEY);
-      if (writes.current.pending > 0 && held) {
-        writes.current.stale = true;
-        return held;
-      }
-      return saved;
-    },
+    queryFn: read(KEY, () => get({})),
     staleTime: 30_000,
     retry: 2,
+  });
+  const remoteQueries = useQueries({
+    queries: remotes.map((host) => ({
+      queryKey: hostSettingsKey(host),
+      queryFn: read(hostSettingsKey(host), () => calls(host).get({})),
+      staleTime: 30_000,
+      retry: 2,
+    })),
   });
   // Saves from other clients reach this one as they happen, not on the next focus or mount.
   const [attempt, setAttempt] = useState(0);
@@ -109,131 +160,186 @@ export function useProjectOrder(): ProjectOrder {
     const timer = setTimeout(() => setAttempt((n) => n + 1), ORDER_FEED_RETRY_MS);
     return () => clearTimeout(timer);
   }, [feed.status]);
-  // Shown at once; put back if the daemon does not take it. Only what this change touched is put
+  // The same for each other host's daemon, through its own installation.
+  const [remoteAttempt, setRemoteAttempt] = useState(0);
+  useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const lost = () => { clearTimeout(retry); retry = setTimeout(() => setRemoteAttempt((n) => n + 1), ORDER_FEED_RETRY_MS); };
+    const handles = remoteKey ? remoteKey.split("\n").map((host) => {
+      try { return getReadyTeamRoute(host)?.settings.observe(refresh, lost) ?? null; } catch { return null; }
+    }) : [];
+    return () => {
+      clearTimeout(retry);
+      for (const handle of handles) void handle?.release().catch(() => {});
+    };
+  }, [remoteKey, remoteAttempt, refresh]);
+
+  // useQueries returns a new array each render; rebuild only when a result changed.
+  const remoteStamp = remoteQueries.map((q) => q.dataUpdatedAt).join(",");
+  const remoteData = useRef(remoteQueries);
+  remoteData.current = remoteQueries;
+  const files = useMemo(() => {
+    const map = new Map<string, Saved>();
+    if (query.data) map.set(self, query.data);
+    remotes.forEach((host, index) => { const data = remoteData.current[index]?.data; if (data) map.set(host, data); });
+    return map;
+  }, [query.data, self, remotes, remoteStamp]);
+  const merged = useMemo(() => files.size > 1 ? mergeSettings(self, files) as Saved : query.data, [files, self, query.data]);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
+  // Shown at once; put back if a daemon does not take it. Only what this change touched is put
   // back, onto whatever the cache holds by then: a hide/unhide answered in the meantime (its
   // hiddenProjects) or another save must not be undone with it. A failure that comes after a newer
-  // save of the same part puts nothing back: the newer one stands. Then the daemon's copy is read.
+  // save of the same part puts nothing back: the newer one stands. Then the daemons' copies are read.
   const latest = useRef(new Map<string, number>());
   const optimistic = useCallback(
-    (
-      part: string,
-      change: (current: Saved) => Saved,
-      revert: (current: Saved, previous: Saved) => Saved,
-      send: (previous: Saved) => Promise<unknown>,
-      failed: "orderFailed" | "groupsFailed" = "orderFailed",
-    ) => {
+    (part: string, edits: readonly Edit[], failed: "orderFailed" | "groupsFailed" = "orderFailed") => {
+      if (!edits.length) return;
       const id = (latest.current.get(part) ?? 0) + 1;
       latest.current.set(part, id);
       begin();
-      const previous = queryClient.getQueryData<Saved>(KEY) ?? { order: NONE, nodes: NO_NODES };
-      queryClient.setQueryData<Saved>(KEY, change(previous));
-      send(previous).then(() => end(false), () => {
-        const current = queryClient.getQueryData<Saved>(KEY);
-        if (current && latest.current.get(part) === id) queryClient.setQueryData<Saved>(KEY, revert(current, previous));
-        toast.error(t(failed));
-        end(true);
+      const sent = edits.map((edit) => {
+        const key = cacheKey(edit.host);
+        const previous = queryClient.getQueryData<Saved>(key) ?? { order: NONE, nodes: NO_NODES };
+        queryClient.setQueryData<Saved>(key, edit.change(previous));
+        let sending: Promise<unknown>;
+        try { sending = edit.send(previous); } catch (error) { sending = Promise.reject(error); }
+        return sending.then(() => true, () => {
+          const current = queryClient.getQueryData<Saved>(key);
+          if (current && latest.current.get(part) === id) queryClient.setQueryData<Saved>(key, edit.revert(current, previous));
+          return false;
+        });
+      });
+      void Promise.all(sent).then((done) => {
+        const ok = done.every(Boolean);
+        if (!ok) toast.error(t(failed));
+        end(!ok || edits.some((edit) => edit.host !== self));
       });
     },
-    [queryClient, toast, t, begin, end],
+    [queryClient, toast, t, begin, end, cacheKey, self],
   );
   const save = useCallback(
-    (order: readonly string[]) =>
-      optimistic(
-        "order",
-        (current) => ({ ...current, order: [...order] }),
-        (current, previous) => ({ ...current, order: previous.order }),
+    (order: readonly string[]) => {
+      const split = files.size > 1 ? splitOrder(self, files, order) : new Map([[self, [...order]]]);
+      optimistic("order", [...split].map(([host, next]) => ({
+        host,
+        change: (current) => ({ ...current, order: next }),
+        revert: (current, previous) => ({ ...current, order: previous.order }),
         // Made from the order shown: if another app saved since, the daemon refuses it rather than
         // dropping that save (another host's section, say), and the order is read again.
-        (previous) => set({ order: [...order], expected: [...previous.order] }),
-      ),
-    [optimistic, set],
+        send: (previous) => calls(host).setOrder({ order: next, expected: [...previous.order] }),
+      })));
+    },
+    [optimistic, files, self, calls],
   );
   const saveNodes = useCallback(
-    (group: string, order: readonly string[]) =>
-      optimistic(
-        `nodes:${group}`,
-        (current) => ({ ...current, nodes: { ...current.nodes, [group]: [...order] } }),
-        (current, previous) => ({ ...current, nodes: withGroup(current.nodes, group, previous.nodes[group]) }),
-        () => setNodes({ group, order: [...order] }),
-      ),
-    [optimistic, setNodes],
+    (group: string, order: readonly string[]) => {
+      const owner = settingsOwner(nodeGroupHost(group), self, files);
+      const stale = nodeGroupHost(group) === null ? [] : staleCopies(owner, files, (s) => !!s.nodes[group]?.length);
+      optimistic(`nodes:${group}`, [owner, ...stale].map((host) => {
+        const next = host === owner ? [...order] : [];
+        return {
+          host,
+          change: (current) => ({ ...current, nodes: withGroup(current.nodes, group, next.length ? next : undefined) }),
+          revert: (current, previous) => ({ ...current, nodes: withGroup(current.nodes, group, previous.nodes[group]) }),
+          send: () => calls(host).setNodes({ group, order: next }),
+        };
+      }));
+    },
+    [optimistic, files, self, calls],
   );
   const saveGroups = useCallback(
     (groups: readonly SessionGroup[]) =>
-      optimistic(
-        "groups",
-        (current) => ({ ...current, groups: [...groups] }),
-        (current, previous) => ({ ...current, groups: previous.groups }),
-        (previous) => setGroups({
+      optimistic("groups", [{
+        host: self,
+        change: (current) => ({ ...current, groups: [...groups] }),
+        revert: (current, previous) => ({ ...current, groups: previous.groups }),
+        send: (previous) => setGroups({
           groups: groups.map((g) => ({ ...g, members: [...g.members] })),
           expected: (previous.groups ?? NO_GROUPS).map((g) => ({ ...g, members: [...g.members] })),
         }),
-        "groupsFailed",
-      ),
-    [optimistic, setGroups],
+      }], "groupsFailed"),
+    [optimistic, setGroups, self],
   );
-  // Group edits are immediate. Read each update from the cache and serialize the writes so a
+  // Group edits are immediate. Read each update from what is shown and serialize the writes so a
   // quick series of checks, color changes or name edits cannot overwrite a more recent choice.
+  // Each daemon keeps its own hosts' groups and is checked against what it last confirmed.
   const groupWrites = useRef<{ pending: ProjectGroup[] | null; running: boolean }>({ pending: null, running: false });
   const saveProjectGroups = useCallback((change: ProjectGroupChange) => {
-    const previous = queryClient.getQueryData<Saved>(KEY) ?? { order: NONE, nodes: NO_NODES };
-    const before = previous.projectGroups ?? NO_PROJECT_GROUPS;
-    const result = change(before);
+    const shown = filesRef.current.size > 1 ? mergeSettings(self, filesRef.current) : queryClient.getQueryData<Saved>(KEY);
+    const result = change(shown?.projectGroups ?? NO_PROJECT_GROUPS);
     if (!result) return;
     const next = cleanProjectGroups(result);
     const writes = groupWrites.current;
     if (!writes.running) begin();
     else void queryClient.cancelQueries({ queryKey: KEY });
-    queryClient.setQueryData<Saved>(KEY, { ...previous, projectGroups: next });
+    const confirmed = new Map<string, ProjectGroup[]>();
+    for (const [host, saved] of filesRef.current) if (!writes.running) confirmed.set(host, [...(saved.projectGroups ?? NO_PROJECT_GROUPS)]);
+    const split = filesRef.current.size > 1 ? splitProjectGroups(self, filesRef.current, next) : new Map([[self, next]]);
+    for (const [host, groups] of split) queryClient.setQueryData<Saved>(cacheKey(host), (current) => current && { ...current, projectGroups: groups });
     writes.pending = next;
     if (writes.running) return;
     writes.running = true;
     void (async () => {
-      let confirmed = before;
       while (writes.pending) {
         const groups = writes.pending;
         writes.pending = null;
-        try {
-          await setFolderGroups({ groups, expected: confirmed.map((g) => ({ ...g, members: [...g.members] })) });
-          confirmed = groups;
-        } catch {
-          // A queued snapshot already includes prior changes. Only roll back if the latest save fails.
-          if (!writes.pending) {
-            queryClient.setQueryData<Saved>(KEY, (current) => current && { ...current, projectGroups: confirmed });
-            toast.error(t("groupsFailed"));
+        const files = filesRef.current;
+        const targets = files.size > 1 ? splitProjectGroups(self, new Map([...files].map(([host, saved]) =>
+          [host, { ...saved, projectGroups: confirmed.get(host) ?? saved.projectGroups }])), groups) : new Map([[self, groups]]);
+        for (const [host, target] of targets) {
+          const expected = confirmed.get(host) ?? [...(files.get(host)?.projectGroups ?? NO_PROJECT_GROUPS)];
+          try {
+            await calls(host).setProjectGroups({ groups: copyGroups(target), expected: copyGroups(expected) });
+            confirmed.set(host, target);
+          } catch {
+            // A queued snapshot already includes prior changes. Only roll back if the latest save fails.
+            if (!writes.pending) {
+              queryClient.setQueryData<Saved>(cacheKey(host), (current) => current && { ...current, projectGroups: expected });
+              toast.error(t("groupsFailed"));
+            }
           }
         }
       }
       writes.running = false;
       end(true);
     })();
-  }, [queryClient, setFolderGroups, toast, t, begin, end]);
+  }, [queryClient, toast, t, begin, end, self, cacheKey, calls]);
   const saveProjectName = useCallback(async (hostId: string, rootPath: string, name: string | null) => {
+    const key = projectOrderKey(hostId, rootPath);
+    const current = filesRef.current;
+    const owner = settingsOwner(hostId, self, current);
     begin();
     try {
-      const result = await setName({ hostId, rootPath, name });
-      const key = projectOrderKey(hostId, rootPath);
+      const result = await calls(owner).setName({ hostId, rootPath, name });
+      // An older copy elsewhere would otherwise show through while the owner has none.
+      for (const host of staleCopies(owner, current, (s) => !!s.projectNames?.[key])) {
+        try { await calls(host).setName({ hostId, rootPath, name: null }); } catch { /* read again below */ }
+      }
       await queryClient.cancelQueries({ queryKey: KEY });
-      queryClient.setQueryData<Saved>(KEY, (current) => {
-        const base = current ?? { order: NONE, nodes: NO_NODES };
-        const names = { ...base.projectNames };
-        if (result.name === null) delete names[key];
-        else names[key] = result.name;
-        return { ...base, projectNames: names };
-      });
+      for (const host of current.size ? current.keys() : [self]) {
+        queryClient.setQueryData<Saved>(cacheKey(host), (saved) => {
+          const base = saved ?? { order: NONE, nodes: NO_NODES };
+          const names = { ...base.projectNames };
+          if (result.name === null || host !== owner) delete names[key];
+          else names[key] = result.name;
+          return { ...base, projectNames: names };
+        });
+      }
     } finally {
       end(true);
     }
-  }, [setName, queryClient, begin, end]);
+  }, [calls, queryClient, begin, end, self, cacheKey]);
   return {
-    projectNames: query.data?.projectNames ?? {},
+    projectNames: merged?.projectNames ?? {},
     saveProjectName,
-    projectGroups: query.data?.projectGroups ?? NO_PROJECT_GROUPS,
+    projectGroups: merged?.projectGroups ?? NO_PROJECT_GROUPS,
     saveProjectGroups,
-    saved: query.data?.order ?? NONE,
-    nodes: query.data?.nodes ?? NO_NODES,
-    hidden: query.data?.hiddenProjects ?? NO_HIDDEN,
-    groups: query.data?.groups ?? NO_GROUPS,
+    saved: merged?.order ?? NONE,
+    nodes: merged?.nodes ?? NO_NODES,
+    hidden: merged?.hiddenProjects ?? NO_HIDDEN,
+    groups: merged?.groups ?? NO_GROUPS,
     save,
     saveGroups,
     saveNodes,

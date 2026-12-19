@@ -19,6 +19,8 @@ describe("useHideProject and the hidden list", () => {
   let projects: { key: string; items: Any[] }[];
   let hosts: { serverId: string; label: string }[];
   let toasts: string[];
+  let ownHost: string | null = null;
+  let routes = new Map<string, Any>();
 
   function load(expose: string[]) {
     const { react, mount } = createReact();
@@ -26,6 +28,8 @@ describe("useHideProject and the hidden list", () => {
       getQueryData: (key: unknown) => queryData.get(JSON.stringify(key)),
       setQueryData: (key: unknown, value: unknown) => { queryData.set(JSON.stringify(key), value); },
       invalidateQueries: async (filter: { queryKey: unknown }) => { invalidated.push(filter.queryKey); },
+      getQueriesData: ({ queryKey }: { queryKey: unknown[] }) => [...queryData].filter(([key]) => key.startsWith(JSON.stringify(queryKey).slice(0, -1)))
+        .map(([key, value]) => [JSON.parse(key), value]),
     };
     const backend: Record<string, (input: Any) => Promise<Any>> = {
       "project.hide": (input) => hideImpl(input),
@@ -49,7 +53,9 @@ describe("useHideProject and the hidden list", () => {
         "@getpaseo/plugin/client/ui": { useToast: () => ({ error: (message: string) => toasts.push(message) }), Icon: "Icon", Modal: "Modal" },
         "../shared/project-rpc": projectRpc,
         "./sidebar-visibility": visibility,
-        "./project-order": { PROJECT_ORDER_KEY: ORDER_KEY },
+        "./project-order": { PROJECT_ORDER_KEY: ORDER_KEY, hostSettingsKey: (host: string) => [...ORDER_KEY, "host", host] },
+        "./own-host": { useOwnHost: () => ownHost },
+        "./team/host-routes": { getReadyTeamRoute: (host: string) => routes.get(host) ?? null },
         "./project-tile": { ProjectTile: "ProjectTile" },
         "./archive": { ArchiveModal: "ArchiveModal" },
         "./look": { ROW: { minHeight: 1, paddingVertical: 1 } },
@@ -63,11 +69,25 @@ describe("useHideProject and the hidden list", () => {
   const ref = (hostId: string, id = "p1") => ({ id, hostId, key: "k" });
 
   beforeEach(() => {
-    calls = []; queryData = new Map(); invalidated = []; toasts = []; projects = [];
+    calls = []; queryData = new Map(); invalidated = []; toasts = []; projects = []; ownHost = null; routes = new Map();
     hosts = [{ serverId: "srv_a", label: "Laptop" }];
     queryData.set(JSON.stringify(ORDER_KEY), { order: ["x"], nodes: {}, hiddenProjects: [] });
     hideImpl = async ({ projectId, hostId }) => ({ ok: true, hiddenProjects: hiddenOf([hostId, projectId]) });
     unhideImpl = async () => ({ ok: true, hiddenProjects: [] });
+  });
+
+  test("hiding another host's project is kept by that host's own Atrium when it is reachable", async () => {
+    ownHost = "srv_a";
+    const remote: [string, unknown][] = [];
+    routes.set("srv_b", { settings: { hide: async (input: Any) => { remote.push(["hide", input]); return { ok: true, hiddenProjects: [input] }; } } });
+    const { mod, mount } = load(["useHideProject"]);
+    const view = mount(() => mod.useHideProject({ kind: "project", key: "p1", id: "p1", hostId: "srv_b" }), undefined);
+    view.tree().begin();
+    view.tree().confirm();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(plain(remote), [["hide", { projectId: "p1", hostId: "srv_b" }]]);
+    assert.deepEqual(calls, [], "this daemon's own list is not used");
+    assert.equal(invalidated.length, 1);
   });
 
   test("a project of the sidebar's own host: one project.hide with its host id, the order query updated and refreshed, the dialog closed", async () => {

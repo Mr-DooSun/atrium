@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
 import * as projectGroupsRpc from "../shared/project-groups.ts";
 import * as orderRpc from "../shared/project-order.ts";
+import * as settingsHosts from "../client/project-order-hosts.ts";
 import { projectAddPosition } from "../client/project-add-position.ts";
 import { createReact, loadClient, plain, findAll, textOf } from "./helpers/client-sandbox.ts";
 
@@ -35,7 +36,11 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
     const mod = loadClient<Any>("client/project-order.tsx", ["useProjectOrder"], {
       react,
       modules: {
-        "@tanstack/react-query": { useQuery: (options: Any) => { query = options; return { data: cache }; }, useQueryClient: () => queryClient },
+        "@tanstack/react-query": { useQuery: (options: Any) => { query = options; return { data: cache }; }, useQueries: () => [], useQueryClient: () => queryClient },
+        // One daemon that has not named itself: every setting stays in its own file.
+        "./own-host": { useOwnHost: () => null },
+        "./team/host-routes": { getReadyTeamRoute: () => null, useTeamHosts: () => [] },
+        "./project-order-hosts": settingsHosts,
         "@getpaseo/plugin/client": {
           useRpc: (rpc: { name: string }) => rpc.name === "project.order.get" ? async () => ({ order: ["server"], nodes: {} }) : send(rpc.name),
           useSubscription: (_contract: unknown, input: Any, onEvent: (event: unknown) => void) => { feed = { input, onEvent }; return { status: "live" }; },
