@@ -7,13 +7,14 @@ import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamD
 import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
-import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOperationError, sessionEntries } from "./operations";
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessions";
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
+import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
@@ -321,5 +322,31 @@ export function registerTeam(server: PluginServerContext) {
       }
     })();
   });
-  return removeHooks;
+  /** Empty workspaces go after their sessions; closed teams' worktrees through the team's own
+   * cleanup, under its lock, so the record stays true. */
+  async function sweep(context: PluginHandlerContext, hostId: string, options: { only?: ReadonlySet<string>; dryRun?: boolean }) {
+    const store = await teamStoreFor(context, hostId);
+    const result = await sweepEmptyWorkspaces(context.paseo, (await store.list()).teams, options);
+    if (!options.dryRun) {
+      for (const teamId of result.teams) {
+        try {
+          const cleanup = await cleanupOptions(context, hostId, teamId);
+          await serializeTeamOperation(hostId, teamId, () => cleanMergedWorktrees(cleanup));
+        } catch { /* The team directory still offers cleanup. */ }
+      }
+    }
+    return result;
+  }
+  server.handle(sweepWorkspaces, async ({ hostId, dryRun }, context) => {
+    try { return { status: "ready" as const, ...await sweep(context, hostId, { dryRun }) }; }
+    catch (error) { return failure(error); }
+  });
+  const queue = createSweepQueue<PluginHandlerContext>(async (context, only) => {
+    const hostId = await ownHostId(context.paseo);
+    if (hostId) await sweep(context, hostId, { only });
+  });
+  const removeSweepHook = server.addHook("agent.archive.after", async ({ agent }, context) => {
+    await queue.add(agent.workspaceId, context as PluginHandlerContext);
+  });
+  return () => { removeSweepHook(); queue.stop(); removeHooks(); };
 }

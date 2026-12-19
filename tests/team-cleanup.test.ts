@@ -7,7 +7,7 @@ import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { TeamRecordSchema, type TeamRecord, type TeamSession, type TeamWorktree } from "../shared/team/model";
-import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, cleanMergedWorktrees, inspectRecordedWorktrees, type TeamClosureOptions } from "../server/team/cleanup";
+import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, cleanMergedWorktrees, inspectRecordedWorktrees, regenerableIgnored, type TeamClosureOptions } from "../server/team/cleanup";
 import { TeamSdkError, plannedAgentId, plannedTeamBranch, plannedTeamWorkspaceId, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
 
 const hostId = "host";
@@ -738,4 +738,10 @@ test("the sweep after closure removes a merged worktree and keeps an unmerged on
   const kept = await cleanMergedWorktrees(open.options());
   assert.equal(kept?.worktrees[0].status, "retained");
   assert.deepEqual(open.workspaceArchives, []);
+});
+
+test("regenerated build output and caches are not user data; other ignored entries are", () => {
+  for (const entry of ["!! node_modules/", "!! src/a/__pycache__/", "!! .ruff_cache/CACHEDIR.TAG", "!! .ruff_cache/0.15.7/",
+    "!! tsconfig.tsbuildinfo", "!! packages/web/next-env.d.ts", "!! test-results/", "!! dist/assets/app.js"]) assert.equal(regenerableIgnored(entry), true, entry);
+  for (const entry of ["!! .env", "!! .agents/", "!! .codex/state/", "?? node_modules/", "?? README.md", "!! dist"]) assert.equal(regenerableIgnored(entry), false, entry);
 });
