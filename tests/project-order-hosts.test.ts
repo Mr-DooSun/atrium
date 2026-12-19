@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeSettings, nodeGroupHost, orderKeyHost, settingsOwner, splitOrder, splitProjectGroups, staleCopies, type SavedSettings } from "../client/project-order-hosts.ts";
+import { mergeSettings, nodeGroupHost, offlineEdits, orderKeyHost, recordOfflineEdit, settingsOwner, splitOrder, splitProjectGroups, staleCopies, takeOfflineEdits, unreachableHost, type SavedSettings } from "../client/project-order-hosts.ts";
 import { projectOrderKey, rootsGroup } from "../shared/project-order.ts";
 
 const a1 = projectOrderKey("A", "/a1");
@@ -56,4 +56,22 @@ test("project groups follow their host; stale copies are found for clearing", ()
   assert.deepEqual(splitProjectGroups("A", files, [group("g1", "A"), group("g2", "B")]), new Map([["A", [group("g1", "A")]], ["B", [group("g2", "B")]]]));
   assert.deepEqual(mergeSettings("A", files).projectGroups, [group("g1", "A"), group("g2", "B")]);
   assert.deepEqual(staleCopies("B", files, saved => !!saved.projectGroups?.some(g => g.hostId === "B")), ["A"]);
+});
+
+test("an edit saved while its host was away is taken once, when that host's file can be read", () => {
+  const away = new Map([["A", file({})]]);
+  assert.equal(unreachableHost("B", "A", away), true);
+  assert.equal(unreachableHost("A", "A", away), false);
+  assert.equal(unreachableHost(null, "A", away), false);
+  recordOfflineEdit("A-test", { kind: "name", host: "B", key: b1 });
+  recordOfflineEdit("A-test", { kind: "name", host: "B", key: b1 });
+  recordOfflineEdit("A-test", { kind: "order", host: "C", key: "C" });
+  assert.equal(offlineEdits("A-test").length, 2, "the same edit is kept once");
+  const recorder = new Map([["A-test", file({})]]);
+  assert.deepEqual(takeOfflineEdits(recorder), [], "nothing while B is still away");
+  // Taken by whichever installation draws once both files can be read, with where they were kept.
+  const back = new Map([...recorder, ["B", file({ projectNames: { [b1]: "Older" } })]]);
+  assert.deepEqual(takeOfflineEdits(back), [{ source: "A-test", edit: { kind: "name", host: "B", key: b1 } }]);
+  assert.deepEqual(takeOfflineEdits(back), [], "taken only once");
+  assert.deepEqual(offlineEdits("A-test"), [{ kind: "order", host: "C", key: "C" }]);
 });

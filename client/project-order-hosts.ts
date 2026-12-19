@@ -153,3 +153,66 @@ export function splitProjectGroups(ownHost: string, files: SettingsFiles, groups
 export function staleCopies(owner: string, files: SettingsFiles, holds: (saved: SavedSettings) => boolean): string[] {
   return [...files].filter(([id, saved]) => id !== owner && holds(saved)).map(([id]) => id);
 }
+
+/**
+ * Edits saved with the drawing daemon because their host's Atrium was not reachable then. When
+ * that host comes back its own (older) copy would win; these are moved to it instead, once.
+ * Kept per drawing daemon, in memory and, where the platform has it, in localStorage.
+ */
+export type OfflineEdit = { kind: "name" | "order" | "nodes" | "groups"; host: string; key: string };
+
+type MaybeStorage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
+const offline = new Map<string, OfflineEdit[]>();
+const STORAGE = "atrium:offline-settings:";
+function storage(): MaybeStorage | null {
+  try { return (globalThis as { localStorage?: MaybeStorage }).localStorage ?? null; } catch { return null; }
+}
+
+/** Read from storage each time where there is one: another installation in this window may have
+ * moved them since. */
+export function offlineEdits(self: string): OfflineEdit[] {
+  const s = storage();
+  if (s || !offline.has(self)) {
+    let stored: OfflineEdit[] = s ? [] : offline.get(self) ?? [];
+    try {
+      const raw = s?.getItem(STORAGE + self);
+      const parsed: unknown = raw ? JSON.parse(raw) : s ? [] : stored;
+      if (Array.isArray(parsed)) stored = parsed.filter((e): e is OfflineEdit => !!e && typeof e.host === "string" && typeof e.key === "string" &&
+        ["name", "order", "nodes", "groups"].includes(e.kind));
+    } catch { /* none */ }
+    offline.set(self, stored);
+  }
+  return offline.get(self)!;
+}
+
+function store(self: string, edits: OfflineEdit[]) {
+  offline.set(self, edits);
+  try { storage()?.setItem(STORAGE + self, JSON.stringify(edits)); } catch { /* memory still holds them */ }
+}
+
+export function recordOfflineEdit(self: string, edit: OfflineEdit) {
+  const edits = offlineEdits(self).filter(e => !(e.kind === edit.kind && e.host === edit.host && e.key === edit.key));
+  store(self, [...edits, edit]);
+}
+
+/**
+ * Takes the recorded edits whose host now has a reachable file, with the daemon that kept them
+ * meanwhile. Any installation drawing in this window can move them: the one that recorded them
+ * may not be the one drawing when the host comes back.
+ */
+export function takeOfflineEdits(files: SettingsFiles): { source: string; edit: OfflineEdit }[] {
+  const taken: { source: string; edit: OfflineEdit }[] = [];
+  for (const source of files.keys()) {
+    const edits = offlineEdits(source);
+    const ready = edits.filter(edit => files.has(edit.host));
+    if (!ready.length) continue;
+    store(source, edits.filter(edit => !files.has(edit.host)));
+    taken.push(...ready.map(edit => ({ source, edit })));
+  }
+  return taken;
+}
+
+/** The host a fallback write was for, when it belongs to another host that is not reachable now. */
+export function unreachableHost(host: string | null, self: string, files: SettingsFiles): host is string {
+  return host !== null && host !== self && !files.has(host);
+}

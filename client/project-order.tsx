@@ -16,7 +16,7 @@ import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { useOwnHost } from "./own-host";
 import { getReadyTeamRoute, useTeamHosts } from "./team/host-routes";
-import { mergeSettings, nodeGroupHost, settingsOwner, splitOrder, splitProjectGroups, staleCopies } from "./project-order-hosts";
+import { mergeSettings, nodeGroupHost, orderKeyHost, recordOfflineEdit, settingsOwner, splitOrder, splitProjectGroups, staleCopies, takeOfflineEdits, unreachableHost } from "./project-order-hosts";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
 const KEY = PROJECT_ORDER_KEY;
@@ -221,6 +221,7 @@ export function useProjectOrder(): ProjectOrder {
   );
   const save = useCallback(
     (order: readonly string[]) => {
+      for (const host of new Set(order.map(orderKeyHost))) if (ownHost !== null && unreachableHost(host, self, files)) recordOfflineEdit(self, { kind: "order", host, key: host });
       const split = files.size > 1 ? splitOrder(self, files, order) : new Map([[self, [...order]]]);
       optimistic("order", [...split].map(([host, next]) => ({
         host,
@@ -231,11 +232,13 @@ export function useProjectOrder(): ProjectOrder {
         send: (previous) => calls(host).setOrder({ order: next, expected: [...previous.order] }),
       })));
     },
-    [optimistic, files, self, calls],
+    [optimistic, files, self, calls, ownHost],
   );
   const saveNodes = useCallback(
     (group: string, order: readonly string[]) => {
       const owner = settingsOwner(nodeGroupHost(group), self, files);
+      const groupHost = nodeGroupHost(group);
+      if (ownHost !== null && unreachableHost(groupHost, self, files)) recordOfflineEdit(self, { kind: "nodes", host: groupHost, key: group });
       const stale = nodeGroupHost(group) === null ? [] : staleCopies(owner, files, (s) => !!s.nodes[group]?.length);
       optimistic(`nodes:${group}`, [owner, ...stale].map((host) => {
         const next = host === owner ? [...order] : [];
@@ -247,7 +250,7 @@ export function useProjectOrder(): ProjectOrder {
         };
       }));
     },
-    [optimistic, files, self, calls],
+    [optimistic, files, self, calls, ownHost],
   );
   const saveGroups = useCallback(
     (groups: readonly SessionGroup[]) =>
@@ -271,6 +274,8 @@ export function useProjectOrder(): ProjectOrder {
     const result = change(shown?.projectGroups ?? NO_PROJECT_GROUPS);
     if (!result) return;
     const next = cleanProjectGroups(result);
+    for (const host of new Set([...next, ...(shown?.projectGroups ?? [])].map((group) => group.hostId)))
+      if (ownHost !== null && unreachableHost(host, self, filesRef.current)) recordOfflineEdit(self, { kind: "groups", host, key: host });
     const writes = groupWrites.current;
     if (!writes.running) begin();
     else void queryClient.cancelQueries({ queryKey: KEY });
@@ -305,11 +310,12 @@ export function useProjectOrder(): ProjectOrder {
       writes.running = false;
       end(true);
     })();
-  }, [queryClient, toast, t, begin, end, self, cacheKey, calls]);
+  }, [queryClient, toast, t, begin, end, self, cacheKey, calls, ownHost]);
   const saveProjectName = useCallback(async (hostId: string, rootPath: string, name: string | null) => {
     const key = projectOrderKey(hostId, rootPath);
     const current = filesRef.current;
     const owner = settingsOwner(hostId, self, current);
+    if (ownHost !== null && unreachableHost(hostId, self, current)) recordOfflineEdit(self, { kind: "name", host: hostId, key });
     begin();
     try {
       const result = await calls(owner).setName({ hostId, rootPath, name });
@@ -330,7 +336,32 @@ export function useProjectOrder(): ProjectOrder {
     } finally {
       end(true);
     }
-  }, [calls, queryClient, begin, end, self, cacheKey]);
+  }, [calls, queryClient, begin, end, self, cacheKey, ownHost]);
+  // Edits saved here while their host's Atrium was away are newer than that host's own copy, which
+  // would win once it is back. Move them to it as soon as its file can be read.
+  const actions = useRef({ save, saveNodes, saveProjectGroups, saveProjectName, merged });
+  actions.current = { save, saveNodes, saveProjectGroups, saveProjectName, merged };
+  useEffect(() => {
+    if (ownHost === null || !files.has(self) || files.size < 2) return;
+    for (const { source, edit } of takeOfflineEdits(files)) {
+      const kept = files.get(source)!;
+      const { save, saveNodes, saveProjectGroups, saveProjectName, merged } = actions.current;
+      // Only what that daemon still holds: another installation may have moved it already.
+      if (edit.kind === "name") {
+        const name = kept.projectNames?.[edit.key];
+        const parsed = orderKeyHost(edit.key) !== null ? JSON.parse(edit.key) as [string, string] : null;
+        if (name !== undefined && parsed) void saveProjectName(parsed[0], parsed[1], name).catch(() => toast.error(t("orderFailed")));
+      } else if (edit.kind === "nodes") {
+        if (kept.nodes[edit.key]?.length) saveNodes(edit.key, kept.nodes[edit.key]);
+      } else if (edit.kind === "order") {
+        const moved = kept.order.filter((key) => orderKeyHost(key) === edit.host);
+        if (moved.length) save([...(merged?.order ?? NONE).filter((key) => orderKeyHost(key) !== edit.host), ...moved]);
+      } else {
+        const moved = (kept.projectGroups ?? NO_PROJECT_GROUPS).filter((group) => group.hostId === edit.host);
+        if (moved.length) saveProjectGroups((groups) => [...groups.filter((group) => group.hostId !== edit.host), ...moved]);
+      }
+    }
+  }, [files, self, ownHost, toast, t]);
   return {
     projectNames: merged?.projectNames ?? {},
     saveProjectName,
