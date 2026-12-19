@@ -8,12 +8,13 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-20
+
 ### Added
 
 - Check archive state from the ⋯ menu beside Add. For every host it lists sessions a closed team ended that are open again, empty workspaces Paseo still lists, workspaces kept and why (uncommitted changes, not merged, pinned, open terminal), and teams still closing. Archive on a host archives the idle sessions and empty workspaces it found; busy sessions, sessions with another open session under them and unmerged worktrees stay.
 - See requests for a reply and unconfirmed completions in the sidebar host picker, with totals across hosts and an indicator for incomplete data.
 - Search hosts in Agent Teams and browse separate maps for each host. Open standalone project sessions and General chats alongside teams, directly on the host where they run.
-
 - Add a workspace bar from the sidebar by choosing a host and an existing folder or project.
 - Filter projects, workspaces, session groups and General chats together from the top of the sidebar. Choose All hosts to restore the full list.
 
@@ -662,7 +663,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.41.0
 [0.40.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.40.0
 [0.39.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.39.0
 [0.38.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.38.0
