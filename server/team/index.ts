@@ -14,7 +14,7 @@ import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
-import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, canDeleteRecordedTeam } from "./cleanup";
+import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
 export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
@@ -101,7 +101,14 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       const catalog = await readProviderCatalog(context.paseo, workspace.workspaceDirectory);
       return attachProfileQuotas(catalog, await cachedProviderUsage());
     },
-    finalizeClosure: teamId => finalizeTeamClosure({ store, adapter, paseo: context.paseo, hostId, teamId }),
+    async finalizeClosure(teamId) {
+      const options = { store, adapter, paseo: context.paseo, hostId, teamId };
+      const team = await finalizeTeamClosure(options);
+      if (team.status !== "closed") return team;
+      // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
+      // listing them. A failed sweep leaves them for the team directory's cleanup.
+      try { return await cleanMergedWorktrees(options) ?? team; } catch { return team; }
+    },
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
     confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),
   }) };
@@ -238,14 +245,14 @@ export function registerTeam(server: PluginServerContext) {
       return { status: "ready" as const, worktrees: await inspectRecordedWorktrees(options, team) };
     } catch (error) { return failure(error); }
   });
-  server.handle(cleanTeamWorktree, async ({ hostId, id, expectedRevision, worktreeId, kind }, context): Promise<TeamOperationResult> => {
+  server.handle(cleanTeamWorktree, async ({ hostId, id, expectedRevision, worktreeId, kind, allowUnmerged }, context): Promise<TeamOperationResult> => {
     try {
       const options = await cleanupOptions(context, hostId, id);
       return await serializeTeamOperation(hostId, id, async () => {
         const team = await options.store.get(id);
         if (!team) return { status: "not-found" as const };
         if (team.revision !== expectedRevision) return { status: "conflict" as const, team };
-        return { status: "saved" as const, team: await cleanRecordedWorktree(options, team, worktreeId, kind ?? "member") };
+        return { status: "saved" as const, team: await cleanRecordedWorktree(options, team, worktreeId, kind ?? "member", allowUnmerged === true) };
       });
     } catch (error) { return operationFailure(error); }
   });

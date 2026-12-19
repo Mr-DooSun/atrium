@@ -22,6 +22,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Stop archived work from reappearing in Paseo's own sidebar. Closing a team now removes the worktrees whose work is already on the base branch. Previously every team worktree stayed an active workspace, so switching to Paseo's sidebar listed them all again. Worktrees with dependency or build folders such as `node_modules`, or with squash-merged branches, also count as merged now. A worktree whose branch is not merged can be cleaned from the team directory after a warning; its branch and commits are kept. Rows in Completed workspaces can now be archived from the Atrium sidebar too.
 - Move a project's own checkout (such as `main`) into Completed workspaces once every session in it is archived, as worktrees already were. Previously it stayed in the tree as an empty row named after its last session.
 - Show new sessions and workspaces when a host's session list stops updating, as after the mobile app resumes. Previously they stayed hidden from the sidebar until the app was reloaded. A session that is really gone is checked once and stays hidden. While a host's list keeps failing, as over an unreliable relay, sessions it never listed stay visible and sessions confirmed archived stay hidden.
 - Show every session of a host in the iOS app when the host's session list comes back with another connected host's sessions. Previously all sessions of that host disappeared from the Atrium sidebar on the phone while the web and desktop apps showed them.

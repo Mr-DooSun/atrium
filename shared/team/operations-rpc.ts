@@ -99,7 +99,9 @@ export const inspectTeamWorktrees = defineRpc({
 });
 export const cleanTeamWorktree = defineRpc({
   name: "team.worktree.clean",
-  input: z.strictObject({ ...withRevision, worktreeId: TeamIdSchema, kind: z.enum(["primary", "member"]).optional() }),
+  input: z.strictObject({ ...withRevision, worktreeId: TeamIdSchema, kind: z.enum(["primary", "member"]).optional(),
+    /** The user saw the branch is not on the base yet and removes the folder anyway; the branch stays. */
+    allowUnmerged: z.boolean().optional() }),
   output: TeamOperationResultSchema,
 });
 export const deleteTeamRecord = defineRpc({
