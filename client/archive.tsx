@@ -237,6 +237,21 @@ export function useArchive(
         return check.status === "ready" && check.plan.kind === "ordinary" && !check.plan.blockedReason &&
           !check.plan.agentIds.length && (await rpc.execute({ ...extra, plan: check.plan })).status === "ordinary";
       };
+      // The host's Atrium also archives a workspace once its last session is archived (see
+      // server/team/workspace-sweep.ts). When it got there first, the workspace is already
+      // archived: that is the outcome asked for, not a failure.
+      const gone = async (ref: WorkspaceRef) => {
+        try {
+          const current = await paseo.workspaces.ref(ref).refresh();
+          return !current || current.archivingAt != null || ("archivedAt" in current && current.archivedAt != null);
+        } catch { return false; }
+      };
+      /** Archived (now or already): null. Otherwise why not, for the message. */
+      const archiveEmpty = async (ref: WorkspaceRef, needsCheck: boolean): Promise<string | null> => {
+        if (needsCheck && !await stillEmpty(ref)) return await gone(ref) ? null : unavailable;
+        const result = await paseo.workspaces.ref(ref).archive();
+        return !result.error || await gone(ref) ? null : result.error;
+      };
       ordinaryStarted = true;
       let stray = 0;
       if (agent) {
@@ -246,9 +261,8 @@ export function useArchive(
         archived = true;
       }
       if (target.kind === "workspace") {
-        if (agent && !await stillEmpty(target.ref)) throw new Error(unavailable);
-        const result = await paseo.workspaces.ref(target.ref).archive();
-        if (result.error) throw new Error(result.error);
+        const reason = await archiveEmpty(target.ref, !!agent);
+        if (reason) throw new Error(reason);
         archived = true;
       }
       // Archiving sessions leaves the workspaces they ran in; without this they would stay in the
@@ -257,8 +271,8 @@ export function useArchive(
       let failed = 0;
       for (const ref of target.emptied.refs) {
         try {
-          if (!await stillEmpty(ref) || (await paseo.workspaces.ref(ref).archive()).error) failed++;
-        } catch { failed++; }
+          if (await archiveEmpty(ref, true)) failed++;
+        } catch { if (!await gone(ref)) failed++; }
       }
       if (stray > 0) toast.error(t("archiveChildrenFailed", { n: stray }));
       else if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
