@@ -331,10 +331,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const occupied = useMemo(() => new Set(byWorkspace.map(group => group.key)), [byWorkspace]);
   const projectWorkspace = useCallback((w: PluginWorkspaceSnapshot) =>
     visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isChatFolder(w.projectRootPath, chatDir), [chatDir, directory]);
-  const worktreeHosts = useWorkspaces({
-    where: w => w.kind === "worktree" && projectWorkspace(w), groupBy: w => w.hostId,
-  });
-  const history = useWorktreeHistory(worktreeHosts.map(group => group.key));
+  const workspaceHosts = useWorkspaces({ where: projectWorkspace, groupBy: w => w.hostId });
+  const history = useWorktreeHistory(workspaceHosts.map(group => group.key));
   const [terminals, setTerminals] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const onTerminals = useCallback((hostId: string, ids: ReadonlySet<string> | null) => {
     setTerminals(current => {
@@ -344,13 +342,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       return next;
     });
   }, []);
-  // Archiving from another client can leave an active worktree with the last
-  // session's title. Exclude it before tree building, including manual groups.
+  // Archiving a session leaves its workspace active, still named after that session: Paseo
+  // archives only the session (from another client, or a team close). Worktrees and local
+  // checkouts alike would stay in the tree as empty rows, so both move to Completed once every
+  // session that ran there is archived. A workspace no session ever ran in has no history
+  // and stays. Exclude them before tree building, including manual groups.
   // A team label still protects the folder at archive time. On its own it
   // does not mean that a live chat or a team row exists to open.
   const teamClaims = useMemo(() => indexWorkspaceClaims(teamRecords), [teamRecords]);
   const completed = useWorkspaces({
-    where: w => w.kind === "worktree" && projectWorkspace(w) && !w.pinnedAt &&
+    where: w => projectWorkspace(w) && !w.pinnedAt &&
       w.status === "done" && w.indicator === "done" && !occupied.has(w.ref.key) &&
       !teamClaims(w.ref) &&
       terminals.get(w.hostId)?.has(w.id) === false && history.get(w.hostId)?.ids?.has(w.id) === true,
@@ -1263,7 +1264,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         overflow: "hidden",
       }}
     >
-    {worktreeHosts.map(({ key }) => <WorkspaceTerminalObserver key={key} hostId={key} onChange={onTerminals} />)}
+    {workspaceHosts.map(({ key }) => <WorkspaceTerminalObserver key={key} hostId={key} onChange={onTerminals} />)}
     {hostSections || !reordering ? (
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingHorizontal: SPACE.xs }}>
         {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} p={p} /> : null}
