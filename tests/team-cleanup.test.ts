@@ -743,7 +743,7 @@ test("the sweep after closure removes a merged worktree and keeps an unmerged on
 test("regenerated build output and caches are not user data; other ignored entries are", () => {
   for (const entry of ["!! node_modules/", "!! src/a/__pycache__/", "!! .ruff_cache/CACHEDIR.TAG", "!! .ruff_cache/0.15.7/",
     "!! tsconfig.tsbuildinfo", "!! packages/web/next-env.d.ts", "!! test-results/", "!! dist/assets/app.js"]) assert.equal(regenerableIgnored(entry), true, entry);
-  for (const entry of ["!! .codex/state/", "!! .agents/state/run.json"]) assert.equal(regenerableIgnored(entry), true, entry);
+  for (const entry of ["!! .codex/state/", "!! .agents/state/run.json", "!! src-tauri/gen/schemas/", "!! apps/desk/src-tauri/gen/x.json"]) assert.equal(regenerableIgnored(entry), true, entry);
   for (const entry of ["!! .env", "!! .agents/", "!! .codex/config.toml", "?? node_modules/", "?? README.md", "!! dist"]) assert.equal(regenerableIgnored(entry), false, entry);
 });
 
@@ -760,4 +760,25 @@ test("an unmerged branch whose commits are on a remote branch is safe: nothing i
   git(f.source, "remote", "add", "origin", remote);
   git(f.worktree, "push", "origin", "task");
   assert.equal((await f.inspect()).state, "safe");
+});
+
+test("a branch whose commits were cherry-picked onto the base, with the base moved on since, is safe", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "a.txt"), "a");
+  git(f.worktree, "add", "a.txt");
+  git(f.worktree, "commit", "-m", "a");
+  writeFileSync(join(f.worktree, "base.txt"), "changed by branch");
+  git(f.worktree, "commit", "-am", "b");
+  await f.close();
+  assert.equal((await f.inspect()).state, "unmerged");
+  git(f.source, "cherry-pick", "task~1", "task");
+  // The base later edits the same line, so replaying the branch now conflicts.
+  writeFileSync(join(f.source, "base.txt"), "changed again on main");
+  git(f.source, "commit", "-am", "later");
+  assert.equal((await f.inspect()).state, "safe");
+  writeFileSync(join(f.worktree, "c.txt"), "c");
+  git(f.worktree, "add", "c.txt");
+  git(f.worktree, "commit", "-m", "c");
+  assert.equal((await f.inspect()).state, "unmerged");
 });

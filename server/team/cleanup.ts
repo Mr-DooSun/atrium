@@ -243,7 +243,24 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
   if (failure(result) === null && !result.stderr.trim()) return "safe";
   if (result.code !== 1 || result.spawnError || result.timedOut || result.truncated || result.stderr.trim()) return "unknown";
-  return await contentMerged(dep, path, base) || await pushed(dep, path) ? "safe" : "unmerged";
+  return await contentMerged(dep, path, base) || await patchMerged(dep, path, base) || await pushed(dep, path) ? "safe" : "unmerged";
+}
+
+/** A cherry-pick or a squash that went through another branch leaves every commit's change on
+ * the base under another commit. `git cherry` matches them by patch; the remote's default branch
+ * counts too, since a team's own base branch is often merged there and then left behind. */
+async function patchMerged(dep: CleanupDependencies, cwd: string, base: string): Promise<boolean> {
+  const bases = [base];
+  const fallback = await git(dep, cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
+  const remoteDefault = fallback.stdout.trim();
+  if (failure(fallback) === null && /^refs\/remotes\/origin\/\S+$/.test(remoteDefault) && remoteDefault !== base) bases.push(remoteDefault);
+  for (const candidate of bases) {
+    const result = await git(dep, cwd, "cherry", candidate, "HEAD");
+    if (failure(result) !== null || result.stderr.trim()) continue;
+    const lines = result.stdout.split("\n").filter(Boolean);
+    if (lines.length && lines.every(entry => /^- [0-9a-f]{40,64}$/.test(entry))) return true;
+  }
+  return false;
 }
 
 /** Work that is on a remote branch survives the folder: Paseo keeps the local branch too. A
@@ -266,10 +283,14 @@ const REGENERABLE_DIRECTORIES = new Set([
 const REGENERABLE_FILES = new Set(["next-env.d.ts", ".eslintcache", ".DS_Store"]);
 /** Agent runtime state written into a checkout while a session ran there. */
 const AGENT_STATE = [".codex/state/", ".agents/state/"];
+/** Generated folders that only make sense beside the files that generate them. */
+const GENERATED_PATHS = ["src-tauri/gen/"];
 
 export function regenerableIgnored(entry: string): boolean {
   if (!entry.startsWith("!! ")) return false;
-  if (AGENT_STATE.some(prefix => entry.slice(3).startsWith(prefix))) return true;
+  const path = entry.slice(3);
+  if (AGENT_STATE.some(prefix => path.startsWith(prefix))) return true;
+  if (GENERATED_PATHS.some(part => path.startsWith(part) || path.includes("/" + part))) return true;
   const parts = entry.slice(3).replace(/\/$/, "").split("/");
   const name = parts[parts.length - 1] ?? "";
   if (parts.slice(0, entry.endsWith("/") ? parts.length : -1).some(part => REGENERABLE_DIRECTORIES.has(part))) return true;
