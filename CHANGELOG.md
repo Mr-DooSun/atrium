@@ -23,6 +23,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - Show new sessions and workspaces when a host's session list stops updating, as after the mobile app resumes. Previously they stayed hidden from the sidebar until the app was reloaded. A session that is really gone is checked once and stays hidden. While a host's list keeps failing, as over an unreliable relay, sessions it never listed stay visible and sessions confirmed archived stay hidden.
+- Show every session of a host in the iOS app when the host's session list comes back with another connected host's sessions. Previously all sessions of that host disappeared from the Atrium sidebar on the phone while the web and desktop apps showed them.
 - Show subagent lines under sessions on every connected host, not only the host whose Atrium draws the sidebar. A session on another host showed none, even while its subagent was running. The team panel also counts subagents for teams on other hosts.
 - Keep project names, hidden projects, project order and project groups the same whichever host's Atrium draws the sidebar. Settings for a host's projects are stored on that host when its Atrium is reachable.
 - Close a team on another host from the sidebar through that host's own Atrium. Archiving its lead no longer leaves members running and the team group stuck.

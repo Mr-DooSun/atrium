@@ -247,6 +247,8 @@ test("a workspace rename and reset survive stream failure and ignore late or for
   const { react, mount } = createReact({ runEffects: true });
   const sdk = {
     useHosts: () => hosts,
+    useAgents: () => [],
+    useWorkspaces: () => [],
     getPaseoClient: (id: string) => ({
       agents: { list: async () => ({ subscription: { subscribe() {}, async release() {} } }) },
       workspaces: { list: async () => ({ subscription: {
@@ -307,8 +309,12 @@ test("a stale directory re-reads once instead of hiding a new session and worksp
       o.snapshot({ entries, pageInfo: { hasMore: false } });
     } } };
   };
+  // Paseo's own snapshot of host A lists the old rows and the new ones.
+  const group = (...ids: string[]) => [{ key: "A", items: ids.map(id => ({ hostId: "A", id })) }];
   const sdk = {
     useHosts: () => [hosts[0]],
+    useAgents: () => group("old", "new", "ghost"),
+    useWorkspaces: () => group("old-ws", "new-ws"),
     getPaseoClient: () => ({
       agents: { list: async () => page("agents") },
       workspaces: { list: async () => page("workspaces") },
@@ -363,6 +369,8 @@ test("a failing directory keeps its last list but stops hiding rows it does not 
   } } });
   const sdk = {
     useHosts: () => [hosts[0]],
+    useAgents: () => [{ key: "A", items: [{ hostId: "A", id: "old" }, { hostId: "A", id: "fresh" }] }],
+    useWorkspaces: () => [],
     getPaseoClient: () => ({ agents: { list }, workspaces: { list: async () => ({ subscription: { subscribe() {}, async release() {} } }) } }),
   };
   const opts = { react, globals: { AbortController, setTimeout: (fn: () => void) => { timers.push(fn); return 0; }, clearTimeout() {} },
@@ -379,4 +387,32 @@ test("a failing directory keeps its last list but stops hiding rows it does not 
   observer!.error();
   assert.equal(mounted.tree().hasAgent({ hostId: "A", id: "old" } as Any), true);
   assert.equal(mounted.tree().hasAgent(fresh), true);
+});
+
+test("a directory answered by another host hides none of this host's rows", async t => {
+  // iOS: the request for host A's list came back with host B's sessions. None of them is among
+  // the rows Paseo lists for A, so the list says nothing about A and must not hide A's sessions.
+  const { react, mount } = createReact({ runEffects: true });
+  const list = async () => ({ subscription: { async release() {}, subscribe(o: { snapshot(page: unknown): void }) {
+    o.snapshot({ entries: [{ agent: { id: "b-1", pendingPermissions: [] } }, { agent: { id: "b-2", pendingPermissions: [] } }], pageInfo: { hasMore: false } });
+  } } });
+  const sdk = {
+    useHosts: () => [hosts[0]],
+    useAgents: () => [{ key: "A", items: [{ hostId: "A", id: "a-1" }, { hostId: "A", id: "a-2" }] }],
+    useWorkspaces: () => [],
+    getPaseoClient: () => ({ agents: { list }, workspaces: { list: async () => ({ subscription: { subscribe() {}, async release() {} } }) } }),
+  };
+  const timers: (() => void)[] = [];
+  const opts = { react, globals: { AbortController, setTimeout: (fn: () => void) => { timers.push(fn); return 0; }, clearTimeout() {} },
+    modules: { "@getpaseo/plugin/client": sdk } };
+  const feed = loadClient("client/host-attention-feed.tsx", [], opts);
+  const sidebar = loadClient<typeof import("../client/sidebar-directory")>("client/sidebar-directory.ts", [], {
+    ...opts, modules: { ...opts.modules, "./host-attention-feed": feed },
+  });
+  const mounted = mount(sidebar.useSidebarDirectory, undefined);
+  t.after(() => mounted.unmount());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(mounted.tree().hasAgent({ hostId: "A", id: "a-1" } as Any), true);
+  assert.equal(mounted.tree().hasAgent({ hostId: "A", id: "a-2" } as Any), true);
+  assert.equal(timers.length, 0, "an untrusted list schedules no re-reads either");
 });
