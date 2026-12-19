@@ -282,7 +282,7 @@ const REGENERABLE_DIRECTORIES = new Set([
 ]);
 const REGENERABLE_FILES = new Set(["next-env.d.ts", ".eslintcache", ".DS_Store"]);
 /** Agent runtime state written into a checkout while a session ran there. */
-const AGENT_STATE = [".codex/state/", ".agents/state/"];
+const AGENT_STATE = [".codex/state/", ".agents/state/", ".claude/state/"];
 /** Generated folders that only make sense beside the files that generate them. */
 const GENERATED_PATHS = ["src-tauri/gen/"];
 
