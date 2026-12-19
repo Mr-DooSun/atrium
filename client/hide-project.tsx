@@ -2,8 +2,9 @@
 // Paseo project, its sessions and its files stay as they are, and Paseo's own sidebar still lists
 // it. The daemon keeps the hidden list with the project order (project.hide / project.unhide).
 //
-// The list lives on this plugin's own daemon, whichever host the project is on: a project of any
-// host can be hidden, even while that host is offline. Each entry names the project's own host.
+// The entry lives with the Atrium on the project's own host when that installation is reachable
+// here (see project-order-hosts), else on this plugin's own daemon: a project of any host can be
+// hidden, even while that host is offline. Each entry names the project's own host.
 import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,9 @@ import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { hideProject, unhideProject, type HiddenProject } from "../shared/project-rpc";
 import { ArchiveModal, type ArchiveState } from "./archive";
 import { ROW, type Palette } from "./look";
-import { PROJECT_ORDER_KEY, type Saved } from "./project-order";
+import { PROJECT_ORDER_KEY, hostSettingsKey, type Saved } from "./project-order";
+import { useOwnHost } from "./own-host";
+import { getReadyTeamRoute } from "./team/host-routes";
 import { ProjectTile } from "./project-tile";
 import { sidebarText } from "./sidebar-strings";
 
@@ -36,7 +39,9 @@ function useApplyHidden() {
 }
 
 export function useHideProject(reference: ProjectRef): HideProjectState {
-  const hide = useRpc(hideProject);
+  const localHide = useRpc(hideProject);
+  const ownHost = useOwnHost();
+  const queryClient = useQueryClient();
   const applyHidden = useApplyHidden();
   const { t } = useTranslation(sidebarText);
   const [confirming, setConfirming] = useState(false);
@@ -51,16 +56,19 @@ export function useHideProject(reference: ProjectRef): HideProjectState {
     }
     setPending(true);
     setError(null);
+    const route = ownHost !== null && reference.hostId !== ownHost ? getReadyTeamRoute(reference.hostId) : null;
+    const hide = route ? route.settings.hide : localHide;
     hide({ projectId: reference.id, hostId: reference.hostId })
       .then(({ hiddenProjects }) => {
-        applyHidden(hiddenProjects);
+        if (route) void queryClient.invalidateQueries({ queryKey: PROJECT_ORDER_KEY });
+        else applyHidden(hiddenProjects);
         setConfirming(false);
       })
       .catch((failure: unknown) => {
         setError(failure instanceof Error && failure.message ? failure.message : t("hideFailed"));
       })
       .finally(() => setPending(false));
-  }, [hide, applyHidden, reference.id, reference.hostId, pending, t]);
+  }, [localHide, ownHost, queryClient, applyHidden, reference.id, reference.hostId, pending, t]);
   return {
     confirming,
     pending,
@@ -77,7 +85,22 @@ export function useHideProject(reference: ProjectRef): HideProjectState {
 export function useUnhideProject() {
   const unhide = useRpc(unhideProject);
   const applyHidden = useApplyHidden();
-  return async (entry: HiddenProject) => applyHidden((await unhide(entry)).hiddenProjects);
+  const queryClient = useQueryClient();
+  return async (entry: HiddenProject) => {
+    // Hidden anywhere is hidden: clear it from every reachable daemon that still lists it.
+    const held = (saved: Saved | undefined) => !!saved?.hiddenProjects?.some((h) => h.hostId === entry.hostId && h.projectId === entry.projectId);
+    const remote = queryClient.getQueriesData<Saved>({ queryKey: [...PROJECT_ORDER_KEY, "host"] })
+      .filter(([, saved]) => held(saved)).map(([key]) => String(key[key.length - 1]));
+    for (const host of remote) {
+      const route = getReadyTeamRoute(host);
+      if (!route) throw new Error("Host settings unavailable");
+      await route.settings.unhide(entry);
+      queryClient.setQueryData<Saved>(hostSettingsKey(host), (saved) => saved && { ...saved,
+        hiddenProjects: (saved.hiddenProjects ?? []).filter((h) => !(h.hostId === entry.hostId && h.projectId === entry.projectId)) });
+    }
+    if (remote.length === 0 || held(queryClient.getQueryData<Saved>(PROJECT_ORDER_KEY))) applyHidden((await unhide(entry)).hiddenProjects);
+    else void queryClient.invalidateQueries({ queryKey: PROJECT_ORDER_KEY });
+  };
 }
 
 /** The confirmation: what hiding does and does not touch. */

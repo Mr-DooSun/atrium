@@ -7,6 +7,9 @@ import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord } from "../..
 import { teamSnapshots } from "../../shared/team/rpc";
 import { previewTeamArchive, executeTeamArchive } from "../../shared/team/archive-rpc";
 import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
+import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectName, setProjectOrder } from "../../shared/project-order";
+import { setProjectGroups } from "../../shared/project-groups";
+import { hideProject, unhideProject } from "../../shared/project-rpc";
 import type { SubagentEvent } from "../subagent-rows-logic";
 
 type Call<C extends { input: z.ZodType; output: z.ZodType }> =
@@ -29,6 +32,17 @@ export interface TeamRoute {
   archiveExecute: Call<typeof executeTeamArchive>;
   deleteAgent: Call<typeof deleteAgent>;
   deleteProject: Call<typeof deleteProject>;
+  /** Sidebar settings kept by that host's daemon (see project-order-hosts). */
+  settings: {
+    get: Call<typeof getProjectOrder>;
+    setOrder: Call<typeof setProjectOrder>;
+    setNodes: Call<typeof setNodeOrder>;
+    setProjectGroups: Call<typeof setProjectGroups>;
+    setName: Call<typeof setProjectName>;
+    hide: Call<typeof hideProject>;
+    unhide: Call<typeof unhideProject>;
+    observe(changed: () => void, lost: () => void): PluginSubscriptionHandle;
+  };
   refresh(): void;
   observeSubagents(receive: (event: SubagentEvent) => void, lost: () => void): PluginSubscriptionHandle;
 }
@@ -120,6 +134,19 @@ export function createHostRegistry() {
         async archiveExecute(input) { check(input.hostId); return client.rpc(executeTeamArchive, input); },
         async deleteAgent(input) { check(input.hostId); return client.rpc(deleteAgent, input); },
         async deleteProject(input) { check(input.hostId); return client.rpc(deleteProject, input); },
+        settings: {
+          async get(input) { check(hostId); return client.rpc(getProjectOrder, input); },
+          async setOrder(input) { check(hostId); return client.rpc(setProjectOrder, input); },
+          async setNodes(input) { check(hostId); return client.rpc(setNodeOrder, input); },
+          async setProjectGroups(input) { check(hostId); return client.rpc(setProjectGroups, input); },
+          async setName(input) { check(hostId); return client.rpc(setProjectName, input); },
+          async hide(input) { check(hostId); return client.rpc(hideProject, input); },
+          async unhide(input) { check(hostId); return client.rpc(unhideProject, input); },
+          observe(changed, lost) {
+            check(hostId);
+            return client.subscribe(projectOrderChanges, {}, () => { if (valid()) changed(); }, { onClosed: lost });
+          },
+        },
         refresh() { if (valid()) connect(); },
         observeSubagents(receive, lost) {
           check(hostId);

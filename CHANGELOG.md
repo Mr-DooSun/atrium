@@ -23,6 +23,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - Show subagent lines under sessions on every connected host, not only the host whose Atrium draws the sidebar. A session on another host showed none, even while its subagent was running. The team panel also counts subagents for teams on other hosts.
+- Keep project names, hidden projects, project order and project groups the same whichever host's Atrium draws the sidebar. Settings for a host's projects are stored on that host when its Atrium is reachable.
 - Close a team on another host from the sidebar through that host's own Atrium. Archiving its lead no longer leaves members running and the team group stuck.
 - Archive sub-sessions that run in another workspace together with their parent instead of leaving them as stray running rows.
 - Let an approved team close when a member lost its parent link after the lead was archived elsewhere.
