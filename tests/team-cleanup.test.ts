@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { TeamRecordSchema, type TeamRecord, type TeamSession, type TeamWorktree } from "../shared/team/model";
-import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, inspectRecordedWorktrees, type TeamClosureOptions } from "../server/team/cleanup";
+import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, cleanMergedWorktrees, inspectRecordedWorktrees, type TeamClosureOptions } from "../server/team/cleanup";
 import { TeamSdkError, plannedAgentId, plannedTeamBranch, plannedTeamWorkspaceId, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
 
 const hostId = "host";
@@ -182,6 +182,7 @@ function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: 
   });
   return {
     source, worktree, candidateId, branch, agents, workspaces, terminals, archived, workspaceArchives, close, clean, inspect, inspectClosure, foreign, adapter, get team() { return team; },
+    options: () => cleanupOptions(),
     failTerminalList() { failTerminalList = true; },
     scopedTerminalOnly() { scopedTerminalOnly = true; },
     openLateTerminal(terminal: TestTerminal) { lateTerminal = terminal; },
@@ -650,4 +651,91 @@ test("already archived sessions with stale team records settle without a duplica
   assert.equal(record.members.every(session => session.status === "archived"), true);
   assert.equal(f.archived.length, 0);
   assert.equal(f.workspaceArchives.length, 0);
+});
+
+test("ignored dependency and build folders do not count as changes, an ignored file does", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.source, ".gitignore"), "node_modules/\ndist/\n.env\n");
+  git(f.source, "add", ".gitignore");
+  git(f.source, "commit", "-m", "ignore");
+  git(f.worktree, "merge", "--ff-only", "main");
+  for (const dir of ["node_modules/pkg", "dist", "packages/app/node_modules"]) {
+    mkdirSync(join(f.worktree, dir), { recursive: true });
+    writeFileSync(join(f.worktree, dir, "file.js"), "generated");
+  }
+  await f.close();
+  assert.equal((await f.inspect()).state, "safe");
+  writeFileSync(join(f.worktree, ".env"), "SECRET=1");
+  assert.equal((await f.inspect()).state, "dirty");
+});
+
+test("a squash-merged branch is safe; a branch with changes the base lacks stays unmerged", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "work.txt"), "one");
+  git(f.worktree, "add", "work.txt");
+  git(f.worktree, "commit", "-m", "one");
+  writeFileSync(join(f.worktree, "work.txt"), "two");
+  git(f.worktree, "commit", "-am", "two");
+  await f.close();
+  assert.equal((await f.inspect()).state, "unmerged");
+  git(f.source, "merge", "--squash", "task");
+  git(f.source, "commit", "-m", "squashed");
+  // The base moving on elsewhere does not make the squashed work unmerged again.
+  writeFileSync(join(f.source, "later.txt"), "later");
+  git(f.source, "add", "later.txt");
+  git(f.source, "commit", "-m", "later");
+  assert.equal((await f.inspect()).state, "safe");
+  writeFileSync(join(f.worktree, "extra.txt"), "extra");
+  git(f.worktree, "add", "extra.txt");
+  git(f.worktree, "commit", "-m", "extra");
+  assert.equal((await f.inspect()).state, "unmerged");
+});
+
+test("an unmerged worktree is cleaned only when the user allows it, and the branch stays", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "work.txt"), "unmerged");
+  git(f.worktree, "add", "work.txt");
+  git(f.worktree, "commit", "-m", "unmerged");
+  const head = git(f.worktree, "rev-parse", "HEAD").trim();
+  await f.close();
+  await assert.rejects(f.clean(), /invalid-state/);
+  const cleaned = await cleanRecordedWorktree(f.options(), f.team, worktreeId, "member", true);
+  assert.equal(cleaned.worktrees[0].status, "deleted");
+  assert.deepEqual(f.workspaceArchives, [ownedWorkspaceId]);
+  assert.equal(git(f.source, "rev-parse", "refs/heads/task").trim(), head);
+});
+
+test("uncommitted changes are never cleaned, even when unmerged work is allowed", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "untracked"), "preserve");
+  await f.close();
+  await assert.rejects(cleanRecordedWorktree(f.options(), f.team, worktreeId, "member", true), /invalid-state/);
+  assert.deepEqual(f.workspaceArchives, []);
+});
+
+test("the sweep after closure removes a merged worktree and keeps an unmerged one", async t => {
+  const merged = fixture();
+  t.after(merged.dispose);
+  writeFileSync(join(merged.worktree, "work.txt"), "done");
+  git(merged.worktree, "add", "work.txt");
+  git(merged.worktree, "commit", "-m", "done");
+  git(merged.source, "merge", "--ff-only", "task");
+  await merged.close();
+  const swept = await cleanMergedWorktrees(merged.options());
+  assert.equal(swept?.worktrees[0].status, "deleted");
+  assert.deepEqual(merged.workspaceArchives, [ownedWorkspaceId]);
+
+  const open = fixture();
+  t.after(open.dispose);
+  writeFileSync(join(open.worktree, "work.txt"), "open");
+  git(open.worktree, "add", "work.txt");
+  git(open.worktree, "commit", "-m", "open");
+  await open.close();
+  const kept = await cleanMergedWorktrees(open.options());
+  assert.equal(kept?.worktrees[0].status, "retained");
+  assert.deepEqual(open.workspaceArchives, []);
 });

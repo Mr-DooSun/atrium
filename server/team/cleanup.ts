@@ -236,11 +236,40 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
   const staged = await readGit(dep, path, "ls-files", "--stage", "-z");
   if (staged && (!staged.endsWith("\0") || staged.split("\0").filter(Boolean).some(entry =>
     !/^\d{6} [0-9a-f]+ [0-3]\t/.test(entry) || entry.startsWith("160000 ")))) return "unknown";
-  // Check ignored files as well: archive can remove user data not tracked by Git.
-  if (await readGit(dep, path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")) return "dirty";
+  // Check ignored files as well: archive can remove user data not tracked by Git. Only
+  // dependency and build folders a fresh checkout recreates are not counted as changes.
+  const status = await readGit(dep, path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
+  if (status.split("\0").filter(Boolean).some(entry => !regenerableIgnored(entry))) return "dirty";
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
   if (failure(result) === null && !result.stderr.trim()) return "safe";
-  return result.code === 1 && !result.spawnError && !result.timedOut && !result.truncated && !result.stderr.trim() ? "unmerged" : "unknown";
+  if (result.code !== 1 || result.spawnError || result.timedOut || result.truncated || result.stderr.trim()) return "unknown";
+  return await contentMerged(dep, path, base) ? "safe" : "unmerged";
+}
+
+/** Folders a checkout recreates (dependency installs, build output, caches). Only whole
+ * ignored directories count; an ignored file such as `.env` is user data. */
+const REGENERABLE_DIRECTORIES = new Set([
+  "node_modules", ".pnpm-store", ".yarn-cache", "bower_components", ".venv", "venv", "__pycache__",
+  ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", ".next", ".nuxt", ".svelte-kit",
+  ".turbo", ".parcel-cache", ".cache", ".expo", "dist", "build", "out", "coverage", "target",
+]);
+
+export function regenerableIgnored(entry: string): boolean {
+  if (!entry.startsWith("!! ") || !entry.endsWith("/")) return false;
+  const name = entry.slice(3, -1).split("/").pop() ?? "";
+  return REGENERABLE_DIRECTORIES.has(name);
+}
+
+/** A squash or rebase merge leaves the branch's commits off the base. The branch is still
+ * merged when replaying it onto the base changes nothing: a clean merge whose tree is the
+ * base's own tree. Any conflict or difference keeps it unmerged. */
+async function contentMerged(dep: CleanupDependencies, cwd: string, base: string): Promise<boolean> {
+  const merged = await git(dep, cwd, "merge-tree", "--write-tree", "--no-messages", base, "HEAD");
+  if (failure(merged) !== null || merged.stderr.trim()) return false;
+  const tree = merged.stdout.split("\n")[0]?.trim();
+  const baseTree = await git(dep, cwd, "rev-parse", "--verify", "--quiet", base + "^{tree}");
+  if (failure(baseTree) !== null || baseTree.stderr.trim()) return false;
+  return !!tree && /^[0-9a-f]{40,64}$/.test(tree) && tree === baseTree.stdout.trim();
 }
 
 export interface TeamClosureOptions {
@@ -621,8 +650,12 @@ export async function inspectRecordedWorktrees(options: TeamClosureOptions, team
   return results.map(result => result.inspection);
 }
 
-/** User-requested cleanup only. Caller holds the team operation lock. No forced archive. */
-export async function cleanRecordedWorktree(options: TeamClosureOptions, team: TeamRecord, id: string, kind: Candidate["kind"]): Promise<TeamRecord> {
+/** User-requested cleanup, or the sweep after closure. Caller holds the team operation lock.
+ * Paseo removes the folder but keeps the branch, so committed work survives: with
+ * `allowUnmerged` the user may remove a checkout whose commits are not on the base yet.
+ * Uncommitted changes are never removed. */
+export async function cleanRecordedWorktree(options: TeamClosureOptions, team: TeamRecord, id: string, kind: Candidate["kind"], allowUnmerged = false): Promise<TeamRecord> {
+  const removable = (state: Inspection["state"]) => state === "safe" || (allowUnmerged && state === "unmerged");
   if (!terminalTeam(team)) throw new TeamClosureError("invalid-state");
   async function markDeleted(record: TeamRecord): Promise<TeamRecord> {
     if (kind === "primary" && record.primaryWorktreeCleanup?.status === "deleted") return record;
@@ -638,7 +671,7 @@ export async function cleanRecordedWorktree(options: TeamClosureOptions, team: T
   }
   const first = await readCandidate(options, team, kind, id);
   if (first.inspection.state === "deleted") return markDeleted(team);
-  if (first.inspection.state !== "safe" || !first.candidate) throw new TeamClosureError("invalid-state");
+  if (!removable(first.inspection.state) || !first.candidate) throw new TeamClosureError("invalid-state");
   let current = await options.store.get(team.id);
   if (!current || current.revision !== team.revision) throw new TeamClosureError("request-conflict");
   if (kind === "primary" && !current.primaryWorktreeCleanup) {
@@ -652,7 +685,7 @@ export async function cleanRecordedWorktree(options: TeamClosureOptions, team: T
   const fresh = await readCandidate(options, current, kind, id);
   if (fresh.inspection.state === "deleted") return markDeleted(current);
   const candidate = fresh.candidate;
-  if (fresh.inspection.state !== "safe" || !candidate || JSON.stringify(candidate) !== JSON.stringify(first.candidate))
+  if (!removable(fresh.inspection.state) || !candidate || JSON.stringify(candidate) !== JSON.stringify(first.candidate))
     throw new TeamClosureError("invalid-state");
   const dep = { ...dependencies, ...options.overrides };
   if ((await options.store.get(team.id))?.revision !== current.revision) throw new TeamClosureError("request-conflict");
@@ -663,6 +696,20 @@ export async function cleanRecordedWorktree(options: TeamClosureOptions, team: T
   } catch { /* An ambiguous response is not evidence of successful removal. */ }
   if (!await candidateAbsent(options, candidate.workspaceId, candidate.path, candidate.branch)) throw new TeamClosureError("invalid-state");
   return markDeleted(current);
+}
+
+/** After a team closes, remove the worktrees that hold nothing the base lacks (clean and
+ * merged, squash merges included), so no client keeps showing them as active workspaces.
+ * Anything else stays for the user to inspect. Caller holds the team operation lock. */
+export async function cleanMergedWorktrees(options: TeamClosureOptions): Promise<TeamRecord | null> {
+  let team = await options.store.get(options.teamId);
+  if (!team || !terminalTeam(team)) return team;
+  for (const item of await inspectRecordedWorktrees(options, team)) {
+    if (item.state !== "safe") continue;
+    try { team = await cleanRecordedWorktree(options, team, item.id, item.kind); }
+    catch { team = await options.store.get(options.teamId) ?? team; }
+  }
+  return team;
 }
 
 // This check must be read-only. The store removes goal images under its write lock

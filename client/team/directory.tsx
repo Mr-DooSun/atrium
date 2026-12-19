@@ -43,10 +43,12 @@ function canClean(team: TeamRecord, row: InspectionRow | undefined): row is Insp
   if (row.kind === "primary") {
     return row.id === team.id && team.workspaceOwnership === "dedicated" &&
       team.primaryWorktreeCleanup?.status !== "deleted" &&
-      (row.state === "safe" || (row.state === "deleted" && team.primaryWorktreeCleanup?.status === "cleaning"));
+      (row.state === "safe" || row.state === "unmerged" || (row.state === "deleted" && team.primaryWorktreeCleanup?.status === "cleaning"));
   }
+  // An unmerged branch can be cleaned too: Paseo removes the folder and keeps the branch,
+  // and the dialog says so. Uncommitted changes are never cleaned from here.
   return team.worktrees.some(tree => tree.id === row.id && tree.status === "retained" &&
-    (row.state === "safe" || row.state === "deleted"));
+    (row.state === "safe" || row.state === "unmerged" || row.state === "deleted"));
 }
 
 const inspectionKey = (kind: InspectionRow["kind"], id: string) => JSON.stringify([kind, id]);
@@ -225,7 +227,7 @@ function Directory(props: PluginScreenProps) {
     if (getTeamRoute(hostId) !== route) return setRouteError(true);
     void run(async () => {
       const input = { hostId, id: team.id, expectedRevision: team.revision };
-      const result = worktree ? await route.clean({ ...input, worktreeId: worktree.id, kind: worktree.kind }) : await route.remove(input);
+      const result = worktree ? await route.clean({ ...input, worktreeId: worktree.id, kind: worktree.kind, ...(worktree.state === "unmerged" ? { allowUnmerged: true } : {}) }) : await route.remove(input);
       const matchingRecord = "team" in result && result.team.id === team.id &&
         result.team.hostId === hostId && result.team.projectId === team.projectId;
       if (getTeamRoute(hostId) !== route) return;
@@ -616,7 +618,7 @@ function Directory(props: PluginScreenProps) {
       <Modal.Content>
         {confirmation && heading([confirmedHost && multiple && labelOf(confirmedHost), confirmation.team.composition.name].filter(Boolean).join(" · "))}
         {confirmation?.worktree && <Note p={p}>{[confirmation.worktree.branch, confirmation.worktree.path].filter(Boolean).join(" · ") || t("inspectionUnknown")}</Note>}
-        <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
+        <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree?.state === "unmerged" ? "directoryCleanUnmergedHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
         {!confirmValid && <Note p={p} error>{t("conflict")}</Note>}
         {error && <Note p={p} error>{t("operationFailed")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
