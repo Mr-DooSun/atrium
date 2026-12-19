@@ -243,21 +243,37 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
   if (failure(result) === null && !result.stderr.trim()) return "safe";
   if (result.code !== 1 || result.spawnError || result.timedOut || result.truncated || result.stderr.trim()) return "unknown";
-  return await contentMerged(dep, path, base) ? "safe" : "unmerged";
+  return await contentMerged(dep, path, base) || await pushed(dep, path) ? "safe" : "unmerged";
 }
 
-/** Folders a checkout recreates (dependency installs, build output, caches). Only whole
- * ignored directories count; an ignored file such as `.env` is user data. */
+/** Work that is on a remote branch survives the folder: Paseo keeps the local branch too. A
+ * branch merged elsewhere (another base, a pull request still open) is often only pushed. */
+async function pushed(dep: CleanupDependencies, cwd: string): Promise<boolean> {
+  const result = await git(dep, cwd, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/remotes/");
+  if (failure(result) !== null || result.stderr.trim()) return false;
+  return result.stdout.split("\n").some(ref => /^refs\/remotes\/\S+$/.test(ref) && !ref.endsWith("/HEAD"));
+}
+
+/** Folders a checkout recreates (dependency installs, build output, caches) and the few files
+ * build tools write beside the sources. Anything inside such a folder is regenerated too. Any
+ * other ignored entry, such as `.env`, is user data. */
 const REGENERABLE_DIRECTORIES = new Set([
   "node_modules", ".pnpm-store", ".yarn-cache", "bower_components", ".venv", "venv", "__pycache__",
   ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", ".next", ".nuxt", ".svelte-kit",
   ".turbo", ".parcel-cache", ".cache", ".expo", "dist", "build", "out", "coverage", "target",
+  "test-results", "playwright-report", "blob-report",
 ]);
+const REGENERABLE_FILES = new Set(["next-env.d.ts", ".eslintcache", ".DS_Store"]);
+/** Agent runtime state written into a checkout while a session ran there. */
+const AGENT_STATE = [".codex/state/", ".agents/state/"];
 
 export function regenerableIgnored(entry: string): boolean {
-  if (!entry.startsWith("!! ") || !entry.endsWith("/")) return false;
-  const name = entry.slice(3, -1).split("/").pop() ?? "";
-  return REGENERABLE_DIRECTORIES.has(name);
+  if (!entry.startsWith("!! ")) return false;
+  if (AGENT_STATE.some(prefix => entry.slice(3).startsWith(prefix))) return true;
+  const parts = entry.slice(3).replace(/\/$/, "").split("/");
+  const name = parts[parts.length - 1] ?? "";
+  if (parts.slice(0, entry.endsWith("/") ? parts.length : -1).some(part => REGENERABLE_DIRECTORIES.has(part))) return true;
+  return !entry.endsWith("/") && (REGENERABLE_FILES.has(name) || name.endsWith(".tsbuildinfo"));
 }
 
 /** A squash or rebase merge leaves the branch's commits off the base. The branch is still
@@ -729,4 +745,33 @@ export async function canDeleteRecordedTeam(options: TeamClosureOptions, team: T
     }
     return (await inspectRecordedWorktrees(options, team)).every(item => item.state === "deleted" || item.state === "not-applicable");
   } catch { return false; }
+}
+
+export type LooseWorktreeState = Inspection["state"];
+
+/** A worktree no team record owns (another tool's, or a team record since deleted). Removable
+ * only with the same proof a team worktree needs: Paseo made it, nothing runs or opens a
+ * terminal in it, nothing is uncommitted, and the project's current branch already has its
+ * work. Its own branch is the one checked out; the base is the project checkout's branch. */
+export async function inspectLooseWorktree(paseo: Paseo, workspace: Workspace, agents: readonly Agent[], terminals: readonly { workspaceId: string; cwd: string }[], overrides?: Partial<CleanupDependencies>): Promise<LooseWorktreeState> {
+  const dep = { ...dependencies, ...overrides };
+  try {
+    const path = workspace.workspaceDirectory;
+    const root = workspace.projectRootPath;
+    if (workspace.workspaceKind !== "worktree" || workspace.projectKind !== "git" || !workspace.gitRuntime?.isPaseoOwnedWorktree ||
+        !path || !root || !isAbsolute(path) || !isAbsolute(root)) return "unknown";
+    const real = await canonicalPath(path, dep);
+    if (real === await canonicalPath(root, dep)) return "unknown";
+    for (const agent of agents) {
+      if (agent.archivedAt) continue;
+      if (agent.workspaceId === workspace.id || isInside(await canonicalPath(agent.cwd, dep), real)) return "in-use";
+    }
+    for (const terminal of terminals) {
+      if (terminal.workspaceId === workspace.id || isInside(await canonicalPath(terminal.cwd, dep), real)) return "in-use";
+    }
+    const branch = line(await readGit(dep, real, "symbolic-ref", "--quiet", "HEAD"));
+    if (!branch.startsWith("refs/heads/")) return "unknown";
+    const candidate: Candidate = { id: workspace.id, kind: "primary", workspaceId: workspace.id, path: real, branch: branch.slice(11), baseRef: "" };
+    return await gitState(dep, candidate, real, root);
+  } catch { return "unknown"; }
 }

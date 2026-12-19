@@ -114,3 +114,18 @@ export const deleteTeamRecord = defineRpc({
     z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
   ]),
 });
+
+/** Archive the workspaces every session has left (see server/team/workspace-sweep.ts). */
+export const sweepWorkspaces = defineRpc({
+  name: "workspace.sweep",
+  input: z.strictObject({ hostId, dryRun: z.boolean().optional() }),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({
+      status: z.literal("ready"),
+      archived: z.array(z.string()),
+      kept: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+      teams: z.array(z.string()),
+    }),
+    z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  ]),
+});
