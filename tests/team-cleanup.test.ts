@@ -743,5 +743,21 @@ test("the sweep after closure removes a merged worktree and keeps an unmerged on
 test("regenerated build output and caches are not user data; other ignored entries are", () => {
   for (const entry of ["!! node_modules/", "!! src/a/__pycache__/", "!! .ruff_cache/CACHEDIR.TAG", "!! .ruff_cache/0.15.7/",
     "!! tsconfig.tsbuildinfo", "!! packages/web/next-env.d.ts", "!! test-results/", "!! dist/assets/app.js"]) assert.equal(regenerableIgnored(entry), true, entry);
-  for (const entry of ["!! .env", "!! .agents/", "!! .codex/state/", "?? node_modules/", "?? README.md", "!! dist"]) assert.equal(regenerableIgnored(entry), false, entry);
+  for (const entry of ["!! .codex/state/", "!! .agents/state/run.json"]) assert.equal(regenerableIgnored(entry), true, entry);
+  for (const entry of ["!! .env", "!! .agents/", "!! .codex/config.toml", "?? node_modules/", "?? README.md", "!! dist"]) assert.equal(regenerableIgnored(entry), false, entry);
+});
+
+test("an unmerged branch whose commits are on a remote branch is safe: nothing is lost with the folder", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  writeFileSync(join(f.worktree, "work.txt"), "pushed");
+  git(f.worktree, "add", "work.txt");
+  git(f.worktree, "commit", "-m", "pushed");
+  await f.close();
+  assert.equal((await f.inspect()).state, "unmerged");
+  const remote = join(f.source, "..", "remote.git");
+  git(f.source, "init", "--bare", remote);
+  git(f.source, "remote", "add", "origin", remote);
+  git(f.worktree, "push", "origin", "task");
+  assert.equal((await f.inspect()).state, "safe");
 });

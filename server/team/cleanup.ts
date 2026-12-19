@@ -243,7 +243,15 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
   if (failure(result) === null && !result.stderr.trim()) return "safe";
   if (result.code !== 1 || result.spawnError || result.timedOut || result.truncated || result.stderr.trim()) return "unknown";
-  return await contentMerged(dep, path, base) ? "safe" : "unmerged";
+  return await contentMerged(dep, path, base) || await pushed(dep, path) ? "safe" : "unmerged";
+}
+
+/** Work that is on a remote branch survives the folder: Paseo keeps the local branch too. A
+ * branch merged elsewhere (another base, a pull request still open) is often only pushed. */
+async function pushed(dep: CleanupDependencies, cwd: string): Promise<boolean> {
+  const result = await git(dep, cwd, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/remotes/");
+  if (failure(result) !== null || result.stderr.trim()) return false;
+  return result.stdout.split("\n").some(ref => /^refs\/remotes\/\S+$/.test(ref) && !ref.endsWith("/HEAD"));
 }
 
 /** Folders a checkout recreates (dependency installs, build output, caches) and the few files
@@ -256,9 +264,12 @@ const REGENERABLE_DIRECTORIES = new Set([
   "test-results", "playwright-report", "blob-report",
 ]);
 const REGENERABLE_FILES = new Set(["next-env.d.ts", ".eslintcache", ".DS_Store"]);
+/** Agent runtime state written into a checkout while a session ran there. */
+const AGENT_STATE = [".codex/state/", ".agents/state/"];
 
 export function regenerableIgnored(entry: string): boolean {
   if (!entry.startsWith("!! ")) return false;
+  if (AGENT_STATE.some(prefix => entry.slice(3).startsWith(prefix))) return true;
   const parts = entry.slice(3).replace(/\/$/, "").split("/");
   const name = parts[parts.length - 1] ?? "";
   if (parts.slice(0, entry.endsWith("/") ? parts.length : -1).some(part => REGENERABLE_DIRECTORIES.has(part))) return true;
