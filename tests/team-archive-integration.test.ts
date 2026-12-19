@@ -29,12 +29,15 @@ interface HarnessOptions {
   execute?: (input: { id: string; plan: TeamArchivePlan }) => unknown | Promise<unknown>;
   /** The target host's own Atrium, ready in this window (another installation). */
   route?: boolean;
+  /** Workspaces the host's Atrium already archived after their last session went. */
+  swept?: string[];
 }
 function harness(options: HarnessOptions = {}) {
   const { react, mount } = createReact();
   const calls: unknown[][] = [];
   const refreshed: string[] = [];
   const archived = new Set<string>();
+  const archivedWorkspaces = new Set<string>(options.swept ?? []);
   const remote = loadClient<{ checkRemoteArchive: typeof import("../client/team/remote-archive").checkRemoteArchive }>("client/team/remote-archive.ts", [], {
     modules: {
       "../../shared/agent-family": { agentFamily },
@@ -78,7 +81,7 @@ function harness(options: HarnessOptions = {}) {
         useRpc: (definition: unknown) => rpc(definition, ""),
         usePaseo: () => ({
           agents: { ref: (ref: AgentRef) => ({ archive: async () => { calls.push(["agent archive", ref.id]); archived.add(ref.id); } }) },
-          workspaces: { ref: (ref: WorkspaceRef) => ({ refresh: async () => options.rawWorkspace ?? null, archive: async () => { calls.push(["workspace archive", ref.id]); return { error: null }; } }) },
+          workspaces: { ref: (ref: WorkspaceRef) => ({ refresh: async () => options.rawWorkspace ?? (archivedWorkspaces.has(ref.id) ? null : { id: ref.id, archivingAt: null }), archive: async () => { calls.push(["workspace archive", ref.id]); return { error: null }; } }) },
         }),
       },
       "@getpaseo/plugin/client/ui": { useToast: () => ({ show: (message: string) => calls.push(["success", message]), error: (message: string) => calls.push(["error", message]) }) },
@@ -510,4 +513,23 @@ test("sub-sessions in other workspaces are archived before their parent instead 
   await h.begin(); await h.confirm();
   // Leaf first, root last; a session that joined after the dialog was confirmed is left alone.
   assert.deepEqual(operations(h.calls), [["agent archive", "grandchild"], ["agent archive", "child"], ["agent archive", agent.id], ["success", "archiveDone"], ["open", project.id]]);
+});
+
+test("a workspace the host's Atrium already archived counts as archived, not as a failure", async () => {
+  let h: ReturnType<typeof harness>;
+  h = harness({ swept: [other.id], preview: input => input.id === other.id
+    ? { status: "ready", plan: { ...ordinary, agentIds: [], blockedReason: "unavailable" } }
+    : { status: "ready", plan: { ...ordinary, agentIds: h.calls.some(call => call[0] === "agent archive") ? [] : [agent.id] } } });
+  await h.begin(); await h.confirm();
+  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.equal(h.calls.some(call => call[0] === "error"), false);
+});
+
+test("a workspace that is still there but cannot be emptied is still reported", async () => {
+  let h: ReturnType<typeof harness>;
+  h = harness({ preview: input => input.id === other.id
+    ? { status: "ready", plan: { ...ordinary, agentIds: [], blockedReason: "busy" } }
+    : { status: "ready", plan: { ...ordinary, agentIds: h.calls.some(call => call[0] === "agent archive") ? [] : [agent.id] } } });
+  await h.begin(); await h.confirm();
+  assert.deepEqual(h.calls.filter(call => call[0] === "error"), [["error", "archiveEmptiedFailed"]]);
 });
