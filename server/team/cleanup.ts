@@ -225,8 +225,10 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
     ? line(await readGit(dep, projectRoot, "symbolic-ref", "--quiet", "HEAD"))
     : worktree.baseRef;
   if (worktree.kind === "primary" && !baseRef.startsWith("refs/heads/")) return "unknown";
+  // A base recorded as a commit, or a branch since deleted, cannot be compared against. The
+  // checkout can still be proven kept without it: clean, and its work on a remote branch or
+  // already on the remote's default branch. Otherwise it stays unknown, as before.
   const base = await checkedBaseRef(dep, path, baseRef, currentBranch);
-  if (!base) return "unknown";
   // Git status can hide changes under assume-unchanged or skip-worktree. Gitlinks
   // can hide ignored/untracked data in a submodule. Preserve these checkouts rather
   // than clearing index flags or trying to recursively prove all submodules clean.
@@ -240,6 +242,7 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
   // dependency and build folders a fresh checkout recreates are not counted as changes.
   const status = await readGit(dep, path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
   if (status.split("\0").filter(Boolean).some(entry => !regenerableIgnored(entry))) return "dirty";
+  if (!base) return await patchMerged(dep, path, null) || await pushed(dep, path) ? "safe" : "unknown";
   const result = await git(dep, path, "merge-base", "--is-ancestor", "HEAD", base);
   if (failure(result) === null && !result.stderr.trim()) return "safe";
   if (result.code !== 1 || result.spawnError || result.timedOut || result.truncated || result.stderr.trim()) return "unknown";
@@ -249,8 +252,8 @@ async function gitState(dep: CleanupDependencies, worktree: Candidate, path: str
 /** A cherry-pick or a squash that went through another branch leaves every commit's change on
  * the base under another commit. `git cherry` matches them by patch; the remote's default branch
  * counts too, since a team's own base branch is often merged there and then left behind. */
-async function patchMerged(dep: CleanupDependencies, cwd: string, base: string): Promise<boolean> {
-  const bases = [base];
+async function patchMerged(dep: CleanupDependencies, cwd: string, base: string | null): Promise<boolean> {
+  const bases = base ? [base] : [];
   const fallback = await git(dep, cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
   const remoteDefault = fallback.stdout.trim();
   if (failure(fallback) === null && /^refs\/remotes\/origin\/\S+$/.test(remoteDefault) && remoteDefault !== base) bases.push(remoteDefault);

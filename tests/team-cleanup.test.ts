@@ -782,3 +782,22 @@ test("a branch whose commits were cherry-picked onto the base, with the base mov
   git(f.worktree, "commit", "-m", "c");
   assert.equal((await f.inspect()).state, "unmerged");
 });
+
+test("a base recorded as a commit hash is proven kept only by a remote: pushed is safe, local-only stays unknown", async t => {
+  const f = fixture();
+  t.after(f.dispose);
+  const sha = git(f.source, "rev-parse", "HEAD").trim();
+  f.edit(team => ({ ...team, worktrees: team.worktrees.map(w => ({ ...w, baseRef: sha.slice(0, 7) })) }));
+  writeFileSync(join(f.worktree, "work.txt"), "work");
+  git(f.worktree, "add", "work.txt");
+  git(f.worktree, "commit", "-m", "work");
+  await f.close();
+  assert.equal((await f.inspect()).state, "unknown");
+  const remote = join(f.source, "..", "remote.git");
+  git(f.source, "init", "--bare", remote);
+  git(f.source, "remote", "add", "origin", remote);
+  git(f.worktree, "push", "origin", "task");
+  assert.equal((await f.inspect()).state, "safe");
+  writeFileSync(join(f.worktree, "notes.txt"), "uncommitted");
+  assert.equal((await f.inspect()).state, "dirty");
+});
