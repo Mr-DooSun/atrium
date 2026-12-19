@@ -22,6 +22,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Show subagent lines under sessions on every connected host, not only the host whose Atrium draws the sidebar. A session on another host showed none, even while its subagent was running. The team panel also counts subagents for teams on other hosts.
 - Keep empty team worktrees out of active chats when the remote team registry is unavailable. A leftover team label still protects the folder during archive.
 - Move retained, idle worktrees into Completed workspaces after their last session is archived on another device. Restoring a session brings the row back without removing the folder.
 - Keep folded rows and open panes when the sidebar switches between Atrium installations. Distinguish hosts with the same display name.

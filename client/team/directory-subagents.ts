@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSettings, type PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { sidebarSettings } from "../../shared/sidebar/settings";
 import { sidebarFeatures } from "../../shared/sidebar/settings-logic";
@@ -89,8 +89,10 @@ export function useRemoteSubagents(hostIds: readonly string[], ownHostId: string
       subscriptions.clear();
     };
   }, []);
-  return (id: string) => {
+  // Stable while nothing arrives, so callers can memoize on it. Routes are read at call time;
+  // a replaced route starts a new stream above, which changes `maps`.
+  return useCallback((id: string) => {
     const route = enabled && getTeamRoute(id);
     return route ? maps.get(route) ?? empty : empty;
-  };
+  }, [enabled, maps]);
 }
