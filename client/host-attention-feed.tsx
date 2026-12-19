@@ -25,7 +25,9 @@ type Kind = "agents" | "workspaces" | "history";
 type WorkspacePage = Awaited<ReturnType<ReturnType<typeof getPaseoClient>["workspaces"]["list"]>>;
 type Page = Snapshot | WorkspacePage;
 type WorkspaceName = { title: string | null; name: string };
-export type DirectoryState = AgentAttentionState & { names?: ReadonlyMap<string, WorkspaceName> };
+/** `known`: every id this host's directory has listed. An id in `known` but not in `ids` is
+ * confirmed gone; an id in neither is simply unknown to this (possibly stale) directory. */
+export type DirectoryState = AgentAttentionState & { names?: ReadonlyMap<string, WorkspaceName>; known?: ReadonlySet<string> };
 type Placement = { workspaceId: string; archived: boolean };
 type Change = { id: string; placement?: Placement; present: boolean; attention?: AgentAttention; name?: WorkspaceName };
 
@@ -59,6 +61,13 @@ function completedIds(placements: ReadonlyMap<string, Placement>) {
 function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryState) => void) {
   let lifetime: AbortController;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  // Outlives each attempt, so a failed retry still knows which rows were confirmed gone.
+  let known = new Set<string>();
+  function remember(present: Iterable<string>) {
+    let next: Set<string> | undefined;
+    for (const id of present) if (!known.has(id)) (next ??= new Set(known)).add(id);
+    if (next) known = next;
+  }
 
   function stop() {
     lifetime?.abort();
@@ -116,12 +125,13 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
         if (present) ids.add(id);
         else ids.delete(id);
       }
+      if (present) remember([id]);
       if (markChanged) {
         attention = new Map(attention);
         if (change.attention) attention.set(id, change.attention);
         else attention.delete(id);
       }
-      onChange({ status: "ready", agents: attention, ids, names });
+      onChange({ status: "ready", agents: attention, ids, names, known });
     }
 
     try {
@@ -214,7 +224,8 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
             ids = kind === "history" ? completedIds(placements) : next;
             attention = marks;
             names = titles;
-            onChange({ status: "ready", agents: marks, ids, names });
+            if (kind !== "history") remember(next);
+            onChange({ status: "ready", agents: marks, ids, names, known });
             return;
           }
           const cursor = page.pageInfo.nextCursor;
@@ -279,7 +290,7 @@ function observeSharedHost(hostId: string, kind: Kind): HostObservation {
   const controls = observeHost(hostId, kind, next => {
     // A failed retry is not a restore. Keep confirmed membership and names within
     // this lease, and retire stale attention counts until the next snapshot.
-    state = next.status === "error" ? { ...next, ids: state.ids, names: state.names } : next;
+    state = next.status === "error" ? { ...next, ids: state.ids, names: state.names, known: state.known } : next;
     for (const listener of listeners) listener(state);
   });
   return { get state() { return state; }, listeners, ...controls };

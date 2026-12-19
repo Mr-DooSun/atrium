@@ -351,3 +351,32 @@ test("a stale directory re-reads once instead of hiding a new session and worksp
   assert.equal(timers.length, 0);
   assert.equal(calls.agents, 3);
 });
+
+test("a failing directory keeps its last list but stops hiding rows it does not know", async t => {
+  type Observer = { snapshot(page: unknown): void; update(message: unknown): void; error(): void };
+  let observer: Observer | undefined;
+  const timers: (() => void)[] = [];
+  const { react, mount } = createReact({ runEffects: true });
+  const list = async () => ({ subscription: { async release() {}, subscribe(o: Observer) {
+    observer = o;
+    o.snapshot({ entries: [{ agent: { id: "old", pendingPermissions: [] } }], pageInfo: { hasMore: false } });
+  } } });
+  const sdk = {
+    useHosts: () => [hosts[0]],
+    getPaseoClient: () => ({ agents: { list }, workspaces: { list: async () => ({ subscription: { subscribe() {}, async release() {} } }) } }),
+  };
+  const opts = { react, globals: { AbortController, setTimeout: (fn: () => void) => { timers.push(fn); return 0; }, clearTimeout() {} },
+    modules: { "@getpaseo/plugin/client": sdk } };
+  const feed = loadClient("client/host-attention-feed.tsx", [], opts);
+  const sidebar = loadClient<typeof import("../client/sidebar-directory")>("client/sidebar-directory.ts", [], {
+    ...opts, modules: { ...opts.modules, "./host-attention-feed": feed },
+  });
+  const mounted = mount(sidebar.useSidebarDirectory, undefined);
+  t.after(() => mounted.unmount());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const fresh = { hostId: "A", id: "fresh" } as Any;
+  assert.equal(mounted.tree().hasAgent(fresh), false);
+  observer!.error();
+  assert.equal(mounted.tree().hasAgent({ hostId: "A", id: "old" } as Any), true);
+  assert.equal(mounted.tree().hasAgent(fresh), true);
+});
