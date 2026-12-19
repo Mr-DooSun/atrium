@@ -5,6 +5,9 @@ import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { projectWorktrees } from "../shared/project-rpc";
 
 export const OWN_HOST_REFRESH_MS = 20_000;
+/** A failed ask (the connection still coming up after a reload) is repeated soon: until the host
+ * is named, team grouping and host-only actions wait for it. */
+export const OWN_HOST_RETRY_MS = 3_000;
 export const OWN_HOST_KEY = ["atrium", "worktrees", "host"] as const;
 
 /**
@@ -19,7 +22,7 @@ export function useNamedOwnHost(): string | null | undefined {
     queryFn: async () => (await fetchWorktrees({ cwds: [] })).hostId,
     // Once named, the host never changes; an unnamed answer is asked again now and then.
     staleTime: (q) => (q.state.data ? Infinity : OWN_HOST_REFRESH_MS),
-    refetchInterval: (q) => (q.state.data ? false : q.state.status === "error" ? OWN_HOST_REFRESH_MS : OWN_HOST_REFRESH_MS * 3),
+    refetchInterval: (q) => (q.state.data ? false : q.state.status === "error" ? OWN_HOST_RETRY_MS : OWN_HOST_REFRESH_MS * 3),
     refetchIntervalInBackground: false,
     retry: 1,
   });

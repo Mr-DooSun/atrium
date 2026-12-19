@@ -29,6 +29,31 @@ import { openTeamDirectory } from "./open-bus";
 import { TeamRefinement, buildRefinementPrompt, canRequestRefinement, buildProposalRetryPrompt } from "./refinement";
 
 type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
+// Drafts created by screens opened without a teamId, by what the screen was opened for.
+const createdDrafts = new Map<string, string>();
+const DRAFT_STORAGE = "atrium:team-screen-drafts";
+function draftStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } | null {
+  try { return (globalThis as { sessionStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void } }).sessionStorage ?? null; }
+  catch { return null; }
+}
+function recalledDraft(key: string): string | null {
+  if (createdDrafts.has(key)) return createdDrafts.get(key)!;
+  try {
+    const stored = JSON.parse(draftStorage()?.getItem(DRAFT_STORAGE) ?? "{}") as Record<string, unknown>;
+    return typeof stored[key] === "string" ? stored[key] as string : null;
+  } catch { return null; }
+}
+function rememberDraft(key: string, id: string | null) {
+  if (id) createdDrafts.set(key, id); else createdDrafts.delete(key);
+  try {
+    const storage = draftStorage();
+    if (!storage) return;
+    const stored = JSON.parse(storage.getItem(DRAFT_STORAGE) ?? "{}") as Record<string, unknown>;
+    if (id) stored[key] = id; else delete stored[key];
+    storage.setItem(DRAFT_STORAGE, JSON.stringify(stored));
+  } catch { /* memory still holds it for this bundle */ }
+}
+
 type Scope = { hostId: string; projectId: string; workspaceId: string | null; teamId: string | null; originAgentId?: string };
 
 type TeamScreenProps = PluginScreenProps & { tab?: PluginTab };
@@ -115,7 +140,22 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
     id: ref.id, ref, label: String(key),
   }))), [workspaceGroups]);
   const teams = teamsInScope(records.records, scope.hostId, scope.projectId);
-  const [selectedId, setSelectedId] = useState<string | null>(scope.teamId);
+  const draftKey = JSON.stringify([scope.hostId, scope.projectId, scope.workspaceId, scope.originAgentId ?? null]);
+  const [selectedId, select] = useState<string | null>(scope.teamId ?? recalledDraft(draftKey));
+  // Opened without a team, the screen's params never learn the draft it creates. Remember it, so a
+  // screen rebuilt after a reconnect shows that draft (its planner may still be working) instead
+  // of an empty form; only while it is still a draft, so a later "new team" starts fresh.
+  const setSelectedId = (id: string | null) => {
+    select(id);
+    if (!scope.teamId) rememberDraft(draftKey, id);
+  };
+  // Checked once, when the screen opens on a recalled draft; a draft approved here stays selected.
+  const recalledAtOpen = useRef(!scope.teamId && selectedId !== null);
+  useEffect(() => {
+    if (!recalledAtOpen.current || records.status !== "ready") return;
+    recalledAtOpen.current = false;
+    if (teams.find(team => team.id === selectedId)?.status !== "draft") { rememberDraft(draftKey, null); select(null); }
+  }, [selectedId, records.status, teams, draftKey]);
   const scrollRef = useRef<NativeScrollView>(null);
   useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
   // Where the management view starts in the scroll content, and how far the page is scrolled, so a

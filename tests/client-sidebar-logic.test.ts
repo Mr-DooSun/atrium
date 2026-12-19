@@ -608,7 +608,7 @@ test("General archives just the conversation, even when it is the last session i
       },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
       "../shared/team/archive-rpc": { hasTeamOwnershipHint: () => false },
-      "./archive": { useArchive: (target: unknown) => { targets.push(plain(target)); return {}; }, NO_EMPTIED: { refs: [], worktrees: 0 } },
+      "./archive": { useArchive: (target: unknown) => { targets.push(plain(target)); return {}; }, useOpenIfShowing: (_showing: boolean, open: unknown) => open, NO_EMPTIED: { refs: [], worktrees: 0 } },
       "./delete": { useDelete: () => ({}) },
       "./delete-logic": { canDeleteSession: () => true },
       "./look": { ROW: { minHeight: 28, paddingVertical: 4, gap: 0 }, TITLE_LINE: 20 },

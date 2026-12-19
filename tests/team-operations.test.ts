@@ -52,12 +52,14 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   const stopped: string[] = [];
   const worktreeRequests: TeamWorktreeCreate[] = [];
   let failCreate = false;
+  let failWorktree = false;
   let failWorkspace = false;
   let workspaceCreates = 0;
   let failAfterCreate = false;
   let failedLeaderObservation = false;
   let failArchive = false;
   const failReconcile = new Set<string>();
+  const detachedSessions = new Set<string>();
   const completedMessages = new Map<string, string>();
   let failSend = false;
   let delaySendObservation = false;
@@ -89,14 +91,17 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
       if (failAfterCreate) throw new TeamSdkError("sdk-failed");
       return observation;
     },
-    async reconcileSession(target: TeamSessionTarget) {
+    async reconcileSession(target: TeamSessionTarget, forArchive = false) {
       if (failReconcile.has(target.sessionId)) throw new TeamSdkError("ownership-mismatch");
+      // Paseo detaches a member from an archived lead in another workspace; only archive reads accept it.
+      if (detachedSessions.has(target.sessionId) && !forArchive) throw new TeamSdkError("ownership-mismatch");
       return agents.get(target.sessionId) ?? null;
     },
     async createWorktree(request: TeamWorktreeCreate) {
       const record = (await store.get(request.teamId))!.worktrees.find(candidate => candidate.id === request.worktreeId);
       assert.equal(record?.status, "creating", "worktree ownership reserved before create");
       worktreeRequests.push(request);
+      if (failWorktree) throw new TeamSdkError("sdk-failed");
       const created = { workspaceId: plannedWorktreeWorkspaceId(hostId, request.teamId, request.worktreeId), path: "/test-worktree/" + request.worktreeId };
       worktrees.set(request.worktreeId, created);
       return created;
@@ -144,11 +149,13 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     workspaceCreates: () => workspaceCreates,
     failWorkspace: (value: boolean) => { failWorkspace = value; },
     failCreate: (value: boolean) => { failCreate = value; },
+    failWorktree: (value: boolean) => { failWorktree = value; },
     failAfterCreate: (value: boolean) => { failAfterCreate = value; },
     failedLeaderObservation: (value: boolean) => { failedLeaderObservation = value; },
     failArchive: (value: boolean) => { failArchive = value; },
     failSend: (value: boolean) => { failSend = value; },
     failReconcile: (id: string) => failReconcile.add(id),
+    detach: (id: string) => detachedSessions.add(id),
     delaySendObservation: (value: boolean) => { delaySendObservation = value; },
     completedMessage: (sessionId: string, turnId: string, messageId: string) => completedMessages.set(JSON.stringify([sessionId, turnId]), messageId),
   };
@@ -519,6 +526,24 @@ test("a confirmed absent leader can be replaced; pausing still stops members des
   assert.ok(f.stopped.includes("worker"));
 });
 
+test("retrying a failed member's request may correct the branch and base of its never-created worktree", async t => {
+  const f = await fixture(t, { ...composition, roles: [{ ...role, permissions: { canDelegate: false, canCreateWorktree: true } }] });
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  const first = { requestId: "first", roleId: role.id, task: "Implement approved feature", placement: { kind: "new-worktree" as const, branch: "feature", baseRef: "HEAD" } };
+  f.failWorktree(true);
+  assert.deepEqual(await f.operations.requestMember(leader, first), { status: "error", code: "sdk-failed" });
+  team = await f.read();
+  assert.equal(team.members[0].status, "creation-failed");
+  assert.equal(team.worktrees[0].status, "creation-failed");
+  f.failWorktree(false);
+  team = saved(await f.operations.requestMember(leader, { ...first, placement: { ...first.placement, baseRef: "main" } }));
+  assert.equal(team.members[0].status, "running");
+  assert.equal(team.worktrees[0].baseRef, "main");
+  // The task itself is still the request's identity.
+  assert.deepEqual(await f.operations.requestMember(leader, { ...first, task: "Other" }), { status: "error", code: "request-conflict" });
+});
+
 test("same request ID retries a failed reservation and a queued request after fresh capacity checks", async t => {
   const f = await fixture(t, { ...composition, limits: { ...composition.limits, concurrentMembers: 1 } });
   let team = await f.start();
@@ -653,6 +678,18 @@ test("close persists confirmation and invokes resource finalizer, including a cl
   assert.equal(team.completionReport, "Verified result");
   team = saved(await f.operations.command(team.id, team.revision, "close"));
   assert.deepEqual(seen, ["Verified result", "Verified result"]);
+});
+
+test("approving a reported team accepts a member Paseo detached from its archived lead", async t => {
+  const f = await fixture(t, composition, async (id, store) => (await store.get(id))!);
+  let team = await f.start();
+  team = saved(await f.operations.completion(f.actor(team, "leader"), "Done"));
+  f.idle(team.leader!.id);
+  team = saved(await f.operations.refreshTeam(team.id));
+  // The member in its own worktree lost its parent label when the lead was archived elsewhere.
+  f.detach(team.leader!.id);
+  team = saved(await f.operations.command(team.id, team.revision, "close"));
+  assert.equal(team.status, "closing");
 });
 
 test("a stale queued cancellation cannot archive a member launched after the confirmation", async t => {

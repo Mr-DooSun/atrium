@@ -32,7 +32,8 @@ import { ROW, TITLE_LINE, type Palette } from "./look";
 import { RADIUS, SPACE } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
-import { ArchiveModal, useArchive, NO_EMPTIED, type ArchiveTarget } from "./archive";
+import { useReadyTeamRoute } from "./team/host-routes";
+import { ArchiveModal, useArchive, useOpenIfShowing, NO_EMPTIED, type ArchiveTarget } from "./archive";
 import { DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession, chatFamily } from "./delete-logic";
 import { RowMenuButton, SessionMenu } from "./project-order";
@@ -520,8 +521,9 @@ function ChatRow({
     [!!agent, reference],
   );
   const project = useWorkspace(agent?.workspace ?? reference.key, (w) => w.project);
-  const archive = useArchive(target, project, view.navigation.openProject);
+  const archive = useArchive(target, project, useOpenIfShowing(view.active.agent?.key === reference.key, view.navigation.openProject));
   const ownHost = useOwnHost();
+  const routed = useReadyTeamRoute(reference.hostId !== ownHost ? reference.hostId : null);
   const deleteTarget = useMemo(
     () => ({ kind: "session" as const, agentId: reference.id, hostId: reference.hostId }),
     [reference],
@@ -539,7 +541,7 @@ function ChatRow({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
     hasActiveDescendants: below.activeBelow,
-    ownHost,
+    ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,
   });
   return (

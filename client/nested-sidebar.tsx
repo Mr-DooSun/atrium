@@ -35,6 +35,7 @@ import { isChatFolder } from "../shared/chat/folder";
 import {
   ArchiveModal,
   useArchive,
+  useOpenIfShowing,
   NO_EMPTIED,
   type ArchiveTarget,
   type EmptiedWorkspaces,
@@ -253,6 +254,10 @@ interface Ctx {
    * installation on that host is ready to take it.
    */
   openTeam(team: TeamRecord): (() => void) | undefined;
+  /** This sidebar can run team, archive and delete actions for the host (its own, or a ready route). */
+  managedHost(hostId: string | null | undefined): boolean;
+  /** Opens team creation on the host's own Atrium; undefined when no installation can. */
+  createTeam(hostId: string, projectId: string, originAgentId?: string): (() => void) | undefined;
 }
 
 /** Group keys → member keys, plus a key → ref lookup. */
@@ -538,6 +543,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       try { getTeamRoute(team.hostId)?.open(teamScreenParams(team)); } catch { /* the host just went away */ }
     };
   }, [ownHost, teamHosts]);
+  // Team, archive and delete actions on another host run on that host's own verified Atrium.
+  const managedHost = useCallback((hostId: string | null | undefined) => !!hostId &&
+    ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready")), [ownHost, teamHosts]);
+  const createTeam = useCallback((hostId: string, projectId: string, originAgentId?: string) => {
+    if (ownHost !== null && hostId === ownHost) return () => openTeamScreen(hostId, projectId, undefined, undefined, undefined, originAgentId);
+    if (!managedHost(hostId)) return undefined;
+    return () => {
+      try { getTeamRoute(hostId)?.open({ hostId, projectId, ...(originAgentId ? { originAgentId } : {}) }); } catch { /* the host just went away */ }
+    };
+  }, [ownHost, managedHost]);
 
   const teamsForBlocks = useCallback((blocks: readonly { projectKey: string; roots: readonly TreeNode[] }[]) => {
     const map = new Map<string, ReturnType<typeof partitionProjectTeams>>();
@@ -1218,6 +1233,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     projectTeamCreations,
     teamHost: ownHost,
     openTeam,
+    managedHost,
+    createTeam,
   };
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
@@ -1744,7 +1761,7 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   const archive = useArchive({ kind: "team", ref: { hostId: team.hostId, id: team.id }, emptied: NO_EMPTIED }, null, ctx.view.navigation.openProject);
   const { t: tt } = useTranslation(teamText);
   // Closing a team goes through its own host's daemon; this sidebar's RPCs reach only its own.
-  const canArchive = team.hostId === ctx.teamHost && !["closed", "cancelled"].includes(team.status);
+  const canArchive = ctx.managedHost(team.hostId) && !["closed", "cancelled"].includes(team.status);
   const manage = ctx.openTeam(team);
 
   if (leader) return (
@@ -2431,10 +2448,10 @@ function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
   return useMemo(() => ({ refs, worktrees }), [refs, worktrees]);
 }
 
-/** Remote actions archive an idle session only. Closing its team requires the owning daemon. */
-function archiveMenuKind(membership: ReturnType<TeamViewIndex["byAgent"]>, ownHost: string | null) {
+/** Closing a team needs its host's Atrium; without one a remote action archives an idle session only. */
+function archiveMenuKind(membership: ReturnType<TeamViewIndex["byAgent"]>, managed: (hostId: string) => boolean) {
   if (!membership) return undefined;
-  return membership.team.hostId === ownHost && (membership.kind === "leader" || membership.kind === "planner")
+  return managed(membership.team.hostId) && (membership.kind === "leader" || membership.kind === "planner")
     ? "close" : "member";
 }
 
@@ -2532,7 +2549,8 @@ function WorkspaceRow({
         : null,
     [reference, rootAgent, node.sharedWorkspace, membership, root?.teamHint, workspaceTeams.length, ws?.kind, ws?.additions, ws?.deletions, emptied],
   );
-  const archive = useArchive(target, ws?.project ?? null, ctx.view.navigation.openProject, childAgents);
+  const showing = inWorkspace || active || (activeAgent !== null && childAgents.has(activeAgent));
+  const archive = useArchive(target, ws?.project ?? null, useOpenIfShowing(showing, ctx.view.navigation.openProject), childAgents);
   const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (rootAgent && node.agentKey ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
@@ -2549,7 +2567,7 @@ function WorkspaceRow({
       : reference && ctx.view.navigation.openWorkspace(reference);
   if (!ws || !reference || label === undefined || (node.agentKey && !rootAgent)) return null;
   const { p } = ctx;
-  const canOpenTeam = ctx.teamHost === reference.hostId;
+  const createTeamHere = rootAgent ? ctx.createTeam(reference.hostId, ws.project.id, rootAgent.id) : undefined;
   const manageTeam = membership ? ctx.openTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : (mergedLeader ? countDescendants(foldNode) : childAgents.size) + countSubagentsUnder(foldNode, ctx.subagents);
   const belowLine = belowSummary({
@@ -2564,14 +2582,14 @@ function WorkspaceRow({
   // Only finished work: nothing in this row or below it is running.
   // Remote folder removal has no session to confirm. Keep the safety check in
   // useArchive too, in case a row changes while its menu is open.
-  const remoteEmptyWorktree = !rootAgent && ws.kind === "worktree" && reference.hostId !== ownHost;
+  const remoteEmptyWorktree = !rootAgent && ws.kind === "worktree" && !ctx.managedHost(reference.hostId);
   const canArchive = !!target && !remoteEmptyWorktree && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
     running: (!node.sharedWorkspace && ws.indicator === "running") || !!root?.activeTurn,
     hasActiveDescendants,
-    ownHost,
+    ownHost: ctx.managedHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
     hostId: rootAgent?.hostId,
   });
   const modal = target ? (
@@ -2629,8 +2647,8 @@ function WorkspaceRow({
       onRename={node.sharedWorkspace ? undefined : rename.begin}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, label)}
       onManageTeam={manageTeam}
-      onCreateTeam={canOpenTeam && rootAgent && !membership ? () => openTeamScreen(reference.hostId, ws.project.id, undefined, undefined, undefined, rootAgent.id) : undefined}
-      archiveTeamKind={archiveMenuKind(membership, ctx.teamHost)}
+      onCreateTeam={!membership ? createTeamHere : undefined}
+      archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -2737,7 +2755,9 @@ function AgentRow({
     () => (reference ? { kind: "agent", ref: reference, emptied } : null),
     [reference, emptied],
   );
-  const archive = useArchive(target, workspace?.project ?? null, ctx.view.navigation.openProject, childAgents);
+  const viewed = ctx.view.active.agent?.key ?? null;
+  const archive = useArchive(target, workspace?.project ?? null,
+    useOpenIfShowing(active || (viewed !== null && childAgents.has(viewed)), ctx.view.navigation.openProject), childAgents);
   const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (reference ? { kind: "session" as const, agentId: reference.id, hostId: reference.hostId } : null),
@@ -2768,7 +2788,7 @@ function AgentRow({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
     hasActiveDescendants,
-    ownHost,
+    ownHost: ctx.managedHost(reference.hostId) ? reference.hostId : ownHost,
     hostId: reference.hostId,
   });
   const worktree = ctx.rowCheckout(node.key);
@@ -2819,8 +2839,8 @@ function AgentRow({
       onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
-      onCreateTeam={ctx.teamHost === reference.hostId && workspace && !membership ? () => openTeamScreen(reference.hostId, workspace.project.id, undefined, undefined, undefined, reference.id) : undefined}
-      archiveTeamKind={archiveMenuKind(membership, ctx.teamHost)}
+      onCreateTeam={workspace && !membership ? ctx.createTeam(reference.hostId, workspace.project.id, reference.id) : undefined}
+      archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
@@ -3016,7 +3036,7 @@ function ProjectRow({
     where: (w) => !open && activeKey !== null && w.ref.key === activeKey && w.project.key === reference.key,
   }).length > 0;
   const { p } = ctx;
-  const createTeam = ctx.teamHost === reference.hostId ? () => openTeamScreen(reference.hostId, reference.id) : undefined;
+  const createTeam = ctx.createTeam(reference.hostId, reference.id);
   if (!name) return null;
   return (
     <>

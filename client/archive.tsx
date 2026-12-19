@@ -7,7 +7,8 @@ import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { refreshSidebarDirectory } from "./sidebar-directory";
 import { useOwnHost } from "./own-host";
-import { checkRemoteArchive, checkRemoteEmptied, type RemoteArchivePlan } from "./team/remote-archive";
+import { archiveDescendants, checkRemoteArchive, checkRemoteEmptied, remotePlanIds, type RemoteArchivePlan } from "./team/remote-archive";
+import { getReadyTeamRoute } from "./team/host-routes";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
   "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
@@ -74,6 +75,14 @@ export function useArchive(
   const ownHost = useOwnHost();
   const preview = useRpc(previewTeamArchive);
   const execute = useRpc(executeTeamArchive);
+  // The Atrium on the target's host plans and runs the archive, whichever installation draws the
+  // sidebar: this one for its own host, a verified installation of the other host otherwise.
+  // Without one, only the limited remote check below is possible (no team close).
+  const owner = (hostId: string) => {
+    if (hostId === ownHost) return { preview, execute };
+    const route = getReadyTeamRoute(hostId);
+    return route ? { preview: route.archivePreview, execute: route.archiveExecute } : null;
+  };
   const agentEvidence = useAgents({ where: a => !!target && a.hostId === target.ref.hostId && (
     (target.kind === "agent" && a.id === target.ref.id) ||
     (target.kind === "workspace" && a.workspaceId === target.ref.id) ||
@@ -124,7 +133,8 @@ export function useArchive(
     setConfirming(true); setPlan(null); setRemotePlan(null); setRemoteTeam(false); setError(null);
     setPreviewPending(false);
     if (!sameHost) { setError(unavailable); return; }
-    if (ownHost !== scope.hostId) {
+    const rpc = owner(scope.hostId);
+    if (!rpc) {
       // Team sessions on another host can still be archived (see checkRemoteArchive); only a
       // whole team has to be closed by the Atrium on its own host.
       if (!ownHost || (emptyWorkspace && !emptyLocal) || scope.kind === "team") {
@@ -143,7 +153,7 @@ export function useArchive(
     }
     setPreviewPending(true);
     try {
-      const result = await preview(scope);
+      const result = await rpc.preview(scope);
       if (attempt !== generation.current || key !== currentKey.current) return;
       if (result.status === "ready") setPlan(result.plan);
       else setError(unavailable);
@@ -171,15 +181,16 @@ export function useArchive(
     let ordinaryStarted = false;
     try {
       setError(null);
+      const rpc = owner(scope.hostId);
       if (plan) {
-        if (ownHost !== scope.hostId) throw new Error(unavailable);
+        if (!rpc) throw new Error(unavailable);
         if (plan.kind === "ordinary" && (agent ? !plan.agentIds.includes(agent.id) : plan.agentIds.length > 0)) {
           setError(unavailable); setPlan(null); return;
         }
         let approved = plan;
         if (consent) {
           // Re-check with consent: the sessions may have changed since the dialog opened.
-          const checked = await preview({ ...scope, includeDescendants: true });
+          const checked = await rpc.preview({ ...scope, includeDescendants: true });
           if (key !== currentKey.current || checked.status !== "ready" || checked.plan.blockedReason ||
               JSON.stringify({ ...checked.plan, blockedReason: null }) !== JSON.stringify({ ...plan, blockedReason: null })) {
             setError(tt("archiveUnavailable")); setPlan(null);
@@ -187,7 +198,7 @@ export function useArchive(
           }
           approved = checked.plan;
         }
-        const result = await execute({ ...scope, ...(consent ? { includeDescendants: true } : {}), plan: approved });
+        const result = await rpc.execute({ ...scope, ...(consent ? { includeDescendants: true } : {}), plan: approved });
         if (result.status === "completed" && (plan.kind === "close" ? result.team.status === "closed" || result.team.status === "cancelled" : plan.kind === "member" && [...result.team.members, ...result.team.previousLeaders, result.team.planner].some(session => session?.id === plan.sessionId && ["archived", "removed", "cancelled"].includes(session.status)))) {
           previewKey.current = "";
           toast.show(tt(plan.kind === "close" ? "archiveTeamDone" : "archiveMemberDone"));
@@ -205,7 +216,7 @@ export function useArchive(
           return;
         }
       } else {
-        const result = !remotePlan || !ownHost || ownHost === scope.hostId
+        const result = !remotePlan || !ownHost || rpc
           ? "unavailable" : await checkRemoteArchive(scope, emptyLocal, root?.id);
         if (typeof result === "string" || result.family !== remotePlan?.family) {
           setError(remoteError(result)); setRemotePlan(null); setRemoteTeam(false); return;
@@ -220,14 +231,17 @@ export function useArchive(
       // After a cascade, re-check every workspace on its owner. Even an idle session
       // that arrived between preview and cleanup must keep the workspace alive.
       const stillEmpty = async (ref: WorkspaceRef) => {
-        if (scope.hostId !== ownHost) return checkRemoteEmptied(scope.hostId, ref.id);
+        if (!rpc) return checkRemoteEmptied(scope.hostId, ref.id);
         const extra = { hostId: scope.hostId, kind: "workspace" as const, id: ref.id };
-        const check = await preview(extra);
+        const check = await rpc.preview(extra);
         return check.status === "ready" && check.plan.kind === "ordinary" && !check.plan.blockedReason &&
-          !check.plan.agentIds.length && (await execute({ ...extra, plan: check.plan })).status === "ordinary";
+          !check.plan.agentIds.length && (await rpc.execute({ ...extra, plan: check.plan })).status === "ordinary";
       };
       ordinaryStarted = true;
+      let stray = 0;
       if (agent) {
+        const approved = plan ? new Set(plan.agentIds) : remotePlan ? remotePlanIds(remotePlan) : new Set<string>();
+        if ([...approved].some(id => id !== agent.id)) stray = await archiveDescendants(scope.hostId, agent.id, approved);
         await paseo.agents.ref(agent).archive();
         archived = true;
       }
@@ -237,16 +251,17 @@ export function useArchive(
         if (result.error) throw new Error(result.error);
         archived = true;
       }
-      // Paseo archives the sub-sessions with their parent but leaves the workspaces they ran
-      // in; without this they would stay in the sidebar as empty rows. The row itself is already
-      // archived here, so a failure on one of these is reported apart and the rest still go.
+      // Archiving sessions leaves the workspaces they ran in; without this they would stay in the
+      // sidebar as empty rows. The row itself is already archived here, so a failure on one of
+      // these is reported apart and the rest still go.
       let failed = 0;
       for (const ref of target.emptied.refs) {
         try {
           if (!await stillEmpty(ref) || (await paseo.workspaces.ref(ref).archive()).error) failed++;
         } catch { failed++; }
       }
-      if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
+      if (stray > 0) toast.error(t("archiveChildrenFailed", { n: stray }));
+      else if (failed > 0) toast.error(t("archiveEmptiedFailed", { n: failed }));
       else toast.show(t("archiveDone"));
     } catch (error: unknown) {
       if (!ordinaryStarted) { setError(unavailable); setPlan(null); }
@@ -269,6 +284,16 @@ export function useArchive(
     confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (!!plan?.blockedReason && !consent),
     confirm,
   };
+}
+
+/**
+ * After an archive the main pane moves to the project only if it was showing what was archived;
+ * archiving another row from the sidebar leaves the current screen alone.
+ */
+export function useOpenIfShowing(showing: boolean, openProject: (ref: ProjectRef) => void): (ref: ProjectRef) => void {
+  const latest = useRef(showing);
+  latest.current = showing;
+  return useCallback((ref: ProjectRef) => { if (latest.current) openProject(ref); }, [openProject]);
 }
 
 /** Trailing button shown on hover in place of the status mark. */

@@ -27,6 +27,8 @@ interface HarnessOptions {
   plan?: TeamArchivePlan;
   preview?: (input: { id: string }) => unknown | Promise<unknown>;
   execute?: (input: { id: string; plan: TeamArchivePlan }) => unknown | Promise<unknown>;
+  /** The target host's own Atrium, ready in this window (another installation). */
+  route?: boolean;
 }
 function harness(options: HarnessOptions = {}) {
   const { react, mount } = createReact();
@@ -38,7 +40,8 @@ function harness(options: HarnessOptions = {}) {
       "../../shared/agent-family": { agentFamily },
       "../../shared/team/archive-rpc": { hasTeamOwnershipHint },
       "@getpaseo/plugin/client": { getPaseoClient: () => ({
-        agents: { list: async () => ({ entries: (options.rawAgents ?? []).map(agent => ({ agent: { status: "idle", activeTurn: null, pendingPermissions: [], ...agent, ...(archived.has(agent.id) ? { archivedAt: "2026-12-01" } : {}) } })), pageInfo: { hasMore: false } }) },
+        agents: { list: async () => ({ entries: (options.rawAgents ?? []).map(agent => ({ agent: { status: "idle", activeTurn: null, pendingPermissions: [], ...agent, ...(archived.has(agent.id) ? { archivedAt: "2026-12-01" } : {}) } })), pageInfo: { hasMore: false } }),
+          ref: (id: string) => ({ archive: async () => { calls.push(["agent archive", id]); archived.add(id); } }) },
         workspaces: { ref: (id: string) => ({ refresh: async () => {
           calls.push(["remote refresh", id]);
           return options.remoteWorkspace ? options.remoteWorkspace(id) : options.rawWorkspace ?? null;
@@ -46,6 +49,20 @@ function harness(options: HarnessOptions = {}) {
       }) },
     },
   });
+  // Calls the route makes run on the target host's Atrium, recorded apart from this one's.
+  const rpc = (definition: unknown, via: string) => async (raw: { id: string; plan: TeamArchivePlan }) => {
+    const input = plain(raw);
+    if (definition === previewTeamArchive) {
+      calls.push([via + "preview", input]);
+      if (options.preview) return options.preview(input);
+      const ids = input.id === other.id || archived.has(agent.id) ? [] : [agent.id];
+      return { status: "ready", plan: options.plan ?? { ...ordinary, agentIds: ids } };
+    }
+    assert.equal(definition, executeTeamArchive);
+    calls.push([via + "execute", input]);
+    return options.execute ? options.execute(input) : { status: "ordinary" };
+  };
+  const route = { archivePreview: rpc(previewTeamArchive, "route "), archiveExecute: rpc(executeTeamArchive, "route ") };
   const { useArchive } = loadClient<{ useArchive(target: ArchiveTarget, project: ProjectRef, openProject: (ref: ProjectRef) => void): ArchiveState }>("client/archive.tsx", [], {
     react,
     modules: {
@@ -53,22 +70,12 @@ function harness(options: HarnessOptions = {}) {
       "./team/remote-archive": remote,
       "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
       "./own-host": { useOwnHost: () => options.ownHost === undefined ? hostId : options.ownHost },
+      "./team/host-routes": { getReadyTeamRoute: (id: string) => options.route && id === hostId ? route : null },
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string) => key }),
         useAgents: ({ where, groupBy }: { where: (a: NonNullable<HarnessOptions["agents"]>[number]) => boolean; groupBy?: unknown }) => groupBy ? [] : (options.agents ?? []).filter(where),
         useWorkspaces: ({ where }: { where: (w: NonNullable<HarnessOptions["workspaces"]>[number]) => boolean }) => (options.workspaces ?? []).filter(where),
-        useRpc: (definition: unknown) => async (raw: { id: string; plan: TeamArchivePlan }) => {
-          const input = plain(raw);
-          if (definition === previewTeamArchive) {
-            calls.push(["preview", input]);
-            if (options.preview) return options.preview(input);
-            const ids = input.id === other.id || archived.has(agent.id) ? [] : [agent.id];
-            return { status: "ready", plan: options.plan ?? { ...ordinary, agentIds: ids } };
-          }
-          assert.equal(definition, executeTeamArchive);
-          calls.push(["execute", input]);
-          return options.execute ? options.execute(input) : { status: "ordinary" };
-        },
+        useRpc: (definition: unknown) => rpc(definition, ""),
         usePaseo: () => ({
           agents: { ref: (ref: AgentRef) => ({ archive: async () => { calls.push(["agent archive", ref.id]); archived.add(ref.id); } }) },
           workspaces: { ref: (ref: WorkspaceRef) => ({ refresh: async () => options.rawWorkspace ?? null, archive: async () => { calls.push(["workspace archive", ref.id]); return { error: null }; } }) },
@@ -478,4 +485,29 @@ test("remote cascade checks the actual target host and blocks foreign collisions
   await h.confirm();
   assert.deepEqual(operations(h.calls), []);
   assert.equal(h.state.tree().confirmHidden, true);
+});
+
+test("a team on another host closes through that host's ready Atrium, not as a lone session", async () => {
+  const closed = { status: "closed", members: [], previousLeaders: [], planner: null };
+  const h = harness({ ownHost: "other-host", route: true, plan: close, execute: () => ({ status: "completed", team: closed }),
+    target: { kind: "agent", ref: agent, emptied: { refs: [], worktrees: 0 } } });
+  await h.begin();
+  assert.deepEqual(h.state.tree().plan, close);
+  await h.confirm();
+  assert.deepEqual(h.calls.filter(call => String(call[0]).includes("preview") || String(call[0]).includes("execute")).map(call => call[0]),
+    ["route preview", "route execute"]);
+  // The team lifecycle archives its sessions; this sidebar archives nothing itself.
+  assert.deepEqual(operations(h.calls), [["success", "archiveTeamDone"], ["open", project.id]]);
+});
+
+test("sub-sessions in other workspaces are archived before their parent instead of being detached", async () => {
+  const child = { id: "child", workspaceId: other.id, labels: { "paseo.parent-agent-id": agent.id } };
+  const grandchild = { id: "grandchild", workspaceId: other.id, labels: { "paseo.parent-agent-id": "child" } };
+  const late = { id: "late", workspaceId: other.id, labels: { "paseo.parent-agent-id": agent.id } };
+  const h = harness({ plan: { ...ordinary, agentIds: [agent.id, "child", "grandchild"] },
+    rawAgents: [{ id: agent.id, workspaceId: workspace.id }, child, grandchild, late], remoteWorkspace: id => ({ id, status: "done" }),
+    target: { kind: "agent", ref: agent, emptied: { refs: [], worktrees: 0 } } });
+  await h.begin(); await h.confirm();
+  // Leaf first, root last; a session that joined after the dialog was confirmed is left alone.
+  assert.deepEqual(operations(h.calls), [["agent archive", "grandchild"], ["agent archive", "child"], ["agent archive", agent.id], ["success", "archiveDone"], ["open", project.id]]);
 });
