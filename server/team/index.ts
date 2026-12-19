@@ -7,7 +7,7 @@ import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamD
 import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
-import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, auditArchive, repairArchive, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOperationError, sessionEntries } from "./operations";
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessions";
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
@@ -15,6 +15,7 @@ import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
 import { completedTurnContainsMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
+import { archiveRecordedSessions, auditArchiveState } from "./archive-audit";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
 /** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
@@ -340,6 +341,20 @@ export function registerTeam(server: PluginServerContext) {
   server.handle(sweepWorkspaces, async ({ hostId, dryRun }, context) => {
     try { return { status: "ready" as const, ...await sweep(context, hostId, { dryRun }) }; }
     catch (error) { return failure(error); }
+  });
+  server.handle(auditArchive, async ({ hostId }, context) => {
+    try {
+      const store = await teamStoreFor(context, hostId);
+      return { status: "ready" as const, ...await auditArchiveState(context.paseo, (await store.list()).teams) };
+    } catch (error) { return failure(error); }
+  });
+  server.handle(repairArchive, async ({ hostId }, context) => {
+    try {
+      const store = await teamStoreFor(context, hostId);
+      const sessions = await archiveRecordedSessions(context.paseo, (await store.list()).teams, hostId);
+      const { archived, kept } = await sweep(context, hostId, {});
+      return { status: "ready" as const, ...sessions, archived, kept };
+    } catch (error) { return failure(error); }
   });
   const queue = createSweepQueue<PluginHandlerContext>(async (context, only) => {
     const hostId = await ownHostId(context.paseo);

@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Check archive state from the ⋯ menu beside Add. For every host it lists sessions a closed team ended that are open again, empty workspaces Paseo still lists, workspaces kept and why (uncommitted changes, not merged, pinned, open terminal), and teams still closing. Archive on a host archives the idle sessions and empty workspaces it found; busy sessions, sessions with another open session under them and unmerged worktrees stay.
 - See requests for a reply and unconfirmed completions in the sidebar host picker, with totals across hosts and an indicator for incomplete data.
 - Search hosts in Agent Teams and browse separate maps for each host. Open standalone project sessions and General chats alongside teams, directly on the host where they run.
 

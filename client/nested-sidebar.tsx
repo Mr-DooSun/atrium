@@ -28,6 +28,7 @@ import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
 import { HostFilter } from "./host-filter";
 import { CompletedWorkspaces, WorkspaceTerminalObserver } from "./completed-worktrees";
+import { ArchiveAuditModal } from "./archive-audit";
 import { useHostAttentionStates, useWorktreeHistory } from "./host-attention-feed";
 import { summarizeHostAttention } from "./host-attention";
 import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
@@ -1404,6 +1405,7 @@ function ListOptions({
 }) {
   const { t } = useTranslation(sidebarText);
   const [menu, setMenu] = useState(false);
+  const [audit, setAudit] = useState(false);
   const label = anyOpen ? t("collapseAll") : t("expandAll");
   const itemStyle = ({ pressed }: { pressed: boolean }) => ({
     flexDirection: "row" as const,
@@ -1469,9 +1471,22 @@ function ListOptions({
             <Text numberOfLines={2} style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{t("collapseParentsByDefault")}</Text>
             {foldByDefault ? <Icon name="Check" size={16} color={p.foreground} /> : null}
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("auditOpen")}
+            onPress={() => {
+              setMenu(false);
+              setAudit(true);
+            }}
+            style={itemStyle}
+          >
+            <Icon name="Archive" size={16} color={p.foreground} />
+            <Text numberOfLines={2} style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{t("auditOpen")}</Text>
+          </Pressable>
           <HiddenProjects hidden={removedProjects} p={p} />
         </Modal.Content>
       </Modal>
+      <ArchiveAuditModal open={audit} onClose={() => setAudit(false)} p={p} />
     </>
   );
 }

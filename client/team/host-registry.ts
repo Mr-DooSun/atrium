@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { projectWorktrees } from "../../shared/project-rpc";
 import { sidebarSubagents } from "../../shared/subagents/rpc";
 import type { TeamRecord } from "../../shared/team/model";
-import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord } from "../../shared/team/operations-rpc";
+import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, auditArchive, repairArchive } from "../../shared/team/operations-rpc";
 import { teamSnapshots } from "../../shared/team/rpc";
 import { previewTeamArchive, executeTeamArchive } from "../../shared/team/archive-rpc";
 import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
@@ -32,6 +32,9 @@ export interface TeamRoute {
   archiveExecute: Call<typeof executeTeamArchive>;
   deleteAgent: Call<typeof deleteAgent>;
   deleteProject: Call<typeof deleteProject>;
+  /** Archive state audit and its repair, run by the host's own Atrium. */
+  audit: Call<typeof auditArchive>;
+  repair: Call<typeof repairArchive>;
   /** Sidebar settings kept by that host's daemon (see project-order-hosts). */
   settings: {
     get: Call<typeof getProjectOrder>;
@@ -134,6 +137,8 @@ export function createHostRegistry() {
         async archiveExecute(input) { check(input.hostId); return client.rpc(executeTeamArchive, input); },
         async deleteAgent(input) { check(input.hostId); return client.rpc(deleteAgent, input); },
         async deleteProject(input) { check(input.hostId); return client.rpc(deleteProject, input); },
+        async audit(input) { check(input.hostId); return client.rpc(auditArchive, input); },
+        async repair(input) { check(input.hostId); return client.rpc(repairArchive, input); },
         settings: {
           async get(input) { check(hostId); return client.rpc(getProjectOrder, input); },
           async setOrder(input) { check(hostId); return client.rpc(setProjectOrder, input); },
