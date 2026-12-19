@@ -23,6 +23,13 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - Show subagent lines under sessions on every connected host, not only the host whose Atrium draws the sidebar. A session on another host showed none, even while its subagent was running. The team panel also counts subagents for teams on other hosts.
+- Close a team on another host from the sidebar through that host's own Atrium. Archiving its lead no longer leaves members running and the team group stuck.
+- Archive sub-sessions that run in another workspace together with their parent instead of leaving them as stray running rows.
+- Let an approved team close when a member lost its parent link after the lead was archived elsewhere.
+- Delete sessions and start teams on another host when its Atrium is reachable.
+- Stay on the current screen after archiving a row you are not viewing.
+- Let a team member whose worktree failed to start be retried with a corrected branch or base.
+- Show team groups sooner after a reload, and reopen an unfinished team draft instead of an empty form after a reconnect.
 - Keep empty team worktrees out of active chats when the remote team registry is unavailable. A leftover team label still protects the folder during archive.
 - Move retained, idle worktrees into Completed workspaces after their last session is archived on another device. Restoring a session brings the row back without removing the folder.
 - Keep folded rows and open panes when the sidebar switches between Atrium installations. Distinguish hosts with the same display name.

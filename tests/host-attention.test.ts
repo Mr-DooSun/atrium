@@ -278,10 +278,13 @@ test("a workspace rename and reset survive stream failure and ignore late or for
   assert.deepEqual(read("B"), { name: "B", title: "B" });
 });
 
-test("archiving a remote team leader is labeled as a session action", () => {
+test("a team leader offers team close wherever its host's Atrium is reachable, else a session archive", () => {
   const { archiveMenuKind } = loadClient("client/nested-sidebar.tsx", ["archiveMenuKind"]);
   const view = { team: { hostId: "A" }, kind: "leader" };
-  assert.equal(archiveMenuKind(view, "A"), "close");
-  assert.equal(archiveMenuKind(view, "B"), "member");
-  assert.equal(archiveMenuKind(undefined, "B"), undefined);
+  // Own host, or another host whose verified installation is ready: the team is closed there.
+  assert.equal(archiveMenuKind(view, (host: string) => host === "A"), "close");
+  // No route to the team's host: only the idle session can be archived from here.
+  assert.equal(archiveMenuKind(view, (host: string) => host === "B"), "member");
+  assert.equal(archiveMenuKind({ team: { hostId: "A" }, kind: "member" }, () => true), "member");
+  assert.equal(archiveMenuKind(undefined, () => true), undefined);
 });

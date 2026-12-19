@@ -265,7 +265,11 @@ test("worktree creation retains exact project, base and new branch, caller and o
     version: 1, hostId, teamId: "team-A", projectId: "project-A", worktreeId: "worktree-A",
     baseRef: "origin/main", branch: "feat/task-A",
   });
-  assert.match(options.idempotencyKey!, /^atrium-team-worktree-[0-9a-f]{64}$/);
+  assert.match(options.idempotencyKey!, /^atrium-team-worktree-[0-9a-f]{64}-[0-9a-f]{16}$/);
+  // Paseo rejects a reused key with other inputs: a retry with a corrected base gets its own key.
+  await f.adapter.createWorktree({ ...worktree, worktreeId: "worktree-B", baseRef: "main" }).catch(() => undefined);
+  const retried = f.workspaceCreates.at(-1)!.idempotencyKey!;
+  assert.notEqual(retried.split("-").at(-1), options.idempotencyKey!.split("-").at(-1));
   await f.adapter.createSession({ ...member, workspaceId: result.workspaceId });
   assert.equal(f.agentCreates[1].workspaceId, result.workspaceId);
 });

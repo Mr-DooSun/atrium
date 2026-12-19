@@ -14,6 +14,7 @@ const registry = scope[key] ??= createHostRegistry();
 
 export const registerTeamHost = registry.install;
 export const getTeamRoute = registry.route;
+export const getReadyTeamRoute = registry.readyRoute;
 export const getSidebarTeamHost = () => registry.selection;
 export function setSidebarTeamHost(hostId: string | null) { registry.selection = hostId; }
 
@@ -25,4 +26,10 @@ export function useTeamHosts(): readonly TeamHost[] {
   }, [hosts, revision]);
   return useMemo(() => hosts.map(host =>
     registry.snapshot(host.serverId, host.label, host.status === "online")), [hosts, revision]);
+}
+
+/** Whether another host's verified Atrium is live here, so actions for that host can run on it. */
+export function useReadyTeamRoute(hostId: string | null | undefined): boolean {
+  const revision = useSyncExternalStore(registry.subscribe, registry.read, registry.read);
+  return useMemo(() => !!hostId && registry.readyRoute(hostId) !== null, [hostId, revision]);
 }

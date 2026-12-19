@@ -367,6 +367,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     try { return await call(); }
     catch (error) {
       if (error instanceof TeamSdkError) throw error;
+      // The caller only sees sdk-failed; keep Paseo's reason in the plugin log for diagnosis.
+      console.warn("[atrium] team: Paseo request failed:", error instanceof Error ? error.message : String(error));
       refuse("sdk-failed");
     }
   }
@@ -593,7 +595,11 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     if (workspace.projectKind !== "git") refuse("workspace-unavailable");
     if (target.callerAgentId) await readParent(target.callerAgentId, target);
     const id = plannedWorktreeWorkspaceId(hostId, target.teamId, target.worktreeId);
-    const operationKey = "atrium-team-worktree-" + hash(hostId, target.teamId, "worktree", target.worktreeId);
+    // Paseo remembers a failed request under its key and refuses the same key with other inputs, so
+    // a retry with a corrected branch or base needs its own key. The workspace ID stays the same:
+    // a worktree that was created is found by reconcileWorktree above and never requested again.
+    const operationKey = "atrium-team-worktree-" + hash(hostId, target.teamId, "worktree", target.worktreeId) +
+      "-" + createHash("sha256").update(JSON.stringify([target.branch, target.baseRef])).digest("hex").slice(0, 16);
     const created = await sdk(() => paseo.workspaces.create({
       workspaceId: id,
       idempotencyKey: operationKey,

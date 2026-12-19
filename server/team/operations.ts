@@ -260,10 +260,10 @@ export function createTeamOperations(deps: {
     return save(team, current => ({ ...current, workspaceId, workspaceOwnership: "dedicated" }));
   }
 
-  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnId?: string): Promise<TeamRecord> {
+  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnId?: string, forArchive = false): Promise<TeamRecord> {
     if (session.status === "cancelled" || session.status === "queued" || session.status === "archived" || session.status === "removed") return team;
     if (!session.workspaceId) return team;
-    const actual = await adapter.reconcileSession(target(team, kind, session));
+    const actual = await adapter.reconcileSession(target(team, kind, session), forArchive);
     if (!actual) {
       // A failed initial reservation cannot be silently erased, and a prior agent ID remains recorded.
       if (session.agentId && session.status !== "missing") {
@@ -454,9 +454,15 @@ export function createTeamOperations(deps: {
     if (worktree && worktree.status !== "created") {
       if (worktree.status === "cancelled" || worktree.status === "retained" || worktree.status === "deleted" || !worktree.sourceWorkspaceId)
         return refuse("workspace-unavailable");
+      // A retry after a failed creation reserves the worktree again before asking Paseo for it.
+      if (worktree.status === "creation-failed") {
+        const retrying = { ...worktree, status: "creating" as const };
+        team = await save(team, current => setWorktree(current, retrying));
+        worktree = retrying;
+      }
       try {
         const actual = await adapter.createWorktree({
-          ...worktreeTarget(team, worktree), sourceWorkspaceId: worktree.sourceWorkspaceId,
+          ...worktreeTarget(team, worktree), sourceWorkspaceId: worktree.sourceWorkspaceId!,
           ...(worktree.callerAgentId ? { callerAgentId: worktree.callerAgentId } : {}),
         });
         if (actual.workspaceId !== member.workspaceId) return refuse("ownership-mismatch");
@@ -469,7 +475,7 @@ export function createTeamOperations(deps: {
     return launch(team, "member", member);
   }
 
-  async function refresh(team: TeamRecord, admitQueued = true, completed?: { sessionId: string; turnId: string }): Promise<TeamRecord> {
+  async function refresh(team: TeamRecord, admitQueued = true, completed?: { sessionId: string; turnId: string }, forArchive = false): Promise<TeamRecord> {
     if (team.status === "closed" || team.status === "cancelled") return team;
     // A persisted closing state is the user's prior authorization. Re-enter
     // the same idempotent finalizer under the existing team operation lock.
@@ -478,7 +484,7 @@ export function createTeamOperations(deps: {
       // Queued members and members waiting for a worktree are not yet agents.
       if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived" || old.session.status === "removed") continue;
       // Fail closed: no member admission if any observation is uncertain.
-      team = await reconcileOne(team, old.kind, old.session, completed?.sessionId === old.session.id ? completed.turnId : undefined);
+      team = await reconcileOne(team, old.kind, old.session, completed?.sessionId === old.session.id ? completed.turnId : undefined, forArchive);
     }
     if (admitQueued && team.status === "active") {
       for (const member of team.members.filter(candidate => candidate.status === "queued")) {
@@ -639,9 +645,16 @@ export function createTeamOperations(deps: {
           request.placement.kind === "team" ? team.workspaceId :
           request.placement.kind === "owned" ? request.placement.workspaceId : plannedWorktreeWorkspaceId(hostId, team.id, existing.id);
         if (existing.roleId !== request.roleId || existing.task !== request.task || existing.parentAgentId !== actor.agentId ||
-            existing.workspaceId !== requestedWorkspace || (request.placement.kind === "new-worktree"
-              ? priorWorktree?.branch !== request.placement.branch || priorWorktree.baseRef !== request.placement.baseRef
-              : !!priorWorktree)) return refuse("request-conflict");
+            existing.workspaceId !== requestedWorkspace || (request.placement.kind === "new-worktree" ? !priorWorktree : !!priorWorktree)) return refuse("request-conflict");
+        if (request.placement.kind === "new-worktree" && priorWorktree &&
+            (priorWorktree.branch !== request.placement.branch || priorWorktree.baseRef !== request.placement.baseRef)) {
+          // Retrying the same request may correct the branch or base of a worktree that was never
+          // created (a bad base ref fails before anything exists). Anything already made keeps it.
+          if (existing.status !== "creation-failed" || existing.agentId || priorWorktree.status !== "creation-failed" ||
+              await adapter.reconcileWorktree(worktreeTarget(team, priorWorktree))) return refuse("request-conflict");
+          const corrected = { ...priorWorktree, branch: request.placement.branch, baseRef: request.placement.baseRef };
+          team = await save(team, current => setWorktree(current, corrected));
+        }
         if (["queued", "creation-failed", "creating"].includes(existing.status)) {
           try { return await spawnMember(team, existing); }
           catch (error) {
@@ -955,7 +968,9 @@ export function createTeamOperations(deps: {
           if (completed) {
             // Report submission can precede the leader's turn end. Recheck before approving:
             // never archive a still-working team as if its report were final.
-            team = await refresh(team, false);
+            // Approval archives the team next. A member Paseo detached when its lead was archived
+            // elsewhere is still this team's session; read it the way the archive will.
+            team = await refresh(team, false, undefined, true);
             if (completionActivity(team)) return refuse("invalid-state");
           }
           team = await save(team, current => ({ ...current, status: "closing", completionReport: completed ? current.completionReport : null }));

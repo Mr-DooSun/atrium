@@ -5,9 +5,9 @@ import { hasTeamOwnershipHint, type TeamArchiveTarget } from "../../shared/team/
 /**
  * What a fresh read of another host says about archiving there.
  * - "ordinary": nothing team-owned; plain archive.
- * - "team": team-owned but idle. This plugin's RPC only reaches its own daemon, so the team on
- *   that host cannot close the team for us; plain archive is still safe because that host's team
- *   server records a session archived from outside as archived. The dialog says so.
+ * - "team": team-owned but idle. Used only when that host's own Atrium is not reachable here (with
+ *   it, useArchive plans through it and can close the team); plain archive is still safe because
+ *   that host's team server records a session archived from outside as archived. The dialog says so.
  * - "busy": something is running or waiting for permission; never archived from here.
  * - "unavailable": missing data, failed or looping reads; never permission.
  */
@@ -111,4 +111,33 @@ export async function checkRemoteEmptied(hostId: string, id: string): Promise<bo
         agents.some(agent => agent.workspaceId === id && hasTeamOwnershipHint(agent)))) return false;
     return ["done", "attention", "failed"].includes(workspace.status);
   } catch { return false; }
+}
+
+/** The session IDs a remote plan was confirmed for (see checkRemoteArchive's family). */
+export function remotePlanIds(plan: RemoteArchivePlan): Set<string> {
+  try {
+    return new Set((JSON.parse(plan.family) as string[]).map(entry => (JSON.parse(entry) as [string, unknown])[0]));
+  } catch { return new Set(); }
+}
+
+/**
+ * Paseo 0.20.2 archives a sub-session with its parent only when both share a workspace and the
+ * child has no open tab; any other child is detached and left running as a stray top-level row.
+ * Archive the confirmed sub-sessions leaf first, before the root, so the result matches the
+ * dialog. Sessions that joined the family after it was confirmed, or started working since, are
+ * left alone. Returns how many confirmed sub-sessions could not be archived.
+ */
+export async function archiveDescendants(hostId: string, rootId: string, approved: ReadonlySet<string>): Promise<number> {
+  const client = getPaseoClient(hostId);
+  const agents = await listAllAgents(client);
+  if (!agents) throw new Error("unavailable");
+  const family = agentFamily([rootId], agents, hostId);
+  if (family.collision) throw new Error("unavailable");
+  let failed = 0;
+  for (const agent of family.members) {
+    if (agent.id === rootId || !approved.has(agent.id) || agent.archivedAt) continue;
+    if (busyAgent(agent)) { failed++; continue; }
+    try { await client.agents.ref(agent.id).archive(); } catch { failed++; }
+  }
+  return failed;
 }

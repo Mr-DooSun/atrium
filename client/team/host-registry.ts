@@ -5,6 +5,8 @@ import { sidebarSubagents } from "../../shared/subagents/rpc";
 import type { TeamRecord } from "../../shared/team/model";
 import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord } from "../../shared/team/operations-rpc";
 import { teamSnapshots } from "../../shared/team/rpc";
+import { previewTeamArchive, executeTeamArchive } from "../../shared/team/archive-rpc";
+import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
 import type { SubagentEvent } from "../subagent-rows-logic";
 
 type Call<C extends { input: z.ZodType; output: z.ZodType }> =
@@ -22,6 +24,11 @@ export interface TeamRoute {
   inspect: Call<typeof inspectTeamWorktrees>;
   clean: Call<typeof cleanTeamWorktree>;
   remove: Call<typeof deleteTeamRecord>;
+  /** Archive and delete run on the Atrium that owns the host, the same checks as its own sidebar. */
+  archivePreview: Call<typeof previewTeamArchive>;
+  archiveExecute: Call<typeof executeTeamArchive>;
+  deleteAgent: Call<typeof deleteAgent>;
+  deleteProject: Call<typeof deleteProject>;
   refresh(): void;
   observeSubagents(receive: (event: SubagentEvent) => void, lost: () => void): PluginSubscriptionHandle;
 }
@@ -109,6 +116,10 @@ export function createHostRegistry() {
         async inspect(input) { check(input.hostId); return client.rpc(inspectTeamWorktrees, input); },
         async clean(input) { check(input.hostId); return client.rpc(cleanTeamWorktree, input); },
         async remove(input) { check(input.hostId); return client.rpc(deleteTeamRecord, input); },
+        async archivePreview(input) { check(input.hostId); return client.rpc(previewTeamArchive, input); },
+        async archiveExecute(input) { check(input.hostId); return client.rpc(executeTeamArchive, input); },
+        async deleteAgent(input) { check(input.hostId); return client.rpc(deleteAgent, input); },
+        async deleteProject(input) { check(input.hostId); return client.rpc(deleteProject, input); },
         refresh() { if (valid()) connect(); },
         observeSubagents(receive, lost) {
           check(hostId);
@@ -152,6 +163,7 @@ export function createHostRegistry() {
     let removed = false;
     let detach: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
     async function identify() {
       try {
         const { hostId } = await client.rpc(projectWorktrees, { cwds: [] });
@@ -163,7 +175,8 @@ export function createHostRegistry() {
           return;
         }
       } catch { /* Connection may be coming up. Never infer a route from app selection. */ }
-      if (!removed) timer = setTimeout(identify, retryMs);
+      // Soon at first (a reload races the connection), then every retryMs.
+      if (!removed) timer = setTimeout(identify, Math.min(retryMs, 1_000 * 2 ** attempts++));
     }
     void identify();
     return () => {
@@ -187,6 +200,11 @@ export function createHostRegistry() {
     route(hostId: string) {
       const source = sources.get(hostId);
       return source && source.state.status !== "offline" ? source.route : null;
+    },
+    /** Only a verified, live installation: its calls are checked again when they run. */
+    readyRoute(hostId: string) {
+      const source = sources.get(hostId);
+      return source?.state.status === "ready" ? source.route : null;
     },
     snapshot(hostId: string, label: string, online: boolean): TeamHost {
       if (!online) return { hostId, label, status: "offline", records: [] };
