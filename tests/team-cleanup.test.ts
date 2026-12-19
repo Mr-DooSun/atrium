@@ -743,8 +743,8 @@ test("the sweep after closure removes a merged worktree and keeps an unmerged on
 test("regenerated build output and caches are not user data; other ignored entries are", () => {
   for (const entry of ["!! node_modules/", "!! src/a/__pycache__/", "!! .ruff_cache/CACHEDIR.TAG", "!! .ruff_cache/0.15.7/",
     "!! tsconfig.tsbuildinfo", "!! packages/web/next-env.d.ts", "!! test-results/", "!! dist/assets/app.js"]) assert.equal(regenerableIgnored(entry), true, entry);
-  for (const entry of ["!! .codex/state/", "!! .agents/state/run.json", "!! src-tauri/gen/schemas/", "!! apps/desk/src-tauri/gen/x.json"]) assert.equal(regenerableIgnored(entry), true, entry);
-  for (const entry of ["!! .env", "!! .agents/", "!! .codex/config.toml", "?? node_modules/", "?? README.md", "!! dist"]) assert.equal(regenerableIgnored(entry), false, entry);
+  for (const entry of ["!! .codex/state/", "!! .agents/state/run.json", "!! .claude/state/", "!! src-tauri/gen/schemas/", "!! apps/desk/src-tauri/gen/x.json"]) assert.equal(regenerableIgnored(entry), true, entry);
+  for (const entry of ["!! .env", "!! .agents/", "!! .codex/config.toml", "!! .claude/settings.local.json", "?? node_modules/", "?? README.md", "!! dist"]) assert.equal(regenerableIgnored(entry), false, entry);
 });
 
 test("an unmerged branch whose commits are on a remote branch is safe: nothing is lost with the folder", async t => {
