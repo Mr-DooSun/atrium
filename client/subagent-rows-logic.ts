@@ -39,6 +39,29 @@ export function summaryForAgent(
   return map.get(agent.id) ?? null;
 }
 
+/** Finds an agent's subagent summary on whichever host runs it. */
+export type SubagentLookup = (
+  agent: { readonly id: string; readonly hostId: string } | null | undefined,
+) => SubagentSummary | null;
+
+/**
+ * Paseo draws one installation's sidebar for every host, and that installation's stream only
+ * knows its own daemon. Agents on the other hosts read the stream of the Atrium installed there
+ * (`remote`, empty where none is). The own map answers only for the own host, so the same id
+ * on two hosts never mixes.
+ */
+export function subagentLookup(
+  own: SubagentMap,
+  ownHost: string | null,
+  remote: (hostId: string) => SubagentMap,
+): SubagentLookup {
+  return (agent) => {
+    if (!agent) return null;
+    if (ownHost !== null && agent.hostId === ownHost) return own.get(agent.id) ?? null;
+    return remote(agent.hostId).get(agent.id) ?? null;
+  };
+}
+
 export function runningSubagentCount(summary: SubagentSummary | null | undefined): number {
   return Math.max(summary?.runningTotal ?? 0, summary?.running?.length ?? 0);
 }
@@ -177,8 +200,7 @@ export function soloActivityGroups(
 export function soloActivityByParent(
   agents: readonly AgentRef[],
   groups: readonly { key: string; items: readonly AgentRef[] }[],
-  summaries: SubagentMap,
-  ownHost: string | null,
+  summaryOf: SubagentLookup,
   isTeamAgent?: (agent: AgentRef) => boolean,
 ): Map<string, SoloNode[]> {
   const children = new Map<string, number>();
@@ -194,7 +216,7 @@ export function soloActivityByParent(
   const result = new Map<string, SoloNode[]>();
   for (const agent of agents) {
     if (isTeamAgent?.(agent)) continue;
-    const summary = summaryForAgent(summaries, agent, ownHost);
+    const summary = summaryOf(agent);
     const nodes: SoloNode[] = [];
     const sessions = children.get(agent.key) ?? 0;
     const running = runningSubagentCount(summary);

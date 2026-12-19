@@ -109,6 +109,7 @@ import { sidebarHostName, displayedOrder, reorderGroupMembers, reorderProjectUni
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
 import { useSubagentMap } from "./subagent-feed";
+import { useRemoteSubagents } from "./team/directory-subagents";
 import { SubagentRows } from "./subagent-rows";
 import { belowLabel, belowParts, belowSummary, branchText, type BelowSummary, type BranchBelow } from "./below-summary";
 import {
@@ -122,7 +123,7 @@ import {
   nodeAgentKey,
   subagentGuideColumns,
   subagentsRunningUnder,
-  summaryForAgent,
+  subagentLookup,
 } from "./subagent-rows-logic";
 
 const ROOT = "__root__";
@@ -1020,23 +1021,28 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [],
   );
 
-  // Subagents of the agents on the plugin's own host: one stream for the whole sidebar.
+  // Subagents: the own host's from this installation's stream, every other host's from the Atrium
+  // installed there. Paseo draws this one installation's sidebar for all hosts, so the own stream
+  // alone would leave every other host's sessions without subagent lines.
   const { map: subagentMap, feed: subagentFeed } = useSubagentMap(showSubagents ? ownHost : null);
+  const subagentHostIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const remoteSubagents = useRemoteSubagents(subagentHostIds, ownHost ?? "");
+  const subagentOf = useMemo(
+    () => (showSubagents ? subagentLookup(subagentMap, ownHost, remoteSubagents) : () => null),
+    [showSubagents, subagentMap, ownHost, remoteSubagents],
+  );
   const subagentsOf = useCallback(
-    (agentKey: string) => showSubagents ? summaryForAgent(subagentMap, agentRefs.get(agentKey), ownHost) : null,
-    [showSubagents, subagentMap, agentRefs, ownHost],
+    (agentKey: string) => subagentOf(agentRefs.get(agentKey)),
+    [subagentOf, agentRefs],
   );
   const activityGroups = useAgents({ where: liveAgent, groupBy: a => soloActivityGroups(a, isAgentTurnActive(a.status)) });
   const solo = useMemo(() => soloActivityByParent(
-    agentOrder, activityGroups, subagentMap, showSubagents ? ownHost : null,
+    agentOrder, activityGroups, subagentOf,
     ref => !!teamViews.byAgent(ref.hostId, ref.id),
-  ), [agentOrder, activityGroups, subagentMap, showSubagents, ownHost, teamViews]);
+  ), [agentOrder, activityGroups, subagentOf, teamViews]);
   const subagentRunning = useCallback((agentKey: string) =>
     solo.has(agentKey) || hasRunningSubagents(subagentsOf(agentKey)), [solo, subagentsOf]);
-  const chatSubagents = useCallback(
-    (agent: AgentRef) => showSubagents ? summaryForAgent(subagentMap, agent, ownHost) : null,
-    [showSubagents, subagentMap, ownHost],
-  );
+  const chatSubagents = useCallback((agent: AgentRef) => subagentOf(agent), [subagentOf]);
 
   // Kept across reloads (web, Electron), like the project and session order.
   const [collapsed, toggleCollapsed] = useCollapsed();

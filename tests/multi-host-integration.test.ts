@@ -138,6 +138,7 @@ function sidebar(own: string, configured: ReturnType<typeof host>[], unavailable
     "./look": stubModule({ palette: () => ({}) }),
     "./worktrees": { useWorktrees: () => new Map() },
     "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
+    "./team/directory-subagents": { useRemoteSubagents: () => () => new Map() },
     "./project-order": stubModule({ useProjectOrder: () => ({ saved: [], nodes: {}, groups: [], projectGroups: [], projectNames: {}, hidden: [] }) }),
     "./team/host-routes": stubModule({ useTeamHosts: () => configured.map(h => ({
       hostId: h.hostId, status: h.hostId === unavailable ? "unavailable" : "ready", records: h.teams,

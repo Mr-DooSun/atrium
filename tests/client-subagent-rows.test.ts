@@ -16,6 +16,7 @@ import {
   soloActivityByParent,
   soloShown,
   soloActivityGroups,
+  subagentLookup,
   summaryForAgent,
   type SubagentMap,
 } from "../client/subagent-rows-logic.ts";
@@ -662,6 +663,20 @@ test("room under a team map card: running lines plus the overflow line, none whe
   assert.equal(subagentLinesHeight({ ...base, running: [row("a"), row("b")], runningTotal: 9 }), SUBAGENT_LINES_TOP + 3 * SUBAGENT_LINE_PITCH);
 });
 
+test("subagent lookup reads each host's own stream and never mixes the same id across hosts", () => {
+  const own = new Map([["p", summary("p", { running: [running("own")] })]]);
+  const remote = new Map([["p", summary("p", { running: [running("remote")], runningTotal: 1 })], ["q", summary("q", { running: [running("q")] })]]);
+  const lookup = subagentLookup(own, "mini", (hostId) => (hostId === "studio" ? remote : new Map()));
+  assert.equal(lookup({ id: "p", hostId: "mini" })?.running[0]?.id, "own");
+  assert.equal(lookup({ id: "p", hostId: "studio" })?.running[0]?.id, "remote", "same id on another host reads that host");
+  assert.equal(lookup({ id: "q", hostId: "studio" })?.parentId, "q");
+  assert.equal(lookup({ id: "q", hostId: "mini" }), null, "a remote summary never answers for the own host");
+  assert.equal(lookup({ id: "p", hostId: "laptop" }), null, "a host without Atrium has none");
+  assert.equal(lookup(undefined), null);
+  // While the own host is unknown, the own map answers for nobody.
+  assert.equal(subagentLookup(own, null, () => new Map())({ id: "p", hostId: "mini" }), null);
+});
+
 const soloRef = (hostId: string, id: string) => ({ kind: "agent" as const, id, hostId, key: hostId + ":" + id });
 
 test("solo activity separates direct children, provider calls and work owned by each session", () => {
@@ -672,14 +687,14 @@ test("solo activity separates direct children, provider calls and work owned by 
   const ownWork = soloActivityGroups({ background: false, backgroundWork: { count: 2 } }, false);
   groups.push(...ownWork.map(key => ({ key, items: [parent] })));
   const summaries = new Map([[parent.id, summary(parent.id, { running: [running("call")], runningTotal: 9 })]]);
-  const activity = soloActivityByParent([parent, child], groups, summaries, "local");
+  const activity = soloActivityByParent([parent, child], groups, subagentLookup(summaries, "local", () => new Map()));
   assert.deepEqual(activity.get(parent.key), [
     { kind: "soloChildren", count: 1 },
     { kind: "soloSubagents", count: 9 },
     { kind: "soloBackground", count: 2 },
   ]);
   assert.deepEqual(activity.get(child.key), [{ kind: "soloBackground", count: 3 }]);
-  const withoutTeam = soloActivityByParent([parent, child], groups, summaries, "local", ref => ref.key === parent.key);
+  const withoutTeam = soloActivityByParent([parent, child], groups, subagentLookup(summaries, "local", () => new Map()), ref => ref.key === parent.key);
   assert.deepEqual([...withoutTeam.keys()], [child.key]);
 });
 
@@ -689,11 +704,11 @@ test("solo activity keeps remote Paseo data separate from local provider calls w
   const groups = soloActivityGroups({ background: false, parentAgent: remote }, true)
     .map(key => ({ key, items: [soloRef("remote", "child")] }));
   const summaries = new Map([[local.id, summary(local.id, { running: [running("call")] })]]);
-  const activity = soloActivityByParent([local, remote], groups, summaries, "local");
+  const activity = soloActivityByParent([local, remote], groups, subagentLookup(summaries, "local", () => new Map()));
   assert.deepEqual(activity.get(remote.key), [{ kind: "soloChildren", count: 1 }]);
   assert.deepEqual(activity.get(local.key), [{ kind: "soloSubagents", count: 1 }]);
-  assert.deepEqual([...soloActivityByParent([local, remote], groups, summaries, null).keys()], [remote.key]);
-  assert.equal(soloActivityByParent([], groups, summaries, "local").size, 0);
+  assert.deepEqual([...soloActivityByParent([local, remote], groups, subagentLookup(summaries, null, () => new Map())).keys()], [remote.key]);
+  assert.equal(soloActivityByParent([], groups, subagentLookup(summaries, "local", () => new Map())).size, 0);
 });
 
 test("idle solo parent tracks count changes on the same ref and loses its last node at zero", () => {
@@ -701,7 +716,7 @@ test("idle solo parent tracks count changes on the same ref and loses its last n
   const read = (count?: number) => {
     const groups = soloActivityGroups({ background: false, parentAgent: null, backgroundWork: { count } }, false)
       .map(key => ({ key, items: [parent] }));
-    return soloActivityByParent([parent], groups, new Map(), null).get(parent.key);
+    return soloActivityByParent([parent], groups, () => null).get(parent.key);
   };
   assert.deepEqual(read(1), [{ kind: "soloBackground", count: 1 }]);
   assert.deepEqual(read(12), [{ kind: "soloBackground", count: 12 }]);
