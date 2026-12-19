@@ -129,3 +129,38 @@ export const sweepWorkspaces = defineRpc({
     z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
   ]),
 });
+
+/** Read-only comparison of team records, Paseo sessions and leftover workspaces on one host. */
+const AuditWorkspaceSchema = z.strictObject({ id: z.string(), name: z.string().nullable(), worktree: z.boolean(), reason: z.string() });
+export const auditArchive = defineRpc({
+  name: "archive.audit",
+  input: z.strictObject({ hostId }),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({
+      status: z.literal("ready"),
+      sessions: z.array(z.strictObject({
+        teamId: z.string(), teamName: z.string(), agentId: z.string(), title: z.string().nullable(),
+        reason: z.enum(["team-ended", "session-archived"]),
+      })),
+      archivable: z.array(AuditWorkspaceSchema),
+      kept: z.array(AuditWorkspaceSchema),
+      closing: z.array(z.strictObject({ teamId: z.string(), teamName: z.string() })),
+    }),
+    z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  ]),
+});
+/** Archive what the audit found finished: open sessions the record ended, then empty workspaces. */
+export const repairArchive = defineRpc({
+  name: "archive.repair",
+  input: z.strictObject({ hostId }),
+  output: z.discriminatedUnion("status", [
+    z.strictObject({
+      status: z.literal("ready"),
+      archivedSessions: z.array(z.string()),
+      skippedSessions: z.array(z.strictObject({ agentId: z.string(), reason: z.enum(["busy", "descendants", "unavailable", "archive-failed"]) })),
+      archived: z.array(z.string()),
+      kept: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+    }),
+    z.strictObject({ status: z.literal("error"), code: TeamOperationErrorCodeSchema }),
+  ]),
+});
