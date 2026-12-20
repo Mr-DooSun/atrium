@@ -127,11 +127,6 @@ export function subagentRowShown(row: Pick<SubagentRow, "label" | "type">): stri
   return text.startsWith(prefix) && text.length > prefix.length ? text.slice(prefix.length) : text;
 }
 
-/** The chat row a subagent's tool call becomes in the parent's timeline. */
-export function subagentChatRowId(callId: string): string {
-  return `tool:${callId}`;
-}
-
 /**
  * The tree-line columns drawn through a parent's subagent lines: every ancestor line that continues
  * past them, plus the parent's own line when its child sessions follow (so it reaches the first).

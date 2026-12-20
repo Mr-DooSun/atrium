@@ -28,19 +28,14 @@
 // every status change of every agent, far more traffic for this one fact.
 import type { PluginServerContext, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
-import { SUBAGENT_DONE_LINE_MS, sidebarSubagents, subagentTranscript, type SubagentPanelStatus, type SubagentSummary } from "../shared/subagents/rpc";
+import { SUBAGENT_DONE_LINE_MS, sidebarSubagents, type SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentStore, type ProviderSubagent, type TimelineSeedEntry } from "../shared/subagents/summary";
-import { TranscriptBuffer } from "../shared/subagents/transcript";
 
 type Paseo = PluginSubscriptionContext["paseo"];
 type Stream = ReturnType<Paseo["observeEvents"]>;
 type StreamMessage = Parameters<Parameters<Stream["subscribe"]>[0]["update"]>[0];
 type SubagentEvent = z.infer<typeof sidebarSubagents.event>;
 type SubscriberContext = Pick<PluginSubscriptionContext<SubagentEvent>, "paseo" | "push" | "signal">;
-type TranscriptEventOut = z.infer<typeof subagentTranscript.event>;
-type WatcherContext = Pick<PluginSubscriptionContext<TranscriptEventOut>, "paseo" | "push" | "signal">;
-/** One open read-only subagent panel. */
-type Watcher = { parentId: string; id: string; status: SubagentPanelStatus; emit(event: TranscriptEventOut): void };
 
 /** Updates are coalesced over this window. */
 const FLUSH_MS = 250;
@@ -122,9 +117,6 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
 
   const store = new SubagentStore();
-  /** What each subagent said, kept for the read-only panels (see shared/subagents/transcript.ts). */
-  const transcripts = new TranscriptBuffer();
-  const watchers = new Set<Watcher>();
   const read = limiter(READ_CONCURRENCY);
   const subscribers = new Set<Subscriber>();
   /** What every subscriber has been told, per parent. */
@@ -202,34 +194,10 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
       else published.delete(parentId);
       emitAll({ type: "update", parentId, summary });
     }
-    for (const watcher of watchers) {
-      if (!parents.has(watcher.parentId)) continue;
-      const status = statusOf(watcher.parentId, watcher.id);
-      if (status === watcher.status) continue;
-      watcher.status = status;
-      watcher.emit({ type: "status", status });
-    }
   }
 
-  function statusOf(parentId: string, id: string): SubagentPanelStatus {
-    return store.find(parentId, id)?.status ?? "unknown";
-  }
-
-  /** The kept rows of a subagent, found by its row id (callId) or its provider id. */
-  function transcriptOf(parentId: string, id: string) {
-    const found = store.find(parentId, id);
-    return transcripts.get(parentId, found?.providerId ?? id) ?? (found ? transcripts.get(parentId, found.key) : undefined);
-  }
-
-  function snapshotFor(watcher: Watcher): TranscriptEventOut {
-    const transcript = transcriptOf(watcher.parentId, watcher.id);
-    watcher.status = statusOf(watcher.parentId, watcher.id);
-    return { type: "snapshot", items: transcript ? [...transcript.items] : [], fromStart: transcript?.fromStart ?? false, status: watcher.status };
-  }
-
-  /** A parent is gone: its subagents and what they said. */
+  /** A parent is gone: forget its subagents. */
   function forgetParent(parentId: string) {
-    transcripts.forgetParent(parentId);
     if (store.forgetParent(parentId)) markDirty(parentId);
   }
 
@@ -256,15 +224,6 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   function expireTick() {
     try {
       store.expire(now());
-      // Kept while the subagent runs or a panel shows it.
-      transcripts.expire(now(), (parentId, subagentId) => {
-        const found = store.find(parentId, subagentId);
-        if (found?.status === "running") return true;
-        for (const watcher of watchers) {
-          if (watcher.parentId === parentId && (watcher.id === subagentId || watcher.id === found?.key)) return true;
-        }
-        return false;
-      });
       // Summaries depend on the clock (failed rows fold, done lines end), so look at every parent.
       for (const parentId of published.keys()) dirty.add(parentId);
       for (const parentId of store.parentIds()) dirty.add(parentId);
@@ -283,27 +242,12 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
   function receive(message: StreamMessage) {
     if (message.type !== "agent.provider_subagents.update") return;
     const payload = message.payload;
-    // A subagent's inner timeline: the bulk of this stream. The sidebar has no use for it; the
-    // read-only panels do, and nothing else can read it back later, so it is kept.
-    if (payload.kind === "timeline") {
-      receiveTimeline(payload);
-      return;
-    }
+    // A subagent's inner timeline: the bulk of this stream. The sidebar has no use for it.
+    if (payload.kind === "timeline") return;
     let parentId: string | undefined;
     if (payload.kind === "upsert") parentId = store.upsertProvider(payload.subagent as ProviderSubagent, now());
     else if (payload.kind === "remove") parentId = store.removeProvider(payload.parentAgentId, payload.subagentId, now());
     if (parentId) markDirty(parentId);
-  }
-
-  function receiveTimeline(payload: { parentAgentId: string; subagentId: string; item: unknown; seq: number; epoch?: string | null }) {
-    const { parentAgentId: parentId, subagentId } = payload;
-    const { reset, rows } = transcripts.append(parentId, subagentId, { item: payload.item, seq: payload.seq, epoch: payload.epoch }, now());
-    if (watchers.size === 0 || (!reset && rows.length === 0)) return;
-    const callId = store.find(parentId, subagentId)?.key;
-    for (const watcher of watchers) {
-      if (watcher.parentId !== parentId || (watcher.id !== subagentId && watcher.id !== callId)) continue;
-      watcher.emit(reset ? snapshotFor(watcher) : { type: "append", items: rows });
-    }
   }
 
   /**
@@ -482,8 +426,6 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     retryAttempt = 0;
     seedPending = false;
     store.clear();
-    transcripts.clear();
-    watchers.clear();
     published.clear();
     dirty.clear();
     seeded = false;
@@ -530,28 +472,6 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
       subscriber.emit({ type: "snapshot", summaries: [...published.values()].map(({ summary }) => summary) }));
   }
 
-  /**
-   * One read-only subagent panel. It holds the event stream like a sidebar subscriber does (the
-   * panes screen can be open without the sidebar, as on phones), but takes no sidebar events.
-   */
-  function watch({ paseo, push, signal }: WatcherContext, input: { parentId: string; id: string }) {
-    if (signal.aborted) return;
-    const watcher: Watcher = {
-      parentId: input.parentId,
-      id: input.id,
-      status: "unknown",
-      emit(event) {
-        if (!signal.aborted) void push(event).catch(() => {});
-      },
-    };
-    const subscriber: Subscriber = { paseo, emit() {} };
-    signal.addEventListener("abort", () => watchers.delete(watcher), { once: true });
-    join(subscriber, signal, () => {
-      watchers.add(watcher);
-      watcher.emit(snapshotFor(watcher));
-    });
-  }
-
   /** Adds a subscriber: brings the kept view up to date, holds the stream while it stays. */
   function join(subscriber: Subscriber, signal: AbortSignal, welcome: () => void) {
     if (subscribers.size === 0) {
@@ -571,16 +491,13 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
     startStream();
   }
 
-  return { subscribe, watch, stop: stopAll };
+  return { subscribe, stop: stopAll };
 }
 
 export function registerSubagents(server: PluginServerContext) {
   const hub = createSubagentHub();
   server.handle(sidebarSubagents, (_input, context) => {
     hub.subscribe(context);
-  });
-  server.handle(subagentTranscript, (input, context) => {
-    hub.watch(context, input);
   });
   return hub.stop;
 }

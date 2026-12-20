@@ -12,6 +12,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 - A running subagent's line in the sidebar now reads as a one-off subagent, not a session: a bot mark instead of a session's status ring, a "Subagent" tag, and no "general-purpose" in front of its task. Pressing it opens the parent's chat, where the subagent's call is, instead of opening Panes.
 
+### Removed
+
+- The read-only subagent panel inside a pane is gone, since a subagent line now opens the parent's chat. The server no longer keeps each subagent's messages for it.
+
 ### Fixed
 
 - The Agent Teams map shows the subagents running under a team's lead and members, as each team's own map already did. Before, only sessions outside a team showed them.
