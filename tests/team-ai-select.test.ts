@@ -322,3 +322,13 @@ test("missing or ambiguous defaults offer only explicit unambiguous model IDs", 
   assert.equal(control().disabled, true);
   assert.equal(control().error, "noModels");
 });
+
+test("a catalog that could not be read says why; the development install also names the host and folder", () => {
+  const load = (devLabel: string | undefined) => loadClient<{ catalogError(error: unknown, hostId: string | null, cwd?: string): string }>("client/team/ai-select.tsx", [], {
+    modules: { "./ai-selection": selection, "./strings": { teamText: {} }, "../dev-label": { devLabel } },
+  });
+  const error = new Error("cwd not found\nstack line");
+  assert.equal(load(undefined).catalogError(error, "h1", "/tree"), "cwd not found");
+  assert.equal(load("Atrium Dev").catalogError(error, "h1", "/tree"), "cwd not found · h1 · /tree");
+  assert.equal(load("Atrium Dev").catalogError("timeout", null), "timeout · - · -");
+});

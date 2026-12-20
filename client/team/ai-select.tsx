@@ -18,10 +18,13 @@ import {
   type TeamProvider,
 } from "./ai-selection";
 import { teamText } from "./strings";
+import { devLabel } from "../dev-label";
 
 export interface TeamProviderCatalog {
   state: "loading" | "ready" | "unavailable";
   providers: TeamProvider[];
+  /** Why the catalog could not be read, when the host gave a reason. */
+  error?: string;
   refresh(): void;
 }
 
@@ -45,11 +48,19 @@ export function useTeamProviderCatalog(hostId: string | null, cwd?: string): Tea
   });
   const providers = hostId !== null && query.isSuccess
     ? providersForScope(query.data, { hostId, cwd }) : null;
+  const failure = providers === null && query.error ? catalogError(query.error, hostId, cwd) : undefined;
   return {
     state: providers !== null ? "ready" : hostId !== null && query.isPending ? "loading" : "unavailable",
     providers: providers ?? EMPTY,
+    ...(failure ? { error: failure } : {}),
     refresh: () => { if (hostId !== null) void query.refetch(); },
   };
+}
+
+/** The host's own reason; the development install also names the host and folder it asked. */
+export function catalogError(error: unknown, hostId: string | null, cwd?: string): string {
+  const message = (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 200);
+  return devLabel ? `${message} · ${hostId ?? "-"} · ${cwd ?? "-"}` : message;
 }
 
 type SelectOption = { label: string; value: string };
@@ -125,7 +136,8 @@ export function TeamAiSelect({
       label={t("aiAdjusted")}
       hint={lastSwitch.adjusted.map((field) => t(field === "model" ? "model" : field === "thinking" ? "reasoning" : "mode")).join(" · ")}
     />}
-    {available.length === 0 && <SettingsAction label={t("noProviders")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
+    {available.length === 0 && <SettingsAction label={t("noProviders")} {...(catalog.error ? { hint: catalog.error } : {})}
+      actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
     {provider && value && <>
       <SettingsSelect
         testID="team-model"
