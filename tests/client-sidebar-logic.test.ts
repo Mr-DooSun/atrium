@@ -517,15 +517,16 @@ test("an empty host header offers a chat on that host only and disables it offli
   assert.equal(header().props.style.marginBottom, 12);
 });
 
-test("General saves the sidebar's chat limit and applies it after filtering", async () => {
+test("General saves the chat limit and applies it to each host after its own filter", async () => {
   const { react, mount } = createReact({ runEffects: true });
-  const hosts = ["a", "b"].map((serverId) => ({ serverId, label: serverId }));
+  const hosts = ["a", "b"].map((serverId) => ({ serverId, label: serverId, status: "online" }));
   const chats = ["a", "b", "a", "b", "a", "a", "b"].map((hostId, id) => ({ hostId, id, key: String(id) }));
   let values = chatSettings.schema.parse({});
   const { ChatSection } = loadClient("client/chat.tsx", [], {
     react,
     modules: {
       "./sidebar-visibility": sidebarVisibility,
+      "./host-filter": { HostFilter: "HostFilter" },
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => query.groupBy ? [] : chats,
         useHosts: () => hosts,
@@ -552,24 +553,28 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
       "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
-  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, selectedHostId: null as string | null, launcher: { startingHost: null } };
+  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: { startingHost: null } };
   const sidebar = mount(ChatSection, props);
   const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
   const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];
+  const hostToggle = (hostId: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityHint === hostId)[0];
 
-  assert.deepEqual(shown(), [0, 2, 1]);
-  button("showMore 4").props.onPress();
+  // Desktop too: each host its first three, and a "more" of its own.
+  assert.deepEqual(shown(), [0, 2, 4, 1, 3, 6]);
+  assert.equal(textOf(hostToggle("a")), "showMore 1");
+  assert.equal(hostToggle("b"), undefined, "a host within the limit has no toggle");
+  hostToggle("a").props.onPress();
   assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3, 6]);
   button("showLess").props.onPress();
-  assert.deepEqual(shown(), [0, 2, 1]);
+  assert.deepEqual(shown(), [0, 2, 4, 1, 3, 6]);
 
-  button("showMore 4").props.onPress();
+  hostToggle("a").props.onPress();
   const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
   limitButton.props.onPress();
   const option = findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio" && textOf(el) === "2")[0];
   await option.props.onPress();
   assert.equal(values.visibleChats, 2);
-  assert.deepEqual(shown(), [0, 1]);
+  assert.deepEqual(shown(), [0, 2, 1, 3], "a new limit folds every host back to it");
   assert.equal(findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radiogroup").length, 0);
   sidebar.update({ ...props, view: { layout: { compact: true, platform: "ios" } } });
   assert.deepEqual(shown(), [0, 2, 1, 3]);
@@ -585,7 +590,7 @@ test("General saves the sidebar's chat limit and applies it after filtering", as
   const firstHostToggle = findAll(sidebar.tree(), (el) => el.props.accessibilityHint === "a" && textOf(el) === "showLess")[0];
   firstHostToggle.props.onPress();
   assert.deepEqual(shown(), [0, 2, 1, 3, 6], "collapsing the first host leaves the other expanded");
-  sidebar.update({ ...props, selectedHostId: "a", view: { layout: { compact: true, platform: "ios" } } });
+  findAll(sidebar.tree(), (el) => typeName(el) === "HostFilter")[0].props.onSelect("a");
   assert.deepEqual(shown(), [0, 2]);
   assert.ok(button("showMore 2"));
   button("showMore 2").props.onPress();
@@ -715,7 +720,7 @@ test("the sidebar host selector scopes project trees, session groups and General
   select("a");
   assert.deepEqual(projects(), [["a:project", "a:local"]]);
   assert.deepEqual(groups(), [["mixed", "a:worktree"]]);
-  assert.equal(elements("ChatSection")[0].props.selectedHostId, "a");
+  assert.equal("selectedHostId" in elements("ChatSection")[0].props, false, "General filters its chats on its own");
   assert.equal(elements("WorkspaceBarButton")[0].props.selectedHostId, "a");
   assert.equal(elements("TeamSidebarFeed")[0].props.hostId, "a");
   elements("ProjectBlock")[0].props.ctx.startReorder();
@@ -729,7 +734,6 @@ test("the sidebar host selector scopes project trees, session groups and General
   assert.deepEqual(projects(), [["a:project", "a:local", "a:new-a"]]);
   elements("WorkspaceBarButton")[0].props.onHostSelected("b");
   assert.deepEqual(projects(), [["b:project", "b:local", "b:new-b"]]);
-  assert.equal(elements("ChatSection")[0].props.selectedHostId, "b");
   select(null);
   assert.deepEqual(projects(), [["a:project", "a:local", "a:new-a"], ["b:project", "b:local", "b:new-b"]]);
   assert.deepEqual(groups(), [["mixed", "b:worktree", "a:worktree"], ["other", "b:grouped"]]);
@@ -747,7 +751,6 @@ test("the sidebar host selector scopes project trees, session groups and General
   hosts = [hostA, { ...hostB, status: "error" }];
   sidebar.update(props);
   assert.equal(elements("HostFilter")[0].props.selectedHostId, null, "the disconnected host is still listed");
-  assert.equal(elements("ChatSection")[0].props.selectedHostId, null);
   assert.equal(elements("WorkspaceBarButton")[0].props.selectedHostId, null);
   assert.equal(projects().length, 2);
   hosts = [hostA, hostB];
@@ -760,7 +763,6 @@ test("the sidebar host selector scopes project trees, session groups and General
   assert.equal(elements("HostFilter").length, 0);
   assert.equal(elements("WorkspaceBarButton").length, 1);
   assert.deepEqual(controls(), ["WorkspaceBarButton", "ListOptions"]);
-  assert.equal(elements("ChatSection")[0].props.selectedHostId, null);
   hosts = [hostA, hostB];
   sidebar.update(props);
   assert.equal(elements("HostFilter")[0].props.selectedHostId, null);

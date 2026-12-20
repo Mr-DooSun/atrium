@@ -1355,7 +1355,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </ScrollView>
     </View>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} selectedHostId={selectedHostId} launcher={hostChat} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
+    <ChatSection view={view} p={p} chatDir={chatDir} launcher={hostChat} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}

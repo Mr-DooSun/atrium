@@ -23,7 +23,8 @@ export function HostFilter({ hosts, selectedHostId, onSelect, attention, p }: {
   hosts: readonly PluginHostSummary[];
   selectedHostId: string | null;
   onSelect(hostId: string | null): void;
-  attention: { all: HostAttention; byHost: ReadonlyMap<string, HostAttention> };
+  /** Per-host reply/finished marks; left out where they would describe other rows than the list's. */
+  attention?: { all: HostAttention; byHost: ReadonlyMap<string, HostAttention> };
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
@@ -32,12 +33,12 @@ export function HostFilter({ hosts, selectedHostId, onSelect, attention, p }: {
   const allHosts = t("hostFilterAll");
   const labels = hosts.map((host) => host.label || host.serverId);
   const choices = [
-    { id: null, name: allHosts, identifier: "", disabled: false, activity: attention.all },
+    { id: null, name: allHosts, identifier: "", disabled: false, activity: attention?.all ?? NO_ACTIVITY },
     ...hosts.map(({ serverId, status }, index) => {
       const name = labels[index];
       const ambiguous = name === allHosts || labels.indexOf(name) !== labels.lastIndexOf(name);
       return { id: serverId, name, identifier: ambiguous ? serverId : "", disabled: status !== "online",
-        activity: attention.byHost.get(serverId) ?? NO_ACTIVITY };
+        activity: attention?.byHost.get(serverId) ?? NO_ACTIVITY };
     }),
   ];
   const selected = choices.find(({ id }) => id === selectedHostId) ?? choices[0];
