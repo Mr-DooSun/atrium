@@ -253,3 +253,28 @@ export function sidebarProjectRows<T>(
       ...projectRows(items),
     ]);
 }
+
+export interface SidebarHostSection<T> {
+  /** Null when there is only one host: the rows are drawn as they are, with no card. */
+  hostId: string | null;
+  empty: boolean;
+  projects: T[];
+}
+
+/** Each host header with the projects under it, so a host's rows can be drawn inside its own card. */
+export function sidebarHostSections<T>(rows: readonly SidebarProjectRow<T>[]): SidebarHostSection<T>[] {
+  const sections: SidebarHostSection<T>[] = [];
+  for (const row of rows) {
+    if (row.kind === "host") sections.push({ hostId: row.hostId, empty: row.empty, projects: [] });
+    else {
+      if (!sections.length) sections.push({ hostId: null, empty: false, projects: [] });
+      sections[sections.length - 1]!.projects.push(row.project);
+    }
+  }
+  return sections;
+}
+
+/** The fold key of a host's card. Kept apart from project, group and row keys. */
+export function hostFoldKey(hostId: string): string {
+  return "host:" + hostId;
+}

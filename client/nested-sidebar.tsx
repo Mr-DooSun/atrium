@@ -23,14 +23,15 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
+import { HostAttentionMarks, ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
+import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
 import { HostFilter } from "./host-filter";
 import { CompletedWorkspaces, WorkspaceTerminalObserver } from "./completed-worktrees";
 import { ArchiveAuditModal } from "./archive-audit";
 import { useHostAttentionStates, useWorktreeHistory } from "./host-attention-feed";
-import { summarizeHostAttention } from "./host-attention";
+import { summarizeHostAttention, type HostAttention } from "./host-attention";
 import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
 import { isChatFolder } from "../shared/chat/folder";
 import {
@@ -50,7 +51,7 @@ import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupD
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import type { PopupAnchor } from "./project-add-position";
-import { PopupMenu, usePopup } from "./popup-menu";
+import { PopupMenu, mixHex, usePopup } from "./popup-menu";
 import { ChildAgentButton } from "./child-agent-button";
 import { WorkspaceBarButton } from "./workspace-bar";
 import { ProjectAddButton } from "./project-add-button";
@@ -75,6 +76,8 @@ import {
   rootsGroup,
   sectionByHost,
   sidebarProjectRows,
+  sidebarHostSections,
+  hostFoldKey,
   upgradeOrder,
   type BlockLayout,
 } from "../shared/project-order";
@@ -1342,15 +1345,20 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
               ctx={ctx}
             />
           ))}
-      {projectRows.map((row, i) => {
-        if (row.kind === "host") {
-          return <HostHeader key={`host:${row.hostId}`} hostId={row.hostId} first={i === 0} empty={row.empty} launcher={hostChat} ctx={ctx} />;
-        }
-        const unit = row.project;
-        return (
+      {sidebarHostSections(projectRows).map((section) => {
+        const units = section.projects.map((unit) => (
           <Fragment key={unit.key}>
             {unit.group ? <ProjectFolderGroup unit={unit} onEdit={() => setProjectGroupPick({ hostId: unit.group!.hostId, group: unit.group! })} ctx={ctx} /> : <ProjectBlock project={unit.blocks[0]} ctx={ctx} />}
           </Fragment>
+        ));
+        if (section.hostId === null) return <Fragment key="projects">{units}</Fragment>;
+        const hostId = section.hostId;
+        return (
+          <HostCard key={hostFoldKey(hostId)} hostId={hostId} empty={section.empty} projectKeys={section.projects.map((unit) => unit.key)}
+            launcher={hostChat} attention={hostAttention?.byHost.get(hostId)} only={selectedHostId === hostId}
+            onOnly={(only) => selectHost(only ? hostId : null)} ctx={ctx}>
+            {units}
+          </HostCard>
         );
       })}
       {!reordering && <CompletedWorkspaces refs={completedRows} view={view} p={p} hostLabel={hostLabel} />}
@@ -1511,65 +1519,180 @@ function MenuSwitch({ on, p }: { on: boolean; p: Palette }) {
 }
 
 /** The head of one host's section, including hosts with no visible projects. */
-function HostHeader({ hostId, first, empty, launcher, ctx }: {
-  hostId: string; first: boolean; empty: boolean; launcher: ChatLauncher; ctx: Ctx;
+/** One host's projects in a bordered card. Its header folds the whole host, shows what is running
+ * or waiting there (also while folded), and has a ⋯ menu for actions on this host only. */
+function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnly, children, ctx }: {
+  hostId: string;
+  empty: boolean;
+  /** Fold keys of this host's project and group rows, for folding them all at once. */
+  projectKeys: readonly string[];
+  launcher: ChatLauncher;
+  attention: HostAttention | undefined;
+  /** The host filter shows this host alone. */
+  only: boolean;
+  onOnly(only: boolean): void;
+  children: ReactNode;
+  ctx: Ctx;
 }) {
   const hosts = useHosts();
   const host = hosts.find((item) => item.serverId === hostId);
   const label = sidebarHostName(hosts, hostId);
   const { p } = ctx;
   const { t } = useTranslation(sidebarText);
+  const popup = usePopup();
   const online = host?.status === "online";
+  const key = hostFoldKey(hostId);
+  // Reordering moves projects inside their host, so the card stays open while it lasts.
+  const open = ctx.reordering || !ctx.collapsed.has(key);
+  const running = useAgents({ where: (a) => a.ref.hostId === hostId && ctx.agentRefs.has(a.ref.key) && !a.background && isAgentTurnActive(a.status) }).length;
+  const anyProjectOpen = projectKeys.some((projectKey) => !ctx.collapsed.has(projectKey));
+  const dot = online ? p.success : host?.status === "connecting" ? p.warning : p.muted;
+  const canStart = online && launcher.startingHost === null;
+  const itemStyle = ({ pressed }: { pressed: boolean }) => ({
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: SPACE.sm,
+    minHeight: ctx.compact ? TOUCH_TARGET : 34,
+    paddingHorizontal: SPACE.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: pressed ? p.pressed : "transparent",
+  });
+  const itemText = { ...TYPE.control, fontWeight: "400" as const, flex: 1, color: p.foreground };
+  const menuLabel = t("hostMenu", { host: label });
   return (
-    <>
-      <View
-        accessibilityRole="header"
-        accessibilityLabel={label}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: SPACE.sm,
-          paddingHorizontal: SPACE.md,
-          marginTop: SPACE.md,
-          paddingTop: first ? 0 : SPACE.md,
-          borderTopWidth: first ? 0 : 1,
-          borderTopColor: p.guide,
-          marginBottom: SPACE.md,
-          opacity: online ? 1 : 0.6,
-        }}
-      >
-        <Icon name="Server" size={14} color={p.muted} />
-        <Text numberOfLines={1} selectable={false} style={{ ...TYPE.meta, flex: 1, color: p.foreground, fontWeight: "600" }}>
-          {label}
-        </Text>
-      </View>
-      {empty && !ctx.reordering ? (
+    <View
+      testID="host-card"
+      style={{
+        marginHorizontal: SPACE.xs,
+        marginTop: SPACE.sm,
+        borderWidth: 1,
+        borderColor: mixHex(p.guide, p.muted, 0.3),
+        borderRadius: RADIUS.lg,
+        overflow: "hidden",
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: p.hover, opacity: online ? 1 : 0.7,
+        borderBottomWidth: open ? 1 : 0, borderBottomColor: p.guide }}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${t("startChat")} · ${label}`}
-          accessibilityState={{ disabled: !online || launcher.startingHost !== null, busy: launcher.startingHost === hostId }}
-          disabled={!online || launcher.startingHost !== null}
-          onPress={ctx.guard(() => void launcher.start(hostId))}
+          accessibilityLabel={open ? label : t("hostFolded", { host: label })}
+          accessibilityState={{ expanded: open, disabled: ctx.reordering }}
+          disabled={ctx.reordering}
+          onPress={ctx.guard(() => ctx.toggle(key))}
           style={({ pressed }) => ({
+            flex: 1,
+            minWidth: 0,
             flexDirection: "row",
             alignItems: "center",
             gap: SPACE.sm,
-            marginHorizontal: SPACE.sm,
-            marginBottom: SPACE.sm,
-            paddingHorizontal: SPACE.md,
-            minHeight: ctx.compact ? TOUCH_TARGET : ROW.minHeight,
-            borderWidth: 1,
-            borderColor: p.guide,
-            borderRadius: RADIUS.md,
-            backgroundColor: pressed ? p.pressed : p.hover,
-            opacity: online ? 1 : 0.6,
+            minHeight: ctx.compact ? TOUCH_TARGET : 40,
+            paddingLeft: SPACE.sm,
+            backgroundColor: pressed ? p.pressed : "transparent",
           })}
         >
-          <Icon name="SquarePen" size={14} color={p.muted} />
-          <Text style={{ ...TYPE.control, color: p.foreground }}>{t("startChat")}</Text>
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
+          <View>
+            <Icon name="Server" size={15} color={p.foreground} />
+            <View style={{ position: "absolute", right: -2, bottom: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: dot, borderWidth: 1, borderColor: p.hover }} />
+          </View>
+          <Text numberOfLines={1} selectable={false} style={{ ...TYPE.control, flexShrink: 1, color: p.foreground, fontWeight: "700" }}>
+            {label}
+          </Text>
+          <View style={{ marginStart: "auto", flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+            {running > 0 ? (
+              <View accessible accessibilityLabel={t("hostRunning", { n: running })}>
+                <CountRing testID="host-running" count={running} color={p.running} />
+              </View>
+            ) : null}
+            {attention ? <HostAttentionMarks attention={attention} p={p} /> : null}
+            {!open && projectKeys.length > 0 ? (
+              <View accessible accessibilityLabel={t("hostProjects", { n: projectKeys.length })}
+                style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xxs }}>
+                <Icon name="Folder" size={12} color={p.muted} />
+                <Text style={{ ...TYPE.caption, color: p.muted, fontVariant: ["tabular-nums"] }}>{projectKeys.length}</Text>
+              </View>
+            ) : null}
+          </View>
         </Pressable>
+        {!ctx.reordering ? (
+          <View ref={popup.ref}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={menuLabel}
+              accessibilityState={{ expanded: popup.open }}
+              onPress={popup.show}
+              style={({ pressed }) => ({
+                width: TOUCH_TARGET,
+                height: ctx.compact ? TOUCH_TARGET : 40,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: pressed || popup.open ? p.pressed : "transparent",
+              })}
+            >
+              <Icon name="Ellipsis" size={16} color={p.muted} />
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+      <PopupMenu open={popup.open} anchor={popup.anchor} onClose={popup.close} closeLabel={t("close")} label={menuLabel} p={p}>
+        <Text numberOfLines={1} style={{ ...TYPE.caption, color: p.muted, fontWeight: "600", paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs }}>{label}</Text>
+        <Pressable accessibilityRole="menuitem" accessibilityLabel={t("startChat")} accessibilityState={{ disabled: !canStart }} disabled={!canStart}
+          onPress={() => { popup.close(); void launcher.start(hostId); }}
+          style={(state) => ({ ...itemStyle(state), opacity: canStart ? 1 : DISABLED_OPACITY })}>
+          <Icon name="SquarePen" size={15} color={p.foreground} />
+          <Text style={itemText}>{t("startChat")}</Text>
+        </Pressable>
+        {projectKeys.length > 0 ? (
+          <Pressable accessibilityRole="menuitem" accessibilityLabel={t(anyProjectOpen ? "hostFoldProjects" : "hostUnfoldProjects")}
+            onPress={() => {
+              popup.close();
+              setRowsCollapsed([...projectKeys, ...(anyProjectOpen ? [] : [key])], anyProjectOpen);
+            }}
+            style={itemStyle}>
+            <Icon name={anyProjectOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={15} color={p.foreground} />
+            <Text numberOfLines={2} style={itemText}>{t(anyProjectOpen ? "hostFoldProjects" : "hostUnfoldProjects")}</Text>
+          </Pressable>
+        ) : null}
+        <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
+        <Pressable accessibilityRole="menuitem" accessibilityLabel={t(only ? "hostShowAll" : "hostOnly")}
+          onPress={() => { popup.close(); onOnly(!only); }}
+          style={itemStyle}>
+          <Icon name={only ? "Layers" : "Filter"} size={15} color={p.foreground} />
+          <Text numberOfLines={2} style={itemText}>{t(only ? "hostShowAll" : "hostOnly")}</Text>
+        </Pressable>
+      </PopupMenu>
+      {open ? (
+        <View style={{ paddingTop: SPACE.xs, paddingBottom: empty ? 0 : SPACE.xs }}>
+          {empty && !ctx.reordering ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t("startChat")} · ${label}`}
+              accessibilityState={{ disabled: !canStart, busy: launcher.startingHost === hostId }}
+              disabled={!canStart}
+              onPress={ctx.guard(() => void launcher.start(hostId))}
+              style={({ pressed }) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: SPACE.sm,
+                margin: SPACE.sm,
+                marginTop: SPACE.xs,
+                paddingHorizontal: SPACE.md,
+                minHeight: ctx.compact ? TOUCH_TARGET : ROW.minHeight,
+                borderWidth: 1,
+                borderColor: p.guide,
+                borderRadius: RADIUS.md,
+                backgroundColor: pressed ? p.pressed : p.hover,
+                opacity: online ? 1 : 0.6,
+              })}
+            >
+              <Icon name="SquarePen" size={14} color={p.muted} />
+              <Text style={{ ...TYPE.control, color: p.foreground }}>{t("startChat")}</Text>
+            </Pressable>
+          ) : null}
+          {children}
+        </View>
       ) : null}
-    </>
+    </View>
   );
 }
 
