@@ -298,6 +298,9 @@ export function ChatSection({
     <View
       style={{
         flexShrink: 1,
+        // Never more than about a third of the sidebar, on phones too: the project tree above
+        // stays the larger list, and the chats scroll inside their own panel.
+        maxHeight: "35%",
         marginHorizontal: SPACE.sm,
         marginTop: SPACE.xs,
         borderWidth: 1,
@@ -423,7 +426,7 @@ export function ChatSection({
               <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} p={p} />
             </View>
           ) : null}
-          <ScrollView style={{ flexGrow: 0, maxHeight: ROW.minHeight * (compact ? 6 : 8) }}>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1, maxHeight: ROW.minHeight * (compact ? 4 : 6) }}>
             {visibleHosts.map(({ serverId: hostId }) => {
               // Each host shows its own first chats and its own "more", so a busy host never
               // pushes another host's chats out of view.

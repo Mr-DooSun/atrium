@@ -581,7 +581,8 @@ test("General saves the chat limit and applies it to each host after its own fil
   assert.equal(sidebar.tree().props.style.paddingBottom, 8, "the General panel only adds its own padding");
   const [chatList] = findAll(sidebar.tree(), (el) => typeName(el) === "ScrollView");
   assert.equal(chatList.props.style.flexGrow, 0, "a short list does not grow into empty space");
-  assert.equal(chatList.props.style.maxHeight, 36 * 6, "long chat lists stay scrollable within the compact cap");
+  assert.equal(chatList.props.style.maxHeight, 36 * 4, "long chat lists stay scrollable within the compact cap");
+  assert.equal(sidebar.tree().props.style.maxHeight, "35%", "General never outgrows the project tree");
   assert.equal(findAll(chatList, (el) => Boolean(el.props.accessibilityHint)).length, 2, "both host toggles scroll with their chats");
   button("showMore 2").props.onPress();
   assert.deepEqual(shown(), [0, 2, 4, 5, 1, 3]);
