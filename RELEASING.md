@@ -66,7 +66,7 @@ $PASEO plugin disable atrium && $PASEO plugin enable atrium-dev   # 개발판으
 ```
 
 - 둘 다 켜서 한쪽이 `failed`가 되면, 그쪽을 끈다.
-- manifest와 `client/dev-label.ts`의 개발판 설정은 `atrium-live`에만 둔다. 개발판은 플러그인 목록, 사이드바 보기 선택기, 사이드바 상단에 `Atrium Dev`로 표시된다. sed는 이름이 정확히 `Atrium: Agent Tree Sidebar`인 번역(zh-CN)의 `name`도 함께 바꾼다. 다르게 쓴 번역 이름이 생기면 `-e`를 더한다.
+- manifest와 `client/dev-label.ts`의 개발판 설정은 `atrium-live`에만 둔다. 개발판은 플러그인 목록, 사이드바 보기 선택기, 사이드바 상단에 `Atrium Dev`로 표시된다. 두 판을 함께 켠 기기에서 헤더 행이 겹치지 않게, 개발판의 에이전트 팀·패널 행과 보기 메뉴 항목에는 `· Dev`가 붙는다. sed는 이름이 정확히 `Atrium: Agent Tree Sidebar`인 번역(zh-CN)의 `name`도 함께 바꾼다. 다르게 쓴 번역 이름이 생기면 `-e`를 더한다.
 - 사이드바 보기 선택은 플러그인 ID별이다(`atrium/atrium`, `atrium-dev/atrium`). 바꾼 뒤 설정 → 사이드바 → 보기에서 켠 쪽의 이름을 고른다.
 - 사이드바 순서 같은 atrium 데이터(`~/.paseo/atrium/`, 예전 경로 `~/.paseo/nested-agents/`)는 두 판이 함께 쓴다.
 - 운영판 업데이트: `$PASEO plugin update atrium --yes`. 폴더 소스인 개발판은 업데이트 대상이 아니다.

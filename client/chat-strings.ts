@@ -120,6 +120,7 @@ export const chatText = defineTranslations({
 // a missing key falls back to English.
 const panesEn = {
   title: "Panes",
+  titleDev: "Panes · Dev",
   open: "Open chat panes",
   openThis: "Open this chat in panes",
   empty: "Drag sessions from the sidebar here to watch several chats side by side.",
@@ -236,6 +237,7 @@ const panesEn = {
 
 const panesZhCN = {
   title: "分屏",
+  titleDev: "分屏 · Dev",
   open: "以分屏查看聊天",
   openThis: "在分屏中打开此聊天",
   empty: "将侧边栏中的会话拖到这里，即可并排查看多个聊天。",
@@ -352,6 +354,7 @@ const panesZhCN = {
 
 const panesPtBR = {
   title: "Painéis",
+  titleDev: "Painéis · Dev",
   open: "Abrir chats em painéis",
   openThis: "Abrir este chat nos painéis",
   empty: "Arraste sessões da barra lateral para cá para ver vários chats lado a lado.",
@@ -471,6 +474,7 @@ export const panesText = defineTranslations({
     en: panesEn,
     ko: {
       title: "패널",
+      titleDev: "패널 · Dev",
       open: "채팅을 패널로 보기",
       openThis: "이 채팅을 패널에서 열기",
       empty: "사이드바에서 세션을 여기로 끌어다 놓으면 여러 채팅을 나란히 볼 수 있습니다.",
@@ -586,6 +590,7 @@ export const panesText = defineTranslations({
     },
     ja: {
       title: "ペイン",
+      titleDev: "ペイン · Dev",
       open: "チャットをペインで表示",
       openThis: "このチャットをペインで開く",
       empty: "サイドバーからセッションをここへドラッグすると、複数のチャットを並べて見られます。",
@@ -703,6 +708,7 @@ export const panesText = defineTranslations({
     zh: panesZhCN,
     es: {
       title: "Paneles",
+      titleDev: "Paneles · Dev",
       open: "Abrir chats en paneles",
       openThis: "Abrir este chat en paneles",
       empty: "Arrastra sesiones desde la barra lateral hasta aquí para ver varios chats lado a lado.",
@@ -818,6 +824,7 @@ export const panesText = defineTranslations({
     },
     fr: {
       title: "Volets",
+      titleDev: "Volets · Dev",
       open: "Ouvrir les discussions en volets",
       openThis: "Ouvrir cette discussion dans les volets",
       empty: "Faites glisser des sessions depuis la barre latérale pour suivre plusieurs discussions côte à côte.",
@@ -935,6 +942,7 @@ export const panesText = defineTranslations({
     pt: panesPtBR,
     ru: {
       title: "Панели",
+      titleDev: "Панели · Dev",
       open: "Открыть чаты в панелях",
       openThis: "Открыть этот чат в панелях",
       empty: "Перетащите сеансы с боковой панели сюда, чтобы смотреть несколько чатов рядом.",
@@ -1050,6 +1058,7 @@ export const panesText = defineTranslations({
     },
     ar: {
       title: "الألواح",
+      titleDev: "الألواح · Dev",
       open: "فتح المحادثات في ألواح",
       openThis: "فتح هذه المحادثة في الألواح",
       empty: "اسحب الجلسات من الشريط الجانبي إلى هنا لمتابعة عدة محادثات جنبًا إلى جنب.",

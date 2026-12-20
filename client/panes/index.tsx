@@ -10,6 +10,7 @@ import { addPane } from "./layout";
 import { PanesScreen } from "./screen";
 import { setPanes, setFocusedKey, noteOpen, usePanes, watchOtherWindows } from "./store";
 import { avoidKeyboard } from "../keyboard";
+import { devLabel } from "../dev-label";
 
 export const PANES_SCREEN = "panes";
 
@@ -21,7 +22,7 @@ function PanesSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps)
   return (
     <SidebarRow
       icon="Columns3"
-      label={count > 0 ? `${t("title")} · ${count}` : t("title")}
+      label={count > 0 ? `${t(devLabel ? "titleDev" : "title")} · ${count}` : t(devLabel ? "titleDev" : "title")}
       active={currentScreen?.screenId === PANES_SCREEN}
       onPress={() => openScreen({ screenId: PANES_SCREEN })}
     />
@@ -44,7 +45,7 @@ export function registerPanes(client: PluginClientContext): () => void {
     }),
     client.addScreen({ id: PANES_SCREEN, title: panesText.message("title"), Component: avoidKeyboard(PanesScreen) }),
     // Named like its row ("Panes"), so the Show menu and the sidebar agree.
-    client.addSidebarHeaderItem({ id: "panes", title: panesText.message("title"), Component: PanesSidebarItem }),
+    client.addSidebarHeaderItem({ id: "panes", title: panesText.message(devLabel ? "titleDev" : "title"), Component: PanesSidebarItem }),
     client.addCommandCenterItem({
       id: "panes-open",
       title: panesText.message("open"),

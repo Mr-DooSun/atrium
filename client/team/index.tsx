@@ -18,6 +18,7 @@ import { TeamManagementPanel } from "./management-panel";
 import { TeamScreen, TeamWorkspacePanel } from "./screen";
 import { teamText } from "./strings";
 import { avoidKeyboard } from "../keyboard";
+import { devLabel } from "../dev-label";
 
 export const TEAM_SCREEN = "team-create";
 export const TEAM_DIRECTORY_SCREEN = "team-directory";
@@ -71,14 +72,14 @@ export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, them
     {counts.done > 0 && mark("team-sidebar-done", "CircleCheck", p.success, counts.done)}
     {unavailable ? <Icon name="CircleAlert" size={13} color={p.warning} /> : loading ? <Icon name="Clock" size={13} color={p.muted} /> : null}
   </View> : undefined;
-  return <SidebarRow trailing={trailing} icon="Users" label={t("agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN || currentScreen?.screenId === TEAM_SCREEN}
+  return <SidebarRow trailing={trailing} icon="Users" label={t(devLabel ? "agentTeamDev" : "agentTeam")} active={currentScreen?.screenId === TEAM_DIRECTORY_SCREEN || currentScreen?.screenId === TEAM_SCREEN}
     onPress={() => openScreen({ screenId: TEAM_DIRECTORY_SCREEN,
       ...(hosts.length > 1 ? { params: { initialHostId: getSidebarTeamHost() ?? "" } } : {}) })} />;
 }
 
 export function registerTeam(client: PluginClientContext): () => void {
   const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: avoidKeyboard(TeamDirectoryScreen) });
-  const removeDirectoryItem = client.addSidebarHeaderItem({ id: "agent-team", title: teamText.message("agentTeam"), Component: TeamDirectorySidebarItem });
+  const removeDirectoryItem = client.addSidebarHeaderItem({ id: "agent-team", title: teamText.message(devLabel ? "agentTeamDev" : "agentTeam"), Component: TeamDirectorySidebarItem });
   const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: teamText.message("agentTeam"), Component: avoidKeyboard(TeamScreen) });
   const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId, clone }) => {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
