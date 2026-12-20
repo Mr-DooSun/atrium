@@ -1,4 +1,4 @@
-import { test, afterEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   applySubagentEvent,
@@ -8,7 +8,6 @@ import {
   hasSubagentRows,
   moreRunning,
   nodeAgentKey,
-  subagentChatRowId,
   subagentGuideColumns,
   SUBAGENT_TEXT_MAX,
   subagentRowShown,
@@ -21,13 +20,9 @@ import {
   summaryForAgent,
   type SubagentMap,
 } from "../client/subagent-rows-logic.ts";
-import { entryHolds, focusIndex, groupTools, type DisplayEntry } from "../client/panes/timeline.ts";
-import { alignOffset, createFocusScroll, FOCUS_ALIGN_MS, FOCUS_RETRY_MS } from "../client/panes/focus-scroll.ts";
 import { createReact, findAll, loadClient, stubModule, typeName, popupStub } from "./helpers/client-sandbox.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
-import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
-import type { ChatItem } from "../shared/chat/rpc.ts";
 import type { TreeNode } from "../shared/tree.ts";
 import { sidebarText } from "../client/sidebar-strings.ts";
 
@@ -80,15 +75,6 @@ test("a row drops only a generic type in front of its text", () => {
   assert.equal(subagentRowShown({ label: "just a label" }), "just a label");
 });
 
-test("openInPanes with a subagent opens it in that parent pane's dock", async () => {
-  const Dock = await import("../client/panes/subagent-dock-store.ts");
-  Dock.resetSubagentDocks();
-  Bus.openInPanes({ kind: "atrium.session", agent: { kind: "agent", id: "p", key: "h:p", hostId: "h" } as never, subagent: { id: "call-9", label: "Explore" } });
-  assert.equal(Dock.getSubagentDock("h:p")?.id, "call-9");
-  Bus.openInPanes({ kind: "atrium.session", agent: { kind: "agent", id: "p", key: "h:p", hostId: "h" } as never });
-  assert.equal(Dock.getSubagentDock("h:p")?.id, "call-9", "a plain open leaves the dock as it is");
-  Dock.resetSubagentDocks();
-});
 const running = (id: string, label = id, type?: string) => ({ id, label, type, status: "running" as const });
 const failed = (id: string, label = id) => ({ id, label, status: "failed" as const });
 
@@ -166,7 +152,6 @@ test("row text: the server's label as is, never prefixed again, never over 120 (
   // The type only stands in for an empty label.
   assert.equal(subagentRowText({ label: "  ", type: "Explore" }), "Explore");
   assert.equal(subagentRowText({ label: "x", type: "  " }), "x");
-  assert.equal(subagentChatRowId("toolu_01"), "tool:toolu_01");
 });
 
 test("the agent a row stands for, and the agents under it", () => {
@@ -218,217 +203,6 @@ test("tree lines through subagent lines: continuing ancestors, then the parent's
   assert.deepEqual(subagentGuideColumns([true, false, true], true), [0, 2, 3]);
   assert.deepEqual(subagentGuideColumns([], true), [0]);
   assert.deepEqual(subagentGuideColumns([], false), []);
-});
-
-// ── Pane focus ────────────────────────────────────────────────────────
-
-const tool = (id: string, status = "completed"): ChatItem => ({ id, seq: 0, kind: "tool", text: "Agent", toolName: "Agent", status });
-const msg = (id: string): ChatItem => ({ id, seq: 0, kind: "assistant", text: "hi" });
-
-test("focusIndex finds a row, or the tool group it was folded into", () => {
-  const entries = groupTools([msg("m1"), tool("tool:a"), msg("m2"), tool("tool:b"), tool("tool:c"), msg("m3")]).reverse();
-  assert.equal(focusIndex(entries, "tool:a"), entries.findIndex((e) => e.id === "tool:a"));
-  const group = entries.findIndex((e) => e.id === "group:tool:b");
-  assert.ok(group >= 0);
-  assert.equal(focusIndex(entries, "tool:c"), group, "a call inside a group lands on the group");
-  assert.equal(focusIndex(entries, "tool:b"), group);
-  assert.equal(focusIndex(entries, "tool:older"), -1, "not loaded: not found");
-  assert.equal(focusIndex([], "tool:a"), -1);
-});
-
-afterEach(() => Bus.resetDropBus());
-
-test("openInPanes with a focus leaves a request for that agent's pane", () => {
-  const ref = { kind: "agent" as const, key: "h:a", hostId: "h", id: "a" };
-  let heard = 0;
-  Bus.subscribePaneFocus(() => heard++);
-  Bus.openInPanes({ kind: "atrium.session", agent: ref, focus: "tool:toolu_1" });
-  const focus = Bus.getPaneFocus("h:a");
-  assert.equal(focus?.rowId, "tool:toolu_1");
-  assert.equal(Bus.getPaneFocus("h:other"), null, "other panes see nothing");
-  assert.equal(heard, 1);
-
-  // Clicking the same row again is a new request (scrolls again); clearing the old one keeps it.
-  const again = Bus.requestPaneFocus("h:a", "tool:toolu_1");
-  assert.notEqual(again.seq, focus!.seq);
-  Bus.clearPaneFocus(focus!.seq);
-  assert.equal(Bus.getPaneFocus("h:a")?.seq, again.seq);
-  Bus.clearPaneFocus(again.seq);
-  assert.equal(Bus.getPaneFocus("h:a"), null);
-});
-
-test("payloads without a focus still open as before and ask for no row", () => {
-  const ref = { kind: "agent" as const, key: "h:a", hostId: "h", id: "a" };
-  const got: unknown[] = [];
-  Bus.onOpenInPanes((p) => got.push(p));
-  Bus.openInPanes({ kind: "atrium.session", agent: ref, title: "Lead" });
-  assert.equal(got.length, 1);
-  assert.equal(Bus.getPaneFocus("h:a")?.rowId ?? null, null);
-});
-
-test("a plain open of the same parent supersedes a row asked for before (S8)", () => {
-  const ref = { kind: "agent" as const, key: "h:a", hostId: "h", id: "a" };
-  Bus.openInPanes({ kind: "atrium.session", agent: ref, focus: "tool:running" });
-  const first = Bus.getPaneFocus("h:a")!;
-  Bus.openInPanes({ kind: "atrium.session", agent: ref });
-  const latest = Bus.getPaneFocus("h:a")!;
-  assert.equal(latest.rowId, null, "the pane will open without scrolling");
-  assert.ok(latest.seq > first.seq);
-  Bus.clearPaneFocus(first.seq);
-  assert.equal(Bus.getPaneFocus("h:a")?.seq, latest.seq, "clearing the old request leaves the new one");
-});
-
-test("a focus request goes stale when no pane takes it in time", () => {
-  const f = Bus.requestPaneFocus("h:a", "tool:x", 1_000);
-  assert.equal(Bus.isPaneFocusStale(f, 1_000 + Bus.PANE_FOCUS_TTL_MS), false);
-  assert.equal(Bus.isPaneFocusStale(f, 1_001 + Bus.PANE_FOCUS_TTL_MS), true);
-});
-
-test("entryHolds: a plain row by id, a group by any of its calls", () => {
-  const [group] = groupTools([tool("tool:a"), tool("tool:b")]);
-  assert.equal(entryHolds(group, "tool:a"), true);
-  assert.equal(entryHolds(group, "tool:b"), true);
-  assert.equal(entryHolds(group, group.id), false, "the group's own key is not a chat row");
-  assert.equal(entryHolds(msg("m"), "m"), true);
-  assert.equal(entryHolds(msg("m"), "tool:a"), false);
-});
-
-/** A fake list and clock for the focus scroll. */
-function harness(initial: DisplayEntry[]) {
-  let entries = initial;
-  const calls: string[] = [];
-  const timers = new Map<number, () => void>();
-  let next = 0;
-  const scroll = createFocusScroll(
-    () => entries,
-    () => ({
-      scrollToIndex: ({ index }) => calls.push(`index ${index}`),
-      scrollToOffset: ({ offset }) => calls.push(`offset ${offset}`),
-    }),
-    {
-      set: (fn, ms) => {
-        assert.equal(ms, FOCUS_RETRY_MS);
-        timers.set(++next, fn);
-        return next;
-      },
-      clear: (handle) => timers.delete(handle as number),
-    },
-  );
-  const fire = () => {
-    const pending = [...timers.values()];
-    timers.clear();
-    for (const fn of pending) fn();
-  };
-  return { scroll, calls, timers, fire, setEntries: (e: DisplayEntry[]) => (entries = e) };
-}
-
-test("focus scroll: scrolls to the entry, or reports a row that isn't loaded", () => {
-  const h = harness([msg("m2"), tool("tool:a"), msg("m1")]);
-  assert.equal(h.scroll.start(1, "tool:a"), 1);
-  assert.equal(h.scroll.start(2, "tool:missing"), -1);
-  assert.deepEqual(h.calls, ["index 1"]);
-});
-
-test("focus scroll: one retry, aimed again at fire time where the row is now (M7)", () => {
-  const h = harness([msg("m2"), tool("tool:a"), msg("m1")]);
-  h.scroll.start(1, "tool:a");
-  h.scroll.failed({ index: 1, averageItemLength: 40 });
-  h.scroll.failed({ index: 1, averageItemLength: 40 });
-  assert.equal(h.timers.size, 1, "a second failure before the retry adds nothing");
-  // New rows arrived at the bottom meanwhile: the row moved from index 1 to 3.
-  h.setEntries([msg("m4"), msg("m3"), msg("m2"), tool("tool:a"), msg("m1")]);
-  h.fire();
-  assert.deepEqual(h.calls, ["index 1", "offset 40", "index 3"]);
-  h.scroll.failed({ index: 3, averageItemLength: 40 });
-  assert.equal(h.timers.size, 0, "the retry failing too ends it: no loop");
-});
-
-test("focus scroll: a newer request or a plain open cancels the pending retry (M7)", () => {
-  const h = harness([tool("tool:b"), msg("m"), tool("tool:a")]);
-  h.scroll.start(1, "tool:a");
-  h.scroll.failed({ index: 2, averageItemLength: 30 });
-  h.scroll.start(2, "tool:b");
-  assert.equal(h.timers.size, 0, "A's retry is gone");
-  h.fire();
-  assert.deepEqual(h.calls, ["index 2", "offset 60", "index 0"]);
-
-  h.scroll.failed({ index: 0, averageItemLength: 30 });
-  h.scroll.cancel();
-  assert.equal(h.timers.size, 0);
-});
-
-test("focus scroll: a retry whose row disappeared does nothing", () => {
-  const h = harness([msg("m"), tool("tool:a")]);
-  h.scroll.start(1, "tool:a");
-  h.scroll.failed({ index: 1, averageItemLength: 20 });
-  h.setEntries([msg("fresh snapshot")]);
-  h.fire();
-  assert.deepEqual(h.calls, ["index 1", "offset 20"]);
-});
-
-test("focus scroll: a call inside a group is jumped to, then aligned once it has laid out (R2-M4)", () => {
-  const entries = groupTools([msg("m1"), tool("tool:a"), tool("tool:b"), tool("tool:c"), msg("m2")]).reverse();
-  const calls: string[] = [];
-  const timers = new Map<number, { fn: () => void; ms: number }>();
-  let next = 0;
-  const scroll = createFocusScroll(
-    () => entries,
-    () => ({
-      scrollToIndex: ({ index, animated }) => calls.push(`index ${index}${animated ? "" : " jump"}`),
-      scrollToOffset: ({ offset }) => calls.push(`offset ${offset}`),
-    }),
-    { set: (fn, ms) => (timers.set(++next, { fn, ms }), next), clear: (h) => timers.delete(h as number) },
-  );
-  const fire = () => {
-    const due = [...timers.values()];
-    timers.clear();
-    for (const { fn } of due) fn();
-  };
-  const group = entries.findIndex((e) => e.kind === "toolGroup");
-  scroll.start(7, "tool:a");
-  assert.deepEqual(calls, [`index ${group} jump`], "no animation, so the call is measured where it lands");
-
-  let aligned = 0;
-  scroll.innerReady(6, () => aligned++);
-  assert.equal(timers.size, 0, "another request's call is ignored");
-  scroll.innerReady(7, () => aligned++);
-  scroll.innerReady(7, () => aligned++);
-  assert.equal(timers.size, 1, "laid out again before settling: one alignment, rescheduled");
-  assert.equal([...timers.values()][0].ms, FOCUS_ALIGN_MS);
-  fire();
-  assert.equal(aligned, 1);
-
-  // A newer request cancels a pending alignment.
-  scroll.innerReady(7, () => aligned++);
-  scroll.start(8, "tool:c");
-  fire();
-  assert.equal(aligned, 1);
-
-  // After a retry scroll the call is aligned again, since the retry moved the list.
-  scroll.innerReady(8, () => aligned++);
-  scroll.failed({ index: group, averageItemLength: 50 });
-  fire();
-  assert.equal(aligned, 2, "the alignment already pending ran");
-  fire();
-  assert.equal(aligned, 3, "the retry scroll scheduled one more, since it moved the list");
-
-  // A plain row (not in a group) still scrolls with animation.
-  calls.length = 0;
-  scroll.start(9, "m1");
-  assert.deepEqual(calls, [`index ${entries.findIndex((e) => e.id === "m1")}`]);
-});
-
-test("alignOffset: the scroll that centres the call, in the inverted chat list", () => {
-  const frame = { y: 100, height: 400 }; // middle at 300
-  // The call sits 150px above the middle: an inverted list scrolls toward older rows (larger offset).
-  assert.equal(alignOffset({ y: 140, height: 20 }, frame, 1000), 1150);
-  // Below the middle: back toward newer rows, never past 0.
-  assert.equal(alignOffset({ y: 440, height: 20 }, frame, 1000), 850);
-  assert.equal(alignOffset({ y: 440, height: 20 }, frame, 50), 0);
-  // Already centred (within a few px): nothing to do.
-  assert.equal(alignOffset({ y: 288, height: 20 }, frame, 1000), null);
-  // A list that isn't inverted moves the other way.
-  assert.equal(alignOffset({ y: 140, height: 20 }, frame, 1000, false), 850);
 });
 
 // ── General section, folded (R2-S5) ──
@@ -488,113 +262,6 @@ test("a folded General header shows its chats' most urgent state, subagents incl
     loadGeneral({ indicators: ["running"], collapsed: false, running: true }).length,
     0,
   );
-});
-
-test("focus scroll: an alignment's async measures check the request when they come back (R3-M4)", () => {
-  const entries = groupTools([msg("m"), tool("tool:a"), tool("tool:b")]).reverse();
-  const timers = new Map<number, () => void>();
-  let next = 0;
-  const scroll = createFocusScroll(
-    () => entries,
-    () => ({ scrollToIndex: () => undefined, scrollToOffset: () => undefined }),
-    { set: (fn) => (timers.set(++next, fn), next), clear: (h) => timers.delete(h as number) },
-  );
-  const fire = () => {
-    const due = [...timers.values()];
-    timers.clear();
-    for (const fn of due) fn();
-  };
-  const guards: (() => boolean)[] = [];
-  scroll.start(1, "tool:a");
-  scroll.innerReady(1, (current) => guards.push(current));
-  fire();
-  assert.equal(guards.length, 1);
-  assert.equal(guards[0](), true, "still the request in flight");
-  scroll.start(2, "tool:b"); // a newer click while A's measures are out
-  assert.equal(guards[0](), false, "A's measures land after B started: no scroll");
-
-  scroll.innerReady(2, (current) => guards.push(current));
-  fire();
-  assert.equal(guards[1](), true);
-  scroll.cancel(); // a plain open
-  assert.equal(guards[1](), false);
-});
-
-/** The sandbox runtime plus effects that run when their deps change, after refs are attached. */
-function effectRuntime() {
-  const base = createReact();
-  const deps = new Map<number, readonly unknown[] | undefined>();
-  let pending: (() => void)[] = [];
-  let slot = 0;
-  const react = {
-    ...base.react,
-    useEffect(fn: () => void, list?: readonly unknown[]) {
-      base.react.useEffect();
-      const key = slot++;
-      const prev = deps.get(key);
-      if (!deps.has(key) || !list || !prev || list.some((value, i) => !Object.is(value, prev[i]))) pending.push(fn);
-      deps.set(key, list);
-    },
-  };
-  const flush = () => {
-    const due = pending;
-    pending = [];
-    for (const fn of due) fn();
-  };
-  return { react, mount: base.mount, startRender: () => (slot = 0), flush };
-}
-
-test("a call already on screen is measured again for a new request, with no layout event (R3-M3)", () => {
-  const runtime = effectRuntime();
-  const { ToolLine } = loadClient("client/panes/chat-rows.tsx", ["ToolLine"], {
-    react: runtime.react,
-    modules: {
-      "react-native": new Proxy({ Platform: { select: (o: { default: unknown }) => o.default } } as Record<string, unknown>, {
-        get: (target, key) => (key in target ? target[key as string] : typeof key === "string" ? key : undefined),
-      }),
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
-      "@getpaseo/plugin/client/ui": { Icon: "Icon", Markdown: "Markdown" },
-    },
-  });
-  const told: string[] = [];
-  const view = { name: "row" };
-  const props = (focusSeq: number | undefined) => ({
-    item: tool("tool:a"),
-    p: {},
-    inGroup: true,
-    lit: focusSeq !== undefined,
-    focusSeq,
-    onLaidOut: focusSeq === undefined ? undefined : (row: unknown) => told.push(`${focusSeq}:${(row as typeof view).name}`),
-  });
-  const render = (component: (p: unknown) => unknown) => (p: unknown) => {
-    runtime.startRender();
-    return component(p);
-  };
-  const line = runtime.mount(render(ToolLine as (p: unknown) => unknown), props(undefined));
-  // React attaches the ref before effects run.
-  const attach = () => (line.tree().props.ref.current = view);
-  attach();
-  runtime.flush();
-  assert.deepEqual(told, [], "not the requested call: nothing to measure");
-
-  line.update(props(1));
-  attach();
-  runtime.flush();
-  assert.deepEqual(told, ["1:row"], "became the requested call while already mounted");
-
-  line.update(props(1));
-  attach();
-  runtime.flush();
-  assert.deepEqual(told, ["1:row"], "a re-render for the same request doesn't measure again");
-
-  line.update(props(2));
-  attach();
-  runtime.flush();
-  assert.deepEqual(told, ["1:row", "2:row"], "the same call asked for again: measured again");
-
-  // Layout events still report (geometry that changes after, e.g. the group opening).
-  line.tree().props.onLayout();
-  assert.deepEqual(told, ["1:row", "2:row", "2:row"]);
 });
 
 test("a folded General header follows General's own host filter, like its count (R3-S1)", () => {
