@@ -332,3 +332,23 @@ test("a catalog that could not be read says why; the development install also na
   assert.equal(load("Atrium Dev").catalogError(error, "h1", "/tree"), "cwd not found · h1 · /tree");
   assert.equal(load("Atrium Dev").catalogError("timeout", null), "timeout · - · -");
 });
+
+test("a compact provider snapshot (entries: [] plus compactSnapshot) still lists its profiles", async () => {
+  const { compactProviderSnapshot } = await import("../node_modules/@getpaseo/protocol/dist/provider-snapshot-codec.js");
+  const thinking = [{ id: "low", label: "Low" }, { id: "high", label: "High" }];
+  const full = [
+    { provider: "claude-ubion", label: "Claude · Probe", status: "ready" as const, enabled: true, modes: [{ id: "plan", label: "Plan" }],
+      models: [
+        { provider: "claude-ubion", id: "opus", label: "Opus", isDefault: true, thinkingOptions: thinking, defaultThinkingOptionId: "high" },
+        { provider: "claude-ubion", id: "sonnet", label: "Sonnet", thinkingOptions: thinking },
+        { provider: "claude-ubion", id: "haiku", label: "Haiku" },
+      ] },
+    { provider: "copilot", status: "unavailable" as const, enabled: true },
+  ];
+  const wire = { entries: [], compactSnapshot: compactProviderSnapshot(full) };
+  assert.deepEqual(selection.snapshotEntries(wire as never), full);
+  assert.deepEqual(selection.teamProviders(selection.snapshotEntries(wire as never)).map((p) => [p.id, p.available, p.models.length]),
+    [["claude-ubion", true, 3], ["copilot", false, 0]]);
+  // A full answer is read as is.
+  assert.equal(selection.snapshotEntries({ entries: full } as never), full);
+});

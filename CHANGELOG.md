@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Create team no longer says "No AI profiles are currently available" when the host has ready profiles. Paseo 0.22 can send the profile list in a compact form, which Atrium now reads too.
+
 ## [0.42.0] - 2026-12-20
 
 ### Changed
