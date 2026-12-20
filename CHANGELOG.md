@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-21
+
 ### Changed
 
 - A running subagent's line in the sidebar now reads as a one-off subagent, not a session: a bot mark instead of a session's status ring, a "Subagent" tag, and no "general-purpose" in front of its task. Pressing it opens the parent's chat, where the subagent's call is, instead of opening Panes.
@@ -699,7 +701,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.42.1...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.0
 [0.42.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.42.1
 [0.42.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.42.0
 [0.41.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.41.0
