@@ -8,6 +8,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- General shows its first chats and a "Show more" for each host, on desktop as well as phones, so one busy host no longer hides another host's chats. The chat limit setting now counts per host.
+- General has its own host filter, separate from the project list's, and starts new chats on the host it shows.
+
 ## [0.41.0] - 2026-12-20
 
 ### Added

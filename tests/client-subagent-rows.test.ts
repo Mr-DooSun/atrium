@@ -592,8 +592,8 @@ test("a call already on screen is measured again for a new request, with no layo
   assert.deepEqual(told, ["1:row", "2:row", "2:row"]);
 });
 
-test("a folded General header follows the host filter, like its count (R3-S1)", () => {
-  const { react, mount } = createReact();
+test("a folded General header follows General's own host filter, like its count (R3-S1)", () => {
+  const { react, mount } = createReact({ runEffects: true });
   const URGENT = ["needs_input", "failed", "running", "attention"];
   const chats = [{ hostId: "a", id: "ca", key: "a:ca" }, { hostId: "b", id: "cb", key: "b:cb" }];
   const workspaces = [
@@ -606,13 +606,14 @@ test("a folded General header follows the host filter, like its count (R3-S1)", 
     modules: {
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => (query.groupBy ? [] : chats),
-        useHosts: () => [{ serverId: "a", label: "a" }, { serverId: "b", label: "b" }],
+        useHosts: () => [{ serverId: "a", label: "a", status: "online" }, { serverId: "b", label: "b", status: "online" }],
         useProjects: () => [],
         useRpc: () => undefined,
         useSettings: () => ({ status: "ready", values: chatSettings.schema.parse({}), revision: "r", save: async () => true }),
         useTranslation: () => ({ t: (key: string) => key }),
         useWorkspaces: (query: { where?: (w: unknown) => boolean }) => workspaces.filter((w) => query.where?.(w) ?? true),
       },
+      "./host-filter": { HostFilter: "HostFilter" },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }), useToast: () => ({}) },
       "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
       "../shared/chat/folder": { isChatFolder: () => true, CHAT_DIR_NAME: ".paseo-chat" },
@@ -629,24 +630,34 @@ test("a folded General header follows the host filter, like its count (R3-S1)", 
   // Host a: a failed chat. Host b: idle, but its chat's subagents run.
   const subagents = (chat: { hostId: string }) =>
     chat.hostId === "b" ? { parentId: "cb", running: [], runningTotal: 1, failed: [], done: null } : null;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", selectedHostId: null as string | null, launcher: { startingHost: null }, subagents };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents };
   const section = mount(ChatSection, props);
   const marks = () => findAll(section.tree(), (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
+  // The filter sits in the open panel; a folded panel keeps the host it last chose.
+  const select = (hostId: string | null) => {
+    const folded = collapsed;
+    collapsed = new Set();
+    section.update(props);
+    findAll(section.tree(), (el) => typeName(el) === "HostFilter")[0].props.onSelect(hostId);
+    collapsed = folded;
+    section.update(props);
+  };
 
   const chatKeys = () => findAll(section.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.key);
   assert.deepEqual(chatKeys(), ["a:ca", "b:cb"]);
-  section.update({ ...props, selectedHostId: "b" });
+  select("b");
   assert.deepEqual(chatKeys(), ["b:cb"]);
   collapsed = new Set(["atrium:general"]);
-  section.update({ ...props, selectedHostId: "b" });
+  section.update(props);
+  assert.equal(findAll(section.tree(), (el) => typeName(el) === "HostFilter").length, 0, "folded, General shows no filter");
   assert.deepEqual(marks(), ["running"], "only host b: its running subagents, not host a's failure");
 
   // Host a only: its failure, and host b's subagents no longer count.
-  section.update({ ...props, selectedHostId: "a" });
+  select("a");
   assert.deepEqual(marks(), ["failed"]);
 
   // All hosts: the most urgent of both.
-  section.update(props);
+  select(null);
   assert.deepEqual(marks(), ["failed"]);
   workspaces[0].indicator = "done";
   section.update(props);

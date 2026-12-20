@@ -24,6 +24,7 @@ import { ensureChatDir } from "../shared/chat/rpc";
 import { CHAT_DIR_NAME, isChatFolder } from "../shared/chat/folder";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings";
 import { useOwnHost } from "./own-host";
+import { HostFilter } from "./host-filter";
 import { sidebarHostName } from "./sidebar-visibility";
 import { useSidebarDirectory } from "./sidebar-directory";
 import { chatText } from "./chat-strings";
@@ -42,6 +43,9 @@ import { useCollapsed } from "./collapsed-store";
 import type { SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentRows } from "./subagent-rows";
 import { hasRunningSubagents, hasSubagentRows, type SoloNode } from "./subagent-rows-logic";
+
+/** General's own host filter, apart from the project tree's; kept for the app's lifetime like that one. */
+let chatHostSelection: string | null = null;
 
 /** The General section's key in the folded set; never a ref key. */
 const GENERAL_KEY = "atrium:general";
@@ -145,7 +149,6 @@ export function ChatSection({
   view,
   p,
   chatDir,
-  selectedHostId = null,
   launcher,
   subagents,
   solo,
@@ -154,7 +157,6 @@ export function ChatSection({
   view: PluginSidebarViewProps;
   p: Palette;
   chatDir: string | null;
-  selectedHostId?: string | null;
   launcher: ChatLauncher;
   solo?: ReadonlyMap<string, readonly SoloNode[]>;
   /** A chat's subagents (own host only), from the sidebar's one stream; null when none show. */
@@ -168,10 +170,24 @@ export function ChatSection({
   const [collapsed, toggleCollapsed] = useCollapsed();
   const open = !collapsed.has(GENERAL_KEY);
   const { compact } = view.layout;
-  const [expanded, setExpanded] = useState(false);
   const [expandedHosts, setExpandedHosts] = useState<ReadonlySet<string>>(() => new Set());
+  const hosts = useHosts();
+  const multipleHosts = hosts.length > 1;
+  // General filters by host on its own, so the tree can show one host while the chats show another.
+  const [hostSelection, setHostSelection] = useState<string | null>(() => chatHostSelection);
+  const selectHost = useCallback((hostId: string | null) => {
+    chatHostSelection = hostId;
+    setHostSelection(hostId);
+  }, []);
+  // A host that goes away or offline drops the filter for good, as the tree's filter does.
+  const selectedHostId = multipleHosts && hosts.some((host) => host.serverId === hostSelection && host.status === "online")
+    ? hostSelection
+    : null;
   useEffect(() => {
-    setExpanded(false);
+    chatHostSelection = selectedHostId;
+    if (hostSelection !== selectedHostId) setHostSelection(selectedHostId);
+  }, [hostSelection, selectedHostId]);
+  useEffect(() => {
     setExpandedHosts((current) => current.size > 0 ? new Set() : current);
   }, [selectedHostId]);
   const [limitOpen, setLimitOpen] = useState(false);
@@ -185,8 +201,6 @@ export function ChatSection({
   const workspaces = useWorkspaces({
     where: (w) => isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt,
   });
-  const hosts = useHosts();
-  const multipleHosts = hosts.length > 1;
   // Folded, the header stands in for its chats, as a folded project's header does: the most urgent
   // of Paseo's own state for the chat workspaces, one query per state in a fixed order. Only the
   // hosts the filter shows, so the mark and the count describe the same chats.
@@ -232,8 +246,6 @@ export function ChatSection({
   const visibleHosts = hosts.filter((host) => selectedHostId === null || host.serverId === selectedHostId);
   const visibleHostIds = new Set(visibleHosts.map((host) => host.serverId));
   const filteredChats = chats.filter((chat) => visibleHostIds.has(chat.hostId));
-  const shownChats = compact || expanded ? filteredChats : filteredChats.slice(0, limit);
-  const hostsWithChats = new Set(filteredChats.map((chat) => chat.hostId));
   const count = filteredChats.length;
   // Subagents run while their chat sits idle, so they count on their own, as in the tree.
   const folded = mostUrgent(
@@ -241,10 +253,7 @@ export function ChatSection({
     !open && filteredChats.some((chat) => solo?.has(chat.key) || hasRunningSubagents(subagents?.(chat))) ? "running" : null,
   );
 
-  const resetExpansion = () => {
-    setExpanded(false);
-    setExpandedHosts(new Set());
-  };
+  const resetExpansion = () => setExpandedHosts(new Set());
 
   const toggleHost = (hostId: string) => {
     setExpandedHosts((current) => {
@@ -409,12 +418,18 @@ export function ChatSection({
       ) : null}
       {open ? (
         <>
+          {multipleHosts ? (
+            <View style={{ flexDirection: "row", marginBottom: SPACE.xs }}>
+              <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} p={p} />
+            </View>
+          ) : null}
           <ScrollView style={{ flexGrow: 0, maxHeight: ROW.minHeight * (compact ? 6 : 8) }}>
             {visibleHosts.map(({ serverId: hostId }) => {
-              const hostChats = shownChats.filter((chat) => chat.hostId === hostId);
-              if (hostChats.length === 0 && hostsWithChats.has(hostId)) return null;
+              // Each host shows its own first chats and its own "more", so a busy host never
+              // pushes another host's chats out of view.
+              const hostChats = filteredChats.filter((chat) => chat.hostId === hostId);
               const hostExpanded = expandedHosts.has(hostId);
-              const shown = compact && !hostExpanded ? hostChats.slice(0, limit) : hostChats;
+              const shown = hostExpanded ? hostChats : hostChats.slice(0, limit);
               const remaining = hostChats.length - limit;
               const label = sidebarHostName(hosts, hostId);
               return (
@@ -460,12 +475,11 @@ export function ChatSection({
                       <Text style={{ color: p.muted, fontSize: 12 }}>{tSidebar("startChat")}</Text>
                     </Pressable>
                   ) : null}
-                  {compact && remaining > 0 ? moreButton(remaining, hostExpanded, () => toggleHost(hostId), multipleHosts ? label : undefined) : null}
+                  {remaining > 0 ? moreButton(remaining, hostExpanded, () => toggleHost(hostId), multipleHosts ? label : undefined) : null}
                 </View>
               );
             })}
           </ScrollView>
-          {!compact && count > limit ? moreButton(count - limit, expanded, () => setExpanded((current) => !current)) : null}
         </>
       ) : null}
     </View>
