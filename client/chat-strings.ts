@@ -6,6 +6,8 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 const en = {
   title: "General",
   visibleChats: "Chats shown per host",
+  fewerChats: "Show fewer chats",
+  moreChats: "Show more chats",
   newChat: "New chat",
   untitled: "New chat",
   showMore: "Show {{n}} more",
@@ -17,6 +19,8 @@ const en = {
 const zhCN = {
   title: "通用",
   visibleChats: "每个主机默认显示的对话数",
+  fewerChats: "减少显示的对话",
+  moreChats: "增加显示的对话",
   newChat: "新对话",
   untitled: "新对话",
   showMore: "再显示 {{n}} 个",
@@ -28,6 +32,8 @@ const zhCN = {
 const ptBR = {
   title: "Geral",
   visibleChats: "Conversas exibidas por host",
+  fewerChats: "Mostrar menos conversas",
+  moreChats: "Mostrar mais conversas",
   newChat: "Novo chat",
   untitled: "Novo chat",
   showMore: "Mostrar mais {{n}}",
@@ -42,6 +48,8 @@ export const chatText = defineTranslations({
     ko: {
       title: "일반",
       visibleChats: "호스트별 기본 표시 대화 수",
+      fewerChats: "표시 대화 줄이기",
+      moreChats: "표시 대화 늘리기",
       newChat: "새 대화",
       untitled: "새 대화",
       showMore: "{{n}}개 더 보기",
@@ -52,6 +60,8 @@ export const chatText = defineTranslations({
     ja: {
       title: "一般",
       visibleChats: "ホストごとに初期表示するチャット数",
+      fewerChats: "表示するチャットを減らす",
+      moreChats: "表示するチャットを増やす",
       newChat: "新しいチャット",
       untitled: "新しいチャット",
       showMore: "さらに {{n}} 件表示",
@@ -65,6 +75,8 @@ export const chatText = defineTranslations({
     es: {
       title: "General",
       visibleChats: "Chats visibles por host",
+      fewerChats: "Mostrar menos chats",
+      moreChats: "Mostrar más chats",
       newChat: "Nuevo chat",
       untitled: "Nuevo chat",
       showMore: "Mostrar {{n}} más",
@@ -75,6 +87,8 @@ export const chatText = defineTranslations({
     fr: {
       title: "Général",
       visibleChats: "Discussions affichées par hôte",
+      fewerChats: "Afficher moins de discussions",
+      moreChats: "Afficher plus de discussions",
       newChat: "Nouvelle discussion",
       untitled: "Nouvelle discussion",
       showMore: "Afficher {{n}} de plus",
@@ -87,6 +101,8 @@ export const chatText = defineTranslations({
     ru: {
       title: "Общее",
       visibleChats: "Число чатов на хост по умолчанию",
+      fewerChats: "Показывать меньше чатов",
+      moreChats: "Показывать больше чатов",
       newChat: "Новый чат",
       untitled: "Новый чат",
       showMore: "Показать ещё {{n}}",
@@ -97,6 +113,8 @@ export const chatText = defineTranslations({
     ar: {
       title: "عام",
       visibleChats: "عدد المحادثات الظاهرة لكل مضيف",
+      fewerChats: "عرض محادثات أقل",
+      moreChats: "عرض محادثات أكثر",
       newChat: "محادثة جديدة",
       untitled: "محادثة جديدة",
       showMore: "عرض {{n}} أخرى",
