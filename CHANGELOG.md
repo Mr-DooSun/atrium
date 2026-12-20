@@ -14,6 +14,8 @@ features or behavior changes go in a minor release (0.2.0).
 - General has its own host filter, separate from the project list's, and starts new chats on the host it shows.
 - General takes at most about a third of the sidebar, on phones too, and scrolls its chats inside that space, so the project list above stays the larger one.
 - Set how many chats General shows per host with a one-line − / + stepper instead of a grid of numbers.
+- The list menu (⋯) opens as a small popup under the button, like the + menu, instead of a centered dialog. "Start parent rows collapsed" is a switch that flips without closing it, a divider separates view settings from management actions, and "Add projects to sidebar" matches the other items, with its count as a badge.
+- The host filters (projects and General) open as the same small popup under the filter button instead of a centered dialog, with compact rows, a host icon, and the chosen host in bold with a check.
 
 ## [0.41.0] - 2026-12-20
 

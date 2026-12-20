@@ -439,7 +439,7 @@ export function ChatSection({
         <>
           {multipleHosts ? (
             <View style={{ flexDirection: "row", marginBottom: SPACE.xs }}>
-              <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} p={p} />
+              <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} compact={compact} p={p} />
             </View>
           ) : null}
           <ScrollView style={{ flexGrow: 0, flexShrink: 1, maxHeight: ROW.minHeight * (compact ? 4 : 6) }}>

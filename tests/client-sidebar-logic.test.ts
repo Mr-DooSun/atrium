@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
-import { createReact, findAll, loadClient, plain, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, plain, popupStub, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
@@ -874,12 +874,11 @@ test("another host's ready team records shape its rows, and its team opens throu
 
 test("list options contains the current bulk fold action and keeps preferences available without parent rows", () => {
   const { react, mount } = createReact();
-  const Modal = Object.assign(() => null, { Content: "Content" });
   const { ListOptions } = loadClient("client/nested-sidebar.tsx", ["ListOptions"], {
     react,
     modules: {
+      "./popup-menu": popupStub(react as Any),
       "@getpaseo/plugin/client": stubModule({ useTranslation: () => ({ t: (key: string) => key }) }),
-      "@getpaseo/plugin/client/ui": stubModule({ Modal }),
       "./dev-label": { devLabel: "Atrium Dev" },
     },
   });
@@ -889,15 +888,16 @@ test("list options contains the current bulk fold action and keeps preferences a
     onFoldAll: () => calls.push("fold"), onSetDefault: (next: boolean) => calls.push(next),
   };
   const view = mount(ListOptions, props);
-  const menu = () => findAll(view.tree(), el => el.type === Modal)[0];
+  // The ⋯ button opens a small anchored popup, not a centered dialog.
+  const menu = () => findAll(view.tree(), el => el.type === "PopupMenu")[0];
+  const popup = () => (menu().props.open ? menu() : undefined);
   const open = () => findAll(view.tree(), el => el.props.accessibilityLabel === "listOptions")[0].props.onPress();
   const item = (name: string) => findAll(menu(), el => el.props.accessibilityLabel === name)[0];
   for (const anyOpen of [true, false]) {
     view.update({ ...props, anyOpen });
     open();
-    assert.equal(menu().props.open, true);
     item(anyOpen ? "collapseAll" : "expandAll").props.onPress();
-    assert.equal(menu().props.open, false);
+    assert.equal(popup(), undefined);
   }
   view.update({ ...props, hasRows: false });
   open();
@@ -906,6 +906,9 @@ test("list options contains the current bulk fold action and keeps preferences a
   assert.equal(findAll(menu(), el => typeName(el) === "HiddenProjects").length, 1);
   item("collapseParentsByDefault").props.onPress();
   assert.deepEqual(calls, ["fold", "fold", true]);
+  // A setting flips in place; only actions close the menu.
+  assert.notEqual(popup(), undefined);
+  assert.equal(findAll(menu(), el => typeName(el) === "MenuSwitch")[0].props.on, false);
 });
 
 test("host selector radios distinguish identical labels and use server IDs", () => {
@@ -914,7 +917,8 @@ test("host selector radios distinguish identical labels and use server IDs", () 
     react,
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
-      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "./popup-menu": popupStub(react as Any),
     },
   });
   const selected: (string | null)[] = [];

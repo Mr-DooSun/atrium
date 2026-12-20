@@ -16,13 +16,13 @@ import {
   type ProjectRef,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
-import { RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -50,6 +50,7 @@ import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupD
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import type { PopupAnchor } from "./project-add-position";
+import { PopupMenu, usePopup } from "./popup-menu";
 import { ChildAgentButton } from "./child-agent-button";
 import { WorkspaceBarButton } from "./workspace-bar";
 import { ProjectAddButton } from "./project-add-button";
@@ -1268,7 +1269,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     {workspaceHosts.map(({ key }) => <WorkspaceTerminalObserver key={key} hostId={key} onChange={onTerminals} />)}
     {hostSections || !reordering ? (
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingHorizontal: SPACE.xs }}>
-        {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} p={p} /> : null}
+        {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} compact={view.layout.compact} p={p} /> : null}
         {!reordering ? (
           <WorkspaceBarButton
             p={p}
@@ -1291,6 +1292,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
             onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}
             foldByDefault={foldByDefault}
             canSetDefault={sidebarPrefs.status === "ready" && !sidebarPrefs.saving}
+            compact={view.layout.compact}
             onSetDefault={(next) => {
               if (sidebarPrefs.status === "ready") void sidebarPrefs.save({ ...sidebarPrefs.values, collapseParentsByDefault: next }, sidebarPrefs.revision);
             }}
@@ -1379,7 +1381,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   );
 }
 
-/** Shared list actions stay beside the host filter even when the tree scrolls. */
+/** Shared list actions stay beside the host filter even when the tree scrolls. The ⋯ button opens
+ * a small popup anchored under it, like the + menu, rather than a centered dialog. */
 function ListOptions({
   removedProjects,
   hasRows,
@@ -1388,6 +1391,7 @@ function ListOptions({
   foldByDefault,
   canSetDefault,
   onSetDefault,
+  compact = false,
   p,
 }: {
   /** Projects removed from the list can be explicitly added again from list options. */
@@ -1401,59 +1405,62 @@ function ListOptions({
   /** False while the setting loads or saves. */
   canSetDefault: boolean;
   onSetDefault(next: boolean): void;
+  /** The host's touch layout: taller rows. */
+  compact?: boolean;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const [menu, setMenu] = useState(false);
+  const popup = usePopup();
+  const menu = popup.open;
+  const close = popup.close;
   const [audit, setAudit] = useState(false);
   const label = anyOpen ? t("collapseAll") : t("expandAll");
   const itemStyle = ({ pressed }: { pressed: boolean }) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: SPACE.md,
-    minHeight: TOUCH_TARGET,
-    padding: SPACE.md,
-    borderRadius: RADIUS.md,
+    gap: SPACE.sm,
+    minHeight: compact ? TOUCH_TARGET : 34,
+    paddingHorizontal: SPACE.sm,
+    borderRadius: RADIUS.sm,
     backgroundColor: pressed ? p.pressed : "transparent",
   });
+  const itemText = { ...TYPE.control, fontWeight: "400" as const, flex: 1, color: p.foreground };
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("listOptions")}
-        accessibilityState={{ expanded: menu }}
-        onPress={() => setMenu(true)}
-        style={({ pressed }) => ({
-          marginStart: "auto",
-          width: TOUCH_TARGET,
-          height: TOUCH_TARGET,
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: RADIUS.md,
-          backgroundColor: pressed || menu ? p.pressed : "transparent",
-        })}
-      >
-        <Icon name="Ellipsis" size={17} color={p.muted} />
-      </Pressable>
-      <Modal
-        title={devLabel ? devLabel + " · " + t("listOptions") : t("listOptions")}
-        icon={<Icon name="ListTree" size={16} color={p.foreground} />}
-        open={menu}
-        onOpenChange={setMenu}
-      >
-        <Modal.Content>
+      <View ref={popup.ref} style={{ marginStart: "auto" }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("listOptions")}
+          accessibilityState={{ expanded: menu }}
+          onPress={popup.show}
+          style={({ pressed }) => ({
+            width: TOUCH_TARGET,
+            height: TOUCH_TARGET,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: RADIUS.md,
+            backgroundColor: pressed || menu ? p.pressed : "transparent",
+          })}
+        >
+          <Icon name="Ellipsis" size={17} color={p.muted} />
+        </Pressable>
+      </View>
+      <PopupMenu open={menu} anchor={popup.anchor} onClose={close} closeLabel={t("close")} label={t("listOptions")} p={p}>
+          {devLabel ? (
+            <Text numberOfLines={1} style={{ ...TYPE.caption, color: p.muted, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs }}>{devLabel}</Text>
+          ) : null}
           {hasRows ? (
             <Pressable
-              accessibilityRole="button"
+              accessibilityRole="menuitem"
               accessibilityLabel={label}
               onPress={() => {
-                setMenu(false);
+                close();
                 onFoldAll();
               }}
               style={itemStyle}
             >
-              <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={16} color={p.foreground} />
-              <Text style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{label}</Text>
+              <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={15} color={p.foreground} />
+              <Text style={itemText}>{label}</Text>
             </Pressable>
           ) : null}
           <Pressable
@@ -1461,33 +1468,45 @@ function ListOptions({
             accessibilityLabel={t("collapseParentsByDefault")}
             accessibilityState={{ checked: foldByDefault, disabled: !canSetDefault }}
             disabled={!canSetDefault}
-            onPress={() => {
-              setMenu(false);
-              onSetDefault(!foldByDefault);
-            }}
-            style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : 0.4 })}
+            // A setting, not an action: the menu stays open so the switch is seen to flip.
+            onPress={() => onSetDefault(!foldByDefault)}
+            style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : DISABLED_OPACITY })}
           >
-            <Icon name="SlidersHorizontal" size={16} color={p.foreground} />
-            <Text numberOfLines={2} style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{t("collapseParentsByDefault")}</Text>
-            {foldByDefault ? <Icon name="Check" size={16} color={p.foreground} /> : null}
+            <Icon name="FoldVertical" size={15} color={p.foreground} />
+            <Text numberOfLines={2} style={itemText}>{t("collapseParentsByDefault")}</Text>
+            <MenuSwitch on={foldByDefault} p={p} />
           </Pressable>
+          <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
           <Pressable
-            accessibilityRole="button"
+            accessibilityRole="menuitem"
             accessibilityLabel={t("auditOpen")}
             onPress={() => {
-              setMenu(false);
+              close();
               setAudit(true);
             }}
             style={itemStyle}
           >
-            <Icon name="Archive" size={16} color={p.foreground} />
-            <Text numberOfLines={2} style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{t("auditOpen")}</Text>
+            <Icon name="Archive" size={15} color={p.foreground} />
+            <Text numberOfLines={2} style={itemText}>{t("auditOpen")}</Text>
           </Pressable>
-          <HiddenProjects hidden={removedProjects} p={p} />
-        </Modal.Content>
-      </Modal>
+          <HiddenProjects hidden={removedProjects} compact={compact} p={p} />
+      </PopupMenu>
       <ArchiveAuditModal open={audit} onClose={() => setAudit(false)} p={p} />
     </>
+  );
+}
+
+/** A small on/off pill for a setting row in a menu; the row itself is the pressable control. */
+function MenuSwitch({ on, p }: { on: boolean; p: Palette }) {
+  return (
+    <View style={{
+      width: 30, height: 18, borderRadius: 9, padding: 2,
+      backgroundColor: on ? p.running : p.guide,
+      alignItems: on ? "flex-end" : "flex-start",
+      justifyContent: "center",
+    }}>
+      <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: "#fff" }} />
+    </View>
   );
 }
 

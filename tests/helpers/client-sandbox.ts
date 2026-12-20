@@ -190,3 +190,15 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });
   return exports as T;
 }
+
+/** Stands in for client/popup-menu: the popup's open state is real; PopupMenu is a plain element
+ * whose children stay in the tree, so a test reads its items and its `open` prop. */
+export function popupStub(react: { useState: <T>(initial: T) => [T, (next: T) => void] }) {
+  return {
+    PopupMenu: "PopupMenu",
+    usePopup: () => {
+      const [open, setOpen] = react.useState(false);
+      return { ref: { current: null }, open, anchor: null, show: () => setOpen(true), close: () => setOpen(false) };
+    },
+  };
+}
