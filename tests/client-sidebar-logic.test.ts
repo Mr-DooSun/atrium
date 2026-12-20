@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
-import { createReact, findAll, loadClient, plain, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, plain, popupStub, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
@@ -877,9 +877,7 @@ test("list options contains the current bulk fold action and keeps preferences a
   const { ListOptions } = loadClient("client/nested-sidebar.tsx", ["ListOptions"], {
     react,
     modules: {
-      "react-native": new Proxy({ useWindowDimensions: () => ({ width: 800, height: 600 }) } as Record<string, unknown>, {
-        get: (target, key) => key === "__esModule" ? true : typeof key === "string" ? (target[key] ?? key) : undefined,
-      }),
+      "./popup-menu": popupStub(react as Any),
       "@getpaseo/plugin/client": stubModule({ useTranslation: () => ({ t: (key: string) => key }) }),
       "./dev-label": { devLabel: "Atrium Dev" },
     },
@@ -890,16 +888,14 @@ test("list options contains the current bulk fold action and keeps preferences a
     onFoldAll: () => calls.push("fold"), onSetDefault: (next: boolean) => calls.push(next),
   };
   const view = mount(ListOptions, props);
-  // The ⋯ button opens a small anchored popup (a transparent native modal), not a centered dialog.
-  const popup = () => findAll(view.tree(), el => el.type === "Modal")[0];
-  const menu = () => popup();
+  // The ⋯ button opens a small anchored popup, not a centered dialog.
+  const menu = () => findAll(view.tree(), el => el.type === "PopupMenu")[0];
+  const popup = () => (menu().props.open ? menu() : undefined);
   const open = () => findAll(view.tree(), el => el.props.accessibilityLabel === "listOptions")[0].props.onPress();
   const item = (name: string) => findAll(menu(), el => el.props.accessibilityLabel === name)[0];
   for (const anyOpen of [true, false]) {
     view.update({ ...props, anyOpen });
     open();
-    assert.equal(popup()?.props.transparent, true);
-    assert.equal(findAll(popup(), el => el.props.accessibilityRole === "menu").length, 1);
     item(anyOpen ? "collapseAll" : "expandAll").props.onPress();
     assert.equal(popup(), undefined);
   }
@@ -921,7 +917,8 @@ test("host selector radios distinguish identical labels and use server IDs", () 
     react,
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
-      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "./popup-menu": popupStub(react as Any),
     },
   });
   const selected: (string | null)[] = [];

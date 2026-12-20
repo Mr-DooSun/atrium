@@ -1,5 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Dimensions, Modal as NativeModal, PanResponder, Pressable, ScrollView, Text, View, useWindowDimensions, type ViewStyle, type GestureResponderEvent } from "react-native";
+import { Dimensions, PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
   useAgents,
@@ -49,7 +49,8 @@ import { useSidebarDirectory } from "./sidebar-directory";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
-import { projectAddPosition, type PopupAnchor } from "./project-add-position";
+import type { PopupAnchor } from "./project-add-position";
+import { PopupMenu, usePopup } from "./popup-menu";
 import { ChildAgentButton } from "./child-agent-button";
 import { WorkspaceBarButton } from "./workspace-bar";
 import { ProjectAddButton } from "./project-add-button";
@@ -1268,7 +1269,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     {workspaceHosts.map(({ key }) => <WorkspaceTerminalObserver key={key} hostId={key} onChange={onTerminals} />)}
     {hostSections || !reordering ? (
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs, paddingHorizontal: SPACE.xs }}>
-        {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} p={p} /> : null}
+        {hostSections ? <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} attention={hostAttention} compact={view.layout.compact} p={p} /> : null}
         {!reordering ? (
           <WorkspaceBarButton
             p={p}
@@ -1409,21 +1410,11 @@ function ListOptions({
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const { width, height } = useWindowDimensions();
-  const button = useRef<View>(null);
-  const [menu, setMenu] = useState(false);
-  const [anchor, setAnchor] = useState<PopupAnchor | null>(null);
-  const [popupHeight, setPopupHeight] = useState(200);
+  const popup = usePopup();
+  const menu = popup.open;
+  const close = popup.close;
   const [audit, setAudit] = useState(false);
   const label = anyOpen ? t("collapseAll") : t("expandAll");
-  const close = () => setMenu(false);
-  const show = () => {
-    setAnchor(null);
-    setMenu(true);
-    button.current?.measureInWindow?.((x, y, w, h) => {
-      if (w > 0 && h > 0) setAnchor({ x, y, width: w, height: h });
-    });
-  };
   const itemStyle = ({ pressed }: { pressed: boolean }) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
@@ -1436,12 +1427,12 @@ function ListOptions({
   const itemText = { ...TYPE.control, fontWeight: "400" as const, flex: 1, color: p.foreground };
   return (
     <>
-      <View ref={button} style={{ marginStart: "auto" }}>
+      <View ref={popup.ref} style={{ marginStart: "auto" }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("listOptions")}
           accessibilityState={{ expanded: menu }}
-          onPress={show}
+          onPress={popup.show}
           style={({ pressed }) => ({
             width: TOUCH_TARGET,
             height: TOUCH_TARGET,
@@ -1454,88 +1445,52 @@ function ListOptions({
           <Icon name="Ellipsis" size={17} color={p.muted} />
         </Pressable>
       </View>
-      {menu ? (
-        <NativeModal visible transparent animationType="none" onRequestClose={close}>
-          <View style={{ flex: 1 }}>
+      <PopupMenu open={menu} anchor={popup.anchor} onClose={close} closeLabel={t("close")} label={t("listOptions")} p={p}>
+          {devLabel ? (
+            <Text numberOfLines={1} style={{ ...TYPE.caption, color: p.muted, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs }}>{devLabel}</Text>
+          ) : null}
+          {hasRows ? (
             <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("close")}
-              onPress={close}
-              style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
-            />
-            <View
-              accessibilityRole="menu"
-              accessibilityLabel={t("listOptions")}
-              accessibilityViewIsModal
-              onLayout={({ nativeEvent }) => {
-                const measured = Math.ceil(nativeEvent.layout.height);
-                if (measured > 0) setPopupHeight(measured);
+              accessibilityRole="menuitem"
+              accessibilityLabel={label}
+              onPress={() => {
+                close();
+                onFoldAll();
               }}
-              style={{
-                position: "absolute",
-                ...projectAddPosition(anchor, width, height, popupHeight, 264),
-                maxHeight: height - 16,
-                padding: SPACE.xs,
-                backgroundColor: p.hover,
-                borderWidth: 1,
-                borderColor: p.guide,
-                borderRadius: RADIUS.md,
-                shadowColor: "#000",
-                shadowOpacity: 0.2,
-                shadowRadius: 7,
-                shadowOffset: { width: 0, height: 3 },
-              }}
+              style={itemStyle}
             >
-              <ScrollView style={{ flexGrow: 0 }}>
-                {devLabel ? (
-                  <Text numberOfLines={1} style={{ ...TYPE.caption, color: p.muted, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs }}>{devLabel}</Text>
-                ) : null}
-                {hasRows ? (
-                  <Pressable
-                    accessibilityRole="menuitem"
-                    accessibilityLabel={label}
-                    onPress={() => {
-                      close();
-                      onFoldAll();
-                    }}
-                    style={itemStyle}
-                  >
-                    <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={15} color={p.foreground} />
-                    <Text style={itemText}>{label}</Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityLabel={t("collapseParentsByDefault")}
-                  accessibilityState={{ checked: foldByDefault, disabled: !canSetDefault }}
-                  disabled={!canSetDefault}
-                  // A setting, not an action: the menu stays open so the switch is seen to flip.
-                  onPress={() => onSetDefault(!foldByDefault)}
-                  style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : DISABLED_OPACITY })}
-                >
-                  <Icon name="FoldVertical" size={15} color={p.foreground} />
-                  <Text numberOfLines={2} style={itemText}>{t("collapseParentsByDefault")}</Text>
-                  <MenuSwitch on={foldByDefault} p={p} />
-                </Pressable>
-                <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
-                <Pressable
-                  accessibilityRole="menuitem"
-                  accessibilityLabel={t("auditOpen")}
-                  onPress={() => {
-                    close();
-                    setAudit(true);
-                  }}
-                  style={itemStyle}
-                >
-                  <Icon name="Archive" size={15} color={p.foreground} />
-                  <Text numberOfLines={2} style={itemText}>{t("auditOpen")}</Text>
-                </Pressable>
-                <HiddenProjects hidden={removedProjects} compact={compact} p={p} />
-              </ScrollView>
-            </View>
-          </View>
-        </NativeModal>
-      ) : null}
+              <Icon name={anyOpen ? "ChevronsDownUp" : "ChevronsUpDown"} size={15} color={p.foreground} />
+              <Text style={itemText}>{label}</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityLabel={t("collapseParentsByDefault")}
+            accessibilityState={{ checked: foldByDefault, disabled: !canSetDefault }}
+            disabled={!canSetDefault}
+            // A setting, not an action: the menu stays open so the switch is seen to flip.
+            onPress={() => onSetDefault(!foldByDefault)}
+            style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : DISABLED_OPACITY })}
+          >
+            <Icon name="FoldVertical" size={15} color={p.foreground} />
+            <Text numberOfLines={2} style={itemText}>{t("collapseParentsByDefault")}</Text>
+            <MenuSwitch on={foldByDefault} p={p} />
+          </Pressable>
+          <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
+          <Pressable
+            accessibilityRole="menuitem"
+            accessibilityLabel={t("auditOpen")}
+            onPress={() => {
+              close();
+              setAudit(true);
+            }}
+            style={itemStyle}
+          >
+            <Icon name="Archive" size={15} color={p.foreground} />
+            <Text numberOfLines={2} style={itemText}>{t("auditOpen")}</Text>
+          </Pressable>
+          <HiddenProjects hidden={removedProjects} compact={compact} p={p} />
+      </PopupMenu>
       <ArchiveAuditModal open={audit} onClose={() => setAudit(false)} p={p} />
     </>
   );

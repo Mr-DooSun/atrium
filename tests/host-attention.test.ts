@@ -5,7 +5,7 @@ import { summarizeHostAttention, type AgentAttention, type AgentAttentionState }
 import type { TeamHost } from "../client/team/host-routes";
 import type { TeamRecord } from "../shared/team/model";
 import { createTeamDraft } from "../shared/team/lifecycle";
-import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox";
+import { createReact, findAll, loadClient, plain, typeName, popupStub } from "./helpers/client-sandbox";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -49,7 +49,8 @@ test("host counts deduplicate requests and reports within each host and keep sam
     react,
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + " " + params.n : key }) },
-      "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "./popup-menu": popupStub(react as Any),
     },
   });
   const selection: (string | null)[] = [];

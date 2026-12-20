@@ -1,12 +1,12 @@
-import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation, type PluginHostSummary } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import type { AttentionIssue, HostAttention } from "./host-attention";
 import { type Palette } from "./look";
 import { HostAttentionMarks } from "./marks";
+import { PopupMenu, usePopup } from "./popup-menu";
 import { sidebarText } from "./sidebar-strings";
-import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 
 const ISSUE_LABEL = {
   offline: "hostOffline",
@@ -19,16 +19,19 @@ const ISSUE_LABEL = {
 
 const NO_ACTIVITY: HostAttention = { reply: 0, finished: 0, issues: [] };
 
-export function HostFilter({ hosts, selectedHostId, onSelect, attention, p }: {
+export function HostFilter({ hosts, selectedHostId, onSelect, attention, compact = false, p }: {
   hosts: readonly PluginHostSummary[];
   selectedHostId: string | null;
   onSelect(hostId: string | null): void;
   /** Per-host reply/finished marks; left out where they would describe other rows than the list's. */
   attention?: { all: HostAttention; byHost: ReadonlyMap<string, HostAttention> };
+  /** The host's touch layout: taller rows. */
+  compact?: boolean;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const [open, setOpen] = useState(false);
+  const popup = usePopup();
+  const open = popup.open;
   const title = t("hostFilterTitle");
   const allHosts = t("hostFilterAll");
   const labels = hosts.map((host) => host.label || host.serverId);
@@ -50,13 +53,13 @@ export function HostFilter({ hosts, selectedHostId, onSelect, attention, p }: {
     issueText(activity),
   ].filter(Boolean).join(", ");
   return (
-    <View style={{ flex: 1, minWidth: 0 }}>
+    <View ref={popup.ref} style={{ flex: 1, minWidth: 0 }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${title}, ${accessibleChoice(selected)}`}
         accessibilityState={{ expanded: open }}
         aria-expanded={open}
-        onPress={() => setOpen(true)}
+        onPress={popup.show}
         style={({ pressed }) => ({
           minHeight: TOUCH_TARGET,
           borderRadius: RADIUS.md,
@@ -73,50 +76,48 @@ export function HostFilter({ hosts, selectedHostId, onSelect, attention, p }: {
         <HostAttentionMarks attention={selected.activity} p={p} />
         <Icon name="ChevronDown" size={14} color={p.muted} />
       </Pressable>
-      <Modal title={title} open={open} onOpenChange={setOpen}>
-        <Modal.Content contentContainerStyle={{ padding: SPACE.md }}>
-          <View accessibilityRole="radiogroup" accessibilityLabel={title} style={{ gap: SPACE.xs }}>
-            {choices.map((choice) => {
-              const { id, name, identifier, disabled, activity } = choice;
-              const status = issueText(activity);
-              return (
-                <Pressable
-                  key={id === null ? "all" : `host:${id}`}
-                  accessibilityRole="radio"
-                  accessibilityLabel={accessibleChoice(choice)}
-                  accessibilityState={{ checked: id === selectedHostId, disabled }}
-                  aria-checked={id === selectedHostId}
-                  disabled={disabled}
-                  onPress={disabled ? undefined : () => {
-                    onSelect(id);
-                    setOpen(false);
-                  }}
-                  style={({ pressed }) => ({
-                    minHeight: TOUCH_TARGET,
-                    paddingHorizontal: SPACE.sm,
-                    paddingVertical: SPACE.xs,
-                    borderRadius: RADIUS.md,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: SPACE.xs,
-                    backgroundColor: pressed ? p.pressed : id === selectedHostId ? p.selected : "transparent",
-                  })}
-                >
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text numberOfLines={2} style={{ ...TYPE.control, color: disabled ? p.muted : p.foreground }}>{name}</Text>
-                    {identifier ? <Text numberOfLines={2} style={{ ...TYPE.caption, color: p.muted }}>{` · ${identifier}`}</Text> : null}
-                    {status ? <Text style={{ ...TYPE.caption, color: p.muted }}>{status}</Text> : null}
-                  </View>
-                  <HostAttentionMarks attention={activity} p={p} />
-                  <View style={{ width: 16 }}>
-                    {id === selectedHostId ? <Icon name="Check" size={16} color={p.foreground} /> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        </Modal.Content>
-      </Modal>
+      <PopupMenu open={open} anchor={popup.anchor} onClose={popup.close} closeLabel={t("close")} label={title} role="radiogroup" align="start" width={240} p={p}>
+        {choices.map((choice) => {
+          const { id, name, identifier, disabled, activity } = choice;
+          const status = issueText(activity);
+          return (
+            <Pressable
+              key={id === null ? "all" : `host:${id}`}
+              accessibilityRole="radio"
+              accessibilityLabel={accessibleChoice(choice)}
+              accessibilityState={{ checked: id === selectedHostId, disabled }}
+              aria-checked={id === selectedHostId}
+              disabled={disabled}
+              onPress={disabled ? undefined : () => {
+                onSelect(id);
+                popup.close();
+              }}
+              style={({ pressed }) => ({
+                minHeight: compact ? TOUCH_TARGET : 34,
+                paddingHorizontal: SPACE.sm,
+                paddingVertical: SPACE.xs,
+                borderRadius: RADIUS.sm,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: SPACE.sm,
+                opacity: disabled ? DISABLED_OPACITY : 1,
+                backgroundColor: pressed ? p.pressed : id === selectedHostId ? p.selected : "transparent",
+              })}
+            >
+              <Icon name={id === null ? "Layers" : "Server"} size={14} color={p.muted} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ ...TYPE.control, fontWeight: id === selectedHostId ? "600" : "400", color: p.foreground }}>{name}</Text>
+                {identifier ? <Text numberOfLines={2} style={{ ...TYPE.caption, color: p.muted }}>{` · ${identifier}`}</Text> : null}
+                {status ? <Text style={{ ...TYPE.caption, color: p.muted }}>{status}</Text> : null}
+              </View>
+              <HostAttentionMarks attention={activity} p={p} />
+              <View style={{ width: 16 }}>
+                {id === selectedHostId ? <Icon name="Check" size={16} color={p.foreground} /> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </PopupMenu>
     </View>
   );
 }
