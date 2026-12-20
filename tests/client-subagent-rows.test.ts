@@ -22,7 +22,7 @@ import {
 } from "../client/subagent-rows-logic.ts";
 import { entryHolds, focusIndex, groupTools, type DisplayEntry } from "../client/panes/timeline.ts";
 import { alignOffset, createFocusScroll, FOCUS_ALIGN_MS, FOCUS_RETRY_MS } from "../client/panes/focus-scroll.ts";
-import { createReact, findAll, loadClient, stubModule, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, stubModule, typeName, popupStub } from "./helpers/client-sandbox.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 import * as Bus from "../client/panes/drop-bus.ts";
 import type { SubagentSummary } from "../shared/subagents/rpc.ts";
@@ -439,6 +439,7 @@ function loadGeneral(options: { indicators: string[]; collapsed: boolean; runnin
   const { ChatSection } = loadClient("client/chat.tsx", [], {
     react,
     modules: {
+      "./popup-menu": popupStub(react as never),
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => (query.groupBy ? [] : chats),
         useHosts: () => [{ serverId: "h", label: "h" }],
@@ -604,6 +605,7 @@ test("a folded General header follows General's own host filter, like its count 
   const { ChatSection } = loadClient("client/chat.tsx", [], {
     react,
     modules: {
+      "./popup-menu": popupStub(react as never),
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => (query.groupBy ? [] : chats),
         useHosts: () => [{ serverId: "a", label: "a", status: "online" }, { serverId: "b", label: "b", status: "online" }],

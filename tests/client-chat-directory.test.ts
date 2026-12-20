@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as folder from "../shared/chat/folder.ts";
 import * as settings from "../shared/chat/settings.ts";
-import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox.ts";
+import { createReact, findAll, loadClient, typeName, popupStub } from "./helpers/client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -30,6 +30,7 @@ function mountSection(hasAgent: (ref: Any) => boolean, hasWorkspace: (ref: Any) 
   const { ChatSection } = loadClient<Any>("client/chat.tsx", [], {
     react,
     modules: {
+      "./popup-menu": popupStub(react as Any),
       "@getpaseo/plugin/client": {
         useAgents: query(agents),
         useWorkspaces: query(workspaces),

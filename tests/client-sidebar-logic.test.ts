@@ -525,6 +525,7 @@ test("General saves the chat limit and applies it to each host after its own fil
   const { ChatSection } = loadClient("client/chat.tsx", [], {
     react,
     modules: {
+      "./popup-menu": popupStub(react as Any),
       "./sidebar-visibility": sidebarVisibility,
       "./host-filter": { HostFilter: "HostFilter" },
       "@getpaseo/plugin/client": {
@@ -570,7 +571,11 @@ test("General saves the chat limit and applies it to each host after its own fil
 
   hostToggle("a").props.onPress();
   const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
+  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu")[0];
+  assert.equal(limitPopup().props.open, false);
   limitButton.props.onPress();
+  assert.equal(limitPopup().props.open, true, "the gear opens a small popup under it");
+  assert.ok(findAll(limitPopup(), (el) => el.props.accessibilityLabel === "fewerChats").length, "the stepper lives in that popup");
   const step = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === label && el.props.accessibilityRole === "button")[0];
   assert.equal(findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio").length, 0, "one stepper line, not a grid of numbers");
   step("fewerChats").props.onPress();
