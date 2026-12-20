@@ -1,16 +1,15 @@
 // Subagent lines under an agent row: in the project tree and under General chats. They are light
-// rows hanging off their parent, not sessions: no menu, drag, fold or chevron of their own. Each
-// opens the parent; in panes a running one also asks to show its tool call.
+// rows hanging off their parent, not sessions: no menu, drag, fold or chevron of their own, and no
+// session status ring. A subagent is one-off and takes no messages, so its line carries a
+// "Subagent" tag, and pressing any line opens the parent's own chat, where the subagent's call is.
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { SubagentSummary } from "../shared/subagents/rpc";
 import { ROW, type Palette } from "./look";
-import { StatusMark } from "./marks";
-import { openInPanes } from "./panes/drop-bus";
 import { sidebarText } from "./sidebar-strings";
-import { type SoloNode, moreRunning, soloShown, subagentChatRowId, subagentRowText } from "./subagent-rows-logic";
+import { type SoloNode, moreRunning, soloShown, subagentRowShown, subagentRowText } from "./subagent-rows-logic";
 
 /** Shorter than a session row, small and faded, so a line reads as part of its parent. */
 export const SUBAGENT_ROW = { minHeight: 24, paddingVertical: 4, line: 16, fontSize: 12, opacity: 0.6 } as const;
@@ -44,17 +43,13 @@ export function SubagentRows({
   p: Palette;
   /** Wraps a press handler (the tree drops the click that ends a drag). */
   guard?: (fn: () => void) => () => void;
-  /** Open the parent in its regular chat when the sidebar's Panes shortcuts are hidden. */
-  onOpenParent?: () => void;
+  /** Open the parent in its regular chat. Every line does this: a subagent has no chat of its own. */
+  onOpenParent: () => void;
 }) {
   const { t } = useTranslation(sidebarText);
   const name = useAgent(parent, (a) => a.title ?? a.provider) ?? "";
-  // A running row also opens its subagent in the parent pane's read-only dock.
-  const open = (focus?: string, subagent?: { id: string; label: string }) =>
-    guard(onOpenParent ?? (() => openInPanes({
-      kind: "atrium.session", agent: parent, title: name || undefined, ...(focus ? { focus } : {}), ...(subagent ? { subagent } : {}),
-    })));
-  const action = t(onOpenParent ? "subagentOpenParent" : "subagentOpenParentInPanes", { name });
+  const open = () => guard(onOpenParent);
+  const action = t("subagentOpenParent", { name });
   const more = summary ? moreRunning(summary) : 0;
   const solo = soloShown(allSolo, childRowsBelow);
   const activity = solo.map(node => t(node.kind, { n: node.count })).join(" · ");
@@ -65,14 +60,14 @@ export function SubagentRows({
         <SubagentLine kind="activity" text={activity} label={`${activity} · ${action}`} onPress={open()} {...line} />
       ) : null}
       {summary?.running.map((row) => {
-        const text = subagentRowText(row);
         return (
           <SubagentLine
             key={`running:${row.id}`}
             kind="running"
-            text={text}
-            label={t("subagentRunningRow", { label: text, action })}
-            onPress={open(subagentChatRowId(row.id), { id: row.id, label: text })}
+            tag={t("subagentTag")}
+            text={subagentRowShown(row)}
+            label={t("subagentRunningRow", { label: subagentRowText(row), action })}
+            onPress={open()}
             {...line}
           />
         );
@@ -92,6 +87,7 @@ export function SubagentRows({
 
 function SubagentLine({
   kind,
+  tag,
   text,
   label,
   onPress,
@@ -99,6 +95,8 @@ function SubagentLine({
   p,
 }: {
   kind: "running" | "more" | "activity";
+  /** A running subagent's kind ("Subagent"), drawn as a small tag before the text. */
+  tag?: string;
   text: string;
   label: string;
   onPress(): void;
@@ -140,11 +138,16 @@ function SubagentLine({
           style={{ position: "absolute", left: 2, top: 0, bottom: -ROW.gap, width: 3, backgroundColor: placement.laneColor, opacity: 0.8 }}
         />
       ) : null}
+      {/* A bot, not a session's status ring: a subagent is no session. Running color while it runs. */}
       <View style={{ width: 16, height: SUBAGENT_ROW.line, alignItems: "center", justifyContent: "center" }}>
-        {kind === "more" ? null : <StatusMark bucket="running" p={p} />}
+        {kind === "more" ? null : <Icon name="Bot" size={13} color={kind === "running" ? p.running : p.muted} />}
       </View>
-      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, opacity: hovered ? 0.85 : SUBAGENT_ROW.opacity }}>
-        <Icon name="Bot" size={12} color={p.muted} />
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, opacity: hovered ? 0.85 : SUBAGENT_ROW.opacity }}>
+        {tag ? (
+          <View style={{ borderWidth: 1, borderColor: p.guide, borderRadius: 4, paddingHorizontal: 4, flexShrink: 0 }}>
+            <Text numberOfLines={1} selectable={false} style={{ fontSize: 10, lineHeight: 14, color: p.muted }}>{tag}</Text>
+          </View>
+        ) : null}
         <Text
           numberOfLines={1}
           selectable={false}

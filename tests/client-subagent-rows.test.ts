@@ -11,6 +11,7 @@ import {
   subagentChatRowId,
   subagentGuideColumns,
   SUBAGENT_TEXT_MAX,
+  subagentRowShown,
   subagentRowText,
   subagentsRunningUnder,
   soloActivityByParent,
@@ -39,7 +40,7 @@ const summary = (parentId: string, over: Partial<SubagentSummary> = {}): Subagen
   ...over,
 });
 
-test("a subagent row opens regular chat when given onOpenParent, with the matching action label", () => {
+test("a subagent row is tagged as a one-off subagent and opens the parent's regular chat, never panes", () => {
   const parent = { kind: "agent", id: "parent", key: "host:parent", hostId: "host" };
   const panes: unknown[] = [];
   let chatOpens = 0;
@@ -48,32 +49,35 @@ test("a subagent row opens regular chat when given onOpenParent, with the matchi
       "@getpaseo/plugin/client": {
         useAgent: () => "Parent",
         useTranslation: () => ({
-          t: (key: keyof typeof sidebarText.resources.en, args: Record<string, string>) =>
+          t: (key: keyof typeof sidebarText.resources.en, args: Record<string, string> = {}) =>
             sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_match, name: string) => args[name]),
         }),
       },
-      "./subagent-rows-logic": { moreRunning, soloShown, subagentChatRowId, subagentRowText },
+      "./subagent-rows-logic": { moreRunning, soloShown, subagentRowShown, subagentRowText },
       "./panes/drop-bus": { openInPanes: (payload: unknown) => panes.push(payload) },
     },
   });
   const props = {
-    parent, summary: summary(parent.id, { running: [{ id: "call-1", label: "Review", status: "running" }], runningTotal: 1 }),
+    parent, onOpenParent: () => chatOpens++,
+    summary: summary(parent.id, { running: [{ id: "call-1", label: "general-purpose · Review", type: "general-purpose", status: "running" }], runningTotal: 3 }),
     placement: { indent: 0, guides: [], laneColor: null }, p: {},
   };
-  const row = (onOpenParent?: () => void) =>
-    findAll(SubagentRows({ ...props, onOpenParent }), (el) => typeName(el) === "SubagentLine")[0].props;
-  const inChat = row(() => chatOpens++);
-  assert.equal(inChat.label, "Running subagent: Review. Open Parent");
-  inChat.onPress();
-  assert.equal(chatOpens, 1);
+  const [line, more] = findAll(SubagentRows(props), (el) => typeName(el) === "SubagentLine").map((el) => el.props);
+  assert.equal(line.tag, "Subagent");
+  assert.equal(line.text, "Review", "the generic type gives way to the tag");
+  assert.equal(line.label, "Subagent, one-off, takes no messages: general-purpose · Review. Open Parent");
+  line.onPress();
+  more.onPress();
+  assert.equal(chatOpens, 2);
   assert.equal(panes.length, 0);
-  const inPanes = row();
-  assert.equal(inPanes.label, "Running subagent: Review. Open Parent in panes");
-  inPanes.onPress();
-  assert.equal(chatOpens, 1);
-  assert.equal((panes[0] as { focus: string }).focus, "tool:call-1");
-  // It also asks the parent's pane to show this subagent in its read-only dock.
-  assert.deepEqual(JSON.parse(JSON.stringify((panes[0] as { subagent: unknown }).subagent)), { id: "call-1", label: "Review" });
+});
+
+test("a row drops only a generic type in front of its text", () => {
+  assert.equal(subagentRowShown({ label: "general-purpose · find the parser", type: "general-purpose" }), "find the parser");
+  assert.equal(subagentRowShown({ label: "Explore · find the parser", type: "Explore" }), "Explore · find the parser");
+  assert.equal(subagentRowShown({ label: "general-purpose", type: "general-purpose" }), "general-purpose", "never empty");
+  assert.equal(subagentRowShown({ label: "Count f1", type: "Count f1" }), "Count f1");
+  assert.equal(subagentRowShown({ label: "just a label" }), "just a label");
 });
 
 test("openInPanes with a subagent opens it in that parent pane's dock", async () => {
@@ -749,7 +753,7 @@ test("a background-only activity line opens its parent without a provider call o
             sidebarText.resources.en[key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => args[name]),
         }),
       },
-      "./subagent-rows-logic": { moreRunning, soloShown, subagentChatRowId, subagentRowText },
+      "./subagent-rows-logic": { moreRunning, soloShown, subagentRowShown, subagentRowText },
     },
   });
   const props = { parent: soloRef("local", "p"), summary: null, onOpenParent: () => ++opened };

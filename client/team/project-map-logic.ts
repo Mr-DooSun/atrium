@@ -1,7 +1,7 @@
 // One map per project in the Agent Teams list: every current team of the project, each as its own
 // tree (its lead, then its members), stacked in the project's one node graph. Pure, so it can be
 // unit tested; the list draws it with `NodeGraph`.
-import type { TeamRecord } from "../../shared/team/model";
+import type { TeamMember, TeamRecord, TeamSession } from "../../shared/team/model";
 import type { AutoAgent, AutoTeam } from "./auto-team-logic";
 import { teamGraph, teamMapItems, teamRoleColorSlots } from "./dashboard-logic";
 import { roleColorSlots } from "./team-map-logic";
@@ -40,12 +40,19 @@ export function projectMapItems(
   colors: readonly string[],
   words: ProjectMapWords,
   sessions: readonly { session: AutoAgent; name: string }[] = [],
+  /** Running built-in subagents of a team's live session (its lead or a member), like the team's own map. */
+  teamSubagents: (team: TeamRecord, session: TeamSession | TeamMember) => number = () => 0,
 ): ProjectMapItem[] {
   const items: ProjectMapItem[] = [];
   for (const { team, name } of teams) {
     const slots = teamRoleColorSlots(team);
     const owner: ProjectMapTeam = { kind: "team", id: team.id };
-    for (const item of teamMapItems(team, teamGraph(team))) {
+    const model = teamGraph(team);
+    const live = new Map(model.nodes.flatMap(node => node.kind === "session" && !node.historical ? [[node.id, node.entry.session] as const] : []));
+    for (const item of teamMapItems(team, model, id => {
+      const session = live.get(id);
+      return session ? teamSubagents(team, session) : 0;
+    })) {
       const slot = item.kind === "leader" ? undefined : item.role ? slots.get(item.role.id) : undefined;
       items.push({
         ...item,

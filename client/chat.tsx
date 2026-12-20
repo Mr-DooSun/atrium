@@ -678,7 +678,7 @@ function ChatRow({
       {foldable && !folded ? (
         // One level in from the chat's provider mark (at 30); General draws no tree lines or lanes.
         <SubagentRows solo={solo} summary={subagents} parent={reference} placement={{ indent: 30 + 24, guides: [], laneColor: null }} p={p}
-          onOpenParent={showPanes ? undefined : () => view.navigation.openAgent(reference)} />
+          onOpenParent={() => view.navigation.openAgent(reference)} />
       ) : null}
     </>
   );
