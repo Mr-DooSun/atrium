@@ -139,7 +139,7 @@ export function HideProjectModal({
  * At the bottom of the sidebar: how many projects are hidden, unfolding to each with "Show
  * again". Hidden projects can be on any host; with more than one host, each row names its host.
  */
-export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]; p: Palette }) {
+export function HiddenProjects({ hidden, compact = false, p }: { hidden: readonly HiddenProject[]; compact?: boolean; p: Palette }) {
   const { t } = useTranslation(sidebarText);
   const hosts = useHosts();
   const [open, setOpen] = useState(false);
@@ -153,17 +153,17 @@ export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]
         accessibilityLabel={t("hiddenProjects", { n: hidden.length })}
         onPress={() => setOpen((v) => !v)}
         style={({ pressed }) => ({
-          minHeight: TOUCH_TARGET,
-          padding: SPACE.md,
-          borderRadius: RADIUS.md,
+          minHeight: compact ? TOUCH_TARGET : 34,
+          paddingHorizontal: SPACE.sm,
+          borderRadius: RADIUS.sm,
           flexDirection: "row",
           alignItems: "center",
-          gap: SPACE.md,
+          gap: SPACE.sm,
           backgroundColor: pressed ? p.pressed : "transparent",
         })}
       >
-        <Icon name="FolderPlus" size={16} color={p.foreground} />
-        <Text numberOfLines={1} style={{ ...TYPE.body, flex: 1, color: p.foreground, textAlign: "left" }}>
+        <Icon name="FolderPlus" size={15} color={p.foreground} />
+        <Text numberOfLines={1} style={{ ...TYPE.control, fontWeight: "400", flex: 1, color: p.foreground, textAlign: "left" }}>
           {t("addProjects")}
         </Text>
         <View style={{ minWidth: 20, paddingHorizontal: SPACE.xs + 2, paddingVertical: 1, borderRadius: RADIUS.sm, backgroundColor: p.hover, alignItems: "center" }}>
@@ -208,7 +208,7 @@ function HiddenProjectRow({ entry, host, p }: { entry: HiddenProject; host: stri
       .finally(() => setPending(false));
   };
   return (
-    <View style={{ minHeight: ROW.minHeight, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: SPACE.md + 16 + SPACE.md, paddingRight: SPACE.xs }}>
+    <View style={{ minHeight: ROW.minHeight, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: SPACE.sm + 15 + SPACE.sm, paddingRight: SPACE.xs }}>
       {/* Panes of a hidden project still show its tile, so the list shows it too and a pane can be
           traced back here. A project gone from its host has no root folder and so no color; the
           spacer keeps its name in line with the others. */}

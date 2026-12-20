@@ -874,12 +874,13 @@ test("another host's ready team records shape its rows, and its team opens throu
 
 test("list options contains the current bulk fold action and keeps preferences available without parent rows", () => {
   const { react, mount } = createReact();
-  const Modal = Object.assign(() => null, { Content: "Content" });
   const { ListOptions } = loadClient("client/nested-sidebar.tsx", ["ListOptions"], {
     react,
     modules: {
+      "react-native": new Proxy({ useWindowDimensions: () => ({ width: 800, height: 600 }) } as Record<string, unknown>, {
+        get: (target, key) => key === "__esModule" ? true : typeof key === "string" ? (target[key] ?? key) : undefined,
+      }),
       "@getpaseo/plugin/client": stubModule({ useTranslation: () => ({ t: (key: string) => key }) }),
-      "@getpaseo/plugin/client/ui": stubModule({ Modal }),
       "./dev-label": { devLabel: "Atrium Dev" },
     },
   });
@@ -889,15 +890,18 @@ test("list options contains the current bulk fold action and keeps preferences a
     onFoldAll: () => calls.push("fold"), onSetDefault: (next: boolean) => calls.push(next),
   };
   const view = mount(ListOptions, props);
-  const menu = () => findAll(view.tree(), el => el.type === Modal)[0];
+  // The ⋯ button opens a small anchored popup (a transparent native modal), not a centered dialog.
+  const popup = () => findAll(view.tree(), el => el.type === "Modal")[0];
+  const menu = () => popup();
   const open = () => findAll(view.tree(), el => el.props.accessibilityLabel === "listOptions")[0].props.onPress();
   const item = (name: string) => findAll(menu(), el => el.props.accessibilityLabel === name)[0];
   for (const anyOpen of [true, false]) {
     view.update({ ...props, anyOpen });
     open();
-    assert.equal(menu().props.open, true);
+    assert.equal(popup()?.props.transparent, true);
+    assert.equal(findAll(popup(), el => el.props.accessibilityRole === "menu").length, 1);
     item(anyOpen ? "collapseAll" : "expandAll").props.onPress();
-    assert.equal(menu().props.open, false);
+    assert.equal(popup(), undefined);
   }
   view.update({ ...props, hasRows: false });
   open();
@@ -907,7 +911,7 @@ test("list options contains the current bulk fold action and keeps preferences a
   item("collapseParentsByDefault").props.onPress();
   assert.deepEqual(calls, ["fold", "fold", true]);
   // A setting flips in place; only actions close the menu.
-  assert.equal(menu().props.open, true);
+  assert.notEqual(popup(), undefined);
   assert.equal(findAll(menu(), el => typeName(el) === "MenuSwitch")[0].props.on, false);
 });
 
