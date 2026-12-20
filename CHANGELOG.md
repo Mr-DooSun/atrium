@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- The listing's overview now describes subagent rows as they work since 0.43.0: a "Subagent" tag, opening the parent's chat, and the subagent count beside team map nodes. It no longer mentions the removed read-only panel.
+
 ## [0.43.0] - 2026-12-21
 
 ### Changed
