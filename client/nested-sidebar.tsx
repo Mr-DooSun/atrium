@@ -46,6 +46,7 @@ import { RenameModal, renameFallback, useRename, useProjectRename } from "./rena
 import { DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession } from "./delete-logic";
 import { useOwnHost } from "./own-host";
+import { isArchiving, useArchiving } from "./archiving-store";
 import { useSidebarDirectory } from "./sidebar-directory";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
@@ -537,10 +538,17 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
 
   const projectTeamCreations = useMemo(() => indexProjectTeamCreations(teamRecords), [teamRecords]);
 
+  const archiving = useArchiving();
   const hideTeamRow = useMemo(() => {
     const hidden = excludedTeamRows(teamRecords, teamViews, teamClaims);
-    return (node: TreeNode) => hidden(node, agentRefs, workspaceRefs);
-  }, [teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs]);
+    // Rows the user just archived go at once; the host takes seconds to finish (archiving-store).
+    const leaving = (node: TreeNode) => {
+      if (!archiving.size) return false;
+      const agent = agentRefs.get(node.kind === "agent" ? node.key : node.agentKey ?? "");
+      return !!agent && isArchiving(archiving, agent.hostId, agent.id);
+    };
+    return (node: TreeNode) => leaving(node) || hidden(node, agentRefs, workspaceRefs);
+  }, [teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs, archiving]);
   const openTeam = useCallback((team: TeamRecord) => {
     if (ownHost !== null && team.hostId === ownHost) return () => openManagedTeam(team);
     if (!teamHosts.some(host => host.hostId === team.hostId && host.status === "ready")) return undefined;
@@ -1918,10 +1926,12 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   const [menu, setMenu] = useState<PopupAnchor | null>(null);
   const archive = useArchive({ kind: "team", ref: { hostId: team.hostId, id: team.id }, emptied: NO_EMPTIED }, null, ctx.view.navigation.openProject);
   const { t: tt } = useTranslation(teamText);
+  const archiving = useArchiving();
   // Closing a team goes through its own host's daemon; this sidebar's RPCs reach only its own.
   const canArchive = ctx.managedHost(team.hostId) && !["closed", "cancelled"].includes(team.status);
   const manage = ctx.openTeam(team);
 
+  if (isArchiving(archiving, team.hostId, team.id)) return null;
   if (leader) return (
     <TeamTreeContext.Provider value={key}>
       <Node node={leader} group={key + ":leader"} depth={0} place={null} trail={{ continues: [], last }}

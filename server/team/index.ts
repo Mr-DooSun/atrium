@@ -108,8 +108,13 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       const team = await finalizeTeamClosure(options);
       if (team.status !== "closed") return team;
       // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
-      // listing them. A failed sweep leaves them for the team directory's cleanup.
-      try { return await cleanMergedWorktrees(options) ?? team; } catch { return team; }
+      // listing them. Paseo takes seconds to archive each worktree, and the team is already
+      // closed, so the reply does not wait: the cleanup queues behind this operation under the
+      // same team lock and the record stream reports the deleted worktrees. `context.paseo` is
+      // the plugin process's API, not a per-request one, so it stays usable after the reply.
+      // A failed sweep leaves them for the team directory's cleanup.
+      void serializeTeamOperation(hostId, teamId, () => cleanMergedWorktrees(options)).catch(() => {});
+      return team;
     },
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
     confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),

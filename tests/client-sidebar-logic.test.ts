@@ -733,6 +733,7 @@ test("the sidebar host selector scopes project trees, session groups and General
         setRowsCollapsed: save,
       }),
       "./own-host": { useOwnHost: () => "a" },
+      "./archiving-store": { useArchiving: () => new Set(), isArchiving: () => false },
       "./sidebar-directory": { useSidebarDirectory: directory },
       "./team/host-routes": stubModule({ useTeamHosts: () => [] }),
       "./look": stubModule({ palette: () => ({}) }),
@@ -871,6 +872,7 @@ test("another host's ready team records shape its rows, and its team opens throu
       }),
       "./collapsed-store": stubModule({ useCollapsed: () => [new Set(), () => {}], useExpanded: () => new Set() }),
       "./own-host": { useOwnHost: () => "a" },
+      "./archiving-store": { useArchiving: () => new Set(), isArchiving: () => false },
       "./sidebar-directory": { useSidebarDirectory: () => ({ hasAgent: () => true, hasWorkspace: () => true }) },
       "./team/host-routes": stubModule({
         useTeamHosts: () => teamHosts,
