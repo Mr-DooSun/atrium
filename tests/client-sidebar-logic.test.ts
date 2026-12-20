@@ -906,6 +906,9 @@ test("list options contains the current bulk fold action and keeps preferences a
   assert.equal(findAll(menu(), el => typeName(el) === "HiddenProjects").length, 1);
   item("collapseParentsByDefault").props.onPress();
   assert.deepEqual(calls, ["fold", "fold", true]);
+  // A setting flips in place; only actions close the menu.
+  assert.equal(menu().props.open, true);
+  assert.equal(findAll(menu(), el => typeName(el) === "MenuSwitch")[0].props.on, false);
 });
 
 test("host selector radios distinguish identical labels and use server IDs", () => {

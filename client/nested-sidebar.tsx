@@ -22,7 +22,7 @@ import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
-import { RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
 import { ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -1461,16 +1461,15 @@ function ListOptions({
             accessibilityLabel={t("collapseParentsByDefault")}
             accessibilityState={{ checked: foldByDefault, disabled: !canSetDefault }}
             disabled={!canSetDefault}
-            onPress={() => {
-              setMenu(false);
-              onSetDefault(!foldByDefault);
-            }}
-            style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : 0.4 })}
+            // A setting, not an action: the menu stays open so the switch is seen to flip.
+            onPress={() => onSetDefault(!foldByDefault)}
+            style={(state) => ({ ...itemStyle(state), opacity: canSetDefault ? 1 : DISABLED_OPACITY })}
           >
-            <Icon name="SlidersHorizontal" size={16} color={p.foreground} />
+            <Icon name="FoldVertical" size={16} color={p.foreground} />
             <Text numberOfLines={2} style={{ ...TYPE.body, flex: 1, color: p.foreground }}>{t("collapseParentsByDefault")}</Text>
-            {foldByDefault ? <Icon name="Check" size={16} color={p.foreground} /> : null}
+            <MenuSwitch on={foldByDefault} p={p} />
           </Pressable>
+          <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.md }} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t("auditOpen")}
@@ -1488,6 +1487,20 @@ function ListOptions({
       </Modal>
       <ArchiveAuditModal open={audit} onClose={() => setAudit(false)} p={p} />
     </>
+  );
+}
+
+/** A small on/off pill for a setting row in a menu; the row itself is the pressable control. */
+function MenuSwitch({ on, p }: { on: boolean; p: Palette }) {
+  return (
+    <View style={{
+      width: 30, height: 18, borderRadius: 9, padding: 2,
+      backgroundColor: on ? p.running : p.guide,
+      alignItems: on ? "flex-end" : "flex-start",
+      justifyContent: "center",
+    }}>
+      <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: "#fff" }} />
+    </View>
   );
 }
 

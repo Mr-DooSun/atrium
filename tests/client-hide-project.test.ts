@@ -214,7 +214,10 @@ describe("useHideProject and the hidden list", () => {
       const { mod, mount } = load(["HiddenProjects"]);
       assert.equal(mount(() => mod.HiddenProjects({ hidden: [], p: {} }), undefined).tree(), null);
       const closed = mount(() => mod.HiddenProjects({ hidden: hiddenOf(["srv_a", "1"], ["srv_b", "1"]), p: {} }), undefined);
-      assert.match(textOf(closed.tree()), /hiddenProjects:\{"n":2\}/);
+      const toggle = findAll(closed.tree(), (el) => typeName(el) === "Pressable")[0];
+      assert.equal(toggle.props.accessibilityLabel, 'hiddenProjects:{"n":2}');
+      assert.match(textOf(closed.tree()), /addProjects/);
+      assert.match(textOf(closed.tree()), /2/);
       assert.equal(findAll(closed.tree(), (el) => typeName(el) === "HiddenProjectRow").length, 0);
     });
 
