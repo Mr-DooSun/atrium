@@ -477,44 +477,77 @@ test("starting the first General chat opens the selected remote host's project",
   assert.deepEqual(calls, [["studio", "~/.paseo-chat"], remote]);
 });
 
-test("an empty host header offers a chat on that host only and disables it offline", () => {
+test("a host card folds the whole host, counts its running sessions and has a menu for that host only", () => {
   const { react, mount } = createReact();
   const calls: string[] = [];
+  const folds: [string[], boolean][] = [];
+  const toggles: string[] = [];
+  const only: boolean[] = [];
   const host = { serverId: "studio", label: "Mac Studio", status: "online" };
-  const { HostHeader } = loadClient<Any>("client/nested-sidebar.tsx", ["HostHeader"], {
+  const agents = [
+    { ref: { key: "a1", hostId: "studio" }, status: "running", background: false },
+    { ref: { key: "a2", hostId: "studio" }, status: "idle", background: false },
+    { ref: { key: "a3", hostId: "mini" }, status: "running", background: false },
+  ];
+  const { HostCard } = loadClient<Any>("client/nested-sidebar.tsx", ["HostCard"], {
     react,
     modules: {
       "./sidebar-visibility": sidebarVisibility,
+      "./popup-menu": popupStub(react as Any),
+      "./team/count-ring": { CountRing: "CountRing" },
+      "../shared/project-order": projectOrder,
+      "./marks": stubModule({ isAgentTurnActive: (status: string) => status === "running", HostAttentionMarks: "HostAttentionMarks" }),
+      "./collapsed-store": { setRowsCollapsed: (keys: string[], folded: boolean) => folds.push([keys, folded]), setRowCollapsed() {}, useCollapsed: () => [new Set(), () => {}], useExpanded: () => new Set() },
       "@getpaseo/plugin/client": {
         useHosts: () => [host],
-        useTranslation: () => ({ t: (key: string) => key }),
-      },
-      "./look": { ROW: { minHeight: 36 } },
-      "./tokens": {
-        RADIUS: { md: 8 }, SPACE: { sm: 8, md: 12 },
-        TYPE: { meta: { fontSize: 12 }, control: { fontSize: 13 } }, TOUCH_TARGET: 44,
+        useAgents: (query: { where(a: unknown): boolean }) => agents.filter(query.where),
+        useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key} ${Object.values(params).join(",")}` : key }),
       },
     },
   });
+  const ctx = (collapsed: string[] = []) => ({
+    p: {}, reordering: false, compact: false, guard: (fn: () => void) => fn,
+    collapsed: new Set(collapsed), toggle: (key: string) => toggles.push(key),
+    agentRefs: new Map(agents.map((a) => [a.ref.key, a.ref])),
+  });
   const props = {
-    hostId: "studio", first: false, empty: true,
+    hostId: "studio", empty: true, projectKeys: [] as string[], attention: undefined, only: false,
+    onOnly: (next: boolean) => only.push(next),
     launcher: { startingHost: null, start: async (id: string) => calls.push(id) },
-    ctx: { p: {}, reordering: false, guard: (fn: () => void) => fn },
+    children: "rows", ctx: ctx(),
   };
-  const view = mount(HostHeader, props);
-  const button = () => findAll(view.tree(), (el) => el.props.accessibilityLabel === "startChat · Mac Studio");
-  const header = () => findAll(view.tree(), (el) => el.props.accessibilityRole === "header")[0];
-  assert.equal(button().length, 1);
-  assert.equal(header().props.style.marginBottom, 12);
-  assert.equal(button()[0].props.style({ pressed: false }).marginHorizontal, 8);
-  button()[0].props.onPress();
+  const view = mount(HostCard, props);
+  const byLabel = (label: string) => findAll(view.tree(), (el) => el.props.accessibilityLabel === label);
+  // An empty host offers a chat on that host only.
+  byLabel("startChat · Mac Studio")[0].props.onPress();
   assert.deepEqual(calls, ["studio"]);
+  // Running sessions of this host only, shown on the header.
+  assert.equal(findAll(view.tree(), (el) => el.props.testID === "host-running")[0].props.count, 1);
+  // The header folds the host under its own key; folded, its rows are not drawn.
+  byLabel("Mac Studio")[0].props.onPress();
+  assert.deepEqual(toggles, ["host:studio"]);
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx(["host:studio"]) });
+  assert.equal(byLabel("hostFolded Mac Studio").length, 1);
+  assert.equal(textOf(view.tree()).includes("rows"), false);
+  assert.equal(byLabel("hostProjects 2").length, 1);
+  // The menu: fold this host's projects, then show only this host.
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx() });
+  assert.equal(textOf(view.tree()).includes("rows"), true);
+  byLabel("hostMenu Mac Studio")[0].props.onPress();
+  byLabel("hostFoldProjects")[0].props.onPress();
+  assert.deepEqual(plain(folds), [[["p1", "p2"], true]]);
+  byLabel("hostMenu Mac Studio")[0].props.onPress();
+  byLabel("hostOnly")[0].props.onPress();
+  assert.deepEqual(only, [true]);
+  // Folded projects open again, together with the host itself.
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx(["p1", "p2"]) });
+  byLabel("hostMenu Mac Studio")[0].props.onPress();
+  byLabel("hostUnfoldProjects")[0].props.onPress();
+  assert.deepEqual(plain(folds[1]), [["p1", "p2", "host:studio"], false]);
+  // Offline: no new chat.
   host.status = "offline";
-  view.update(props);
-  assert.equal(button()[0].props.disabled, true);
-  view.update({ ...props, empty: false });
-  assert.equal(button().length, 0);
-  assert.equal(header().props.style.marginBottom, 12);
+  view.update({ ...props, ctx: ctx() });
+  assert.equal(byLabel("startChat · Mac Studio")[0].props.disabled, true);
 });
 
 test("General saves the chat limit and applies it to each host after its own filter", async () => {

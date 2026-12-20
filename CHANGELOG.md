@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
+- With several hosts, each host's projects sit in their own card. Its header folds the whole host (remembered on this device), shows how many sessions are running or waiting there even while folded, and has a ⋯ menu to start a chat on that host, fold or expand its projects, or show only that host.
 - When a team's AI profiles cannot be loaded, Create team now shows the host's reason under "No AI profiles are currently available" instead of only the empty list.
 - General shows its first chats and a "Show more" for each host, on desktop as well as phones, so one busy host no longer hides another host's chats. The chat limit setting now counts per host.
 - General has its own host filter, separate from the project list's, and starts new chats on the host it shows.

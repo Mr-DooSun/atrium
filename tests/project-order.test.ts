@@ -196,3 +196,19 @@ test("an empty second host adds a header without rebuilding project groups or th
   assert.equal(after.project.group, group);
   assert.equal(after.project.blocks[0].roots[0].children[0].key, "child-agent");
 });
+
+test("host sections put each host's projects under its own header, and a single host has none", async () => {
+  const { sidebarHostSections, sidebarProjectRows, hostFoldKey } = await import("../shared/project-order.ts");
+  const hostOf = (key: string) => key.split("/")[0]!;
+  const rows = sidebarProjectRows(["mini/a", "studio/b", "mini/c"], hostOf, ["mini", "studio", "mbp"]);
+  assert.deepEqual(sidebarHostSections(rows), [
+    { hostId: "mini", empty: false, projects: ["mini/a", "mini/c"] },
+    { hostId: "studio", empty: false, projects: ["studio/b"] },
+    { hostId: "mbp", empty: true, projects: [] },
+  ]);
+  assert.deepEqual(sidebarHostSections(sidebarProjectRows(["mini/a"], hostOf, ["mini"])), [
+    { hostId: null, empty: false, projects: ["mini/a"] },
+  ]);
+  assert.deepEqual(sidebarHostSections([]), []);
+  assert.equal(hostFoldKey("srv_1"), "host:srv_1");
+});
