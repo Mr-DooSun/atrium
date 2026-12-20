@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-21
+
 ### Fixed
 
 - The listing's overview now describes subagent rows as they work since 0.43.0: a "Subagent" tag, opening the parent's chat, and the subagent count beside team map nodes. It no longer mentions the removed read-only panel.
@@ -705,7 +707,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.43.1...HEAD
+[0.43.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.1
 [0.43.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.0
 [0.42.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.42.1
 [0.42.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.42.0
