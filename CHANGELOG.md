@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-20
+
 ### Changed
 
 - With several hosts, each host's projects sit in their own card. Its header folds the whole host (remembered on this device), shows how many sessions are running or waiting there even while folded, and has a ⋯ menu to start a chat on that host, fold or expand its projects, or show only that host.
@@ -675,7 +677,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.42.0
 [0.41.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.41.0
 [0.40.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.40.0
 [0.39.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.39.0
