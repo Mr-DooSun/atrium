@@ -49,7 +49,6 @@ let chatHostSelection: string | null = null;
 
 /** The General section's key in the folded set; never a ref key. */
 const GENERAL_KEY = "atrium:general";
-const CHAT_LIMITS = Array.from({ length: MAX_CHAT_LIMIT }, (_, index) => index + 1);
 
 /** The chat folder's absolute path on the daemon, created on first use. */
 export function useChatDir(): string | null {
@@ -270,7 +269,31 @@ export function ChatSection({
       if (!(await settings.save({ visibleChats }, settings.revision))) return;
       resetExpansion();
     }
-    setLimitOpen(false);
+  };
+
+  const stepButton = (icon: "Minus" | "Plus", label: string, next: number, atEnd: boolean) => {
+    const disabled = atEnd || settings.status !== "ready" || settings.saving;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        hitSlop={4}
+        onPress={() => void selectLimit(next)}
+        style={({ pressed }) => ({
+          width: 28,
+          height: 28,
+          borderRadius: 6,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: pressed ? p.pressed : "transparent",
+          opacity: atEnd ? 0.35 : 1,
+        })}
+      >
+        <Icon name={icon} size={14} color={p.foreground} />
+      </Pressable>
+    );
   };
 
   const moreButton = (remaining: number, isExpanded: boolean, onPress: () => void, host?: string) => (
@@ -386,34 +409,27 @@ export function ChatSection({
         </Pressable>
       </View>
       {limitOpen ? (
-        <View style={{ padding: 8, marginBottom: 4, gap: 8, borderRadius: 8, borderWidth: 1, borderColor: p.guide }}>
-          <Text style={{ color: p.muted, fontSize: 12 }}>{t("visibleChats")}</Text>
-          {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} /> : null}
-          {settings.status === "ready" ? (
-            <View accessibilityRole="radiogroup" accessibilityLabel={t("visibleChats")} style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-              {CHAT_LIMITS.map((value) => (
-                <Pressable
-                  key={value}
-                  accessibilityRole="radio"
-                  aria-checked={value === limit}
-                  disabled={settings.saving}
-                  onPress={() => selectLimit(value)}
-                  style={({ pressed }) => ({
-                    minWidth: 36,
-                    minHeight: 36,
-                    borderRadius: 6,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: pressed ? p.pressed : value === limit ? p.selected : "transparent",
-                  })}
+        // One line, so the setting never crowds out the chats in a panel this short.
+        <View style={{ marginBottom: 4, paddingLeft: 12, paddingRight: 4, paddingVertical: 2, borderRadius: 8, borderWidth: 1, borderColor: p.guide }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.muted, fontSize: 12 }}>{t("visibleChats")}</Text>
+            {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} /> : null}
+            {settings.status === "ready" ? (
+              <>
+                {stepButton("Minus", t("fewerChats"), limit - 1, limit <= 1)}
+                <Text
+                  accessibilityLabel={t("visibleChats")}
+                  accessibilityLiveRegion="polite"
+                  style={{ minWidth: 20, textAlign: "center", color: p.foreground, fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] }}
                 >
-                  <Text style={{ color: value === limit ? p.foreground : p.muted, fontSize: 13 }}>{value}</Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
+                  {limit}
+                </Text>
+                {stepButton("Plus", t("moreChats"), limit + 1, limit >= MAX_CHAT_LIMIT)}
+              </>
+            ) : null}
+          </View>
           {settings.status === "error" || settings.status === "invalid" || settings.saveError ? (
-            <Text accessibilityRole="alert" style={{ color: p.foreground, fontSize: 12 }}>
+            <Text accessibilityRole="alert" style={{ color: p.foreground, fontSize: 12, paddingBottom: 4 }}>
               {settings.status === "error" || settings.status === "invalid" ? settings.error : settings.saveError}
             </Text>
           ) : null}
