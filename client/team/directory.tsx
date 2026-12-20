@@ -29,6 +29,10 @@ import { TeamBackgroundWorkCount } from "./background-work";
 import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useDirectoryAutoTeams } from "./use-auto-teams";
+import { useSubagentMap } from "../subagent-feed";
+import { runningSubagentCount } from "../subagent-rows-logic";
+import { sidebarSettings } from "../../shared/sidebar/settings";
+import { sidebarFeatures } from "../../shared/sidebar/settings-logic";
 import { providerCounts, ProviderStack } from "./map-look";
 
 const categories = ["all", "ended"] as const;
@@ -120,7 +124,11 @@ function Directory(props: PluginScreenProps) {
   const [autoId, setAutoId] = useState<string | null>(null);
   // Core chats remain accessible even when this installation cannot verify the host's Atrium RPCs.
   const online = new Set(scoped.filter(host => host.status !== "offline").map(host => host.hostId));
-  const { agents, teams } = useDirectoryAutoTeams([...online], props.host.id);
+  // This screen's own feed of the own host's subagents: on a phone the sidebar that holds one is not
+  // mounted while the list is open. Other hosts come from their own Atrium's stream.
+  const { showSubagents } = sidebarFeatures(useSettings(sidebarSettings));
+  const { feed: subagentFeed } = useSubagentMap(showSubagents ? props.host.id : null);
+  const { agents, teams, subagents } = useDirectoryAutoTeams([...online], props.host.id);
   const represented = new Set<string>();
   for (const { hostId, records } of ready) for (const team of records) {
     if (team.hostId !== hostId) continue;
@@ -290,7 +298,8 @@ function Directory(props: PluginScreenProps) {
       mapped.flatMap(row => row.team ? [{ team: row.team, name: row.name }] : []),
       mapped.flatMap(row => row.auto ? [{ auto: row.auto, name: row.name }] : []),
       mapColors, mapWords,
-      mapped.flatMap(row => row.session ? [{ session: row.session, name: row.name }] : []));
+      mapped.flatMap(row => row.session ? [{ session: row.session, name: row.name }] : []),
+      (team, session) => session.agentId ? runningSubagentCount(subagents({ id: session.agentId, hostId: team.hostId })) : 0);
   }
   const renderRow = (row: typeof rows[number]) => {
       const { hostId, team, auto, id, name, project, ended, activity } = row;
@@ -481,6 +490,7 @@ function Directory(props: PluginScreenProps) {
   };
   const canCreate = !!target && targetReady && !!projectOf(target.hostId, projectId) && visibleProjects.some(option => option.id === projectId);
   return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: 920, width: "100%", alignSelf: "center" }}>
+    {subagentFeed}
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
         <Text accessibilityRole="header" style={{ color: p.foreground, ...(compact ? TYPE.title : TYPE.display) }}>{t("agentTeam")}</Text>

@@ -16,6 +16,8 @@ import * as managementLogic from "../client/team/management-logic";
 import * as chatFolder from "../shared/chat/folder";
 import * as autoLogic from "../client/team/auto-team-logic";
 import * as directoryLogic from "../client/team/directory-logic";
+import * as sidebarSettingsLogic from "../shared/sidebar/settings-logic";
+import * as subagentRowsLogic from "../client/subagent-rows-logic";
 
 const directoryView = { current: "list" as "list" | "map" };
 const ai = { providerId: "profile", modelId: "model", thinkingOptionId: null, modeId: null };
@@ -78,11 +80,12 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
       "../../shared/team/view": view, "../../shared/team/model": model,
       "./dashboard-logic": dashboardLogic, "./activity-indicator": { LiveDot: "LiveDot", TeamGeneratingIndicator: "TeamGeneratingIndicator", useMotionAllowed: () => motionAllowed },
       "./management-logic": managementLogic, "../../shared/chat/folder": chatFolder,
-      "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map() },
+      "./auto-team-logic": autoLogic, "../subagent-feed": { useExistingSubagents: () => new Map(), useSubagentMap: () => ({ map: new Map(), feed: null }) },
+      "../../shared/sidebar/settings-logic": sidebarSettingsLogic, "../subagent-rows-logic": subagentRowsLogic,
       // The shared hook, read from the same live sessions the list would have read itself.
       "./use-auto-teams": { useDirectoryAutoTeams: (hostIds: string[], hostId: string) => {
         const snapshots = agents.filter(agent => hostIds.includes(agent.hostId)).map(agent => autoLogic.autoAgentSnapshot(agent)).filter(agent => agent !== null);
-        return { agents: snapshots, teams: autoLogic.detectAutoTeams(snapshots, new Map(), hostId) };
+        return { agents: snapshots, teams: autoLogic.detectAutoTeams(snapshots, new Map(), hostId), subagents: () => null };
       } },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status,
       "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },

@@ -2227,7 +2227,7 @@ function Node({
           childRowsBelow={visibleChildren.length > 0}
           summary={subagents}
           parent={parentRef}
-          onOpenParent={ctx.showPanes ? undefined : () => ctx.view.navigation.openAgent(parentRef)}
+          onOpenParent={() => ctx.view.navigation.openAgent(parentRef)}
           placement={{
             // One level in, like a child row.
             indent: slotX(depth + 1),

@@ -4,11 +4,12 @@ import { useAgents } from "@getpaseo/plugin/client";
 import { useHostAttentionStates } from "../host-attention-feed";
 import { useRemoteSubagents } from "./directory-subagents";
 import { useExistingSubagents } from "../subagent-feed";
+import { subagentLookup, type SubagentLookup } from "../subagent-rows-logic";
 import { autoAgentSnapshot, autoWorkCandidates, detectAutoTeams, type AutoAgent, type AutoTeam } from "./auto-team-logic";
 import { useShownBackgroundCounts } from "./background-work";
 
 /** Core sessions are host-scoped. The sidebar's existing subagent stream only covers this installation. */
-export function useDirectoryAutoTeams(hostIds: readonly string[], ownHostId: string): { agents: AutoAgent[]; teams: AutoTeam[] } {
+export function useDirectoryAutoTeams(hostIds: readonly string[], ownHostId: string): { agents: AutoAgent[]; teams: AutoTeam[]; subagents: SubagentLookup } {
   const summaries = useExistingSubagents(ownHostId);
   const remote = useRemoteSubagents(hostIds, ownHostId);
   const groups = useAgents({
@@ -33,5 +34,5 @@ export function useDirectoryAutoTeams(hostIds: readonly string[], ownHostId: str
   const teams = hostIds.flatMap(id => detectAutoTeams(
     agents.filter(agent => agent.hostId === id), id === ownHostId ? summaries : remote(id), id, work,
   ));
-  return { agents, teams };
+  return { agents, teams, subagents: subagentLookup(summaries, ownHostId, remote) };
 }

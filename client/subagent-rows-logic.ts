@@ -111,6 +111,22 @@ export function subagentRowText(row: Pick<SubagentRow, "label" | "type">): strin
   return text.length > SUBAGENT_TEXT_MAX ? `${text.slice(0, SUBAGENT_TEXT_MAX - 1)}…` : text;
 }
 
+/** Claude's catch-all subagent type: it says nothing beyond "subagent", which the row's tag already says. */
+const GENERIC_SUBAGENT_TYPES = new Set(["general-purpose"]);
+
+/**
+ * What a row shows next to its "Subagent" tag: the row text without a generic type in front
+ * ("general-purpose · find the parser" reads "find the parser"). A telling type stays ("Explore ·
+ * find the parser"). A label that is only the generic type keeps it, so the row is never empty.
+ */
+export function subagentRowShown(row: Pick<SubagentRow, "label" | "type">): string {
+  const text = subagentRowText(row);
+  const type = row.type?.trim();
+  if (!type || !GENERIC_SUBAGENT_TYPES.has(type)) return text;
+  const prefix = `${type} · `;
+  return text.startsWith(prefix) && text.length > prefix.length ? text.slice(prefix.length) : text;
+}
+
 /** The chat row a subagent's tool call becomes in the parent's timeline. */
 export function subagentChatRowId(callId: string): string {
   return `tool:${callId}`;

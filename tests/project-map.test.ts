@@ -57,6 +57,17 @@ test("a pressed node opens its own team; roles keep their team's color", () => {
   assert.deepEqual(projectMapItems([], [], [], words), []);
 });
 
+test("a team's lead and members carry their running built-in subagents, like the team's own map", () => {
+  const seen: string[] = [];
+  const items = projectMapItems([{ team: team("alpha", [member("a"), member("b")]), name: "Alpha" }], [], ["red"], words, [],
+    (record, s) => { seen.push(record.id + ":" + s.agentId); return s.agentId === "agent-lead" ? 2 : s.agentId === "agent-b" ? 1 : 0; });
+  assert.equal(items.find(item => item.parentId === null)!.subagents, 2, "the lead's own subagents show beside it");
+  assert.deepEqual(items.filter(item => item.parentId !== null).map(item => item.subagents).sort(), [0, 1]);
+  assert.ok(seen.every(entry => entry.startsWith("alpha:")));
+  // Without a counter nothing changes.
+  assert.ok(projectMapItems([{ team: team("alpha", [member("a")]), name: "Alpha" }], [], ["red"], words).every(item => !item.subagents));
+});
+
 test("nodes carry their provider, and a project counts its live sessions per provider family", () => {
   const withProvider = (id: string) => ({ ...auto(id), leader: { ...auto(id).leader, provider: "claude-pb1" } as AutoSession });
   const items = projectMapItems([{ team: team("alpha", [member("a")]), name: "Alpha" }], [{ auto: withProvider("auto-1"), name: "Auto" }], ["red"], words);
