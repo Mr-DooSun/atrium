@@ -575,23 +575,24 @@ test("General saves the chat limit and applies it to each host after its own fil
   assert.equal(limitPopup().props.open, false);
   limitButton.props.onPress();
   assert.equal(limitPopup().props.open, true, "the gear opens a small popup under it");
-  assert.ok(findAll(limitPopup(), (el) => el.props.accessibilityLabel === "fewerChats").length, "the stepper lives in that popup");
-  const step = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === label && el.props.accessibilityRole === "button")[0];
-  assert.equal(findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "radio").length, 0, "one stepper line, not a grid of numbers");
-  step("fewerChats").props.onPress();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(values.visibleChats, 2);
-  assert.deepEqual(shown(), [0, 2, 1, 3], "a new limit folds every host back to it");
-  assert.ok(step("fewerChats"), "the stepper stays open for another step");
-  step("fewerChats").props.onPress();
+  // Like the ⋯ menu: one row per limit, the saved one checked; picking one saves it and closes.
+  const choice = (n: number) => findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === `chatCount ${n}`)[0];
+  assert.deepEqual(findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio").map((el) => el.props.accessibilityLabel),
+    ["chatCount 1", "chatCount 3", "chatCount 5", "chatCount 10"]);
+  assert.equal(choice(3).props.accessibilityState.checked, true);
+  choice(1).props.onPress();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(values.visibleChats, 1);
-  assert.equal(step("fewerChats").props.disabled, true, "one is the floor");
-  step("moreChats").props.onPress();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(values.visibleChats, 2);
+  assert.equal(limitPopup().props.open, false, "a pick closes the popup");
+  assert.deepEqual(shown(), [0, 1], "a new limit folds every host back to it");
   limitButton.props.onPress();
+  assert.equal(choice(1).props.accessibilityState.checked, true);
+  // A limit saved before this list existed still shows, checked, among the choices.
+  values = { ...values, visibleChats: 2 };
   sidebar.update({ ...props, view: { layout: { compact: true, platform: "ios" } } });
+  assert.deepEqual(findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio").map((el) => [el.props.accessibilityLabel, el.props.accessibilityState.checked]),
+    [["chatCount 1", false], ["chatCount 2", true], ["chatCount 3", false], ["chatCount 5", false], ["chatCount 10", false]]);
+  limitPopup().props.onClose();
   assert.deepEqual(shown(), [0, 2, 1, 3]);
   assert.equal(sidebar.tree().props.style.paddingBottom, 8, "the General panel only adds its own padding");
   const [chatList] = findAll(sidebar.tree(), (el) => typeName(el) === "ScrollView");
