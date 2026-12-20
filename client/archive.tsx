@@ -6,6 +6,7 @@ import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { refreshSidebarDirectory } from "./sidebar-directory";
+import { hideArchiving } from "./archiving-store";
 import { useOwnHost } from "./own-host";
 import { archiveDescendants, checkRemoteArchive, checkRemoteEmptied, remotePlanIds, type RemoteArchivePlan } from "./team/remote-archive";
 import { getReadyTeamRoute } from "./team/host-routes";
@@ -198,19 +199,29 @@ export function useArchive(
           }
           approved = checked.plan;
         }
-        const result = await rpc.execute({ ...scope, ...(consent ? { includeDescendants: true } : {}), plan: approved });
+        // A team archive takes the host seconds (each session, leaf-first). Its rows leave the
+        // sidebar now and the dialog closes; a failure brings them back with a toast.
+        const settle = plan.kind === "ordinary" ? null : hideArchiving(scope.hostId,
+          [...(plan.kind === "close" && plan.teamId ? [plan.teamId] : []), ...approved.agentIds, ...(approved.extraAgentIds ?? [])]);
+        if (settle) { previewKey.current = ""; setConfirming(false); if (project) openProject(project); }
+        let result: Awaited<ReturnType<typeof rpc.execute>>;
+        try { result = await rpc.execute({ ...scope, ...(consent ? { includeDescendants: true } : {}), plan: approved }); }
+        catch (error) { settle?.(false); if (settle) { toast.error(tt("archiveUnavailable")); return; } throw error; }
         if (result.status === "completed" && (plan.kind === "close" ? result.team.status === "closed" || result.team.status === "cancelled" : plan.kind === "member" && [...result.team.members, ...result.team.previousLeaders, result.team.planner].some(session => session?.id === plan.sessionId && ["archived", "removed", "cancelled"].includes(session.status)))) {
+          settle?.(true);
           previewKey.current = "";
           toast.show(tt(plan.kind === "close" ? "archiveTeamDone" : "archiveMemberDone"));
           setConfirming(false);
-          if (project) openProject(project);
+          if (project && !settle) openProject(project);
           return;
         }
+        settle?.(false);
         if (result.status === "pending") {
           setError(tt("archiveTeamPending")); setPlan(null);
           toast.error(tt("archiveTeamPending"));
           return;
         }
+        if (settle) { toast.error(tt("archiveUnavailable")); return; }
         if (result.status !== "ordinary" || plan.kind !== "ordinary" || evidence) {
           setError(evidence || plan.kind !== "ordinary" ? tt("archiveUnavailable") : unavailable); setPlan(null);
           return;
