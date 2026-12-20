@@ -196,6 +196,7 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
 export function popupStub(react: { useState: <T>(initial: T) => [T, (next: T) => void] }) {
   return {
     PopupMenu: "PopupMenu",
+    mixHex: (a: string) => a,
     usePopup: () => {
       const [open, setOpen] = react.useState(false);
       return { ref: { current: null }, open, anchor: null, show: () => setOpen(true), close: () => setOpen(false) };

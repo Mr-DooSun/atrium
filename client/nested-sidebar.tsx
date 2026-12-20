@@ -51,7 +51,7 @@ import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupD
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
 import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
 import type { PopupAnchor } from "./project-add-position";
-import { PopupMenu, usePopup } from "./popup-menu";
+import { PopupMenu, mixHex, usePopup } from "./popup-menu";
 import { ChildAgentButton } from "./child-agent-button";
 import { WorkspaceBarButton } from "./workspace-bar";
 import { ProjectAddButton } from "./project-add-button";
@@ -1566,12 +1566,13 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
         marginHorizontal: SPACE.xs,
         marginTop: SPACE.sm,
         borderWidth: 1,
-        borderColor: p.guide,
+        borderColor: mixHex(p.guide, p.muted, 0.3),
         borderRadius: RADIUS.lg,
         overflow: "hidden",
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: p.hover, opacity: online ? 1 : 0.7 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: p.hover, opacity: online ? 1 : 0.7,
+        borderBottomWidth: open ? 1 : 0, borderBottomColor: p.guide }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={open ? label : t("hostFolded", { host: label })}
@@ -1605,8 +1606,11 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
             ) : null}
             {attention ? <HostAttentionMarks attention={attention} p={p} /> : null}
             {!open && projectKeys.length > 0 ? (
-              <Text accessibilityLabel={t("hostProjects", { n: projectKeys.length })}
-                style={{ ...TYPE.caption, color: p.muted, fontVariant: ["tabular-nums"] }}>{projectKeys.length}</Text>
+              <View accessible accessibilityLabel={t("hostProjects", { n: projectKeys.length })}
+                style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xxs }}>
+                <Icon name="Folder" size={12} color={p.muted} />
+                <Text style={{ ...TYPE.caption, color: p.muted, fontVariant: ["tabular-nums"] }}>{projectKeys.length}</Text>
+              </View>
             ) : null}
           </View>
         </Pressable>
