@@ -426,7 +426,8 @@ export function ChatSection({
       </View>
       {/* A small popup under the gear, like the ⋯ list menu, so the setting never pushes the chats down. */}
       <PopupMenu open={limitOpen} anchor={limitPopup.anchor} onClose={limitPopup.close} closeLabel={tSidebar("close")} label={t("visibleChats")} width={220} p={p}>
-        <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingTop: SPACE.xs, paddingBottom: SPACE.xxs }}>{t("visibleChats")}</Text>
+        <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingTop: SPACE.xs, fontWeight: "600" }}>{t("visibleChats")}</Text>
+        <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
         {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} style={{ margin: SPACE.sm }} /> : null}
         {settings.status === "ready" ? (
           <View accessibilityRole="radiogroup" accessibilityLabel={t("visibleChats")}>

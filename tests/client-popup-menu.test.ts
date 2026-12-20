@@ -21,3 +21,10 @@ test("popup flips above its button near the bottom and stays inside the window",
 test("an unmeasured popup is centered", () => {
   assert.deepEqual(plain(popupPosition(null, viewport, { width: 240, height: 200 }, "end")), { left: 380, top: 300, width: 240 });
 });
+
+test("popup colors mix hex values and leave other formats alone", () => {
+  const { mixHex } = loadClient<typeof import("../client/popup-menu")>("client/popup-menu.tsx");
+  assert.equal(mixHex("#000000", "#ffffff", 0.5), "#808080");
+  assert.equal(mixHex("#000", "#fff", 1), "#ffffff");
+  assert.equal(mixHex("rgb(1,2,3)", "#fff", 0.5), "rgb(1,2,3)");
+});

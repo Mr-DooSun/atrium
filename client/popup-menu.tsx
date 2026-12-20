@@ -8,6 +8,21 @@ import type { Palette } from "./theme";
 import { RADIUS, SPACE } from "./tokens";
 
 const GAP = 3;
+
+/** `a` moved `t` of the way to `b` for #rgb/#rrggbb colors; `a` itself for anything else.
+ * (theme.ts has the same mix but is a byte-identical common file shared with other plugins.) */
+export function mixHex(a: string, b: string, t: number): string {
+  const read = (c: string) => {
+    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c.trim());
+    if (!m) return null;
+    const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join("") : m[1];
+    return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  };
+  const from = read(a);
+  const to = read(b);
+  if (!from || !to) return a;
+  return "#" + from.map((v, i) => Math.round(v + (to[i] - v) * t).toString(16).padStart(2, "0")).join("");
+}
 const EDGE = 8;
 
 /** Where the popup goes: under the anchor (above when there is no room), lined up with the
@@ -61,7 +76,8 @@ export function PopupMenu({ open, anchor, onClose, closeLabel, label, role = "me
           accessibilityRole="button"
           accessibilityLabel={closeLabel}
           onPress={onClose}
-          style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
+          // A light dim behind the popup sets it apart from the sidebar it opens over.
+          style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.18)" }}
         />
         <View
           accessibilityRole={role}
@@ -76,14 +92,17 @@ export function PopupMenu({ open, anchor, onClose, closeLabel, label, role = "me
             ...popupPosition(anchor, viewport, { width, height }, align),
             maxHeight: viewport.height - EDGE * 2,
             padding: SPACE.xs,
-            backgroundColor: p.hover,
+            // Lifted off whatever it opens over (the General panel shares p.hover): a surface a step
+            // further from the base, a border nearer the text color, and a deep shadow.
+            backgroundColor: mixHex(p.hover, p.pressed, 0.6),
             borderWidth: 1,
-            borderColor: p.guide,
-            borderRadius: RADIUS.md,
+            borderColor: mixHex(p.guide, p.muted, 0.35),
+            borderRadius: RADIUS.lg,
             shadowColor: "#000",
-            shadowOpacity: 0.2,
-            shadowRadius: 7,
-            shadowOffset: { width: 0, height: 3 },
+            shadowOpacity: 0.45,
+            shadowRadius: 18,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 12,
           }}
         >
           <ScrollView style={{ flexGrow: 0 }}>{children}</ScrollView>

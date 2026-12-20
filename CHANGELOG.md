@@ -16,6 +16,7 @@ features or behavior changes go in a minor release (0.2.0).
 - The gear in General opens a small menu under it, like the ⋯ list menu: pick how many chats each host shows (1, 3, 5 or 10), with a check on the current one.
 - The list menu (⋯) opens as a small popup under the button, like the + menu, instead of a centered dialog. "Start parent rows collapsed" is a switch that flips without closing it, a divider separates view settings from management actions, and "Add projects to sidebar" matches the other items, with its count as a badge.
 - The host filters (projects and General) open as the same small popup under the filter button instead of a centered dialog, with compact rows, a host icon, and the chosen host in bold with a check.
+- These popups stand apart from the sidebar: a lighter surface, a clearer border, a deeper shadow and a light dim behind them.
 
 ## [0.41.0] - 2026-12-20
 
