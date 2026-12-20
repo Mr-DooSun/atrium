@@ -30,7 +30,8 @@ import { useSidebarDirectory } from "./sidebar-directory";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
-import { RADIUS, SPACE } from "./tokens";
+import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
+import { PopupMenu, usePopup } from "./popup-menu";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
@@ -144,6 +145,13 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
   return { startingHost, start };
 }
 
+/** The limits the gear menu offers, plus the saved one when it is none of them (set before this
+ * list existed), so the current value always shows its check. */
+export const CHAT_LIMIT_CHOICES = [1, 3, 5, MAX_CHAT_LIMIT] as const;
+export function chatLimitChoices(current: number): number[] {
+  return [...new Set([...CHAT_LIMIT_CHOICES, current])].sort((a, b) => a - b);
+}
+
 export function ChatSection({
   view,
   p,
@@ -189,7 +197,8 @@ export function ChatSection({
   useEffect(() => {
     setExpandedHosts((current) => current.size > 0 ? new Set() : current);
   }, [selectedHostId]);
-  const [limitOpen, setLimitOpen] = useState(false);
+  const limitPopup = usePopup();
+  const limitOpen = limitPopup.open;
   const settings = useSettings(chatSettings);
   const limit = settings.status === "ready" ? settings.values.visibleChats : DEFAULT_CHAT_LIMIT;
 
@@ -263,35 +272,40 @@ export function ChatSection({
     });
   };
 
+  /** True once the limit is saved (or already was); the popup closes only then, so a failed save
+   * leaves its error in view. */
   const selectLimit = async (visibleChats: number) => {
-    if (settings.status !== "ready" || settings.saving) return;
+    if (settings.status !== "ready" || settings.saving) return false;
     if (visibleChats !== limit) {
-      if (!(await settings.save({ visibleChats }, settings.revision))) return;
+      if (!(await settings.save({ visibleChats }, settings.revision))) return false;
       resetExpansion();
     }
+    return true;
   };
 
-  const stepButton = (icon: "Minus" | "Plus", label: string, next: number, atEnd: boolean) => {
-    const disabled = atEnd || settings.status !== "ready" || settings.saving;
+  const choiceRow = (n: number) => {
+    const checked = n === limit;
+    const disabled = settings.status !== "ready" || settings.saving;
     return (
       <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ disabled }}
+        key={n}
+        accessibilityRole="radio"
+        accessibilityLabel={t("chatCount", { n })}
+        accessibilityState={{ checked, disabled }}
         disabled={disabled}
-        hitSlop={4}
-        onPress={() => void selectLimit(next)}
+        onPress={() => void selectLimit(n).then((saved) => { if (saved) limitPopup.close(); })}
         style={({ pressed }) => ({
-          width: 28,
-          height: 28,
-          borderRadius: 6,
+          flexDirection: "row",
           alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: pressed ? p.pressed : "transparent",
-          opacity: atEnd ? 0.35 : 1,
+          gap: SPACE.sm,
+          minHeight: compact ? TOUCH_TARGET : 34,
+          paddingHorizontal: SPACE.sm,
+          borderRadius: RADIUS.sm,
+          backgroundColor: pressed ? p.pressed : checked ? p.selected : "transparent",
         })}
       >
-        <Icon name={icon} size={14} color={p.foreground} />
+        <Text style={{ ...TYPE.control, fontWeight: checked ? "600" : "400", flex: 1, color: p.foreground }}>{t("chatCount", { n })}</Text>
+        <View style={{ width: 16 }}>{checked ? <Icon name="Check" size={15} color={p.foreground} /> : null}</View>
       </Pressable>
     );
   };
@@ -344,7 +358,7 @@ export function ChatSection({
           accessibilityLabel={t("title")}
           onPress={() => {
             resetExpansion();
-            setLimitOpen(false);
+            limitPopup.close();
             toggleCollapsed(GENERAL_KEY);
           }}
           style={({ pressed }) => ({
@@ -367,13 +381,14 @@ export function ChatSection({
           </Text>
           {!open && folded !== "done" ? <StatusMark bucket={folded} p={p} /> : null}
         </Pressable>
+        <View ref={limitPopup.ref}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("visibleChats")}
           accessibilityValue={{ text: String(limit) }}
           accessibilityState={{ expanded: limitOpen }}
           hitSlop={4}
-          onPress={() => setLimitOpen((current) => !current)}
+          onPress={limitPopup.show}
           style={({ pressed }) => ({
             width: 28,
             height: 28,
@@ -385,6 +400,7 @@ export function ChatSection({
         >
           <Icon name="Settings" size={14} color={limitOpen ? p.foreground : p.muted} />
         </Pressable>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("newChat")}
@@ -408,33 +424,22 @@ export function ChatSection({
           )}
         </Pressable>
       </View>
-      {limitOpen ? (
-        // One line, so the setting never crowds out the chats in a panel this short.
-        <View style={{ marginBottom: 4, paddingLeft: 12, paddingRight: 4, paddingVertical: 2, borderRadius: 8, borderWidth: 1, borderColor: p.guide }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 }}>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.muted, fontSize: 12 }}>{t("visibleChats")}</Text>
-            {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} /> : null}
-            {settings.status === "ready" ? (
-              <>
-                {stepButton("Minus", t("fewerChats"), limit - 1, limit <= 1)}
-                <Text
-                  accessibilityLabel={t("visibleChats")}
-                  accessibilityLiveRegion="polite"
-                  style={{ minWidth: 20, textAlign: "center", color: p.foreground, fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] }}
-                >
-                  {limit}
-                </Text>
-                {stepButton("Plus", t("moreChats"), limit + 1, limit >= MAX_CHAT_LIMIT)}
-              </>
-            ) : null}
+      {/* A small popup under the gear, like the ⋯ list menu, so the setting never pushes the chats down. */}
+      <PopupMenu open={limitOpen} anchor={limitPopup.anchor} onClose={limitPopup.close} closeLabel={tSidebar("close")} label={t("visibleChats")} width={220} p={p}>
+        <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingTop: SPACE.xs, fontWeight: "600" }}>{t("visibleChats")}</Text>
+        <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
+        {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} style={{ margin: SPACE.sm }} /> : null}
+        {settings.status === "ready" ? (
+          <View accessibilityRole="radiogroup" accessibilityLabel={t("visibleChats")}>
+            {chatLimitChoices(limit).map(choiceRow)}
           </View>
-          {settings.status === "error" || settings.status === "invalid" || settings.saveError ? (
-            <Text accessibilityRole="alert" style={{ color: p.foreground, fontSize: 12, paddingBottom: 4 }}>
-              {settings.status === "error" || settings.status === "invalid" ? settings.error : settings.saveError}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
+        ) : null}
+        {settings.status === "error" || settings.status === "invalid" || settings.saveError ? (
+          <Text accessibilityRole="alert" style={{ ...TYPE.meta, color: p.danger, paddingHorizontal: SPACE.sm, paddingBottom: SPACE.xs }}>
+            {settings.status === "error" || settings.status === "invalid" ? settings.error : settings.saveError}
+          </Text>
+        ) : null}
+      </PopupMenu>
       {open ? (
         <>
           {multipleHosts ? (
