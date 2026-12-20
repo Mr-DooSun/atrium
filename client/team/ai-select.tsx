@@ -11,6 +11,7 @@ import {
   selectedTeamModel,
   selectableTeamModels,
   teamProviders,
+  snapshotEntries,
   type ProviderSwitch,
   isModeUnselected,
   MODE_UNSELECTED,
@@ -38,8 +39,14 @@ export function useTeamProviderCatalog(hostId: string | null, cwd?: string): Tea
     enabled: hostId !== null,
     queryFn: async (): Promise<ScopedProviderCatalog> => {
       if (hostId === null) throw new Error("Provider catalog host is unavailable");
-      const snapshot = await getPaseoClient(hostId).providers.waitForReady({ cwd });
-      return { scope: { hostId, cwd }, providers: teamProviders(snapshot.entries) };
+      const api = getPaseoClient(hostId).providers;
+      let entries = snapshotEntries(await api.waitForReady({ cwd }));
+      // waitForReady only sees `entries`; a compact answer can still hold profiles that are loading.
+      for (let tries = 0; tries < 30 && entries.some((entry) => entry.status === "loading"); tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        entries = snapshotEntries(await api.snapshot({ cwd }));
+      }
+      return { scope: { hostId, cwd }, providers: teamProviders(entries) };
     },
     staleTime: 10_000,
     refetchInterval: 30_000,

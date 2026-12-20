@@ -53,6 +53,33 @@ export function teamProviders(entries: readonly Entry[]): TeamProvider[] {
   }));
 }
 
+type CompactSnapshot = NonNullable<Snapshot["compactSnapshot"]>;
+type CompactModel = NonNullable<CompactSnapshot["entries"][number]["models"]>[number];
+
+/** The entries of a provider snapshot in either wire form. Paseo 0.22's app hands plugins its host
+ * connection in "wire" mode, so a host that sends compact snapshots answers with `entries: []` and the
+ * real list in `compactSnapshot` (models share `thinkingSets` by index). Reading only `entries` made
+ * every profile look missing. Mirrors `expandProviderSnapshot` in @getpaseo/protocol, which plugin
+ * code cannot import at runtime. */
+export function snapshotEntries(snapshot: Pick<Snapshot, "entries" | "compactSnapshot">): Entry[] {
+  const compact = snapshot.compactSnapshot;
+  if (snapshot.entries.length > 0 || !compact) return snapshot.entries;
+  return compact.entries.map(({ models, ...entry }) => {
+    if (models === undefined) return entry as Entry;
+    return {
+      ...entry,
+      models: models.map(({ thinkingSet: index, ...model }: CompactModel) => {
+        const set = index === undefined ? undefined : compact.thinkingSets[index];
+        return {
+          provider: entry.provider,
+          ...model,
+          ...(set ? { thinkingOptions: set.options, ...(set.defaultOptionId !== undefined ? { defaultThinkingOptionId: set.defaultOptionId } : {}) } : {}),
+        };
+      }),
+    } as Entry;
+  });
+}
+
 /** A prior host/cwd result cannot become the catalog for a new scope. */
 export function providersForScope(catalog: ScopedProviderCatalog | undefined, scope: ProviderScope): TeamProvider[] | null {
   if (!catalog || catalog.scope.hostId !== scope.hostId || catalog.scope.cwd !== scope.cwd) return null;
