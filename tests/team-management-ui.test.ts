@@ -90,6 +90,7 @@ test("opening the separate panel verifies RPC host and exact membership, and ign
       "./management-panel": { TeamManagementPanel: () => null },
       "./strings": { teamText: { message: (key: string) => key } },
       "../keyboard": { avoidKeyboard: (component: unknown) => component },
+      "../dev-label": { devLabel: undefined },
       "../../shared/team/rpc": rpc, "./management-logic": logic,
     },
   });

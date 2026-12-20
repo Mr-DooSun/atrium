@@ -159,6 +159,7 @@ test("team menu opens its directory without a selected project or workspace, and
       },
       "./management-panel": { TeamManagementPanel: () => null },
       "./panel-bus": { onOpenTeamPanel: () => () => undefined },
+      "../dev-label": { devLabel: undefined },
     },
   });
   const opens: Any[] = [];
@@ -191,4 +192,50 @@ test("team menu opens its directory without a selected project or workspace, and
   cleanup();
   assert.equal(listener, undefined);
   assert.equal(backListener, undefined);
+});
+
+test("the development install names its sidebar rows and Show-menu entries Dev, so they differ from the marketplace install's", () => {
+  const { react } = createReact();
+  const titles: string[] = [];
+  const modules = {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useSettings: () => ({}) },
+    "@getpaseo/plugin/client/ui": { SidebarRow: "SidebarRow" },
+    "../dev-label": { devLabel: "Atrium Dev" },
+  };
+  const team = loadClient<Any>("client/team/index.tsx", [], {
+    react,
+    modules: {
+      ...modules,
+      "./host-routes": { useTeamHosts: () => [], getSidebarTeamHost: () => null },
+      "../theme": { palette: () => ({}) },
+      "./use-auto-teams": { useDirectoryAutoTeams: () => ({ agents: [], teams: [] }) },
+      "./sidebar-logic": { sidebarMemberFailures: () => 0 },
+      "./status": { sidebarTeamCounts: () => ({ working: 0, waiting: 0, failures: 0, done: 0 }) },
+      "./strings": { teamText: message },
+      "./screen": { TeamScreen: () => null, TeamWorkspacePanel: () => null },
+      "./directory": { TeamDirectoryScreen: () => null },
+      "./open-bus": { onOpenTeamScreen: () => () => undefined, onOpenTeamDirectory: () => () => undefined },
+      "./management-panel": { TeamManagementPanel: () => null },
+      "./panel-bus": { onOpenTeamPanel: () => () => undefined },
+    },
+  });
+  const row = team.TeamDirectorySidebarItem({ host: { id: "host" }, theme: { colors: {} }, currentScreen: null, openScreen: () => undefined });
+  assert.equal(row.props.label, "agentTeamDev");
+  const { client } = fakeClient();
+  const header = (target: Any) => new Proxy(target, { get(t, key) {
+    return key === "addSidebarHeaderItem" ? (item: Any) => { titles.push(item.title); return () => undefined; } : Reflect.get(t, key);
+  } });
+  team.registerTeam(header(client))();
+  const panes = loadClient<Any>("client/panes/index.tsx", [], {
+    react,
+    modules: {
+      ...modules,
+      "../chat-strings": { panesText: message },
+      "./drop-bus": { onOpenInPanes: () => () => undefined, openInPanes() {} },
+      "./store": { setPanes() {}, usePanes: () => [], watchOtherWindows: () => () => undefined },
+      "./layout": { addPane: (list: unknown) => list },
+    },
+  });
+  panes.registerPanes(header(fakeClient().client))();
+  assert.deepEqual(titles, ["agentTeamDev", "titleDev"]);
 });
