@@ -239,7 +239,9 @@ async function finish(record, expectedWorktreeStatus, recoverAfterRestart = fals
   if (expectedWorktreeStatus === null) {
     requireFact(closed.worktrees.length === 0, "Non-Git team unexpectedly acquired a worktree");
   } else {
-    requireFact(closed.worktrees[0]?.status === expectedWorktreeStatus, "Worktree cleanup result mismatch");
+    // Closure replies first and then removes merged, clean worktrees in the background, so a
+    // worktree may already be deleted here. settleClosureCleanup checks the final state.
+    requireFact([expectedWorktreeStatus, "deleted"].includes(closed.worktrees[0]?.status), "Worktree cleanup result mismatch");
   }
   for (const session of sessions(closed)) {
     requireFact(session.status === "archived", "Team session was not archived");
@@ -471,8 +473,9 @@ try {
     await rpc("team.archive.execute", { ...memberTarget, plan }, "error");
     console.log("PASS: archive RPC member only, dirty worktree and both active leaders retained; historical retry refused");
   }
-  // Closing a team always preserves its worktrees. Only the explicit cleanup
-  // requests exercised by --management may remove a verified safe worktree.
+  // Closing a team archives its sessions, then removes only the worktrees that are verified
+  // safe (clean, and their commits already on the base). Dirty and unmerged ones are kept for
+  // the explicit cleanup requests exercised by --management.
   await finish(await team(clean.id), "retained");
   await finish(await team(dirty.id), "retained");
   await finish(await team(unmerged.id), "retained");
@@ -484,15 +487,21 @@ try {
     "Unmerged worktree data not retained");
   requireFact(await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n",
     "Non-Git project contents not retained");
-  const cleanStat = await stat(cleanWorktree.path).catch(error => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  requireFact(cleanStat?.isDirectory(), "Clean worktree closure policy mismatch");
+  const gone = async path => await stat(path).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null;
+  const worktreeStatus = (record, id) => record.worktrees.find(row => row.id === id)?.status;
+  // The background cleanup runs under the team lock after the closure reply; wait for its record.
+  const cleanSettled = await waitTeam(clean.id, "Clean member worktree removed after closure",
+    record => worktreeStatus(record, cleanWorktree.id) === "deleted");
+  const dirtySettled = await waitTeam(dirty.id, "Clean primary worktree removed after closure",
+    record => record.primaryWorktreeCleanup?.status === "deleted");
+  requireFact(await gone(cleanWorktree.path) && await gone(dirtyPrimaryPath) &&
+    dirtySettled.primaryWorktreeCleanup.path === dirtyPrimaryPath, "Safe worktrees were not removed after closure");
+  requireFact(!cleanSettled.primaryWorktreeCleanup || cleanSettled.primaryWorktreeCleanup.status !== "deleted", "Dirty primary worktree was removed");
+  requireFact(worktreeStatus(dirtySettled, dirtyWorktree.id) === "retained" &&
+    worktreeStatus(await team(unmerged.id), unmerged.worktrees[0].id) === "retained", "Dirty or unmerged member worktree not retained");
   requireFact(await readFile(join(dirtyWorktree.path, "fixture-dirty.txt"), "utf8") === "Retain me\n", "Dirty data not retained");
-  requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
-    (await stat(dirtyPrimaryPath)).isDirectory(), "Primary worktree work was not retained");
-  console.log("PASS: fixture sessions archived; primary worktrees retained; clean, dirty and unmerged member worktrees retained; non-Git project preserved");
+  requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n", "Primary worktree work was not retained");
+  console.log("PASS: fixture sessions archived; clean merged worktrees removed after closure; dirty and unmerged worktrees and the non-Git project preserved");
   if (management) {
     step = "inspect ended worktrees and reject unsafe cleanup";
     const cleanClosed = await team(clean.id);
@@ -509,7 +518,7 @@ try {
     const attemptClean = (record, worktreeId, kind, status) => rpc("team.worktree.clean", {
       id: record.id, expectedRevision: record.revision, worktreeId, kind,
     }, status);
-    requireFact((await inspect(cleanClosed, "member", cleanWorktree.id))?.state === "safe", "Clean retained member inspection mismatch");
+    requireFact((await inspect(cleanClosed, "member", cleanWorktree.id))?.state === "deleted", "Removed clean member inspection mismatch");
     requireFact((await inspect(cleanClosed, "primary", cleanClosed.id))?.state === "dirty", "Dirty primary inspection mismatch");
     requireFact((await inspect(dirtyClosed, "member", dirtyWorktree.id))?.state === "dirty", "Dirty member inspection mismatch");
     requireFact((await inspect(unmergedClosed, "member", unmerged.worktrees[0].id))?.state === "unmerged", "Unmerged member inspection mismatch");
@@ -524,21 +533,16 @@ try {
       await readFile(join(unmergedPath, "fixture-unmerged.txt"), "utf8") === "Unmerged commit\n", "Unsafe action lost fixture work");
     console.log("PASS: ended worktree inspection distinguishes dirty/unmerged/deleted; unsafe clean and record deletion refused");
 
-    step = "explicit safe member and primary cleanup";
-    await attemptClean(cleanClosed, cleanWorktree.id, "member", "saved");
-    const cleaned = await team(cleanClosed.id);
-    requireFact((await inspect(cleaned, "member", cleanWorktree.id))?.state === "deleted" &&
-      await stat(cleanWorktree.path).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null,
-      "Explicit clean member cleanup did not delete verified safe worktree");
+    step = "explicit safe member cleanup";
     await unlink(join(await containedExistingPath(dirtyWorktree.path), "fixture-dirty.txt"));
     const beforeClean = await team(dirtyClosed.id);
     requireFact((await inspect(beforeClean, "member", dirtyWorktree.id))?.state === "safe", "Resolved member inspection not safe");
     await attemptClean(beforeClean, dirtyWorktree.id, "member", "saved");
     const afterMember = await team(dirtyClosed.id);
     requireFact(afterMember.worktrees.find(row => row.id === dirtyWorktree.id)?.status === "deleted", "Member cleanup evidence missing");
-    requireFact((await inspect(afterMember, "primary", dirtyClosed.id))?.state === "safe", "Clean primary inspection not safe");
-    await attemptClean(afterMember, dirtyClosed.id, "primary", "saved");
-    const afterPrimary = await team(dirtyClosed.id);
+    // The clean primary went with the closure; its cleanup record stays as evidence.
+    requireFact((await inspect(afterMember, "primary", dirtyClosed.id))?.state === "deleted", "Removed primary inspection mismatch");
+    const afterPrimary = afterMember;
     requireFact(afterPrimary.primaryWorktreeCleanup?.status === "deleted" &&
       afterPrimary.primaryWorktreeCleanup.workspaceId === dirtyClosed.workspaceId &&
       afterPrimary.primaryWorktreeCleanup.path === dirtyPrimaryPath &&
@@ -546,14 +550,14 @@ try {
     for (const path of [dirtyWorktree.path, dirtyPrimaryPath]) {
       requireFact(await stat(path).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null, "Safe cleanup left worktree directory");
     }
-    await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: afterMember.revision }, "conflict");
+    await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: beforeClean.revision }, "conflict");
     await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: afterPrimary.revision }, "deleted");
     const remaining = (await rpc("team.list", {}, "ready")).collection.teams;
     requireFact(!remaining.some(record => record.id === dirtyClosed.id) &&
       [cleanClosed.id, unmergedClosed.id, nonGitClosed.id].every(id => remaining.some(record => record.id === id)), "Record deletion crossed team boundary");
     requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
       await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n", "Explicit cleanup affected unrelated work");
-    console.log("PASS: resolved member and primary safely cleaned; stale deletion refused; terminal record removed alone");
+    console.log("PASS: resolved member safely cleaned; primary removed with closure; stale deletion refused; terminal record removed alone");
   }
   if (holdUi && !holdAbort.signal.aborted) {
     step = "prepare disposable UI fixtures";
