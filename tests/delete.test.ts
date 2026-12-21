@@ -19,7 +19,7 @@ let stateFile: string;
 let logFile: string;
 let cleanDir: string;
 
-type Agent = { id: string; status: string; labels?: Record<string, string>; metadata?: Record<string, unknown>; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null };
+type Agent = { id: string; status: string; activeTurn?: unknown; labels?: Record<string, string>; metadata?: Record<string, unknown>; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null };
 type State = {
   agents: Agent[];
   projects: string[];
@@ -140,10 +140,11 @@ describe("schema", () => {
 });
 
 describe("helpers", () => {
-  test("isDeleteIdle: only idle/closed", () => {
+  test("isDeleteIdle: only idle/closed/error", () => {
     assert.equal(isDeleteIdle("idle"), true);
     assert.equal(isDeleteIdle("closed"), true);
-    for (const s of ["running", "initializing", "error", "", "weird"]) assert.equal(isDeleteIdle(s), false);
+    assert.equal(isDeleteIdle("error"), true);
+    for (const s of ["running", "initializing", "", "weird"]) assert.equal(isDeleteIdle(s), false);
   });
   test("collectDescendants is leaf-first, handles cycles and missing root", () => {
     const a = (id: string, parentAgentId?: string) => ({ id, status: "idle", parentAgentId });
@@ -248,6 +249,17 @@ describe("agent.delete", () => {
   });
   test("CLI inspect reporting running (daemon list says idle) is refused", async () => {
     seed([{ id: "a", status: "idle" }], { inspectStatus: { a: "running" } });
+    const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("a session whose last turn failed (error) is deleted with its failed child", async () => {
+    seed([{ id: "p", status: "error" }, { id: "c", status: "error", parentAgentId: "p" }]);
+    const r = await handleAgentDelete({ agentId: "p", hostId: "host-1" }, ctx());
+    assert.deepEqual(r, { ok: true, deleted: ["c", "p"], keptWorkspaces: 0 });
+  });
+  test("error status with a live turn is still refused", async () => {
+    seed([{ id: "a", status: "error", activeTurn: { id: "t" } }]);
     const r = await handleAgentDelete({ agentId: "a", hostId: "host-1" }, ctx());
     assert.equal(r.ok === false && r.code, "agent-running");
     assert.deepEqual(destructive(), []);

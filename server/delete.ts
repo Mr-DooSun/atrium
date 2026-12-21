@@ -47,9 +47,13 @@ function deleteFamily(hostId: string, roots: string[], agents: readonly DeleteAg
   return family.members;
 }
 
-/** Archived/closed agents cannot have an active turn. Unknown statuses fail closed. */
+/**
+ * Settled statuses: idle, closed, and error (a turn that ended in failure, e.g. a failed API
+ * call). The sidebar offers delete for a failed session, and team archive already treats error
+ * as settled. Callers still check activeTurn and pending permissions. Unknown statuses fail closed.
+ */
 export function isDeleteIdle(status: string): boolean {
-  return status === "idle" || status === "closed";
+  return status === "idle" || status === "closed" || status === "error";
 }
 
 function checkAgents(agents: readonly DeleteAgentRecord[]): void {
