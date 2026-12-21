@@ -708,18 +708,43 @@ test("a stale queued cancellation cannot archive a member launched after the con
   assert.equal(f.archived.length, 0);
 });
 
-test("completion review rejects configuration changes until explicitly resumed", async t => {
+test("an approved configuration change sets a reported team back to work", async t => {
   const f = await fixture(t);
   let team = await f.start();
   team = saved(await f.operations.completion(f.actor(team, "leader"), "Original goal completed"));
   const changed = { ...team.composition, goal: "Different goal" };
-  assert.deepEqual(await f.operations.updateComposition(teamId, team.revision, changed), { status: "error", code: "invalid-state" });
-  assert.equal((await f.read()).completionReport, "Original goal completed");
-  assert.equal((await f.read()).composition.goal, composition.goal);
-  team = saved(await f.operations.command(teamId, team.revision, "resume"));
-  assert.equal(team.completionReport, null);
   team = saved(await f.operations.updateComposition(teamId, team.revision, changed));
+  assert.equal(team.status, "active");
+  assert.equal(team.completionReport, null);
   assert.equal(team.composition.goal, "Different goal");
+});
+
+test("a reported team goes back to work when its lead uses the team tools or the user writes to it", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  const leader = f.actor(team, "leader");
+  team = saved(await f.operations.completion(leader, "First round done"));
+  assert.equal(team.status, "completion-pending");
+  // Reading changes nothing.
+  team = saved(await f.operations.roster(leader));
+  assert.equal(team.status, "completion-pending");
+  team = saved(await f.operations.requestMember(leader, { requestId: "follow-up", roleId: role.id, task: "Follow-up work", placement: { kind: "team" } }));
+  assert.equal(team.status, "active");
+  assert.equal(team.completionReport, null);
+  assert.equal(team.members[0].status, "running");
+  f.idle("follow-up");
+  f.idle(leader.sessionId);
+  team = saved(await f.operations.refreshTeam(teamId));
+  team = saved(await f.operations.completion(leader, "Second round done"));
+  team = saved(await f.operations.send(teamId, leader.sessionId, "One more thing", "user-message"));
+  assert.equal(team.status, "active");
+  assert.equal(team.completionReport, null);
+  // A member's tool call does not reopen a reported team, and a paused team stays paused.
+  f.idle(leader.sessionId);
+  team = saved(await f.operations.refreshTeam(teamId));
+  team = saved(await f.operations.command(teamId, team.revision, "pause"));
+  assert.deepEqual(await f.operations.addTask(leader, { title: "x" } as never), { status: "error", code: "invalid-state" });
+  assert.equal((await f.read()).status, "paused");
 });
 
 test("workspace failure leaves draft intact; planner and approval reuse the dedicated workspace and approved origin text", async t => {

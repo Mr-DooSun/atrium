@@ -730,7 +730,6 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {participantOverview(record, false)}
       {originSection}
       {canEditActive ? <Note p={p}>{t("futureSettingsHint")}</Note> : <Note p={p}>{t(TEAM_STATUS[record.status])}</Note>}
-      {record.status === "completion-pending" && <Note p={p}>{t("resumeBeforeEdit")}</Note>}
       {!configurable && dirty && <Note p={p}>{t("unsavedChangesHeld")}</Note>}
     </>}
     </KeyboardScrollView>

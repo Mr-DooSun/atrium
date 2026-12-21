@@ -501,23 +501,27 @@ test("active configuration confirmation is invalidated by a newer revision or ed
   assert.equal(h.calls.length, 0);
 });
 
-test("completion review is read-only until resumed, preserving the report's approved goal", () => {
+test("a reported team's configuration can be changed without resuming it first", async () => {
   const plan = planned();
   const review: TeamRecord = { ...plan, status: "completion-pending", completionReport: "Ready to review", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" } };
   const h = setup(review);
-  assert.equal(h.field("goal").disabled, true);
-  assert.equal(h.action("approveChanges"), undefined);
+  assert.equal(h.field("goal").disabled, false);
+  h.field("goal").onChange("Follow-up goal");
+  h.action("approveChanges").onPress();
+  h.confirm("approveChanges");
+  await flush();
+  assert.equal(h.calls[0].name, "team.composition.update");
+  assert.equal(h.calls[0].input.expectedRevision, review.revision);
+  assert.equal(h.calls[0].input.composition.goal, "Follow-up goal");
 });
 
-test("a remote completion report shows the saved goal rather than unsaved local edits", () => {
+test("a remote completion report keeps unsaved local edits for the user to approve or discard", () => {
   const plan = planned();
   const running: TeamRecord = { ...plan, status: "active", leader: { ...plan.planner!, id: "leader-1", agentId: "agent-lead" } };
   const h = setup(running);
   h.field("goal").onChange("Unapproved local goal");
-  assert.equal(h.field("goal").value, "Unapproved local goal");
   h.component.update({ ...h.props, record: { ...running, status: "completion-pending", completionReport: "Completed saved goal", revision: 1 } });
-  assert.equal(h.field("goal").value, running.composition.goal);
-  assert.equal(h.field("goal").disabled, true);
+  assert.equal(h.field("goal").value, "Unapproved local goal");
   assert.ok(h.action("discardChanges"));
 });
 

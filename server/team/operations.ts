@@ -161,7 +161,7 @@ const leaderPrompt = (team: TeamRecord) => formatTeamLaunchPrompt([
   "Send follow-up work on something a member already did to that same member with team_message; its session ID is members[].id in team_roster. For a role whose staffing is \"single\", send every further piece of that role's work, including several parallel pieces, to its one member: it splits them itself with its own subagents or sub-members, so do not try to start more members of that role. Request a new member only for a pool role, or for a role that has no live member yet. A role whose staffing is \"single\" keeps one member: if team_request_member returns role-has-member, send the work with team_message to the sessionId in that response (if it gives pendingRequestId instead, that member has not started yet: follow its guidance).",
   taskLedgerPrompt,
   "When assigning or receiving work, check the ledger for an existing entry before adding a task with its done criteria. Every task must be done or dropped with a reason before reporting completion.",
-  "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report.",
+  "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report. If the user asks for more work after the report, coordinate it with the team tools as before (the team becomes active again) and report completion again when it is done.",
 ], ["Goal: " + team.composition.goal + goalImageContext(team), "Leader instructions: " + team.composition.leaderInstructions]);
 /** Who a member reports to. The lead is named by role, not session ID: a lead replacement would
  * leave an ID written into the prompt stale, while team_roster always shows the current lead. */
@@ -404,7 +404,7 @@ export function createTeamOperations(deps: {
 
   function updateComposition(id: string, expectedRevision: number, composition: TeamComposition): OperationResult {
     return operation(id, expectedRevision, async team => {
-      if (!["draft", "active", "paused"].includes(team.status)) return refuse("invalid-state");
+      if (!["draft", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
       const roles = new Set(composition.roles.map(role => role.id));
       if (team.members.some(member => !roles.has(member.roleId))) return refuse("role-in-use");
       // A role becomes single only while at most one member holds it; two live members cannot be
@@ -414,6 +414,8 @@ export function createTeamOperations(deps: {
         return refuse("role-has-member");
       // Approving changes to a running team starts using them; a draft may still be saved incomplete.
       if (team.status !== "draft") requireLaunchable(composition);
+      // Changing a reported team's goal or roles asks for more work: the report no longer stands.
+      if (team.status === "completion-pending") return save(team, current => ({ ...current, composition, status: "active", completionReport: null }));
       return save(team, current => ({ ...current, composition }));
     });
   }
@@ -521,9 +523,20 @@ export function createTeamOperations(deps: {
     return { team, session: found.session };
   }
 
+  /** A reported team is waiting for the user's approval. The lead acting on the team again (asking
+   * for a member, messaging one, adding or updating a task) means the user asked it for more work in
+   * its chat, so the team goes back to active instead of making the user press resume first. A paused
+   * team stays paused: that is the user's own stop. */
+  async function reopenReported(team: TeamRecord, actor: TeamActor): Promise<TeamRecord> {
+    if (team.status !== "completion-pending" || actor.kind !== "leader" || team.leader?.id !== actor.sessionId) return team;
+    team = (await authenticate(team, actor)).team;
+    return save(team, current => ({ ...current, status: "active", completionReport: null }));
+  }
+
   function roster(actor: TeamActor): OperationResult {
     return operation(actor.teamId, null, async team => {
-      if (!["draft", "active"].includes(team.status)) return refuse("invalid-state");
+      // Reading the roster changes nothing, so a paused or reported team may still be looked at.
+      if (!["draft", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
       return (await authenticate(team, actor)).team;
     });
   }
@@ -633,6 +646,7 @@ export function createTeamOperations(deps: {
 
   function requestMember(actor: TeamActor, request: MemberRequest): OperationResult {
     return operation(actor.teamId, null, async team => {
+      team = await reopenReported(team, actor);
       if (team.status !== "active" || actor.kind === "planner") return refuse("team-not-active");
       const auth = await authenticate(team, actor);
       team = await refresh(auth.team, false);
@@ -748,8 +762,11 @@ export function createTeamOperations(deps: {
   }
 
   function send(id: string, sessionId: string, message: string, messageId: string, expectedRevision?: number): OperationResult {
-    return operation(id, expectedRevision ?? null, team => {
+    return operation(id, expectedRevision ?? null, async team => {
       if (messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) return refuse("reserved-message-id");
+      // The user writing to the lead of a reported team asks for more work: the team is active again.
+      if (team.status === "completion-pending" && team.leader?.id === sessionId)
+        team = await save(team, current => ({ ...current, status: "active", completionReport: null }));
       return deliver(team, sessionId, message, messageId);
     });
   }
@@ -831,6 +848,7 @@ export function createTeamOperations(deps: {
       // (TeamRecordSchema), so one that belongs to this team names exactly one team session.
       const recipientId = sessionEntries(team).some(entry => entry.session.id === recipient) ? recipient
         : sessionEntries(team).find(entry => entry.session.agentId === recipient)?.session.id ?? recipient;
+      team = await reopenReported(team, actor);
       if (actor.kind === "planner" || team.status !== "active" || recipientId === actor.sessionId) return refuse("invalid-state");
       // Re-brief message IDs mark turns that must not re-brief again; a team message cannot borrow one.
       if (messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) return refuse("reserved-message-id");
@@ -847,6 +865,7 @@ export function createTeamOperations(deps: {
 
   function addTask(actor: TeamActor, input: z.infer<typeof TaskAddInputSchema>): OperationResult {
     return operation(actor.teamId, null, async team => {
+      team = await reopenReported(team, actor);
       if (actor.kind === "planner" || team.status !== "active") return refuse("invalid-state");
       team = (await authenticate(team, actor)).team;
       verifyTaskAssignee(team, input.assigneeId);
@@ -863,6 +882,7 @@ export function createTeamOperations(deps: {
 
   function updateTask(actor: TeamActor, input: z.infer<typeof TaskUpdateInputSchema>): OperationResult {
     return operation(actor.teamId, null, async team => {
+      team = await reopenReported(team, actor);
       if (actor.kind === "planner" || team.status !== "active") return refuse("invalid-state");
       team = (await authenticate(team, actor)).team;
       const task = team.tasks.find(existing => existing.id === input.taskId);
