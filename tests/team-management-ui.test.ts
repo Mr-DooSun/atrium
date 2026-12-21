@@ -464,3 +464,20 @@ test("native wide screens scroll the details panel's top into view only when it 
   // Never scroll above the start of the page.
   assert.equal(logic.detailsPanelScrollTarget(50, 10, 16), 0);
 });
+
+test("a start whose lead failed is shown as failed and offers retry and ending the team", () => {
+  const starting = { ...team(), status: "starting" as const, members: [] };
+  for (const leaderStatus of ["failed", "creation-failed", "missing"] as const) {
+    const failed = { ...starting, leader: { ...starting.leader!, status: leaderStatus } };
+    assert.equal(logic.teamStartFailed(failed), true, leaderStatus);
+    assert.equal(status.teamStatusLabel(failed), "statusStartFailed");
+    assert.equal(logic.teamControlAvailability(failed).close, true);
+    assert.equal(logic.sessionControlAvailability(failed, { kind: "leader", session: failed.leader }).retry, true);
+  }
+  for (const leaderStatus of ["creating", "running", "idle"] as const) {
+    const pending = { ...starting, leader: { ...starting.leader!, status: leaderStatus } };
+    assert.equal(logic.teamStartFailed(pending), false, leaderStatus);
+    assert.equal(status.teamStatusLabel(pending), "statusStarting");
+  }
+  assert.equal(logic.teamStartFailed({ ...team(), leader: { ...team().leader!, status: "failed" } }), false);
+});

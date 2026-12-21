@@ -269,9 +269,7 @@ test("failed leader initialization preserves planner and retries the same reserv
   assert.equal(failed.planner?.status, planned.planner?.status);
   assert.deepEqual(failed.composition, planned.composition);
   assert.deepEqual(f.archived, []);
-  // A failed observation is never a reason to replay the leader prompt.
-  assert.deepEqual(await f.operations.approve(teamId, failed.revision), { status: "error", code: "agent-unavailable" });
-  assert.equal(f.launched.length, 2);
+  // A leader that recovered before the retry is kept: no second leader is started.
   f.idle(failed.leader!.id);
   const active = saved(await f.operations.approve(teamId, (await f.read()).revision));
   assert.equal(active.status, "active");
@@ -279,6 +277,38 @@ test("failed leader initialization preserves planner and retries the same reserv
   assert.equal(active.leader?.status, "idle");
   assert.deepEqual(f.archived, [planned.planner!.id]);
   assert.equal(f.launched.length, 2);
+});
+
+test("retrying a start whose leader still failed starts a fresh leader and keeps the failed one in history", async t => {
+  const f = await fixture(t);
+  const planning = saved(await f.operations.startPlanner(teamId, 0));
+  f.idle(planning.planner!.id);
+  const planned = saved(await f.operations.refreshTeam(teamId));
+  f.failedLeaderObservation(true);
+  assert.deepEqual(await f.operations.approve(teamId, planned.revision), { status: "error", code: "agent-unavailable" });
+  const failed = await f.read();
+  assert.equal(failed.leader?.status, "failed");
+  f.failedLeaderObservation(false);
+  // The lead's own retry (team map) and the start retry take the same path.
+  const active = saved(await f.operations.sessionCommand(teamId, failed.leader!.id, "retry", failed.revision));
+  assert.equal(active.status, "active");
+  assert.notEqual(active.leader?.id, failed.leader!.id);
+  assert.notEqual(active.leader?.agentId, failed.leader!.agentId);
+  assert.equal(active.leader?.launchPrompt, failed.leader!.launchPrompt);
+  assert.deepEqual(active.previousLeaders.map(leader => [leader.id, leader.status]), [[failed.leader!.id, "failed"]]);
+  assert.equal(f.launched.length, 3);
+  assert.equal(f.launched[2].prompt, f.launched[1].prompt);
+  assert.deepEqual(f.archived, [planned.planner!.id]);
+});
+
+test("a failed start can be ended early", async t => {
+  const f = await fixture(t, composition, async (id, store) => (await store.get(id))!);
+  f.failedLeaderObservation(true);
+  assert.deepEqual(await f.operations.approve(teamId, 0), { status: "error", code: "agent-unavailable" });
+  const failed = await f.read();
+  assert.equal(failed.status, "starting");
+  const closing = saved(await f.operations.command(teamId, failed.revision, "close"));
+  assert.equal(closing.status, "closing");
 });
 
 test("planner archive failure after leader initialization keeps approval retryable", async t => {

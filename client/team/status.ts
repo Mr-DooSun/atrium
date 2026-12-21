@@ -1,5 +1,6 @@
 import type { TeamMemberStatus, TeamRecord, TeamSessionStatus, TeamStatus, TeamWorktree } from "../../shared/team/model";
 import { proposalState } from "./form";
+import { teamStartFailed } from "./management-logic";
 import { completionActivity, teamDisplayState } from "../../shared/team/view";
 
 export const TEAM_STATUS = {
@@ -13,9 +14,10 @@ export function isTeamGenerating(team: TeamRecord): boolean {
   return state === "proposalStarting" || state === "proposalAnalyzing";
 }
 
-export function teamStatusLabel(team: TeamRecord): (typeof TEAM_STATUS)[TeamStatus] | "statusGenerating" | "statusWorking" | "statusAwaitingReply" {
+export function teamStatusLabel(team: TeamRecord): (typeof TEAM_STATUS)[TeamStatus] | "statusGenerating" | "statusWorking" | "statusAwaitingReply" | "statusStartFailed" {
   const activity = completionActivity(team);
   if (activity) return activity === "running" ? "statusWorking" : "statusAwaitingReply";
+  if (teamStartFailed(team)) return "statusStartFailed";
   return isTeamGenerating(team) ? "statusGenerating" : TEAM_STATUS[team.status];
 }
 export const TEAM_SESSION_STATUS = {

@@ -36,6 +36,12 @@ export function allUsedRolesRetained(team: TeamRecord, roles: readonly { id: str
   return team.members.every((member) => ids.has(member.roleId));
 }
 
+/** A start whose lead never came up: creation failed, or its first turn ended in an error, or its
+ * agent vanished. Retry starts it again (a fresh lead for a failed one); ending the team gives up. */
+export function teamStartFailed(team: TeamRecord): boolean {
+  return team.status === "starting" && !!team.leader && ["creation-failed", "failed", "missing"].includes(team.leader.status);
+}
+
 export function teamControlAvailability(team: TeamRecord) {
   const status = team.status;
   const leader = team.leader;
