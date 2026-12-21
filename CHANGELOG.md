@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- A session whose last turn failed (for example after a failed API call) can be deleted again. The sidebar offered delete for it, but the server refused it as still running. Sessions with a live turn or a pending permission are still kept.
+
 ## [0.43.1] - 2026-12-21
 
 ### Fixed
