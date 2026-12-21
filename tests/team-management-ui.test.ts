@@ -58,7 +58,10 @@ test("team and session action availability distinguishes queueing, closing, comp
   assert.equal(logic.teamControlAvailability(paused).resume, true);
   assert.equal(logic.teamControlAvailability(paused).pause, false);
   assert.equal(logic.teamControlAvailability({ ...paused, leader: { ...paused.leader!, status: "missing" } }).resume, false);
-  assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending" }).edit, false);
+  // A reported team goes back to work by a message to its lead or an approved change: no resume.
+  assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending" }).edit, true);
+  assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending" }).resume, false);
+  assert.equal(logic.sessionControlAvailability({ ...active, status: "completion-pending" }, { kind: "leader", session: active.leader! }).send, true);
   assert.equal(logic.teamControlAvailability({ ...active, status: "completion-pending", leader: { ...active.leader!, status: "running" } }).close, false);
   assert.equal(logic.teamControlAvailability({ ...active, status: "closing" }).close, true);
   assert.deepEqual(logic.teamControlAvailability({ ...active, status: "closed" }), { pause: false, resume: false, replace: false, close: false, edit: false });

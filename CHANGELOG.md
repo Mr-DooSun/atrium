@@ -8,6 +8,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- A team that reported completion goes back to work on its own: asking its lead for more in the lead's chat (the lead requesting a member, messaging one, or adding or updating a task), writing to the lead from the team panel, or approving a configuration change sets the team active again and clears the report. The "Resume team" action now appears only for a paused team.
+- "Create team" is also offered on a team's own sessions and on a team that is still being set up. The new team gets its own workspace.
+
 ## [0.43.2] - 2026-12-21
 
 ### Fixed

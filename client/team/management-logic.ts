@@ -23,8 +23,8 @@ export function findManagementTeam(teams: readonly TeamRecord[], hostId: string,
 }
 
 export function canEditTeamConfiguration(status: TeamStatus): boolean {
-  // Completion review belongs to the current approved goal. Resume the team before revising it.
-  return status === "active" || status === "paused";
+  // Approving a change to a reported team sets it back to work (the report no longer stands).
+  return status === "active" || status === "paused" || status === "completion-pending";
 }
 
 export function roleInUse(team: TeamRecord, roleId: string): boolean {
@@ -43,7 +43,9 @@ export function teamControlAvailability(team: TeamRecord) {
     ["running", "blocked", "creating", "creation-failed", "missing"].includes(session.status));
   return {
     pause: status === "active" || status === "completion-pending" || (status === "paused" && unsettled),
-    resume: ((status === "paused" || status === "completion-pending") || (status === "active" && leader?.deferLaunchPrompt === true))
+    // A reported team needs no resume: messaging its lead, or the lead using the team tools again,
+    // sets it back to active. Only the user's own pause, or a lead waiting for its first prompt, does.
+    resume: (status === "paused" || (status === "active" && leader?.deferLaunchPrompt === true))
       && !!leader?.agentId && ["idle", "running", "blocked", "failed"].includes(leader.status),
     replace: ["active", "paused", "completion-pending"].includes(status) && !!leader,
     close: ["starting", "active", "paused", "completion-pending", "closing"].includes(status) && !completionActivity(team),
@@ -58,6 +60,8 @@ export function sessionControlAvailability(team: TeamRecord, entry: TeamSessionE
   const terminal = ["archived", "removed", "cancelled"].includes(status);
   const canInteract = liveTeam && !terminal;
   const canSpeak = (kind === "leader" || kind === "member") && team.status === "active" ||
+    // Writing to a reported team's lead asks for more work and sets the team back to active.
+    (kind === "leader" && team.status === "completion-pending") ||
     (kind === "planner" && team.status === "draft");
   return {
     open: !!session.agentId && !terminal && status !== "missing",

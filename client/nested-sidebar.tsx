@@ -1941,7 +1941,7 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   return (
     <View>
       <ArchiveModal state={archive} title={team.composition.name} warning={tt("archiveChecking")} danger={true} p={ctx.p} />
-      <SessionMenu anchor={menu} open={menu !== null} onClose={() => setMenu(null)} onManageTeam={manage} archiveTeamKind="close" onArchive={canArchive ? archive.begin : undefined} p={ctx.p} />
+      <SessionMenu anchor={menu} open={menu !== null} onClose={() => setMenu(null)} onManageTeam={manage} onCreateTeam={ctx.createTeam(team.hostId, team.projectId)} archiveTeamKind="close" onArchive={canArchive ? archive.begin : undefined} p={ctx.p} />
       <TrailContext.Provider value={{ continues: [], last }}>
         <DragTargetContext.Provider value={null}>
           <Row depth={0} active={false} label={team.composition.name} onPress={manage ?? (() => {})} onLongPress={event => setMenu(menuAnchor(event))} ctx={ctx}>
@@ -2815,7 +2815,8 @@ function WorkspaceRow({
       onRename={node.sharedWorkspace ? undefined : rename.begin}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, label)}
       onManageTeam={manageTeam}
-      onCreateTeam={!membership ? createTeamHere : undefined}
+      // A team session may start another team too; the new one gets its own workspace.
+      onCreateTeam={createTeamHere}
       archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
@@ -3007,7 +3008,7 @@ function AgentRow({
       onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
-      onCreateTeam={workspace && !membership ? ctx.createTeam(reference.hostId, workspace.project.id, reference.id) : undefined}
+      onCreateTeam={workspace ? ctx.createTeam(reference.hostId, workspace.project.id, reference.id) : undefined}
       archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}

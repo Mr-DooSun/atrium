@@ -468,7 +468,6 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
           { label: t("refreshTeam"), icon: "RefreshCw", disabled: locked, onPress: () => void run(() => refresh({ hostId: team.hostId, id: team.id })) },
           showConfiguration && controls.edit && onEdit && { label: t("editConfiguration"), icon: "Settings2", disabled: locked, onPress: onEdit },
           controls.pause && { label: t(team.status === "paused" ? "retryPause" : "pauseTeam"), icon: "Pause", disabled: locked, onPress: () => execute("pause") },
-          controls.resume && completion && { label: t("resumeTeam"), icon: "Play", disabled: locked, onPress: () => execute("resume") },
           controls.replace && { label: t("replaceLeader"), icon: "UserRoundCog", disabled: locked, onPress: () => setConfirm({ command: "replace-leader", revision: team.revision, completion: false }) },
           controls.close && !completion && team.status !== "closing" && { label: t("abortTeam"), icon: "OctagonX", danger: true, disabled: locked, onPress: close },
         ]} />
