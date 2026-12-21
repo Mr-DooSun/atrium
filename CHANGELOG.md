@@ -8,10 +8,16 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-21
+
 ### Changed
 
 - A team that reported completion goes back to work on its own: asking its lead for more in the lead's chat (the lead requesting a member, messaging one, or adding or updating a task), writing to the lead from the team panel, or approving a configuration change sets the team active again and clears the report. The "Resume team" action now appears only for a paused team.
 - "Create team" is also offered on a team's own sessions and on a team that is still being set up. The new team gets its own workspace.
+
+### Fixed
+
+- A team whose lead failed on its first turn (for example after an API or gateway error) no longer stays stuck starting. Retrying the start checks the lead again and, if it is still failed, starts a new lead with the same title and instructions; the failed one is kept in the team's history. The team panel shows the start as failed, with Retry and End team right there.
 
 ## [0.43.2] - 2026-12-21
 
@@ -718,7 +724,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.43.2...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.44.0
 [0.43.2]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.2
 [0.43.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.1
 [0.43.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.0
