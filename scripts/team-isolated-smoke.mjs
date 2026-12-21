@@ -557,7 +557,7 @@ try {
       [cleanClosed.id, unmergedClosed.id, nonGitClosed.id].every(id => remaining.some(record => record.id === id)), "Record deletion crossed team boundary");
     requireFact(await readFile(join(cleanPrimaryPath, "primary-only.txt"), "utf8") === "Isolated change\n" &&
       await readFile(join(plain, "ordinary.txt"), "utf8") === "Preserved non-Git file\n", "Explicit cleanup affected unrelated work");
-    console.log("PASS: resolved member and primary safely cleaned; stale deletion refused; terminal record removed alone");
+    console.log("PASS: resolved member safely cleaned; primary removed with closure; stale deletion refused; terminal record removed alone");
   }
   if (holdUi && !holdAbort.signal.aborted) {
     step = "prepare disposable UI fixtures";
