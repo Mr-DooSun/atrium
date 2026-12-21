@@ -13,7 +13,7 @@ import type { TeamProvider } from "./ai-selection";
 import { aiSummaryParts } from "./proposal-logic";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { newTeamId } from "./form";
-import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, type TeamSessionEntry } from "./management-logic";
+import { findManagementTeam, sessionControlAvailability, teamControlAvailability, teamSessions, teamStartFailed, type TeamSessionEntry } from "./management-logic";
 import { openTeamScreen } from "./open-bus";
 import { TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, teamStatusLabel, isTeamGenerating } from "./status";
 import { teamText } from "./strings";
@@ -363,9 +363,14 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const select = (next: MapSelection) => setSelection(next);
   const openLeader = team.leader && sessionControlAvailability(team, { kind: "leader", session: team.leader }).open && navigation;
   /** The filled button next to the lead's chat, when there is one: sign-off, retry closing, resume. */
-  const mainAction = !!(controls.close && (completion || team.status === "closing")) || !!controls.resume;
+  const startFailed = teamStartFailed(team);
+  const retryStart = () => {
+    if (locked || !startFailed || !team.leader) return;
+    void run(() => sessionCommand({ hostId: team.hostId, id: team.id, expectedRevision: team.revision, sessionId: team.leader!.id, command: "retry" }));
+  };
+  const mainAction = !!(controls.close && (completion || team.status === "closing")) || !!controls.resume || startFailed;
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
-  const titleColor = finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" || completion ? p.success :
+  const titleColor = startFailed ? p.danger : finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" || completion ? p.success :
     team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   const inspecting = confirm === null && (selectedSession !== undefined || selectedRole !== undefined);
   const sessionTitle = (entry: TeamSessionEntry) => entry.kind === "member"
@@ -456,6 +461,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
         {controls.close && completion ? <Action label={t("confirmCompletion")} p={p} primary disabled={locked} onPress={close} />
           : controls.close && team.status === "closing" ? <Action label={t("retryClosing")} p={p} primary disabled={locked} onPress={close} />
           : controls.resume ? <Action label={t("resumeTeam")} p={p} primary disabled={locked} onPress={() => execute("resume")} />
+          : startFailed ? <Action label={t("retry")} p={p} primary disabled={locked} onPress={retryStart} />
           : null}
         {/* The lead's chat stays one press away whatever the main action is (a finished team's
             report, a paused team): primary only when there is nothing else to do. */}
@@ -476,6 +482,11 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       {error && !inspecting && <Note p={p} error>{t(error)}</Note>}
       {busy && !inspecting && <Note p={p}>{t("operationPending")}</Note>}
       {team.status === "paused" && <Note p={p}>{t("pausedHint")}</Note>}
+      {/* A failed start says what happened and both ways out, right where the team stalled. */}
+      {startFailed && !busy && <View testID="team-start-failed" style={{ gap: SPACE.sm }}>
+        <Note p={p} error>{t("startFailedHint")}</Note>
+        {controls.close && <View style={{ alignSelf: "flex-start" }}><Action label={t("endFailedTeam")} p={p} disabled={locked} onPress={close} /></View>}
+      </View>}
       {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, padding: SPACE.md, gap: 8 }}>
         <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />
       </View>}

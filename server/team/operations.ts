@@ -346,7 +346,24 @@ export function createTeamOperations(deps: {
 
   async function finishStart(team: TeamRecord): Promise<TeamRecord> {
     if (team.status !== "starting" || !team.leader) return refuse("invalid-state");
+    // Only a leader that had already failed before this retry is replaced; one that fails in this
+    // very attempt is reported, so a single start never creates two leaders.
+    const failedBefore = !!team.leader.agentId && ["failed", "missing"].includes(team.leader.status);
     team = await launch(team, "leader", team.leader!);
+    // A leader whose first turn failed (an API or gateway error) or whose agent vanished never
+    // started the team. Recheck it first: one that recovered (say, the user resent from its chat)
+    // is kept. One still failed is never replayed; it stays in history as a previous leader and a
+    // fresh leader starts from the same brief, so retry is always a way out of a failed start.
+    if (failedBefore) {
+      team = await reconcileOne(team, "leader", team.leader!);
+      const failed = team.leader!;
+      if (["failed", "missing"].includes(failed.status) && failed.launchTitle && failed.launchPrompt !== undefined) {
+        const leader: TeamSession = { ...reserve(failed.ai, failed.workspaceId ?? team.workspaceId!, failed.launchTitle, failed.launchPrompt),
+          ...(failed.deferLaunchPrompt ? { deferLaunchPrompt: true } : {}) };
+        team = await save(team, current => ({ ...current, previousLeaders: [...current.previousLeaders, current.leader!], leader }));
+        team = await launch(team, "leader", leader);
+      }
+    }
     // Preserve the planning conversation until the reserved leader is positively
     // reconciled. A failed or ambiguous initialization must not archive the planner.
     const leader = team.leader!;
