@@ -11,5 +11,8 @@ export const sidebarSettings = defineSettings({
     showSubagents: z.boolean().default(sidebarFeatureDefaults.showSubagents),
     showWorktreeBadges: z.boolean().default(sidebarFeatureDefaults.showWorktreeBadges),
     showPanes: z.boolean().default(sidebarFeatureDefaults.showPanes),
+    // Set once Atrium has picked its own sidebar view on this device, so a later switch back to
+    // Paseo's default sidebar sticks.
+    sidebarViewChosen: z.boolean().default(false),
   }),
 });

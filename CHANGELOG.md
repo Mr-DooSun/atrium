@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- On Paseo versions that let a plugin pick the sidebar view, Atrium switches each device to its agent tree the first time it runs there, so a fresh install needs no trip to Settings. It does this once per device: if you then choose Paseo's default sidebar, Atrium leaves it alone. On older Paseo versions, choose Atrium under Settings → Sidebar → Sidebar view as before.
+
 ## [0.44.0] - 2026-12-21
 
 ### Changed

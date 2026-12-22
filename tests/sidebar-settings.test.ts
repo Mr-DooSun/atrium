@@ -10,10 +10,10 @@ const allOn = { showSubagents: true, showWorktreeBadges: true, showPanes: true }
 
 test("empty and legacy version 1 settings enable all current features", () => {
   assert.deepEqual(sidebarFeatures({ status: "ready", values: {} }), allOn);
-  assert.deepEqual(sidebarSettings.schema.parse({}), { collapseParentsByDefault: false, ...allOn });
+  assert.deepEqual(sidebarSettings.schema.parse({}), { collapseParentsByDefault: false, sidebarViewChosen: false, ...allOn });
   // Version 1 settings may still carry retired flags.
   assert.deepEqual(sidebarSettings.schema.parse({ toolboxMovedDismissed: true, showRecentlyArchived: false, collapseParentsByDefault: true }), {
-    collapseParentsByDefault: true, ...allOn,
+    collapseParentsByDefault: true, sidebarViewChosen: false, ...allOn,
   });
 });
 

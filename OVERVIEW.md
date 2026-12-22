@@ -2,7 +2,7 @@ Atrium is a tree sidebar and a split view for the agents you run in Paseo. In th
 
 ## Agent tree sidebar
 
-Turn it on under Settings, Sidebar, Sidebar view, Atrium. Within one project, an agent shows under the agent that started it, at any depth, even when it runs in its own worktree workspace; an agent started from another project's session is a root of its own project. Rows show the provider and whether an agent is running, waiting for permission or failed.
+Atrium turns it on the first time it runs on a device; switch views under Settings, Sidebar, Sidebar view. Within one project, an agent shows under the agent that started it, at any depth, even when it runs in its own worktree workspace; an agent started from another project's session is a root of its own project. Rows show the provider and whether an agent is running, waiting for permission or failed.
 
 - Independent root sessions in the same workspace are siblings; only actual parent links create nested rows. A shared-workspace session's archive targets its own agent, not unrelated sessions.
 

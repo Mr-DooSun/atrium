@@ -50,7 +50,7 @@ paseo plugin add git:Mr-DooSun/atrium
 
 You can also paste either identifier into **Settings → Plugins → Plugin source** and select **Install plugin**.
 
-Then choose **Settings → Sidebar → Sidebar view → Atrium** to use the agent tree. Panes work without further setup.
+Atrium switches the sidebar to its agent tree the first time it runs on each device. To go back to Paseo's own sidebar, or on Paseo versions before the sidebar view picker came to plugins, use **Settings → Sidebar → Sidebar view**. Atrium picks only once per device, so your choice sticks. Panes work without further setup.
 
 For `/mcp`, `/plugins` and the usage cards, install Atrium Toolbox after updating Atrium:
 
