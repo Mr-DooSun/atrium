@@ -19,6 +19,7 @@ import { TeamScreen, TeamWorkspacePanel } from "./screen";
 import { teamText } from "./strings";
 import { avoidKeyboard } from "../keyboard";
 import { devLabel } from "../dev-label";
+import { useSidebarAutoSelect } from "../sidebar-auto-select";
 
 export const TEAM_SCREEN = "team-create";
 export const TEAM_DIRECTORY_SCREEN = "team-directory";
@@ -35,6 +36,7 @@ const hostNotice = {
 
 export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
   const { t } = useTranslation(teamText);
+  useSidebarAutoSelect();
   const hosts = useTeamHosts();
   const ready = hosts.filter(source => source.status === "ready");
   const autos = useDirectoryAutoTeams(ready.map(source => source.hostId), host.id);

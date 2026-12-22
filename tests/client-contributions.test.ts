@@ -36,6 +36,7 @@ function loadEntry(warnings: unknown[][] = []) {
       "./client/panes": panes,
       "./client/team": team,
       "./client/worktree-badge-item": badge,
+      "./client/sidebar-auto-select": { registerSidebarAutoSelect: () => () => {} },
     },
   });
   return entry.default as (client: unknown) => () => void;

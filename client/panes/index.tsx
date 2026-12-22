@@ -11,6 +11,7 @@ import { PanesScreen } from "./screen";
 import { setPanes, setFocusedKey, noteOpen, usePanes, watchOtherWindows } from "./store";
 import { avoidKeyboard } from "../keyboard";
 import { devLabel } from "../dev-label";
+import { useSidebarAutoSelect } from "../sidebar-auto-select";
 
 export const PANES_SCREEN = "panes";
 
@@ -18,6 +19,7 @@ function PanesSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps)
   const { t } = useTranslation(panesText);
   const count = usePanes().length;
   const settings = useSettings(sidebarSettings);
+  useSidebarAutoSelect();
   if (!sidebarFeatures(settings).showPanes) return null;
   return (
     <SidebarRow

@@ -7,6 +7,7 @@ import { registerPanes } from "./client/panes";
 import { registerTeam } from "./client/team";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
 import { devLabel } from "./client/dev-label";
+import { registerSidebarAutoSelect } from "./client/sidebar-auto-select";
 
 export default function contribute(client: PluginClientContext) {
   const removeSidebar = client.addSidebarView({
@@ -15,6 +16,8 @@ export default function contribute(client: PluginClientContext) {
     description: sidebarText.message("viewDescription"),
     Component: NestedSidebar,
   });
+  // A fresh install shows the agent tree without a trip to Settings; once per device.
+  const removeAutoSelect = registerSidebarAutoSelect(client);
   const removePanes = registerPanes(client);
   const removeSidebarSettings = client.addSettingsScreen({
     id: "sidebar",
@@ -27,6 +30,7 @@ export default function contribute(client: PluginClientContext) {
   // Paseo's own sidebar rows get the worktree badge too; a toggle in its Show menu.
   const removeWorktreeBadge = registerWorktreeBadge(client);
   return () => {
+    removeAutoSelect();
     void removeSidebar();
     void removeSidebarSettings();
     removePanes();
