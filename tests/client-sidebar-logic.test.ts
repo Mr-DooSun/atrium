@@ -544,10 +544,27 @@ test("a host card folds the whole host, counts its running sessions and has a me
   byLabel("hostMenu Mac Studio")[0].props.onPress();
   byLabel("hostUnfoldProjects")[0].props.onPress();
   assert.deepEqual(plain(folds[1]), [["p1", "p2", "host:studio"], false]);
-  // Offline: no new chat.
+  // Offline: the card keeps its header and menu, but none of its rows, and no new chat.
   host.status = "offline";
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx() });
+  assert.equal(textOf(view.tree()).includes("rows"), false);
+  assert.equal(textOf(view.tree()).includes("hostDisconnectedBody"), true);
+  byLabel("hostMenu Mac Studio")[0].props.onPress();
+  assert.equal(byLabel("hostFoldProjects").length, 0);
+  assert.equal(byLabel("hostOnly").length, 1);
+  assert.equal(byLabel("startChat")[0].props.disabled, true);
   view.update({ ...props, ctx: ctx() });
-  assert.equal(byLabel("startChat · Mac Studio")[0].props.disabled, true);
+  assert.equal(byLabel("startChat · Mac Studio").length, 0);
+  // Folded, it hides the project count too.
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx(["host:studio"]) });
+  assert.equal(byLabel("hostProjects 2").length, 0);
+  // Reconnecting says so; back online, the rows return.
+  host.status = "connecting";
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx() });
+  assert.equal(textOf(view.tree()).includes("hostConnectingBody"), true);
+  host.status = "online";
+  view.update({ ...props, empty: false, projectKeys: ["p1", "p2"], ctx: ctx() });
+  assert.equal(textOf(view.tree()).includes("rows"), true);
 });
 
 test("General saves the chat limit and applies it to each host after its own filter", async () => {

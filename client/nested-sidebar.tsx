@@ -1549,6 +1549,9 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
   const { t } = useTranslation(sidebarText);
   const popup = usePopup();
   const online = host?.status === "online";
+  // A host that is not connected cannot open or run anything, so its card keeps only the header and
+  // a status line; its projects come back on their own once Paseo reconnects.
+  const reachable = online || !host;
   const key = hostFoldKey(hostId);
   // Reordering moves projects inside their host, so the card stays open while it lasts.
   const open = ctx.reordering || !ctx.collapsed.has(key);
@@ -1613,7 +1616,7 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
               </View>
             ) : null}
             {attention ? <HostAttentionMarks attention={attention} p={p} /> : null}
-            {!open && projectKeys.length > 0 ? (
+            {!open && reachable && projectKeys.length > 0 ? (
               <View accessible accessibilityLabel={t("hostProjects", { n: projectKeys.length })}
                 style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xxs }}>
                 <Icon name="Folder" size={12} color={p.muted} />
@@ -1650,7 +1653,7 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
           <Icon name="SquarePen" size={15} color={p.foreground} />
           <Text style={itemText}>{t("startChat")}</Text>
         </Pressable>
-        {projectKeys.length > 0 ? (
+        {reachable && projectKeys.length > 0 ? (
           <Pressable accessibilityRole="menuitem" accessibilityLabel={t(anyProjectOpen ? "hostFoldProjects" : "hostUnfoldProjects")}
             onPress={() => {
               popup.close();
@@ -1669,7 +1672,12 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
           <Text numberOfLines={2} style={itemText}>{t(only ? "hostShowAll" : "hostOnly")}</Text>
         </Pressable>
       </PopupMenu>
-      {open ? (
+      {open && !reachable ? (
+        <Text testID="host-unreachable" accessibilityRole="text"
+          style={{ ...TYPE.caption, color: p.muted, paddingHorizontal: SPACE.md, paddingVertical: SPACE.sm }}>
+          {t(host?.status === "connecting" ? "hostConnectingBody" : "hostDisconnectedBody")}
+        </Text>
+      ) : open ? (
         <View style={{ paddingTop: SPACE.xs, paddingBottom: empty ? 0 : SPACE.xs }}>
           {empty && !ctx.reordering ? (
             <Pressable
