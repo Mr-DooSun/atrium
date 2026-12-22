@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-22
+
 ### Added
 
 - On Paseo versions that let a plugin pick the sidebar view, Atrium switches each device to its agent tree the first time it runs there, so a fresh install needs no trip to Settings. It does this once per device: if you then choose Paseo's default sidebar, Atrium leaves it alone. On older Paseo versions, choose Atrium under Settings → Sidebar → Sidebar view as before.
@@ -728,7 +730,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.45.0
 [0.44.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.44.0
 [0.43.2]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.2
 [0.43.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.1
