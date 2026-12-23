@@ -134,6 +134,15 @@ export function DeleteButton({ onPress, p }: { onPress(): void; p: Palette }) {
   );
 }
 
+/** Mounted only in an open dialog: every row holds a dialog, and the count scans all sessions. */
+function DeleteSessionWarning({ agent }: { agent: AgentRef }) {
+  const { t } = useTranslation(sidebarText);
+  const { descendants, emptied } = useDeleteScope(agent);
+  return <>{sessionDeleteWarning(descendants, emptied)
+    .map((line) => t(line.key, line.n === undefined ? undefined : { n: line.n }))
+    .join("\n")}</>;
+}
+
 export function DeleteSessionModal({
   title,
   agent,
@@ -146,15 +155,11 @@ export function DeleteSessionModal({
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
-  const { descendants, emptied } = useDeleteScope(agent, state.confirming);
-  const warning = sessionDeleteWarning(descendants, emptied)
-    .map((line) => t(line.key, line.n === undefined ? undefined : { n: line.n }))
-    .join("\n");
   return (
     <ArchiveModal
       state={state}
       title={title}
-      warning={warning}
+      warning={state.confirming ? <DeleteSessionWarning agent={agent} /> : t("deleteSessionBody")}
       error={state.error}
       confirmHidden={false}
       danger

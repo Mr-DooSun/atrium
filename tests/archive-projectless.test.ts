@@ -4,12 +4,16 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerTeam } from "../server/team/index";
+import { registerTeam, teamStoreFor } from "../server/team/index";
 import { clearOwnHostId } from "../server/core/host-id";
+import { plannedAgentId } from "../server/team/sessions";
+import { DEFAULT_TEAM_LIMITS } from "../shared/team/model";
 import { previewTeamArchive, executeTeamArchive } from "../shared/team/archive-rpc";
 
 // Paseo leaves sessions with no project out of the plugin SDK's list; only the CLI names them.
-type Row = { id: string; hidden?: boolean; status?: string; workspaceId?: string; archivedAt?: string | null; labels?: Record<string, string>; activeTurn?: unknown };
+type Row = { id: string; hidden?: boolean; status?: string; workspaceId?: string; archivedAt?: string | null; labels?: Record<string, string>; activeTurn?: unknown; metadata?: Record<string, unknown>; provider?: string; model?: string };
+const reads: string[] = [];
+const archived: string[] = [];
 const hostId = "host-1";
 const dir = mkdtempSync(join(tmpdir(), "atrium-archive-projectless-"));
 process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
@@ -29,9 +33,16 @@ const context = { paseo: {
   hosts: { list: async () => ({ self: { serverId: hostId } }) },
   agents: {
     list: async () => page(rows.filter((row) => !row.hidden).map((row) => ({ agent: full(row) }))),
-    ref: (id: string) => ({ timeline: { refetch: async () => ({ agent: rows.filter((row) => row.id === id).map(full)[0] ?? null }) } }),
+    ref: (id: string) => {
+      const find = () => rows.filter((row) => row.id === id).map(full)[0] ?? null;
+      return {
+        refresh: async () => { const agent = find(); return agent && !agent.hidden ? { agent } : null; },
+        archive: async () => { archived.push(id); seed(rows.map((row) => row.id === id ? { ...row, status: "closed", archivedAt: "2026-12-01T00:00:00Z" } : row)); },
+        timeline: { refetch: async () => { reads.push(id); return { agent: find() }; } },
+      };
+    },
   },
-  workspaces: { list: async () => page([]) },
+  workspaces: { list: async () => page([{ id: "w", projectId: "project", status: "done", labels: [] }]) },
 } };
 const handlers = new Map<string, (input: never, context: never) => Promise<unknown>>();
 registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); }, addHook() { return () => {}; } } as never);
@@ -44,7 +55,7 @@ const preview = async (id: string) => {
 };
 const kid = (parent: string, extra: Partial<Row> = {}): Row => ({ id: "kid", workspaceId: "w2", labels: { "paseo.parent-agent-id": parent }, ...extra });
 
-beforeEach(() => { process.env.PASEO_HOME = isolatedHome; clearOwnHostId(); });
+beforeEach(() => { process.env.PASEO_HOME = isolatedHome; clearOwnHostId(); reads.length = 0; archived.length = 0; });
 
 test("a chat with no project can be archived, alone, beside others in its workspace", async () => {
   seed([{ id: "a", hidden: true }, { id: "b", hidden: true }]);
@@ -80,4 +91,31 @@ test("without the CLI list a project session still archives and an unknown one i
   assert.deepEqual((await preview("p")).agentIds, ["p"]);
   assert.equal((await preview("p")).blockedReason, null);
   assert.equal((await preview("a")).blockedReason, "unavailable");
+});
+
+test("only the sessions the archive names are read in full", async () => {
+  seed([{ id: "p" }, kid("p", { hidden: true }), { id: "x", hidden: true }, { id: "x-kid", hidden: true, labels: { "paseo.parent-agent-id": "x" } }]);
+  assert.equal((await preview("p")).blockedReason, null);
+  assert.deepEqual(reads, ["kid"]);
+});
+
+test("closing a team reads and archives a session with no project opened under its leader, before the leader", async () => {
+  const ai = { providerId: "codex", modelId: "model", thinkingOptionId: null, modeId: null };
+  const store = await teamStoreFor(context as never, hostId);
+  const leaderId = plannedAgentId(hostId, "t", "leader");
+  await store.create({ id: "t", projectId: "project", workspaceId: "w", composition: { name: "Team", goal: "Goal", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: DEFAULT_TEAM_LIMITS, roles: [] } });
+  await store.mutate("t", null, (team) => ({ ...team, status: "starting", leader: { id: "leader", agentId: null, workspaceId: "w", status: "creating", createdAt: team.createdAt, ai } }));
+  await store.mutate("t", null, (team) => ({ ...team, status: "active", leader: { ...team.leader!, agentId: leaderId, status: "idle" } }));
+  const leader: Row = { id: leaderId, provider: "codex", model: "model", metadata: { "atrium.team.session": { version: 1, hostId, teamId: "t", projectId: "project",
+    sessionId: "leader", kind: "leader", roleId: null, ai, resolvedModelId: "model", parentAgentId: null } } };
+  const team = { hostId, kind: "team" as const, id: "t" };
+  const plan = async () => { const r = previewTeamArchive.output.parse(await call(previewTeamArchive.name, team)); assert.ok(r.status === "ready"); return r.plan; };
+  seed([leader, kid(leaderId, { hidden: true, activeTurn: { turnId: "t" } })]);
+  assert.equal((await plan()).blockedReason, "busy");
+  seed([leader, kid(leaderId, { hidden: true })]);
+  const ready = await plan();
+  assert.deepEqual([ready.blockedReason, ready.extraAgentIds], [null, ["kid"]]);
+  const result = executeTeamArchive.output.parse(await call(executeTeamArchive.name, { ...team, plan: ready }));
+  assert.equal(result.status, "completed");
+  assert.deepEqual(archived, ["kid", leaderId]);
 });

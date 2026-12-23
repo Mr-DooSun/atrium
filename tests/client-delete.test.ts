@@ -83,6 +83,24 @@ test("deleteScope counts every session that goes and each workspace left empty, 
   assert.deepEqual(logic.deleteScope("x", new Map(), new Map([["w", ["x", "y"]]]), new Set()), { descendants: 0, emptied: { workspaces: 0, worktrees: 0 } });
 });
 
+test("a closed delete dialog counts nothing; only an open one mounts the scan", () => {
+  const { react, mount } = createReact();
+  let scans = 0;
+  const { DeleteSessionModal } = loadClient<Any>("client/delete.tsx", [], { react, modules: {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: object) => (params ? `${key}:${JSON.stringify(params)}` : key) }) },
+    "./archive": { ArchiveModal: "ArchiveModal" }, "./delete-logic": logic, "./sidebar-strings": { sidebarText: {} },
+    "./delete-scope": { useDeleteScope: () => { scans++; return { descendants: 2, emptied: { workspaces: 1, worktrees: 0 } }; } },
+  } });
+  const props = (confirming: boolean) => ({ title: "chat", agent: { key: "h:a" }, state: { confirming }, p: {} });
+  const closed = mount(DeleteSessionModal, props(false)).tree() as Any;
+  assert.equal(closed.props.warning, "deleteSessionBody");
+  const open = mount(DeleteSessionModal, props(true)).tree() as Any;
+  assert.equal(scans, 0, "a row's own dialog element never scans");
+  const text = mount(open.props.warning.type, open.props.warning.props).tree() as Any;
+  assert.equal(scans, 1);
+  assert.match(JSON.stringify(text), /deleteSessionDescendants.*2.*deleteSessionWorkspace.*1/);
+});
+
 describe("useDelete", () => {
   let calls: [string, unknown][];
   let invalidated: unknown[];

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { usePaseo, useRpc, useAgents, useWorkspaces, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
@@ -375,7 +375,7 @@ export function ArchiveModal({
   confirmHidden?: boolean;
   /** Overrides for dialogs other than archive, such as removing a project. */
   labels?: { heading: string; icon: string; confirm: string; pending: string; cancel: string };
-} & ({ warning: string } | { target: ArchiveTarget; descendants: number })) {
+} & ({ warning: ReactNode } | { target: ArchiveTarget; descendants: number })) {
   const { t } = useTranslation(sidebarText);
   const { t: tt } = useTranslation(teamText);
   const teamPlan = state.plan && state.plan.kind !== "ordinary" ? state.plan : null;
@@ -384,7 +384,7 @@ export function ArchiveModal({
     confirm: tt(state.consent ? "archiveWithDescendants" : teamPlan.kind === "close" ? "archiveTeam" : "archiveSession"), pending: t("archiving"), cancel: t("cancel") }
     : { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") });
   const extras = state.extraTitles ?? [];
-  let warning: string;
+  let warning: ReactNode;
   if (state.previewPending) {
     warning = tt("archiveChecking");
   } else if (state.consent) {

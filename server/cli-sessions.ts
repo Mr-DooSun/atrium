@@ -4,8 +4,8 @@
 // on. Without this, those chats look missing to the checks before an archive or a delete.
 //
 // The CLI list only adds rows the SDK left out; an SDK row always wins. A CLI row lacks what the
-// checks need (a live turn, pending permissions), so each one that matters is read in full, and
-// anything that cannot be read or is not clearly settled counts as busy.
+// checks need (a live turn, pending permissions), so each one about to be changed is read in full,
+// and anything not read, unreadable or not clearly settled counts as busy.
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { deleteIdSchema } from "../shared/delete-rpc.ts";
@@ -15,7 +15,6 @@ import { paseoHomeArgs, resolvePaseoCommand } from "./core/paseo-bin.ts";
 type Paseo = PluginHandlerContext["paseo"];
 export type SdkAgent = Awaited<ReturnType<Paseo["agents"]["list"]>>["entries"][number]["agent"];
 
-const PARENT_LABEL = "paseo.parent-agent-id";
 const SETTLED = new Set(["idle", "closed", "error"]);
 
 /** Runs the CLI against this plugin's own daemon only. Throws on any failure or unexpected output. */
@@ -40,9 +39,10 @@ const cliSessionsSchema = z.array(z.object({
 }));
 type CliSession = z.infer<typeof cliSessionsSchema>[number];
 
-/** A row whose settled state is not proven. The marker is a live turn to every busy check. */
+/** A live turn to every busy check, on a session whose real state has not been read. */
+const UNVERIFIED = { turnId: "unverified", startedAt: null };
 const unverified = (row: CliSession) => ({
-  ...row, labels: row.labels ?? {}, pendingPermissions: [], activeTurn: { turnId: "unverified", startedAt: null },
+  ...row, labels: row.labels ?? {}, pendingPermissions: [], activeTurn: UNVERIFIED,
 }) as unknown as SdkAgent;
 
 /**
@@ -61,23 +61,32 @@ export async function readSession(paseo: Paseo, id: string): Promise<SdkAgent | 
 }
 
 /**
- * The SDK's sessions plus those only the CLI lists. Of the added ones, sessions with a parent and
- * the `targets` (sessions or workspaces) are read in full, so a family is always checked on real
- * state. Throws when the CLI list is unavailable: the caller decides whether it can go on without.
+ * The SDK's sessions plus those only the CLI lists. The added ones carry their place (labels,
+ * workspace, archived or not) but stay unverified, and so busy, until `verifySessions` reads them.
+ * Throws when the CLI list is unavailable: the caller decides whether it can go on without.
  */
-export async function withCliSessions(paseo: Paseo, listed: readonly SdkAgent[], targets: ReadonlySet<string>): Promise<SdkAgent[]> {
+export async function withCliSessions(paseo: Paseo, listed: readonly SdkAgent[]): Promise<SdkAgent[]> {
   const known = new Set(listed.map((agent) => agent.id));
   const rows = (await paseoCli(cliSessionsSchema, "ls", "--all", "--global")).filter((row) => !known.has(row.id));
   if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error("Paseo repeated a session.");
   const added = await Promise.all(rows.map(async (row) => {
-    const partial = !row.labels || !row.workspaceId;
-    if (!partial && !row.labels?.[PARENT_LABEL] && !targets.has(row.id) && !targets.has(row.workspaceId!)) return unverified(row);
+    if (row.labels && row.workspaceId) return unverified(row);
+    // An older CLI leaves its place out. Unknown, it could belong to any family.
     const agent = await readSession(paseo, row.id);
-    // Its place in the family is unknown, so no family can be trusted.
-    if (!agent && partial) throw new Error("A session could not be read.");
-    return agent ?? unverified(row);
+    if (!agent) throw new Error("A session could not be read.");
+    return agent;
   }));
   return [...listed, ...added];
+}
+
+/**
+ * Reads the unverified sessions among `ids` in full. Work out the family again from the result:
+ * a member that joined since is still unverified, so it blocks like a running one.
+ */
+export async function verifySessions(paseo: Paseo, agents: readonly SdkAgent[], ids: Iterable<string>): Promise<SdkAgent[]> {
+  const wanted = new Set(ids);
+  return Promise.all(agents.map(async (agent) =>
+    agent.activeTurn === UNVERIFIED && wanted.has(agent.id) ? await readSession(paseo, agent.id) ?? agent : agent));
 }
 
 const cliWorkspacesSchema = z.array(z.object({
