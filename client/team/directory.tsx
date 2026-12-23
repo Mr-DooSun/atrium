@@ -526,6 +526,7 @@ function Directory(props: PluginScreenProps) {
           {!!hostRows.length && <Text style={{ ...TYPE.control, color: p.muted }}>{hostRows.length}</Text>}
         </View>}
         <View style={{ gap: SPACE.lg, padding: grouped ? compact ? SPACE.sm : SPACE.lg : 0 }}>
+          {"release" in host && host.release && <Note p={p}>{t("hostReleaseBuild")}</Note>}
           {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
           {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
           {content}
