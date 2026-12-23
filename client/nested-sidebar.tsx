@@ -702,7 +702,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const measureGroup = useCallback((group: string) => {
     const blocks = new Map<string, BlockLayout>();
     measured.current = { group, blocks };
-    for (const [key, { item, head }] of registry.current.get(group) ?? []) {
+    // forEach, not for-of: the measures answer later, and the phone runs a loop's `const` as one
+    // variable, so every answer would land on the last key.
+    registry.current.get(group)?.forEach(({ item, head }, key) => {
       item?.measureInWindow((_x, y, _w, height) => {
         const prev = blocks.get(key);
         blocks.set(key, { key, y, height, head: prev?.head });
@@ -711,7 +713,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         const prev = blocks.get(key);
         blocks.set(key, { key, y: prev?.y ?? 0, height: prev?.height ?? height, head: height });
       });
-    }
+    });
   }, []);
   const groupBlocks = useCallback(
     (group: string) =>
@@ -736,14 +738,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const project = projectRefs.get(target.key);
     if (!project || reordering || !isProjectsGroup(target.group)) return;
     const current = projectGroupOf(target.key);
-    for (const unit of projectUnits) {
+    // forEach for the same reason as measureGroup: the answer comes after the loop.
+    projectUnits.forEach(unit => {
       const group = unit.group;
-      if (!group || group.hostId !== project.hostId || group.id === current?.id || group.members.length >= 1000) continue;
+      if (!group || group.hostId !== project.hostId || group.id === current?.id || group.members.length >= 1000) return;
       const header = registry.current.get(projectsGroupOf(unit.key))?.get(unit.key)?.head;
       header?.measureInWindow((x, y, width, height) => {
         if (width > 0 && height > 0) measurement.zones.push({ id: group.id, x, y, width, height });
       });
-    }
+    });
   }, [projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf]);
   const groupAtPointer = (x: number, y: number) => {
     const { zones, scrollY } = measuredGroups.current;

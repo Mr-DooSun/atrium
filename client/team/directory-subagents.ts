@@ -52,6 +52,17 @@ function source(route: TeamRoute) {
 }
 const sources = new WeakMap<TeamRoute, ReturnType<typeof source>>();
 
+function routeStarter(route: TeamRoute) {
+  return (listener: Listener) => {
+    const observe = sources.get(route) ?? source(route);
+    sources.set(route, observe);
+    return observe(listener);
+  };
+}
+function directStarter(hostId: string) {
+  return (listener: Listener) => observeDirectSubagents(hostId, listener);
+}
+
 /** A host's own Atrium stream, or, for an online host without one, this installation's direct
  * stream keyed by host ID. Route objects and host ID strings never collide as Map keys. */
 type Key = TeamRoute | string;
@@ -74,27 +85,29 @@ export function useRemoteSubagents(hostIds: readonly string[], ownHostId: string
       if (id === ownHostId) continue;
       const route = getTeamRoute(id);
       // The host's own Atrium stays the source whenever it is there (same rows as its own sidebar).
-      if (route) wanted.set(route, listener => {
-        const observe = sources.get(route) ?? source(route);
-        sources.set(route, observe);
-        return observe(listener);
-      });
-      else if (bare.has(id)) wanted.set(id, listener => observeDirectSubagents(id, listener));
+      // Starters take their value as an argument: Paseo's phone bundle does not give each loop
+      // iteration its own `const`, so a closure over `route`/`id` called after the loop would see
+      // the last host's value (null for a host without a route: "WeakMap key must be an Object").
+      if (route) wanted.set(route, routeStarter(route));
+      else if (bare.has(id)) wanted.set(id, directStarter(id));
     }
     const subscriptions = active.current;
+    // Per-key work goes through functions taking the key (see the starters above).
+    const drop = (key: Key) => setMaps(previous => {
+      const next = new Map(previous);
+      next.delete(key);
+      return next;
+    });
+    const receiver = (key: Key): Listener => map => setMaps(previous => new Map(previous).set(key, map));
     for (const [key, stop] of subscriptions) {
       if (wanted.has(key)) continue;
       subscriptions.delete(key);
       stop();
-      setMaps(previous => {
-        const next = new Map(previous);
-        next.delete(key);
-        return next;
-      });
+      drop(key);
     }
     for (const [key, start] of wanted) {
       if (subscriptions.has(key)) continue;
-      subscriptions.set(key, start(map => setMaps(previous => new Map(previous).set(key, map))));
+      subscriptions.set(key, start(receiver(key)));
     }
   });
   useEffect(() => {

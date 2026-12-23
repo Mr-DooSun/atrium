@@ -23,7 +23,9 @@ export function usePermissionRequests(): PermissionRequests {
   useEffect(() => {
     const lifetime = new AbortController();
     setRequests(new Map());
-    for (const hostId of JSON.parse(onlineHosts) as string[]) {
+    // One function per host: the phone (Hermes) runs a loop's `const` as one variable, so the
+    // callbacks below would otherwise publish every host's requests under the last host.
+    const watch = (hostId: string) => {
       const publish = (change: (previous: ReadonlyMap<string, readonly PermissionRequest[]>) => ReadonlyMap<string, readonly PermissionRequest[]>) => {
         if (lifetime.signal.aborted) return;
         setRequests((current) => {
@@ -75,7 +77,8 @@ export function usePermissionRequests(): PermissionRequests {
         });
       }
       void observe().catch(() => publish(() => new Map()));
-    }
+    };
+    for (const hostId of JSON.parse(onlineHosts) as string[]) watch(hostId);
 
     return () => lifetime.abort();
   }, [onlineHosts]);
