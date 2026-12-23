@@ -408,37 +408,6 @@ describe("reordering one host leaves the others' keys in place, saved or not", (
   });
 });
 
-describe("OtherHostNotice (another host's chat, named as the sidebar names it)", () => {
-  function notice(hostId: string, hosts: { serverId: string; label: string }[]) {
-    const { react, mount } = createReact();
-    const mod = loadClient<Any>("client/panes/pane.tsx", ["OtherHostNotice"], {
-      react,
-      modules: {
-        "@getpaseo/plugin/client": {
-          useHosts: () => hosts,
-          useTranslation: () => ({ t: (key: string, params?: object) => `${key}:${JSON.stringify(params ?? {})}` }),
-        },
-        "@getpaseo/plugin/client/ui": { Icon: "Icon" },
-      },
-    });
-    return textOf(mount(() => mod.OtherHostNotice({ hostId, p: { muted: "x" } }), undefined).tree());
-  }
-  const hosts = [{ serverId: "srv_a", label: "Laptop" }, { serverId: "srv_b", label: "" }];
-
-  test("a known host shows its label", () => {
-    assert.equal(notice("srv_a", hosts), 'otherHost:{"host":"Laptop"}');
-  });
-  // Never the raw server id (standards §1.4): without a label the notice says "another host".
-  test("an unknown host is just another host, not its id", () => {
-    assert.equal(notice("srv_z", hosts), "otherHostUnnamed:{}");
-    assert.equal(notice("srv_z", []), "otherHostUnnamed:{}");
-  });
-  test("a host with an empty or blank label is just another host", () => {
-    assert.equal(notice("srv_b", hosts), "otherHostUnnamed:{}");
-    assert.equal(notice("srv_c", [{ serverId: "srv_c", label: "  " }]), "otherHostUnnamed:{}");
-  });
-});
-
 test("on a host too old for chats with no project, starting the first General chat opens that host's chat folder", async () => {
   const { react, mount } = createReact({ runEffects: true });
   let projects: { id: string; hostId: string }[] = [];

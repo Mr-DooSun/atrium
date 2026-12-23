@@ -10,6 +10,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Panes now show chats of agents on another host, with or without Atrium there, instead of a notice to open them in Paseo. History, live rows and sending go straight through that host's connection in the app, with the same checks before sending as on the plugin's own host.
+- Linked worktrees on another host show their branch and folder badge too, from what Paseo reports about that host's workspaces; no Atrium is needed there. Paseo does not report a default branch or detached HEAD for other hosts, so their main checkouts show no badge.
+- Claude Code and Codex subagent rows show under sessions on a host without Atrium too. The app that draws the sidebar reads that host's subagent events and timelines through Paseo, with the same limits as Atrium's own server; a host with Atrium still sends its own.
+- A worktree with no sessions on a host without Atrium can be archived from here when Paseo reports it clean with nothing unpushed. Anything unknown counts as changed, team checkouts are left to their team, and otherwise the dialog points to that host.
 - When you create a team, the team planner can ask you questions first (up to three at a time, at most twice), but only if the answers would change the team. Answer them on the team screen by picking options or typing, or continue with assumptions. Until then the draft shows as waiting for your reply in the team list and the sidebar. **Ask me questions first if needed** under the goal turns this off; the choice is remembered on this device. The host needs this version of Atrium.
 
 ### Changed
@@ -18,6 +22,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- On the phone app, the Atrium sidebar no longer fails with "Sidebar view failed to load" when several hosts are connected. The phone runs plugin code with one variable per loop rather than one per pass, so callbacks made in a loop saw the last host. Per-host session states, permission requests and subagent rows now stay on their own host there, and drag targets measure the right rows. This was also the cause of a phone showing one host's sessions under another.
+- If Paseo switched a device back to its default sidebar while it could not load Atrium (for example during a failed plugin build or reload), Atrium now selects its sidebar view again the next time it runs. A switch you make yourself while Atrium runs is kept. A device that already fell back before this release needs to pick Atrium once more under Settings → Sidebar → Sidebar view.
+- A host without Atrium no longer shows a permanent "?" in the host filter. After a short wait it counts as not installed, and its sessions and counts show as usual.
+- When Paseo warns about a workspace archive (it then changes nothing), the archive reports that instead of saying it is done.
 - Changing the model of a team lead, role or planner keeps the reasoning effort. A model without that effort gets the closest one it offers, and the screen says reasoning was adjusted.
 - A team draft being edited stays on screen while its host reconnects, for example when a phone comes back from the background. It was replaced by an error and rebuilt at the top, which lost unsaved edits. Actions are disabled until the host is back.
 - With the keyboard open, a long instructions field no longer jumps between its end and its first line, or back to its end while you edit the middle. The page scrolls to a field taller than the space left once each time you focus it.

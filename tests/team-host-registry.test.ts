@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { createHostRegistry } from "../client/team/host-registry";
+import { createHostRegistry, notInstalledAfterMs } from "../client/team/host-registry";
 import type { TeamRecord } from "../shared/team/model";
 import type { TeamListResult } from "../shared/team/rpc";
 
@@ -137,4 +137,31 @@ test("a closed team stream invalidates open confirmations even when host status 
   a.feeds[1].receive(snapshot("A", ["id"]));
   await assert.rejects(old.remove({ hostId: "A", id: "id", expectedRevision: 1 }));
   assert.equal(a.calls.length, 1);
+});
+
+test("an online host with no Atrium settles as not installed, and one identifying late recovers", async t => {
+  let clock = 0;
+  const registry = createHostRegistry(() => clock);
+  let notified = 0;
+  t.after(registry.subscribe(() => { notified++; }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  registry.setOnline(new Set(["B"]));
+  assert.equal(registry.snapshot("B", "MBP", true).status, "unavailable");
+  clock = notInstalledAfterMs;
+  const before = notified;
+  t.mock.timers.tick(notInstalledAfterMs);
+  assert.ok(notified > before, "redraws when the grace period ends");
+  assert.equal(registry.snapshot("B", "MBP", true).status, "not-installed");
+  assert.equal(registry.snapshot("B", "MBP", false).status, "offline");
+  // Going offline restarts the wait.
+  registry.setOnline(new Set());
+  registry.setOnline(new Set(["B"]));
+  assert.equal(registry.snapshot("B", "MBP", true).status, "unavailable");
+  t.mock.timers.reset();
+  const b = installation("B");
+  t.after(registry.install(b.client));
+  await Promise.resolve();
+  registry.setOnline(new Set(["B"]));
+  b.feeds[0].receive(snapshot("B", []));
+  assert.equal(registry.snapshot("B", "MBP", true).status, "ready");
 });

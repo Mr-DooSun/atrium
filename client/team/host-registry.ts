@@ -59,15 +59,28 @@ interface Source {
   state: Pick<TeamHost, "status" | "records">;
 }
 const retryMs = 10_000;
+/** How long an online host may go without any Atrium identifying itself before it counts as not installed. */
+export const notInstalledAfterMs = 20_000;
 
-export function createHostRegistry() {
+export function createHostRegistry(now: () => number = Date.now) {
   const sources = new Map<string, Source>();
+  // When each online host came online, to tell "still identifying" from "no Atrium there".
+  const onlineSince = new Map<string, number>();
+  const waits = new Map<string, ReturnType<typeof setTimeout>>();
   const listeners = new Set<() => void>();
   let revision = 0;
   // An installation can still be waiting for its first successful identity RPC
   // when its replacement is already live. Installation order wins, not reply order.
   let serial = 0;
   const newest = new Map<string, number>();
+  /** Redraw once the grace period ends, so a host without Atrium settles as not installed. A
+   * function of its own: the phone runs loop `const`s as one variable, so a timer set in a loop
+   * must not close over the loop's binding. */
+  function settleLater(id: string) {
+    const wait = setTimeout(() => { waits.delete(id); if (!sources.has(id)) notify(); }, notInstalledAfterMs);
+    (wait as { unref?: () => void }).unref?.();
+    waits.set(id, wait);
+  }
   function notify() {
     revision++;
     for (const listener of listeners) listener();
@@ -228,6 +241,15 @@ export function createHostRegistry() {
     },
     setOnline(ids: ReadonlySet<string>) {
       for (const [id, source] of sources) source.setOnline(ids.has(id));
+      for (const id of [...onlineSince.keys()]) if (!ids.has(id)) {
+        onlineSince.delete(id);
+        clearTimeout(waits.get(id));
+        waits.delete(id);
+      }
+      for (const id of ids) if (!onlineSince.has(id)) {
+        onlineSince.set(id, now());
+        settleLater(id);
+      }
     },
     route(hostId: string) {
       const source = sources.get(hostId);
@@ -241,7 +263,11 @@ export function createHostRegistry() {
     snapshot(hostId: string, label: string, online: boolean): TeamHost {
       if (!online) return { hostId, label, status: "offline", records: [] };
       const state = sources.get(hostId)?.state;
-      if (!state) return { hostId, label, status: "unavailable", records: [] };
+      if (!state) {
+        const since = onlineSince.get(hostId);
+        const settled = since !== undefined && now() - since >= notInstalledAfterMs;
+        return { hostId, label, status: settled ? "not-installed" : "unavailable", records: [] };
+      }
       if (state.status === "offline") return { hostId, label, status: "loading", records: [] };
       return { hostId, label, ...state };
     },

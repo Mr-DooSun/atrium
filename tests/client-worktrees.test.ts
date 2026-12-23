@@ -36,6 +36,7 @@ test("the worktree lookup stops and hides cached results while disabled, and ret
       },
       "../shared/project-rpc": { MAX_WORKTREE_CWDS, projectWorktrees, worktreeKey },
       "./own-host": { useOwnHost: () => hostId, OWN_HOST_REFRESH_MS: 20_000 },
+      "./remote-worktrees": { remoteWorktreeEntries: () => [] },
     },
   });
   const stop = observer.subscribe(() => {});
@@ -63,4 +64,26 @@ test("the worktree lookup stops and hides cached results while disabled, and ret
     stop();
     client.clear();
   }
+});
+
+test("other hosts' worktrees come from Paseo's workspace facts, without guessing a default branch", async () => {
+  const { remoteWorktreeEntries } = await import("../client/remote-worktrees.ts");
+  const workspaces = [
+    { hostId: "mbp", id: "w1", kind: "worktree" as const, directory: "/r/wt/feature", projectRootPath: "/r/app", branch: "feature" },
+    { hostId: "mbp", id: "w2", kind: "local_checkout" as const, directory: "/r/app", projectRootPath: "/r/app", branch: "main" },
+    { hostId: "mbp", id: "w3", kind: "directory" as const, directory: "/tmp/x", projectRootPath: "/tmp/x", branch: null },
+    { hostId: "mbp", id: "w4", kind: "worktree" as const, directory: "/r/app", projectRootPath: "/r/app", branch: "odd" },
+    { hostId: "mbp", id: "w5", kind: "worktree" as const, directory: "/r/wt/none", projectRootPath: null, branch: "x" },
+  ];
+  const agents = [
+    { hostId: "mbp", cwd: "/r/wt/feature", workspaceId: "w1" },
+    { hostId: "mbp", cwd: "/r/wt/feature/sub", workspaceId: "w1" },
+    { hostId: "studio", cwd: "/r/wt/feature", workspaceId: "w1" },
+  ];
+  const map = new Map(remoteWorktreeEntries(workspaces, agents));
+  assert.deepEqual([...map.keys()].sort(), [worktreeKey("mbp", "/r/app"), worktreeKey("mbp", "/r/wt/feature")].sort());
+  assert.deepEqual(map.get(worktreeKey("mbp", "/r/wt/feature")), { kind: "git", worktreePath: "/r/wt/feature",
+    mainWorktreePath: "/r/app", isMain: false, branch: "feature", defaultBranch: null, head: null, detached: false });
+  assert.equal(map.get(worktreeKey("mbp", "/r/app"))?.isMain, true);
+  assert.equal(map.has(worktreeKey("studio", "/r/wt/feature")), false);
 });

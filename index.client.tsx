@@ -1,4 +1,5 @@
 import { registerTeamHost } from "./client/team/host-routes";
+import { withErrorDetails } from "./client/view-error-details";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { NestedSidebar } from "./client/nested-sidebar";
 import { sidebarText } from "./client/sidebar-strings";
@@ -14,7 +15,7 @@ export default function contribute(client: PluginClientContext) {
     id: "atrium",
     title: devLabel ?? "Atrium",
     description: sidebarText.message("viewDescription"),
-    Component: NestedSidebar,
+    Component: devLabel ? withErrorDetails(NestedSidebar) : NestedSidebar,
   });
   // A fresh install shows the agent tree without a trip to Settings; once per device.
   const removeAutoSelect = registerSidebarAutoSelect(client);

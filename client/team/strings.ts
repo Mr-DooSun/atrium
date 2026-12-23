@@ -4,6 +4,7 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 const en = {
   hostOffline: "Host offline",
   hostNotInstalled: "Atrium is not installed on this host.",
+  hostReleaseBuild: "This host runs the released Atrium; its teams are handled there.",
   hostUnavailable: "Cannot verify Atrium on this host.",
   chooseHost: "Choose a host",
   creationGoalStep: "Goal",
@@ -408,6 +409,7 @@ const en = {
 const ko: typeof en = {
   hostOffline: "호스트 오프라인",
   hostNotInstalled: "이 호스트에는 Atrium이 설치되어 있지 않습니다.",
+  hostReleaseBuild: "이 호스트는 정식판 Atrium으로 팀을 처리합니다.",
   hostUnavailable: "이 호스트의 Atrium 설치 여부를 확인할 수 없습니다.",
   chooseHost: "호스트 선택",
   creationGoalStep: "목표",
@@ -812,6 +814,7 @@ const ko: typeof en = {
 const ja: typeof en = {
   hostOffline: "ホストはオフラインです",
   hostNotInstalled: "このホストに Atrium はインストールされていません。",
+  hostReleaseBuild: "このホストのチームはリリース版 Atrium が処理します。",
   hostUnavailable: "このホストの Atrium を確認できません。",
   chooseHost: "ホストを選択",
   creationGoalStep: "目標",
@@ -1216,6 +1219,7 @@ const ja: typeof en = {
 const zhCN: typeof en = {
   hostOffline: "主机离线",
   hostNotInstalled: "此主机未安装 Atrium。",
+  hostReleaseBuild: "此主机的团队由正式版 Atrium 处理。",
   hostUnavailable: "无法确认此主机上的 Atrium。",
   chooseHost: "选择主机",
   creationGoalStep: "目标",
@@ -1620,6 +1624,7 @@ const zhCN: typeof en = {
 const es: typeof en = {
   hostOffline: "Host sin conexión",
   hostNotInstalled: "Atrium no está instalado en este host.",
+  hostReleaseBuild: "Los equipos de este host los gestiona la versión publicada de Atrium.",
   hostUnavailable: "No se puede verificar Atrium en este host.",
   chooseHost: "Elige un host",
   creationGoalStep: "Objetivo",
@@ -2024,6 +2029,7 @@ const es: typeof en = {
 const fr: typeof en = {
   hostOffline: "Hôte hors ligne",
   hostNotInstalled: "Atrium n’est pas installé sur cet hôte.",
+  hostReleaseBuild: "Les équipes de cet hôte sont gérées par la version publiée d’Atrium.",
   hostUnavailable: "Impossible de vérifier Atrium sur cet hôte.",
   chooseHost: "Choisir un hôte",
   creationGoalStep: "Objectif",
@@ -2428,6 +2434,7 @@ const fr: typeof en = {
 const ptBR: typeof en = {
   hostOffline: "Host desconectado",
   hostNotInstalled: "O Atrium não está instalado neste host.",
+  hostReleaseBuild: "As equipes deste host são tratadas pela versão publicada do Atrium.",
   hostUnavailable: "Não foi possível verificar o Atrium neste host.",
   chooseHost: "Escolha um host",
   creationGoalStep: "Objetivo",
@@ -2832,6 +2839,7 @@ const ptBR: typeof en = {
 const ru: typeof en = {
   hostOffline: "Хост не в сети",
   hostNotInstalled: "На этом хосте не установлен Atrium.",
+  hostReleaseBuild: "Команды этого хоста обрабатывает выпущенная версия Atrium.",
   hostUnavailable: "Не удалось проверить наличие Atrium на этом хосте.",
   chooseHost: "Выберите хост",
   creationGoalStep: "Цель",
@@ -3236,6 +3244,7 @@ const ru: typeof en = {
 const ar: typeof en = {
   hostOffline: "المضيف غير متصل",
   hostNotInstalled: "لم يُثبّت Atrium على هذا المضيف.",
+  hostReleaseBuild: "تتولى نسخة Atrium المنشورة فرق هذا المضيف.",
   hostUnavailable: "تعذّر التحقق من وجود Atrium على هذا المضيف.",
   chooseHost: "اختر المضيف",
   creationGoalStep: "الهدف",

@@ -180,12 +180,24 @@ describe("pane Composer sends through chat.send only", () => {
 describe("panes never call the Paseo SDK send directly (source check)", () => {
   const dir = join(process.cwd(), "client", "panes");
   const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f));
+  // remote-chat.ts is the one exception: another host has no chat.send, so remoteSend makes the
+  // same checks itself before its single send (behavior covered in panes-remote-chat.test.ts).
+  const REMOTE = "remote-chat.ts";
   test("no `.send(`, `agents.ref`, `usePaseo` or sendAgentMessage in client/panes", () => {
     assert.ok(files.length >= 3);
-    for (const file of files) {
+    for (const file of files.filter((f) => f !== REMOTE)) {
       const text = readFileSync(join(dir, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
       assert.doesNotMatch(text, /\.send\(/, file);
       assert.doesNotMatch(text, /agents\s*\.\s*ref\(|usePaseo\(|sendAgentMessage|\.sendMessage\(/, file);
+    }
+  });
+  test("remote-chat.ts sends once, only after the agent, workspace and project checks", () => {
+    const text = readFileSync(join(dir, REMOTE), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    assert.equal(text.match(/\.send\(/g)?.length, 1);
+    assert.doesNotMatch(text, /usePaseo\(|sendAgentMessage|\.sendMessage\(/);
+    const send = text.indexOf(".send(");
+    for (const check of ["agent.refresh()", "archivedAt", ".workspaces.ref(", ".projects.list()"]) {
+      assert.ok(text.indexOf(check) >= 0 && text.indexOf(check) < send, check);
     }
   });
   test("the composer is wired to chat.send", () => {

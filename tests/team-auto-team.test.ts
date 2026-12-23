@@ -176,7 +176,8 @@ test("remote provider work follows the live installation even when its host ID s
       "@getpaseo/plugin/client": { useSettings: () => ({ status: "ready" }) },
       "../../shared/sidebar/settings-logic": { sidebarFeatures: () => ({ showSubagents: true }) },
       "../subagent-rows-logic": { applySubagentEvent },
-      "./host-routes": { getTeamRoute: (id: string) => id === "B" ? remote : null },
+      "./host-routes": { getTeamRoute: (id: string) => id === "B" ? remote : null, useTeamHosts: () => [] },
+      "./direct-subagents": { observeDirectSubagents: () => assert.fail("a host with Atrium uses its own stream") },
     },
   });
   const read = mount((ids: string[]) => useRemoteSubagents(ids, "A")("B").get("root")?.runningTotal, ["A", "B"]);
