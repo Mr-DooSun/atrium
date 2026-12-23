@@ -304,6 +304,22 @@ describe("agent.delete in a workspace with no project", () => {
     await refused("agent-running", remove("a", context));
     assert.equal(reads, 2);
   });
+  test("only the family is read in full, again before each delete; other sessions never", async () => {
+    seed([chat("p", "w1"), chat("kid", "w2", { parentAgentId: "p" }), chat("x", "w3"), chat("x-kid", "w3", { parentAgentId: "x", activeTurn: { turnId: "t" } })]);
+    const reads: string[] = [];
+    assert.equal((await remove("p", ctx("host-1", { onRead: (id) => { reads.push(id); } }))).ok, true);
+    assert.deepEqual(reads.sort(), ["kid", "kid", "p", "p", "p"]);
+    assert.deepEqual(ids(), ["x", "x-kid"]);
+  });
+  test("a sub-session that joins after the family was read blocks the delete", async () => {
+    seed([chat("p", "w1")]);
+    let reads = 0;
+    const context = ctx("host-1", { onRead() { if (++reads === 2) { const s = state(); s.agents.push(chat("late", "w2", { parentAgentId: "p" })); setState(s); } } });
+    // The list before the delete had no such session; the next step must see it before acting on it.
+    const r = await remove("p", context);
+    assert.equal(ids().includes("late"), true);
+    assert.equal(r.ok && r.deleted.includes("late"), false);
+  });
   test("refuses another host, a team session, an unreadable session and a failed list", async () => {
     seed([chat("a", "w1")]);
     await refused("other-host", handleAgentDelete({ agentId: "a", hostId: "host-2" }, ctx()));

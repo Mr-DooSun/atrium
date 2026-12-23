@@ -70,6 +70,9 @@ export async function sweepEmptyWorkspaces(paseo: Paseo, teams: readonly TeamRec
   for (const workspace of workspaces) {
     if (options.only && !options.only.has(workspace.id)) continue;
     if (workspace.internal || workspace.background) continue;
+    // Archiving a workspace with no project removes its empty folder, and its archived chats must
+    // stay restorable. Paseo does not list these to a plugin today; this holds once it does.
+    if (workspace.projectId === null) continue;
     const sessions = byWorkspace.get(workspace.id) ?? [];
     // Only workspaces a session ran in: one never used stays, as in Atrium's sidebar.
     if (!sessions.length) { if (options.only) keep(workspace.id, "no-history"); continue; }

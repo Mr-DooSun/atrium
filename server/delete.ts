@@ -15,7 +15,7 @@ import { paseoHomeArgs } from "./core/paseo-bin.ts";
 import { checkWorktreeDirty } from "./core/worktree.ts";
 import { pruneDeletedProject } from "./project-order";
 import { isGeneralWorkspace } from "../shared/chat/folder";
-import { archiveProjectlessWorkspace, paseoCli, projectlessWorkspaces, withCliSessions, type SdkAgent } from "./cli-sessions.ts";
+import { archiveProjectlessWorkspace, paseoCli, projectlessWorkspaces, verifySessions, withCliSessions, type SdkAgent } from "./cli-sessions.ts";
 
 export type DeleteAgentRecord = {
   id: string;
@@ -86,8 +86,8 @@ async function checkTeamDelete(paseo: Paseo, targets: readonly DeleteAgentRecord
 }
 
 
-/** Every session on this daemon. `targets` are the sessions or workspaces about to be changed. */
-async function listAgents(paseo: Paseo, targets: Iterable<string>): Promise<DeleteAgentRecord[]> {
+/** Every session on this daemon. Those with no project are unverified until read (see cli-sessions). */
+async function listAgents(paseo: Paseo): Promise<SdkAgent[]> {
   // The SDK returns exact workspace IDs, unabridged fields and internal agents, but leaves out
   // sessions in a workspace with no project; the CLI adds those (never internal ones).
   const agents = new Map<string, SdkAgent>();
@@ -108,7 +108,14 @@ async function listAgents(paseo: Paseo, targets: Iterable<string>): Promise<Dele
     if (cursor && cursors.has(cursor)) refuse("cli-failed", "Paseo repeated an agent page.");
     if (cursor) cursors.add(cursor);
   } while (cursor);
-  return withCliSessions(paseo, [...agents.values()], new Set(targets));
+  return withCliSessions(paseo, [...agents.values()]);
+}
+
+/** The session and its descendants as they are now, each on its full state. */
+async function readFamily(paseo: Paseo, hostId: string, agentId: string) {
+  const all = await listAgents(paseo);
+  const ids = deleteFamily(hostId, [agentId], all).map((agent) => agent.id);
+  return deleteFamily(hostId, [agentId], await verifySessions(paseo, all, ids));
 }
 
 /** Active workspaces: every one, or one project's (exact ID) when given. */
@@ -185,7 +192,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
   const { agentId, hostId } = agentDeleteInputSchema.parse(input);
   return guardedDelete(hostId, context, async (paseo) => {
     const cli = await cliRunner();
-    const targets = deleteFamily(hostId, [agentId], await listAgents(paseo, [agentId]));
+    const targets = await readFamily(paseo, hostId, agentId);
     if (!targets.length) refuse("not-found", "Session not found.");
     checkAgents(targets);
     await checkTeamDelete(paseo, targets);
@@ -201,7 +208,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
     for (const target of targets) {
       // The CLI itself may interrupt an agent. Revalidate immediately and check for newly
       // created descendants before each destructive command, not only once for the parent.
-      const remaining = deleteFamily(hostId, [agentId], await listAgents(paseo, [agentId]));
+      const remaining = await readFamily(paseo, hostId, agentId);
       checkAgents(remaining);
       await checkTeamDelete(paseo, remaining);
       const expected = new Set(targets.map((agent) => agent.id).filter((id) => !deleted.includes(id)));
@@ -216,7 +223,7 @@ export async function handleAgentDelete(input: z.infer<typeof agentDeleteInputSc
       deleted.push(target.id);
     }
     // Some daemon versions acknowledge agent_deleted even if persistence failed.
-    const after = await listAgents(paseo, []);
+    const after = await listAgents(paseo);
     const remaining = new Set(after.map((agent) => agent.id));
     if (deleted.some((id) => remaining.has(id))) refuse("cli-failed", "A deleted session is still present.");
     // The delete is done: from here nothing may turn it into an error (or invite a retry).
@@ -282,7 +289,7 @@ export async function archiveEmptiedWorkspaces(
       // Keep existing non-General historical-session policy, but never archive a new occupant
       // (even if it was archived in the meantime). The SDK offers no atomic check-and-archive.
       try {
-        const current = await listAgents(paseo, []);
+        const current = await listAgents(paseo);
         if (current.some(agent => agent.workspaceId === workspace.id &&
             (general || !agent.archivedAt || previouslyArchived.get(agent.id) !== workspace.id))) {
           kept += 1;
@@ -305,7 +312,7 @@ export async function archiveEmptiedWorkspaces(
         const free = settled && !(await recordedTeams(paseo)).some((team) => teamWorkspaceProtected(team, id)) &&
           // Its folder goes with it, so nothing may be left in there.
           await isEmptyFolder(workspace.cwd) &&
-          !(await listAgents(paseo, [])).some((agent) => agent.workspaceId === id);
+          !(await listAgents(paseo)).some((agent) => agent.workspaceId === id);
         if (!free || !await archiveProjectlessWorkspace(id)) kept += 1;
       }
     }
@@ -325,8 +332,10 @@ export async function handleProjectDelete(input: z.infer<typeof projectDeleteInp
     const workspaces = await listWorkspaces(paseo, projectId);
     const ids = new Set(workspaces.map((workspace) => workspace.id));
     const checkProjectAgents = async () => {
-      const all = await listAgents(paseo, ids);
-      const agents = all.filter((agent) => agent.workspaceId && ids.has(agent.workspaceId));
+      const listed = await listAgents(paseo);
+      const inProject = (agent: DeleteAgentRecord) => !!agent.workspaceId && ids.has(agent.workspaceId);
+      const all = await verifySessions(paseo, listed, listed.filter(inProject).map((agent) => agent.id));
+      const agents = all.filter(inProject);
       checkAgents(agents);
       await checkTeamDelete(paseo, deleteFamily(hostId, agents.map(agent => agent.id), all));
       if (workspaces.some(hasTeamOwnershipHint) || (await recordedTeams(paseo)).some(team => team.projectId === projectId || [...ids].some(id => teamWorkspaceProtected(team, id))))
