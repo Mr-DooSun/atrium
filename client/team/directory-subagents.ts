@@ -3,7 +3,8 @@ import { useSettings, type PluginSubscriptionHandle } from "@getpaseo/plugin/cli
 import { sidebarSettings } from "../../shared/sidebar/settings";
 import { sidebarFeatures } from "../../shared/sidebar/settings-logic";
 import { applySubagentEvent, type SubagentMap } from "../subagent-rows-logic";
-import { getTeamRoute, type TeamRoute } from "./host-routes";
+import { getTeamRoute, useTeamHosts, type TeamRoute } from "./host-routes";
+import { observeDirectSubagents } from "./direct-subagents";
 
 const empty: SubagentMap = new Map();
 type Listener = (map: SubagentMap) => void;
@@ -51,35 +52,49 @@ function source(route: TeamRoute) {
 }
 const sources = new WeakMap<TeamRoute, ReturnType<typeof source>>();
 
+/** A host's own Atrium stream, or, for an online host without one, this installation's direct
+ * stream keyed by host ID. Route objects and host ID strings never collide as Map keys. */
+type Key = TeamRoute | string;
+
 export function useRemoteSubagents(hostIds: readonly string[], ownHostId: string) {
   const enabled = sidebarFeatures(useSettings(sidebarSettings)).showSubagents;
-  const [maps, setMaps] = useState(() => new Map<TeamRoute, SubagentMap>());
-  const active = useRef(new Map<TeamRoute, () => void>());
+  // Redraws when a host goes on or offline and when an Atrium route appears or goes, so the
+  // effect below can move a host between its own Atrium and the direct stream (offline: neither).
+  const teamHosts = useTeamHosts();
+  const [maps, setMaps] = useState(() => new Map<Key, SubagentMap>());
+  const active = useRef(new Map<Key, () => void>());
   // Match by route identity on every render. Plugin reload can replace a route without
   // changing the configured host IDs, while ordinary updates should not restart streams.
   useEffect(() => {
-    const wanted = new Set<TeamRoute>();
+    // Only hosts settled as having no Atrium: right after a host connects its Atrium may still be
+    // identifying itself, and starting the direct stream then would seed every parent twice.
+    const bare = new Set(teamHosts.filter(host => host.status === "not-installed").map(host => host.hostId));
+    const wanted = new Map<Key, (listener: Listener) => () => void>();
     if (enabled) for (const id of hostIds) {
       if (id === ownHostId) continue;
       const route = getTeamRoute(id);
-      if (route) wanted.add(route);
+      // The host's own Atrium stays the source whenever it is there (same rows as its own sidebar).
+      if (route) wanted.set(route, listener => {
+        const observe = sources.get(route) ?? source(route);
+        sources.set(route, observe);
+        return observe(listener);
+      });
+      else if (bare.has(id)) wanted.set(id, listener => observeDirectSubagents(id, listener));
     }
     const subscriptions = active.current;
-    for (const [route, stop] of subscriptions) {
-      if (wanted.has(route)) continue;
-      subscriptions.delete(route);
+    for (const [key, stop] of subscriptions) {
+      if (wanted.has(key)) continue;
+      subscriptions.delete(key);
       stop();
       setMaps(previous => {
         const next = new Map(previous);
-        next.delete(route);
+        next.delete(key);
         return next;
       });
     }
-    for (const route of wanted) {
-      if (subscriptions.has(route)) continue;
-      const observe = sources.get(route) ?? source(route);
-      sources.set(route, observe);
-      subscriptions.set(route, observe(map => setMaps(previous => new Map(previous).set(route, map))));
+    for (const [key, start] of wanted) {
+      if (subscriptions.has(key)) continue;
+      subscriptions.set(key, start(map => setMaps(previous => new Map(previous).set(key, map))));
     }
   });
   useEffect(() => {
@@ -92,7 +107,8 @@ export function useRemoteSubagents(hostIds: readonly string[], ownHostId: string
   // Stable while nothing arrives, so callers can memoize on it. Routes are read at call time;
   // a replaced route starts a new stream above, which changes `maps`.
   return useCallback((id: string) => {
-    const route = enabled && getTeamRoute(id);
-    return route ? maps.get(route) ?? empty : empty;
+    if (!enabled) return empty;
+    const route = getTeamRoute(id);
+    return maps.get(route ?? id) ?? empty;
   }, [enabled, maps]);
 }
