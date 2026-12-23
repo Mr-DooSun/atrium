@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- On the phone app, the Atrium sidebar no longer fails with "Sidebar view failed to load" when several hosts are connected. The phone runs plugin code with one variable per loop rather than one per pass, so callbacks made in a loop saw the last host. Per-host session states, permission requests and subagent rows now stay on their own host there, and drag targets measure the right rows. This was also the cause of a phone showing one host's sessions under another.
+
 ### Added
 
 - Panes now show chats of agents on another host, with or without Atrium there, instead of a notice to open them in Paseo. History, live rows and sending go straight through that host's connection in the app, with the same checks before sending as on the plugin's own host.

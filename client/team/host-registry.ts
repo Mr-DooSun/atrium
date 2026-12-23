@@ -73,6 +73,14 @@ export function createHostRegistry(now: () => number = Date.now) {
   // when its replacement is already live. Installation order wins, not reply order.
   let serial = 0;
   const newest = new Map<string, number>();
+  /** Redraw once the grace period ends, so a host without Atrium settles as not installed. A
+   * function of its own: the phone runs loop `const`s as one variable, so a timer set in a loop
+   * must not close over the loop's binding. */
+  function settleLater(id: string) {
+    const wait = setTimeout(() => { waits.delete(id); if (!sources.has(id)) notify(); }, notInstalledAfterMs);
+    (wait as { unref?: () => void }).unref?.();
+    waits.set(id, wait);
+  }
   function notify() {
     revision++;
     for (const listener of listeners) listener();
@@ -240,10 +248,7 @@ export function createHostRegistry(now: () => number = Date.now) {
       }
       for (const id of ids) if (!onlineSince.has(id)) {
         onlineSince.set(id, now());
-        // Redraw once the grace period ends, so a host without Atrium settles as not installed.
-        const wait = setTimeout(() => { waits.delete(id); if (!sources.has(id)) notify(); }, notInstalledAfterMs);
-        (wait as { unref?: () => void }).unref?.();
-        waits.set(id, wait);
+        settleLater(id);
       }
     },
     route(hostId: string) {

@@ -339,15 +339,16 @@ function useDirectoryStates(hostIds: readonly string[], kind: Kind): ReadonlyMap
       const scoped = new Map([...current].filter(([hostId]) => hosts.has(hostId)));
       return scoped.size === current.size ? current : scoped;
     });
+    // The phone (Hermes) runs a loop's `const` as one variable for the whole function, so a
+    // callback made in the loop and called later would store every host's state under the last
+    // host. Each host's callback is made by a function that takes the host as an argument.
+    const receiver = (hostId: string) => (state: DirectoryState) => setStates(current => {
+      if (current.get(hostId) === state) return current;
+      return new Map(current).set(hostId, state);
+    });
     for (const hostId of hosts) {
       if (retained.current.has(hostId)) continue;
-      const release = retainHost(hostId, kind, state => {
-        setStates(current => {
-          if (current.get(hostId) === state) return current;
-          return new Map(current).set(hostId, state);
-        });
-      });
-      retained.current.set(hostId, release);
+      retained.current.set(hostId, retainHost(hostId, kind, receiver(hostId)));
     }
   }, [hostKey, kind]);
 
