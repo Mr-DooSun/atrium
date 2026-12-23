@@ -14,7 +14,6 @@ const ISSUE_LABEL = {
   "session-error": "hostSessionsError",
   "team-error": "hostTeamsError",
   "team-unavailable": "hostTeamsUnavailable",
-  "team-not-installed": "hostTeamsNotInstalled",
 } as const satisfies Record<AttentionIssue, string>;
 
 const NO_ACTIVITY: HostAttention = { reply: 0, finished: 0, issues: [] };

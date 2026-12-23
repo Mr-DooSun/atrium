@@ -31,6 +31,8 @@ interface HarnessOptions {
   route?: boolean;
   /** Workspaces the host's Atrium already archived after their last session went. */
   swept?: string[];
+  /** What Paseo answers to a workspace archive. */
+  workspaceArchive?: Record<string, unknown>;
 }
 function harness(options: HarnessOptions = {}) {
   const { react, mount } = createReact();
@@ -81,7 +83,7 @@ function harness(options: HarnessOptions = {}) {
         useRpc: (definition: unknown) => rpc(definition, ""),
         usePaseo: () => ({
           agents: { ref: (ref: AgentRef) => ({ archive: async () => { calls.push(["agent archive", ref.id]); archived.add(ref.id); } }) },
-          workspaces: { ref: (ref: WorkspaceRef) => ({ refresh: async () => options.rawWorkspace ?? (archivedWorkspaces.has(ref.id) ? null : { id: ref.id, archivingAt: null }), archive: async () => { calls.push(["workspace archive", ref.id]); return { error: null }; } }) },
+          workspaces: { ref: (ref: WorkspaceRef) => ({ refresh: async () => options.rawWorkspace ?? (archivedWorkspaces.has(ref.id) ? null : { id: ref.id, archivingAt: null }), archive: async () => { calls.push(["workspace archive", ref.id]); return options.workspaceArchive ?? { error: null }; } }) },
         }),
       },
       "@getpaseo/plugin/client/ui": { useToast: () => ({ show: (message: string) => calls.push(["success", message]), error: (message: string) => calls.push(["error", message]) }) },
@@ -372,11 +374,63 @@ test("unknown host and owner RPC failure do not misdirect a standalone row to te
   }
 });
 
-test("an empty remote worktree stays protected with specific guidance even if the diff is missing", async () => {
-  const h = harness({ target: { ...standalone, worktree: true }, ownHost: "different" });
+const emptyTree: ArchiveTarget = { ...standalone, worktree: true };
+const rawTree = { ...rawLocal, workspaceKind: "worktree", workspaceDirectory: "/tmp/wt/aiur-1",
+  gitRuntime: { isDirty: false, aheadOfOrigin: 0, aheadBehind: { ahead: 0, behind: 3 } } };
+
+test("an empty remote worktree with missing data is never archived", async () => {
+  const h = harness({ target: emptyTree, ownHost: "different" });
   await h.begin(); await h.confirm();
-  assert.equal(h.state.tree().error, "workspaceBarRemoteWorktree");
+  assert.equal(h.state.tree().error, "workspaceBarCheckFailed");
   assert.deepEqual(operations(h.calls), []);
+});
+
+test("an empty remote worktree with changes, unpushed commits or unknown state points to its host", async () => {
+  for (const gitRuntime of [
+    { isDirty: true, aheadOfOrigin: 0 },
+    { isDirty: false, aheadOfOrigin: 2 },
+    { isDirty: false, aheadOfOrigin: null, aheadBehind: { ahead: 1, behind: 0 } },
+    { isDirty: null, aheadOfOrigin: 0 },
+    null,
+  ]) {
+    const h = harness({ target: emptyTree, ownHost: "different", remoteWorkspace: () => ({ ...rawTree, gitRuntime }) });
+    await h.begin(); await h.confirm();
+    assert.equal(h.state.tree().error, "workspaceBarRemoteWorktreeChanges", JSON.stringify(gitRuntime));
+    assert.deepEqual(operations(h.calls), []);
+  }
+});
+
+test("a clean, pushed empty worktree on a host without Atrium archives after two checks there", async () => {
+  for (const gitRuntime of [rawTree.gitRuntime, { isDirty: false, aheadOfOrigin: null, aheadBehind: { ahead: 0, behind: 0 } }]) {
+    const h = harness({ target: emptyTree, ownHost: "different", remoteWorkspace: () => ({ ...rawTree, gitRuntime }) });
+    await h.begin();
+    assert.equal(h.state.tree().confirmHidden, false);
+    await h.confirm();
+    assert.deepEqual(h.calls.filter(c => c[0] === "remote refresh"), [["remote refresh", workspace.id], ["remote refresh", workspace.id]]);
+    assert.deepEqual(operations(h.calls), [["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+  }
+});
+
+test("an empty remote worktree that is team-owned, busy, or got a session is kept", async () => {
+  const cases: HarnessOptions[] = [
+    { remoteWorkspace: () => ({ ...rawTree, metadata: { "atrium.team.id": "t" } }) },
+    { remoteWorkspace: () => ({ ...rawTree, status: "running" }) },
+    { remoteWorkspace: () => rawTree, rawAgents: [{ id: "new", workspaceId: workspace.id }] },
+  ];
+  for (const opts of cases) {
+    const h = harness({ target: emptyTree, ownHost: "different", ...opts });
+    await h.begin(); await h.confirm();
+    assert.notEqual(h.state.tree().error, null);
+    assert.deepEqual(operations(h.calls), []);
+  }
+});
+
+test("a workspace archive Paseo blocked with warnings is reported, not shown as done", async () => {
+  const h = harness({ target: emptyTree, ownHost: "different", remoteWorkspace: () => rawTree,
+    rawWorkspace: undefined, workspaceArchive: { error: null, archivedAt: null, warnings: [{ kind: "dirty" }] } });
+  await h.begin(); await h.confirm();
+  assert.deepEqual(h.calls.filter(c => c[0] === "error"), [["error", "workspaceBarArchiveWarned"]]);
+  assert.equal(h.calls.some(c => c[0] === "success"), false);
 });
 
 test("a mixed-host root or cleanup list cannot authorize an archive, even for matching IDs", async () => {

@@ -8,6 +8,16 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Linked worktrees on another host show their branch and folder badge too, from what Paseo reports about that host's workspaces; no Atrium is needed there. Paseo does not report a default branch or detached HEAD for other hosts, so their main checkouts show no badge.
+- A worktree with no sessions on a host without Atrium can be archived from here when Paseo reports it clean with nothing unpushed. Anything unknown counts as changed, team checkouts are left to their team, and otherwise the dialog points to that host.
+
+### Fixed
+
+- A host without Atrium no longer shows a permanent "?" in the host filter. After a short wait it counts as not installed, and its sessions and counts show as usual.
+- When Paseo warns about a workspace archive (it then changes nothing), the archive reports that instead of saying it is done.
+
 ## [0.46.0] - 2026-12-23
 
 ### Changed

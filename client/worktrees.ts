@@ -10,6 +10,7 @@ import { useAgents, useRpc, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { MAX_WORKTREE_CWDS, projectWorktrees, worktreeKey, type WorktreeInfo } from "../shared/project-rpc";
 import { OWN_HOST_KEY, OWN_HOST_REFRESH_MS, useOwnHost } from "./own-host";
+import { remoteWorktreeEntries, type WorkspaceFacts } from "./remote-worktrees";
 
 const visibleWorkspace = (w: PluginWorkspaceSnapshot) => !w.background && !w.archivingAt;
 const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
@@ -24,7 +25,8 @@ const NO_WORKTREES: ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> 
  *
  * Only the plugin's own daemon can look into a folder, so only its host's sessions are asked
  * about, and the map is keyed by `worktreeKey(hostId, cwd)`: the same path on another host is a
- * different folder. Other hosts' rows keep Paseo's own branch line.
+ * different folder. Other hosts' rows are described from Paseo's workspace snapshots instead
+ * (useRemoteWorktrees).
  */
 export function useWorktrees(options: { agents?: boolean; enabled?: boolean } = {}): ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> {
   const withAgents = options.agents ?? true;
@@ -70,11 +72,40 @@ export function useWorktrees(options: { agents?: boolean; enabled?: boolean } = 
     placeholderData: keepPreviousData,
     retry: 1,
   });
+  const remote = useRemoteWorktrees(enabled, withAgents, ownHost);
   // A failed refresh (or a server without project.worktrees) keeps the last answer, or none: the
   // rows lose their badge at worst and the sidebar is unaffected. An answer is only kept for the
   // host it was asked of: when the host becomes unknown or changes, the badges go rather than freeze.
   const last = useRef<{ host: string | null; map: ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> }>({ host: null, map: NO_WORKTREES });
   if (last.current.host !== ownHost) last.current = { host: ownHost, map: NO_WORKTREES };
   if (ownHost !== null && query.data && query.isPlaceholderData === false) last.current = { host: ownHost, map: query.data };
-  return enabled ? last.current.map : NO_WORKTREES;
+  const own = enabled ? last.current.map : NO_WORKTREES;
+  return useMemo(() => remote.size ? new Map([...remote, ...own]) : own, [own, remote]);
+}
+
+/**
+ * Other hosts' folders, from what Paseo already reports about their workspaces. No Atrium on
+ * those hosts is needed. Paseo names no default branch or detached HEAD there, so a main checkout
+ * gets no badge (as on its default branch) and only linked worktrees show their branch and folder.
+ * An agent gets the badge of the workspace it runs in only when it works in that folder itself.
+ */
+function useRemoteWorktrees(enabled: boolean, withAgents: boolean, ownHost: string | null): ReadonlyMap<string, Extract<WorktreeInfo, { kind: "git" }>> {
+  const elsewhere = (s: { hostId: string }) => enabled && ownHost !== null && s.hostId !== ownHost;
+  // The hooks hand out refs; the facts needed travel in the group keys.
+  const workspaceGroups = useWorkspaces({ where: w => visibleWorkspace(w) && elsewhere(w),
+    groupBy: w => JSON.stringify([w.hostId, w.id, w.kind, w.directory, w.projectRootPath, w.branch]) });
+  const agentGroups = useAgents({ where: a => withAgents && visibleAgent(a) && elsewhere(a),
+    groupBy: a => JSON.stringify([a.hostId, a.cwd, a.workspaceId]) });
+  const signature = JSON.stringify([workspaceGroups.map(g => g.key).sort(), agentGroups.map(g => g.key).sort()]);
+  // Rebuilt only when what it says changes, so rows do not redraw on every snapshot.
+  return useMemo(() => {
+    const [w, a] = JSON.parse(signature) as [string[], string[]];
+    const workspaces = w.map(key => {
+      const [hostId, id, kind, directory, projectRootPath, branch] = JSON.parse(key) as [string, string, WorkspaceFacts["kind"], string, string | null, string | null];
+      return { hostId, id, kind, directory, projectRootPath, branch };
+    });
+    const agents = a.map(key => { const [hostId, cwd, workspaceId] = JSON.parse(key) as [string, string, string | null]; return { hostId, cwd, workspaceId }; });
+    const entries = remoteWorktreeEntries(workspaces, agents);
+    return entries.length ? new Map(entries) : NO_WORKTREES;
+  }, [signature]);
 }

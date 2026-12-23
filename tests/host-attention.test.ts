@@ -92,7 +92,7 @@ test("responses, reviewed completions, approval and team closure update without 
   agents.set("A", { status: "error" });
   const failed = [{ ...currentTeams[0], status: "not-installed" as const }, { ...currentTeams[1], status: "error" as const }];
   assert.deepEqual(summarizeHostAttention(hosts, agents, failed).byHost.get("A"),
-    { reply: 0, finished: 0, issues: ["session-error", "team-not-installed"] });
+    { reply: 0, finished: 0, issues: ["session-error"] });
   assert.deepEqual(summarizeHostAttention(hosts, agents, failed).byHost.get("B"),
     { reply: 0, finished: 1, issues: ["team-error"] });
   const offline = [hosts[0], { ...hosts[1], status: "offline" as const }];
