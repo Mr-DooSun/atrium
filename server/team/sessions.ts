@@ -67,7 +67,8 @@ export type TeamSdkErrorCode = "other-host" | "invalid-target" | "workspace-unav
   "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed" | "mode-required";
 
 export class TeamSdkError extends Error {
-  constructor(readonly code: TeamSdkErrorCode) { super(code); }
+  /** unsent: a message was refused before Paseo was asked to send it, so it cannot have arrived. */
+  constructor(readonly code: TeamSdkErrorCode, readonly unsent = false) { super(code); }
 }
 
 function refuse(code: TeamSdkErrorCode): never {
@@ -636,11 +637,18 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     messageId: string;
     sourceAgentId?: string;
   }): Promise<void> {
-    const found = await requireSession(target);
-    if (found.observation.status === "archived") refuse("agent-unavailable");
-    if (!message.trim()) refuse("invalid-target");
-    exactId(options.messageId);
-    if (options.sourceAgentId) await readParent(options.sourceAgentId, target);
+    let found: Awaited<ReturnType<typeof requireSession>>;
+    try {
+      found = await requireSession(target);
+      if (found.observation.status === "archived") refuse("agent-unavailable");
+      if (!message.trim()) refuse("invalid-target");
+      exactId(options.messageId);
+      if (options.sourceAgentId) await readParent(options.sourceAgentId, target);
+    } catch (error) {
+      throw error instanceof TeamSdkError ? new TeamSdkError(error.code, true) : error;
+    }
+    // Any failure from here on is uncertain: the daemon can report an error after the provider took
+    // the message (it answers a retry with agent_request_outcome_unknown), or the reply can be lost.
     await sdk(() => found.handle.send(message, {
       messageId: options.messageId,
       ...(options.sourceAgentId ? { sourceAgentId: options.sourceAgentId, sourceAgentServerId: hostId } : {}),

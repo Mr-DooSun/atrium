@@ -17,6 +17,7 @@ export const TeamOperationErrorCodeSchema = z.enum([
   "total-limit", "member-unavailable", "role-has-member", "request-conflict", "not-current-leader", "role-in-use",
   "invalid-assignee", "task-not-found", "task-edit-denied", "drop-reason-required", "tasks-remaining",
   "task-limit", "reserved-message-id",
+  "questions-closed", "questions-pending", "already-answered", "invalid-answer",
 ]);
 export type TeamOperationErrorCode = z.infer<typeof TeamOperationErrorCodeSchema>;
 export const TeamOperationResultSchema = z.discriminatedUnion("status", [

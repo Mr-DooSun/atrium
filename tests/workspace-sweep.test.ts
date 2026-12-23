@@ -81,6 +81,16 @@ test("a plain workspace whose sessions are all archived is archived; live, unuse
     [{ id: "pinned", reason: "pinned" }, { id: "running", reason: "busy" }, { id: "shell", reason: "in-use" }]);
 });
 
+test("a workspace with no project is never swept: its folder and archived chats must stay restorable", async t => {
+  const f = setup(); t.after(f.dispose);
+  f.local("none", { projectId: null, projectRootPath: null, workspaceKind: "directory" }); f.session("none");
+  f.local("plain"); f.session("plain");
+  const none = await sweepEmptyWorkspaces(f.paseo, [], { only: new Set(["none"]) });
+  assert.deepEqual([none.archived, none.kept], [[], []]);
+  assert.deepEqual((await sweepEmptyWorkspaces(f.paseo, [], { dryRun: true })).archived, ["plain"]);
+  assert.deepEqual((await sweepEmptyWorkspaces(f.paseo, [])).archived, ["plain"]);
+});
+
 test("a dry run reports without archiving, and an only-set limits the sweep", async t => {
   const f = setup();
   t.after(f.dispose);

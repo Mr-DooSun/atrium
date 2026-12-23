@@ -50,13 +50,64 @@ test("selectable profiles retain exact configured IDs and exclude disabled/unava
   assert.equal(selection.isTeamAiSelectionAvailable(providers, null), false);
 });
 
-test("a first profile choice starts from provider defaults; changing model resets reasoning only", () => {
+test("a first profile choice starts from provider defaults", () => {
   assert.deepEqual(selection.selectTeamProvider("claude-profile-b"),
     { providerId: "claude-profile-b", modelId: null, thinkingOptionId: null, modeId: null });
-  assert.deepEqual(selection.selectTeamModel(approved, "haiku"),
-    { providerId: "claude-profile-a", modelId: "haiku", thinkingOptionId: null, modeId: "plan" });
-  assert.deepEqual(selection.selectTeamModel(approved, null),
-    { providerId: "claude-profile-a", modelId: null, thinkingOptionId: null, modeId: "plan" });
+});
+
+const effortProvider = selection.teamProviders([{
+  provider: "efforts", status: "ready", enabled: true,
+  models: [
+    { provider: "efforts", id: "wide", label: "Wide", isDefault: true, thinkingOptions: ["low", "medium", "high", "xhigh"].map(id => ({ id, label: id })) },
+    { provider: "efforts", id: "deep", label: "Deep", thinkingOptions: ["medium", "high"].map(id => ({ id, label: id })) },
+    { provider: "efforts", id: "light", label: "Light", thinkingOptions: ["low", "medium"].map(id => ({ id, label: id })) },
+    { provider: "efforts", id: "named", label: "Named", thinkingOptions: [{ id: "turbo", label: "Turbo" }] },
+    { provider: "efforts", id: "plain", label: "Plain" },
+  ],
+}])[0]!;
+const effort = (modelId: string | null, thinkingOptionId: string | null): AiSelection =>
+  ({ providerId: "efforts", modelId, thinkingOptionId, modeId: "plan" });
+const change = (from: AiSelection, modelId: string | null) => selection.selectTeamModel(from, modelId, effortProvider);
+
+test("changing model keeps the reasoning effort the new model supports", () => {
+  assert.deepEqual(change(effort("wide", "high"), "deep"), effort("deep", "high"));
+  // To and from the provider's default model, which is resolved to read what it supports.
+  assert.deepEqual(change(effort("deep", "high"), null), effort(null, "high"));
+  assert.deepEqual(change(effort(null, "medium"), "light"), effort("light", "medium"));
+});
+
+test("changing model moves an unsupported reasoning effort to the closest one", () => {
+  assert.deepEqual(change(effort("wide", "xhigh"), "deep"), effort("deep", "high"));
+  assert.deepEqual(change(effort("wide", "high"), "light"), effort("light", "medium"));
+  assert.deepEqual(change(effort("light", "low"), "deep"), effort("deep", "medium"));
+  // Nothing to compare with: back to the provider default.
+  assert.deepEqual(change(effort("wide", "high"), "named"), effort("named", null));
+});
+
+test("changing model leaves no effort on a model without reasoning, or one that used the default", () => {
+  assert.deepEqual(change(effort("wide", "high"), "plain"), effort("plain", null));
+  assert.deepEqual(change(effort("wide", null), "deep"), effort("deep", null));
+  assert.deepEqual(change(effort("deep", null), null), effort(null, null));
+});
+
+test("the model selector keeps or adjusts the effort and says when it adjusted it", () => {
+  const { mod, mount } = loadSelector();
+  const catalog = { state: "ready" as const, providers: [effortProvider], refresh() {} };
+  let value = effort("wide", "xhigh");
+  const view = mount(mod.TeamAiSelect, { catalog, value, onChange: (next) => { value = next; } });
+  const find = (testID: string) => findAll(view.tree(), (el) => el.props.testID === testID);
+  const pick = (modelId: string) => {
+    find("team-model")[0]!.props.onValueChange(modelId);
+    view.update({ catalog, value, onChange: (next) => { value = next; } });
+  };
+  pick("deep");
+  assert.deepEqual(plain(value), effort("deep", "high"));
+  assert.equal(find("team-ai-adjusted")[0]!.props.hint, "reasoning");
+  // Says the model changed it, not the account profile.
+  assert.equal(find("team-ai-adjusted")[0]!.props.label, "modelEffortAdjusted");
+  pick("wide");
+  assert.deepEqual(plain(value), effort("wide", "high"));
+  assert.equal(find("team-ai-adjusted").length, 0);
 });
 
 test("saved unavailable model, effort and mode cannot be silently used on another provider or model", () => {
@@ -139,7 +190,7 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
   control("team-provider").onValueChange("claude-profile-b");
   // Profile B lacks haiku (closest model) and offers no modes: the plan mode is left for the user to choose.
   const switched = { providerId: "claude-profile-b", modelId: "other-model", thinkingOptionId: null, modeId: selection.MODE_UNSELECTED };
-  assert.deepEqual(plain(changed), [selection.selectTeamModel(approved, "haiku"), switched]);
+  assert.deepEqual(plain(changed), [selection.selectTeamModel(approved, "haiku", providers[0]!), switched]);
 
   // Removing a selected profile is not an implicit change to the default account.
   view.update({ catalog, value: { ...approved, providerId: "removed" }, onChange: (next) => changed.push(next) });
@@ -152,7 +203,7 @@ test("selector displays retained unavailable IDs and invokes changes only for ad
   view.update({ catalog, value: { ...approved, modelId: "removed" }, onChange: (next) => changed.push(next) });
   assert.deepEqual(ids("team-model"), ["removed", "", "sonnet", "haiku"]);
   control("team-model").onValueChange("");
-  assert.deepEqual(plain(changed.at(-1)), selection.selectTeamModel(approved, null));
+  assert.deepEqual(plain(changed.at(-1)), selection.selectTeamModel(approved, null, providers[0]!));
 });
 
 test("a saved model, reasoning or mode the profile no longer offers reads as a status, never its stored ID", () => {

@@ -49,6 +49,8 @@ export const createTeam = defineRpc({
   input: z.strictObject({
     ...scope, id: TeamIdSchema, composition: TeamCompositionSchema, origin: TeamOriginSchema.optional(),
     images: z.array(TeamGoalImageSchema).max(TEAM_GOAL_IMAGE_MAX_COUNT).optional(),
+    /** Sent only to turn planner questions off, so a host without them still accepts the rest. */
+    plannerQuestions: z.literal("off").optional(),
   }),
   output: TeamMutationResultSchema,
 });
@@ -62,7 +64,9 @@ export const cloneTeam = defineRpc({
 /** Draft edits expose only composition, never the team status, sessions, ownership or counters. */
 export const saveTeamDraft = defineRpc({
   name: "team.draft.save",
-  input: z.strictObject({ hostId, id: TeamIdSchema, expectedRevision: revision, composition: TeamCompositionSchema }),
+  input: z.strictObject({ hostId, id: TeamIdSchema, expectedRevision: revision, composition: TeamCompositionSchema,
+    /** Sent only to change the saved choice, before the planner starts. */
+    plannerQuestions: z.enum(["on", "off"]).optional() }),
   output: TeamMutationResultSchema,
 });
 

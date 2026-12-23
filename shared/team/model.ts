@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TEAM_GOAL_IMAGE_MAX_COUNT, TeamGoalImageRefSchema } from "./attachments";
+import { TeamPlanningSchema } from "./planning";
 
 export const TeamIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
 const scopedIdSchema = z.string().min(1);
@@ -295,6 +296,8 @@ export const TeamRecordSchema = z.strictObject({
   origin: TeamOriginSchema.optional(),
   /** Goal images saved as files at team creation. Absent when none were attached. */
   goalImages: z.array(TeamGoalImageRefSchema).max(TEAM_GOAL_IMAGE_MAX_COUNT).optional(),
+  /** Planner questions of a draft. Storage only: the RPC boundary strips it (withoutPlanning). */
+  planning: TeamPlanningSchema.optional(),
   composition: TeamCompositionSchema,
   status: TeamStatusSchema,
   planner: TeamSessionSchema.nullable(),

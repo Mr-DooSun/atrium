@@ -19,15 +19,20 @@ let stateFile: string;
 let logFile: string;
 let cleanDir: string;
 
-type Agent = { id: string; status: string; activeTurn?: unknown; labels?: Record<string, string>; metadata?: Record<string, unknown>; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null };
+type Agent = { id: string; status: string; activeTurn?: unknown; labels?: Record<string, string>; metadata?: Record<string, unknown>; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null;
+  /** In a workspace with no project: Paseo leaves it out of the plugin SDK's list. */
+  hidden?: boolean; waitingOn?: number | null; backgroundWork?: { count: number; runningCount?: number }; attentionReason?: string; pendingPermissions?: unknown[] };
 type State = {
   agents: Agent[];
   projects: string[];
-  workspaces: { id: string; projectId: string; status?: string; workspaceDirectory?: string; workspaceKind?: string; projectRootPath?: string }[];
+  workspaces: { id: string; projectId: string | null; status?: string; workspaceDirectory?: string; workspaceKind?: string; projectRootPath?: string }[];
   archived?: string[];
   failArchive?: string;
   projectPath?: Record<string, string>;
   failDelete?: string;
+  failLs?: boolean;
+  /** Sessions whose full snapshot cannot be read. */
+  unreadable?: string[];
   inspectStatus?: Record<string, string>;
   delayMs?: number;
 };
@@ -53,6 +58,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     if (!a) { process.exit(1); }
     return out({ Id: a.id, Status: (s.inspectStatus || {})[a.id] || a.status });
   }
+  if (rest[0] === "ls") {
+    if (s.failLs) process.exit(1);
+    return out(s.agents.map((a) => ({ id: a.id, status: a.status, workspaceId: a.workspaceId || "none", archivedAt: a.archivedAt || null,
+      labels: a.parentAgentId ? { "paseo.parent-agent-id": a.parentAgentId, ...a.labels } : a.labels || {} })));
+  }
+  if (rest[0] === "workspace" && rest[1] === "ls") return out(s.workspaces.map((w) => ({ workspaceId: w.id, project: w.projectId || "No project",
+    isolation: w.projectId === null ? "managed" : "local", status: w.status || "done", cwd: w.workspaceDirectory || "/fixture/gone" })));
+  if (rest[0] === "workspace" && rest[1] === "archive") {
+    if (s.failArchive === rest[2]) process.exit(1);
+    s.workspaces = s.workspaces.filter((w) => w.id !== rest[2]); s.archived = [...(s.archived || []), rest[2]]; save();
+    return out({ workspaceId: rest[2], status: "archived" });
+  }
   if (rest[0] === "delete") {
     if (s.delayMs) await sleep(s.delayMs);
     if (s.failDelete === rest[1]) process.exit(1);
@@ -71,15 +88,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 `;
 
 const page = (entries: unknown[]) => ({ entries, pageInfo: { hasMore: false, nextCursor: null } });
-function ctx(hostId = "host-1", hooks: { onAgentList?(): void; onWorkspaceList?(): void } = {}) {
+function ctx(hostId = "host-1", hooks: { onAgentList?(): void; onWorkspaceList?(): void; onRead?(id: string): void } = {}) {
   return {
     paseo: {
       hosts: { list: async () => ({ self: { serverId: hostId } }) },
-      agents: { list: async () => { hooks.onAgentList?.(); return page(state().agents.map((agent) => ({ agent }))); } },
+      agents: { list: async () => { hooks.onAgentList?.(); return page(state().agents.filter((agent) => !agent.hidden).map((agent) => ({ agent }))); },
+        ref: (id: string) => ({ timeline: { refetch: async () => {
+          hooks.onRead?.(id);
+          const agent = state().agents.find((a) => a.id === id);
+          if (!agent || state().unreadable?.includes(id)) throw new Error("Agent not found");
+          return { agent: { waitingOn: 0, backgroundWork: { count: 0 }, ...agent, labels: agent.parentAgentId ? { "paseo.parent-agent-id": agent.parentAgentId, ...agent.labels } : agent.labels ?? {} } };
+        } } }) },
       workspaces: {
         list: async (o: { filter: { projectId?: string } }) => {
           hooks.onWorkspaceList?.();
-          return page(state().workspaces.filter((w) => !o.filter.projectId || w.projectId === o.filter.projectId));
+          return page(state().workspaces.filter((w) => w.projectId !== null && (!o.filter.projectId || w.projectId === o.filter.projectId)));
         },
         archive: async (id: string) => {
           const s = state();
@@ -195,6 +218,124 @@ describe("checkWorktreeDirty (real git)", () => {
   });
 });
 
+describe("agent.delete in a workspace with no project", () => {
+  // Paseo keeps these from the plugin SDK, so only the CLI and a direct read know them.
+  const none = (id: string, workspaceDirectory?: string) => ({ id, projectId: null, workspaceDirectory });
+  const chat = (id: string, workspaceId: string, extra: Partial<Agent> = {}): Agent => ({ id, status: "idle", workspaceId, hidden: true, ...extra });
+  const seed = (agents: Agent[], extra: Partial<State> = {}) => setState({ agents, projects: [], workspaces: [], ...extra });
+  const remove = (agentId: string, context = ctx()) => handleAgentDelete({ agentId, hostId: "host-1" }, context);
+  const ids = () => state().agents.map((a) => a.id);
+  const refused = async (code: string, result: ReturnType<typeof remove>) => {
+    const r = await result;
+    assert.equal(r.ok === false && r.code, code);
+    assert.deepEqual(destructive(), []);
+  };
+
+  test("deletes the last session, then archives its empty workspace, by exact ID on the plugin's own daemon and never forced", async () => {
+    seed([chat("a", "w1"), chat("b", "w2")], { workspaces: [none("w1", cleanDir), none("w2", cleanDir)] });
+    assert.deepEqual(await remove("a"), { ok: true, deleted: ["a"], keptWorkspaces: 0 });
+    assert.deepEqual(ids(), ["b"]);
+    assert.deepEqual(state().archived, ["w1"]);
+    assert.ok(calls().every((a) => a[0] === "--home" && !a.includes("--host") && !a.includes("--force")));
+  });
+  for (const archivedAt of [null, "2026-12-11T00:00:00Z"]) {
+    test(`another ${archivedAt ? "archived" : "open"} chat keeps the workspace and is not touched`, async () => {
+      seed([chat("a", "w1"), chat("b", "w1", { archivedAt, status: archivedAt ? "closed" : "idle" })], { workspaces: [none("w1", cleanDir)] });
+      assert.deepEqual(await remove("a"), { ok: true, deleted: ["a"], keptWorkspaces: 0 });
+      assert.deepEqual(ids(), ["b"]);
+      assert.equal(state().archived, undefined);
+    });
+  }
+  test("an archived or failed chat can be deleted", async () => {
+    seed([chat("a", "w1", { status: "closed", archivedAt: "2026-12-11T00:00:00Z", waitingOn: null }), chat("b", "w2", { status: "error" })],
+      { workspaces: [none("w1", cleanDir), none("w2", cleanDir)] });
+    assert.equal((await remove("a")).ok, true);
+    assert.equal((await remove("b")).ok, true);
+    assert.deepEqual(ids(), []);
+  });
+  test("a workspace with files, a busy one, or one Paseo will not archive is kept and counted", async () => {
+    const full = join(root, "chat-files");
+    mkdirSync(full, { recursive: true });
+    writeFileSync(join(full, "notes.md"), "keep");
+    for (const extra of [{ workspaces: [none("w1", full)] }, { workspaces: [{ ...none("w1", cleanDir), status: "waiting" }] },
+      { workspaces: [none("w1", cleanDir)], failArchive: "w1" }]) {
+      seed([chat("a", "w1")], extra);
+      assert.deepEqual(await remove("a"), { ok: true, deleted: ["a"], keptWorkspaces: 1 });
+      assert.equal(state().archived, undefined);
+    }
+    assert.ok(existsSync(join(full, "notes.md")));
+  });
+  test("a chat that arrives in the workspace after the delete keeps it", async () => {
+    seed([chat("a", "w1")], { workspaces: [none("w1", cleanDir)] });
+    const context = ctx("host-1", { onWorkspaceList() { const s = state(); s.agents.push(chat("late", "w1")); setState(s); } });
+    assert.deepEqual(await remove("a", context), { ok: true, deleted: ["a"], keptWorkspaces: 1 });
+    assert.deepEqual(ids(), ["late"]);
+    assert.equal(state().archived, undefined);
+  });
+  test("sub-sessions go with their parent across workspaces, in both directions", async () => {
+    seed([chat("p", "w1"), { id: "kid", status: "idle", workspaceId: "wp", parentAgentId: "p" }, { id: "other", status: "idle", workspaceId: "wp" }],
+      { workspaces: [none("w1", cleanDir), { id: "wp", projectId: "proj", workspaceKind: "local_checkout" }] });
+    assert.deepEqual(await remove("p"), { ok: true, deleted: ["kid", "p"], keptWorkspaces: 0 });
+    assert.deepEqual(ids(), ["other"]);
+    seed([{ id: "p", status: "idle", workspaceId: "wp" }, chat("kid", "w1", { parentAgentId: "p" }), chat("other", "w2")],
+      { workspaces: [none("w1", cleanDir), none("w2", cleanDir), { id: "wp", projectId: "proj", workspaceKind: "local_checkout" }] });
+    assert.deepEqual(await remove("p"), { ok: true, deleted: ["kid", "p"], keptWorkspaces: 0 });
+    assert.deepEqual(ids(), ["other"]);
+    assert.deepEqual(state().archived?.sort(), ["w1", "wp"]);
+  });
+  for (const [name, extra] of Object.entries({
+    running: { status: "running" }, "a status nobody knows": { status: "weird" }, "a turn behind an idle status": { activeTurn: { turnId: "t" } },
+    "a pending permission": { pendingPermissions: [{ id: "x" }] }, "a permission request": { attentionReason: "permission" }, "background work": { waitingOn: 1 }, "running background work": { backgroundWork: { count: 1 } },
+    "no waiting count": { waitingOn: null },
+  } satisfies Record<string, Partial<Agent>>)) {
+    test(`refuses with ${name}, on the chat or a sub-session of it`, async () => {
+      seed([chat("a", "w1", extra)]);
+      await refused("agent-running", remove("a"));
+      seed([chat("p", "w1"), chat("kid", "w2", { parentAgentId: "p", ...extra })]);
+      await refused("agent-running", remove("p"));
+      seed([{ id: "p", status: "idle", workspaceId: "wp" }, chat("kid", "w2", { parentAgentId: "p", ...extra })]);
+      await refused("agent-running", remove("p"));
+    });
+  }
+  test("the snapshot is read again right before the delete", async () => {
+    seed([chat("a", "w1")]);
+    let reads = 0;
+    const context = ctx("host-1", { onRead() { if (++reads === 2) { const s = state(); s.agents[0].activeTurn = { turnId: "late" }; setState(s); } } });
+    await refused("agent-running", remove("a", context));
+    assert.equal(reads, 2);
+  });
+  test("only the family is read in full, again before each delete; other sessions never", async () => {
+    seed([chat("p", "w1"), chat("kid", "w2", { parentAgentId: "p" }), chat("x", "w3"), chat("x-kid", "w3", { parentAgentId: "x", activeTurn: { turnId: "t" } })]);
+    const reads: string[] = [];
+    assert.equal((await remove("p", ctx("host-1", { onRead: (id) => { reads.push(id); } }))).ok, true);
+    assert.deepEqual(reads.sort(), ["kid", "kid", "p", "p", "p"]);
+    assert.deepEqual(ids(), ["x", "x-kid"]);
+  });
+  test("a sub-session that joins after the family was read blocks the delete", async () => {
+    seed([chat("p", "w1")]);
+    let reads = 0;
+    const context = ctx("host-1", { onRead() { if (++reads === 2) { const s = state(); s.agents.push(chat("late", "w2", { parentAgentId: "p" })); setState(s); } } });
+    // The list before the delete had no such session; the next step must see it before acting on it.
+    const r = await remove("p", context);
+    assert.equal(ids().includes("late"), true);
+    assert.equal(r.ok && r.deleted.includes("late"), false);
+  });
+  test("refuses another host, a team session, an unreadable session and a failed list", async () => {
+    seed([chat("a", "w1")]);
+    await refused("other-host", handleAgentDelete({ agentId: "a", hostId: "host-2" }, ctx()));
+    seed([chat("a", "w1", { labels: { "atrium.team-id": "t" } })]);
+    await refused("cli-failed", remove("a"));
+    seed([chat("p", "w1"), chat("kid", "w2", { parentAgentId: "p", labels: { "atrium.team-id": "t" } })]);
+    await refused("cli-failed", remove("p"));
+    seed([chat("p", "w1"), chat("kid", "w2", { parentAgentId: "p", labels: { "paseo.parent-server-id": "host-2" } })]);
+    await refused("cli-failed", remove("p"));
+    seed([chat("a", "w1")], { unreadable: ["a"] });
+    await refused("agent-running", remove("a"));
+    seed([{ id: "a", status: "idle", workspaceId: "wp" }], { failLs: true });
+    await refused("cli-failed", remove("a"));
+  });
+});
+
 describe("agent.delete", () => {
   const seed = (agents: Agent[], extra: Partial<State> = {}) => setState({ agents, projects: [], workspaces: [], ...extra });
 
@@ -213,7 +354,7 @@ describe("agent.delete", () => {
     seed(tree);
     const result = await handleAgentDelete({ agentId: "root", hostId: "host-1" }, ctx());
     assert.equal(result.ok, false);
-    assert.deepEqual(calls(), []);
+    assert.deepEqual(destructive(), []);
     assert.deepEqual(collectDescendants("root", tree, "host-1").map(a => a.id), ["kid", "root"]);
     assert.deepEqual(state().agents, tree);
   });

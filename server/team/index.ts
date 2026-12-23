@@ -1,6 +1,7 @@
 import { previewTeamArchive, executeTeamArchive, type TeamArchiveTarget, type TeamArchivePlan } from "../../shared/team/archive-rpc";
 import { decodeGoalImages } from "./attachments";
 import { calculateTeamArchive } from "./archive";
+import { readSession, verifySessions, withCliSessions } from "../cli-sessions";
 import { agentFamily } from "../../shared/agent-family";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
@@ -13,6 +14,8 @@ import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessio
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
+import { planningEvent, withPlanningStripped } from "./planning";
+import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
 import { completedTurnContainsMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
 import { archiveRecordedSessions, auditArchiveState } from "./archive-audit";
@@ -121,16 +124,27 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
   }) };
 }
 
-export function registerTeam(server: PluginServerContext) {
+export function registerTeam(pluginServer: PluginServerContext) {
+  const server = withPlanningStripped(pluginServer);
   async function perform(hostId: string, context: PluginHandlerContext, operation: (operations: ReturnType<typeof createTeamOperations>) => Promise<TeamOperationResult>): Promise<TeamOperationResult> {
     try { return await operation((await teamOperationsFor(context, hostId)).operations); }
     catch (error) { return operationFailure(error); }
   }
   const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  /** Every session, those in a workspace with no project included. When the CLI that lists those
+   * fails, the SDK's own list still plans for the sessions it knows; the others stay unavailable. */
+  async function everyAgent(context: PluginHandlerContext) {
+    const listed = await allAgents(context.paseo);
+    return withCliSessions(context.paseo, listed).catch(() => listed);
+  }
   async function archivePlan(context: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
     const store = await teamStoreFor(context, input.hostId);
-    const [collection, agents, workspaces] = await Promise.all([store.list(), allAgents(context.paseo), allWorkspaces(context.paseo)]);
-    return calculateTeamArchive(input, collection.teams, agents, workspaces);
+    const [collection, agents, workspaces] = await Promise.all([store.list(), everyAgent(context), allWorkspaces(context.paseo)]);
+    const plan = (from: typeof agents) => calculateTeamArchive(input, collection.teams, from, workspaces);
+    // The first plan names every session the archive would touch, a whole team's included. Read
+    // those and plan again; one that joined in between is unverified, so the plan says busy.
+    const named = plan(agents);
+    return plan(await verifySessions(context.paseo, agents, [...named.agentIds, ...named.extraAgentIds]));
   }
   server.handle(previewTeamArchive, async (input, context) => {
     try { return { status: "ready" as const, plan: await archivePlan(context, input) }; }
@@ -142,20 +156,20 @@ export function registerTeam(server: PluginServerContext) {
   async function archiveExtraSessions(context: PluginHandlerContext, hostId: string, plan: TeamArchivePlan) {
     if (!plan.extraAgentIds.length) return;
     const wanted = new Set(plan.extraAgentIds);
-    const agents = await allAgents(context.paseo);
+    const agents = await everyAgent(context);
     const family = agentFamily(plan.agentIds, agents, hostId);
     if (family.collision) throw new TeamOperationError("request-conflict");
     const order = family.members.map(agent => agent.id).filter(id => wanted.has(id));
     if (order.length !== wanted.size) throw new TeamOperationError("request-conflict");
     for (const id of order) {
       const handle = context.paseo.agents.ref(id);
-      const agent = (await handle.refresh())?.agent;
+      const agent = (await handle.refresh())?.agent ?? await readSession(context.paseo, id);
       if (!agent || agent.id !== id) throw new TeamOperationError("request-conflict");
       if (agent.archivedAt) continue;
       if (!["idle", "closed", "error"].includes(agent.status) || agent.activeTurn || agent.pendingPermissions?.length) throw new TeamOperationError("request-conflict");
       // Earlier leaf archives can take time. Re-check the remaining cascade before
       // each operation, including children that arrived since the approved plan.
-      const snapshot = await allAgents(context.paseo);
+      const snapshot = await everyAgent(context);
       const latest = agentFamily(plan.agentIds, snapshot, hostId);
       if (latest.collision || !latest.members.some(agent => agent.id === id) ||
           agentFamily([id], snapshot, hostId).members.some(child => child.id !== id && !child.archivedAt))
@@ -280,14 +294,15 @@ export function registerTeam(server: PluginServerContext) {
       return team ? { status: "ready", team } : { status: "not-found" };
     } catch (error) { return failure(error); }
   });
-  server.handle(createTeam, async ({ hostId, id, projectId, composition, origin, images }, context) => {
+  server.handle(createTeam, async ({ hostId, id, projectId, composition, origin, images, plannerQuestions }, context) => {
     try {
       const store = await teamStoreFor(context, hostId);
       const decoded = decodeGoalImages(images);
       if (!decoded) throw new TeamStoreError("invalid-attachment");
       await validateTeamScope(context, projectId, null);
       if (origin) await validateTeamOrigin(context, projectId, origin.agentId);
-      return await store.create({ id, projectId, composition, ...(origin ? { origin } : {}), workspaceId: null }, decoded);
+      return await store.create({ id, projectId, composition, ...(origin ? { origin } : {}),
+        ...(plannerQuestions ? { planning: { questions: plannerQuestions } } : {}), workspaceId: null }, decoded);
     } catch (error) { return failure(error); }
   });
   server.handle(cloneTeam, async ({ hostId, ...input }, context) => {
@@ -303,7 +318,7 @@ export function registerTeam(server: PluginServerContext) {
       return { status: "ready" as const, context: await readTeamOriginPreview(context, projectId, agentId) };
     } catch (error) { return failure(error); }
   });
-  server.handle(saveTeamDraft, async ({ hostId, id, expectedRevision, composition }, context): Promise<TeamMutationResult> => {
+  server.handle(saveTeamDraft, async ({ hostId, id, expectedRevision, composition, plannerQuestions }, context): Promise<TeamMutationResult> => {
     try {
       const store = await teamStoreFor(context, hostId);
       const current = await store.get(id);
@@ -311,7 +326,7 @@ export function registerTeam(server: PluginServerContext) {
       if (current.revision !== expectedRevision) return { status: "conflict", team: current };
       if (current.status !== "draft") throw new TeamStoreError("not-draft");
       await validateTeamScope(context, current.projectId, current.workspaceId);
-      return await store.saveDraft(id, expectedRevision, composition);
+      return await store.saveDraft(id, expectedRevision, composition, plannerQuestions);
     } catch (error) { return failure(error); }
   });
   server.handle(teamSnapshots, ({ hostId }, context) => {
@@ -328,6 +343,21 @@ export function registerTeam(server: PluginServerContext) {
       }
     })();
   });
+  server.handle(teamPlanningSnapshots, ({ hostId }, context) => {
+    const { signal, push } = context;
+    void (async () => {
+      try {
+        const store = await teamStoreFor(context, hostId);
+        await store.subscribe(collection => {
+          if (!signal.aborted) void push(planningEvent(collection)).catch(() => {});
+        }, signal);
+      } catch (error) {
+        if (!signal.aborted) void push(failure(error)).catch(() => {});
+      }
+    })();
+  });
+  server.handle(answerTeamPlanner, ({ hostId, id, roundId, reply }, context) =>
+    perform(hostId, context, operations => operations.answerPlanner(id, roundId, reply)));
   /** Empty workspaces go after their sessions; closed teams' worktrees through the team's own
    * cleanup, under its lock, so the record stays true. */
   async function sweep(context: PluginHandlerContext, hostId: string, options: { only?: ReadonlySet<string>; dryRun?: boolean }) {

@@ -71,7 +71,19 @@ async function prompt(text, servers) {
     text.endsWith("\n\nGoal: Atrium UX browser fixture");
   // Give the browser smoke time to visit the directory and fold the project during planning.
   if (uiPlan) await new Promise(resolve => setTimeout(resolve, 12_000));
-  if (text === "fixture propose" || isRevision || uiPlan) {
+  const planner = text.startsWith("You are a team composition planner for the user's authorized software project, not an implementation agent.");
+  // A goal that needs an answer first: ask when the prompt allows it, propose otherwise.
+  const uiAsk = planner && text.endsWith("\n\nGoal: Atrium question fixture");
+  const answered = text.startsWith("The user answered your questions.") || text.startsWith("The user chose to continue without answering your questions.");
+  if (uiAsk && text.includes("team_ask_user")) {
+    await callMcp(servers, "team_ask_user", { questions: [
+      { question: "어느 화면까지 이번 작업에 넣을까요?", multiple: true, options: [
+        { label: "웹", description: "데스크톱과 모바일 브라우저" }, { label: "iOS 앱", description: "TestFlight 배포까지" }, { label: "Android 앱" }] },
+      { question: "기존 설정 화면의 동작을 바꿔도 되나요?", options: [
+        { label: "그대로 유지", description: "새 화면만 추가합니다" }, { label: "바꿔도 됨", description: "정리하면서 기존 설정도 옮깁니다" }] },
+      { question: "완료를 어떻게 확인하면 될까요?" },
+    ] });
+  } else if (text === "fixture propose" || isRevision || uiPlan || uiAsk || answered) {
     const roster = await callMcp(servers, "team_roster", {});
     const groups = roster?.result?.providerCatalog?.groups;
     if (roster?.result?.providerCatalog?.status !== "ready" || !groups?.some(group =>

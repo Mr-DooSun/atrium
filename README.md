@@ -31,7 +31,7 @@ See [OVERVIEW.md](OVERVIEW.md) for the full description.
 ## Requirements
 
 - Paseo 0.16.1 or later.
-- For stopping team sessions and deleting sessions and projects: the `paseo` CLI installed on the daemon host.
+- For stopping team sessions, deleting sessions and projects, and archiving or deleting chats with no project: the `paseo` CLI installed on the daemon host.
 - For team-owned worktree cleanup and worktree badges: `git` installed on the daemon host. Without it the sidebar works as usual, just without badges.
 
 ## Install
@@ -65,7 +65,7 @@ Or from Git: `paseo plugin add git:Mr-DooSun/atrium:plugins/atrium-toolbox`.
 Atrium runs on the daemon host with your user's permissions and sends no telemetry. In short:
 
 - It talks only to the Paseo daemon and the Paseo hosts the app is connected to.
-- It runs read-only `git` for worktree badges and team cleanup checks, and uses the `paseo` CLI for requested team stops and confirmed deletes. Eligible team-owned workspaces are archived through Paseo, never forcibly removed by Atrium.
+- It runs read-only `git` for worktree badges and team cleanup checks, and uses the `paseo` CLI for requested team stops, confirmed deletes and the session checks before an archive or a delete. Eligible team-owned workspaces are archived through Paseo, never forcibly removed by Atrium.
 - When you start a team from a session, it reads recent conversation text for an editable preview. Only context you choose to include is persisted and sent to the selected planner and leader providers through Paseo.
 - It reads `$PASEO_HOME/server-id` when needed for the host ID, and persists team records under `$PASEO_HOME/atrium/team/` alongside its existing sidebar, pane and chat data. It uses registered Paseo provider/profile identifiers and advertised model, reasoning and mode choices, not authentication credentials.
 

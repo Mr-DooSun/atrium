@@ -75,6 +75,32 @@ describe("delete-logic", () => {
   });
 });
 
+test("deleteScope counts every session that goes and each workspace left empty, worktrees apart", () => {
+  const children = new Map([["root", ["a", "b"]], ["a", ["c"]]]);
+  const inWorkspace = new Map([["chat", ["root", "a"]], ["project", ["b", "other"]], ["tree", ["c"]], ["elsewhere", ["x"]]]);
+  assert.deepEqual(logic.deleteScope("root", children, inWorkspace, new Set(["tree", "elsewhere"])),
+    { descendants: 3, emptied: { workspaces: 2, worktrees: 1 } });
+  assert.deepEqual(logic.deleteScope("x", new Map(), new Map([["w", ["x", "y"]]]), new Set()), { descendants: 0, emptied: { workspaces: 0, worktrees: 0 } });
+});
+
+test("a closed delete dialog counts nothing; only an open one mounts the scan", () => {
+  const { react, mount } = createReact();
+  let scans = 0;
+  const { DeleteSessionModal } = loadClient<Any>("client/delete.tsx", [], { react, modules: {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: object) => (params ? `${key}:${JSON.stringify(params)}` : key) }) },
+    "./archive": { ArchiveModal: "ArchiveModal" }, "./delete-logic": logic, "./sidebar-strings": { sidebarText: {} },
+    "./delete-scope": { useDeleteScope: () => { scans++; return { descendants: 2, emptied: { workspaces: 1, worktrees: 0 } }; } },
+  } });
+  const props = (confirming: boolean) => ({ title: "chat", agent: { key: "h:a" }, state: { confirming }, p: {} });
+  const closed = mount(DeleteSessionModal, props(false)).tree() as Any;
+  assert.equal(closed.props.warning, "deleteSessionBody");
+  const open = mount(DeleteSessionModal, props(true)).tree() as Any;
+  assert.equal(scans, 0, "a row's own dialog element never scans");
+  const text = mount(open.props.warning.type, open.props.warning.props).tree() as Any;
+  assert.equal(scans, 1);
+  assert.match(JSON.stringify(text), /deleteSessionDescendants.*2.*deleteSessionWorkspace.*1/);
+});
+
 describe("useDelete", () => {
   let calls: [string, unknown][];
   let invalidated: unknown[];
@@ -125,6 +151,20 @@ describe("useDelete", () => {
     assert.equal(hook.tree().confirming, false);
     assert.deepEqual(toasts, ["deleteSessionDone"]);
     assert.deepEqual(plain(opened), [proj]);
+  });
+  test("a session with no project leaves through the caller's own way out, only once it is deleted", async () => {
+    const { mod, mount } = load();
+    let left = 0;
+    const hook = mount(() => mod.useDelete(session, null, (r: unknown) => opened.push(r), () => { left++; }), undefined);
+    impl = async () => ({ ok: false, code: "agent-running", detail: "" });
+    hook.tree().begin(); hook.tree().confirm();
+    await flush();
+    assert.equal(left, 0);
+    impl = async () => ({ ok: true, deleted: ["a1"] });
+    hook.tree().confirm();
+    await flush();
+    assert.equal(left, 1);
+    assert.deepEqual(opened, []);
   });
   test("project success: project.delete, invalidates, no navigation", async () => {
     const { mod, mount } = load();

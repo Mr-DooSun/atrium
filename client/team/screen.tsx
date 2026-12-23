@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
 import { useHosts, useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { KeyboardScrollView } from "../keyboard";
@@ -11,7 +11,11 @@ import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
 import { ActionMenu, TeamCompactContext, useTeamTouch } from "./menu";
 import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankGoalImages, blankTeamForm, buildTeamComposition, goalImagesForRpc, goalImagesSendable, savedGoalImages, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
-import { teamAiSettings } from "./settings";
+import { teamAiSettings, teamPlannerSettings } from "./settings";
+import { answerTeamPlanner, type PlannerReply } from "../../shared/team/planning-rpc";
+import { plannerQuestionsOff } from "../../shared/team/planning";
+import { PlannerQuestionActions, PlannerQuestionCard, PlannerQuestionsSwitch, shownRound, usePlannerAnswers } from "./planner-questions";
+import type { PlannedTeamRecord, PlanningStatus } from "./planning-feed";
 import { GoalImagePicker, SavedGoalImages } from "./goal-images";
 import { teamText } from "./strings";
 import { useTeamRecords } from "./use-team-records";
@@ -107,29 +111,43 @@ function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenP
   const label = matches[0]?.label || scope.hostId;
   const hostLabel = hosts.some(host => host.serverId !== scope.hostId && (host.label || host.serverId) === label)
     ? label + " · " + scope.hostId : label;
-  if (!props.tab && (matches.length !== 1 || matches[0].status !== "online" || projects.length !== 1)) {
-    const reason = matches.length !== 1 ? "hostUnavailable" : matches[0].status === "offline" ? "hostOffline" : "scopeUnavailable";
+  const online = matches.length === 1 && matches[0].status === "online";
+  // A screen that is already open stays through a reconnect (a phone back from the background,
+  // a daemon restart): replacing it drops unsaved edits and starts the page at the top again.
+  const opened = useRef<{ project: ProjectRef | null; away: boolean }>({ project: null, away: false });
+  if (online && projects.length === 1) opened.current = { project: projects[0], away: false };
+  else if (matches.length === 1 && !online) opened.current.away = true;
+  const held = matches.length === 1 && opened.current.away ? opened.current.project : null;
+  const reason = matches.length !== 1 ? "hostUnavailable" : matches[0].status === "offline" ? "hostOffline" : "scopeUnavailable";
+  if (!held && !props.tab && (!online || projects.length !== 1)) {
     return <View style={{ padding: SPACE.lg, gap: SPACE.md }}>
       <Note p={p} error>{hostLabel + " · " + t(reason)}</Note>
       <Action p={p} label={t("backToTeams")} onPress={() => backToDirectory(props)} />
     </View>;
   }
-  if (projects.length !== 1) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
-  return <TeamProjectScreen scope={scope} props={props} p={p} projectRef={projects[0]}
+  const projectRef = projects.length === 1 ? projects[0] : held;
+  if (!projectRef) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
+  return <TeamProjectScreen scope={scope} props={props} p={p} projectRef={projectRef} hostAway={held && (!online || projects.length !== 1) ? online ? "scopeUnavailable" : "hostOffline" : undefined}
     hostLabel={!props.tab && hosts.length > 1 ? hostLabel : undefined} />;
 }
 
-function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
+function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }: {
   scope: Scope; props: TeamScreenProps; p: Palette; projectRef: ProjectRef; hostLabel?: string;
+  /** Why the already-open screen cannot act while its host reconnects. */
+  hostAway?: "hostOffline" | "scopeUnavailable";
 }) {
   const { t } = useTranslation(teamText);
   const project = useProject(projectRef);
+  // Kept while the host is away, so the profile selectors (and the page height) do not collapse.
+  const lastRootPath = useRef<string | undefined>(undefined);
+  if (project?.rootPath) lastRootPath.current = project.rootPath;
   const records = useTeamRecords(scope.hostId);
   const disconnected = records.stream === "closed" || records.stream === "error";
-  const unavailable = records.status !== "ready" || (!props.tab && disconnected);
+  const unavailable = records.status !== "ready" || !!hostAway || (!props.tab && disconnected);
   const navigation = !props.tab && unavailable ? undefined : props.navigation;
   const clone = useRpc(cloneTeam);
   const preferences = useSettings(teamAiSettings);
+  const plannerPreferences = useSettings(teamPlannerSettings);
   const defaults = preferences.status === "ready" && preferences.values.last?.hostId === scope.hostId
     ? preferences.values.last : null;
   const workspaceGroups = useWorkspaces({
@@ -230,11 +248,22 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
     } }, preferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
   };
 
+  // The last choice wins: one made while an earlier one is being saved is saved after it.
+  const [askFirstToSave, setAskFirstToSave] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (askFirstToSave === null || (plannerPreferences.status === "ready" && plannerPreferences.saving)) return;
+    setAskFirstToSave(null);
+    if (plannerPreferences.status !== "ready") { setPreferencesFailed(true); return; }
+    if (plannerPreferences.values.askFirst === askFirstToSave) return;
+    void plannerPreferences.save({ askFirst: askFirstToSave }, plannerPreferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
+  }, [askFirstToSave, plannerPreferences]);
+  const preferencesLoading = preferences.status === "loading" || plannerPreferences.status === "loading";
+
   const inset = props.layout?.compact ? 12 : 24;
   const recordsStale = records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || disconnected;
   // The create and configure screens scroll as one page with their title; only the management
   // view keeps its title and tabs above its own scroll.
-  const editorShown = !(selectedId !== null && selected === null) && !(selected === null && preferences.status === "loading");
+  const editorShown = !(selectedId !== null && selected === null) && !(selected === null && preferencesLoading);
   const headerInEditor = editorShown && showEditor && !operational;
   const header = <View style={{ gap: 12 }}>
     <View style={{ gap: 8 }}>
@@ -259,7 +288,8 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
     </View>
     {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
     {(selectedId === null || selected) && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
-    {disconnected && <Note p={p}>{t("updatesUnavailable")}</Note>}
+    {hostAway && <Note p={p}>{t(hostAway)}</Note>}
+    {disconnected && !hostAway && <Note p={p}>{t("updatesUnavailable")}</Note>}
     {recordsStale && <Action label={t("refreshTeams")} p={p} quiet compact onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />}
     {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
       {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
@@ -284,10 +314,11 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
       </View>}
       {selectedId !== null && selected === null
         ? <View style={{ padding: inset }}><Note p={p} error={records.status !== "loading"}>{t(records.status === "ready" ? "teamMissing" : records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note></View>
-        : selected === null && preferences.status === "loading"
+        : selected === null && preferencesLoading
           ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
-            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
+            rootPath={project?.rootPath ?? lastRootPath.current} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
+            askFirstDefault={plannerPreferences.status !== "ready" || plannerPreferences.values.askFirst !== false} onAskFirst={setAskFirstToSave} planningStatus={records.planning}
             disabled={unavailable || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
             onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>
@@ -304,11 +335,13 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
     </Modal>}
   </View>;
 }
-function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, inset = 24, header, onDirty, onBusy, onRecord, onRemember }: {
-  record: TeamRecord | null; draftId: string; scope: Scope; rootPath?: string; workspaces: readonly WorkspaceOption[];
+function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
+  record: PlannedTeamRecord | null; draftId: string; scope: Scope; rootPath?: string; workspaces: readonly WorkspaceOption[];
   defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean; inset?: number;
   /** The page title, scrolled with the content so the screen has one scroll region. */
   header?: ReactNode;
+  /** May the planner ask first: this device's last choice, and whether the host can take the setting. */
+  askFirstDefault: boolean; onAskFirst(value: boolean): void; planningStatus: PlanningStatus;
   onDirty(value: boolean): void; onBusy(value: boolean): void; onRecord(team: TeamRecord): void; onRemember(composition: TeamComposition): void;
 }) {
   const { t } = useTranslation(teamText);
@@ -354,13 +387,26 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const sendMessage = useRpc(sendTeamMessage);
   const refresh = useRpc(refreshTeam);
   const updateComposition = useRpc(updateTeamComposition);
+  const answerPlanner = useRpc(answerTeamPlanner);
   const busyRef = useRef(false);
   // Creating a draft and starting its planner are separate RPCs. Once the editor
   // loses its route, a delayed create response must not start a session.
   const plannerRequest = useRef(0);
   useEffect(() => () => { plannerRequest.current++; }, [disabled, scope.hostId, scope.projectId]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | null>(null);
+  const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | "questionsAlreadyAnswered" | "questionsClosed" | null>(null);
+  // Null until touched here: a saved draft then shows its own choice, a new one this device's last.
+  const [askFirstChoice, setAskFirstChoice] = useState<boolean | null>(null);
+  // Only a draft whose planner has not started still has a choice to change.
+  const askFirstOpen = !!record && record.status === "draft" && !record.planner;
+  const savedAskFirst = record ? !plannerQuestionsOff(record.planning) : null;
+  const askFirst = (record && !askFirstOpen ? null : askFirstChoice) ?? savedAskFirst ?? askFirstDefault;
+  const askFirstChanged = askFirstOpen && planningStatus === "ready" && askFirst !== savedAskFirst;
+  // Turning questions off must reach the host. Until it is known to take the setting, nothing is
+  // created; a host known not to have questions never asks, so there is nothing to turn off.
+  const askFirstSettled = askFirst || planningStatus === "ready" || planningStatus === "unsupported";
+  const questionsOff = !askFirst && planningStatus === "ready" ? { plannerQuestions: "off" as const } : {};
+  const sentQuestions = useRef<boolean | null>(null);
   // Goal images live only here until the team is created; the record then keeps file references.
   const [goalImages, setGoalImages] = useState(blankGoalImages);
   const images = record === null ? goalImagesForRpc(goalImages) : undefined;
@@ -372,6 +418,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [refinementOpen, setRefinementOpen] = useState(false);
   const editorScroll = useRef<NativeScrollView>(null);
   const revealRefinement = useRef(false);
+  // The request form ends the page. Until the user types or scrolls, its end (field and Send) is
+  // brought back into view whenever the keyboard takes room from the page.
+  const refinementInput = useRef<NativeTextInput>(null);
+  const followRefinement = useRef(false);
   const reducedMotion = useReducedMotion();
   const [requestingProposal, setRequestingProposal] = useState(false);
   const retryProposalId = useRef(newTeamId());
@@ -381,7 +431,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const canEditActive = record !== null && canEditTeamConfiguration(record.status);
   const configurable = draft || canEditActive;
   const dirty = (baseline ? JSON.stringify(editTeamForm(baseline)) !== JSON.stringify(form) : initialForm.current !== JSON.stringify(form)) ||
-    (record === null && goalImages.images.length > 0) ||
+    (record === null && goalImages.images.length > 0) || askFirstChanged ||
     (!!originAgentId && originPreview.state === "ready" && (originPreview.include || originPreview.original !== originPreview.text));
   const changedRemotely = baseline !== null && record !== null && !sameComposition(baseline, record.composition);
   const conflict = dirty && changedRemotely;
@@ -405,6 +455,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const proposal = requestingProposal ? "proposalStarting" : proposalState(record);
   const proposalInProgress = proposal === "proposalStarting" || proposal === "proposalAnalyzing";
   const editable = configurable && !locked && !proposalInProgress;
+  const questionRound = proposal === "proposalQuestions" ? shownRound(record?.planning) : undefined;
+  const plannerAnswers = usePlannerAnswers(questionRound);
   const shownForm = configurable || !record ? form : editTeamForm(record.composition);
   const usedRolesRetained = record === null || allUsedRolesRetained(record, form.roles);
   // A mode that must be chosen again (profile switch) can never be approved or launched.
@@ -433,6 +485,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         setError("conflict");
       } else if (result.status === "not-found") setError("teamMissing");
       else if (result.status === "error" && result.code === "invalid-attachment") setError("invalidAttachment");
+      else if (result.status === "error" && result.code === "already-answered") setError("questionsAlreadyAnswered");
+      else if (result.status === "error" && result.code === "questions-closed") setError("questionsClosed");
       else setError("operationFailed");
     } catch {
       setError("operationFailed");
@@ -442,24 +496,38 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     }
   };
 
+  /** One reserved ID per screen: a repeated create answers with the draft made first. If the question
+   * setting was changed in between, that draft still has the earlier one, so correct it. */
+  const createDraft = async (values: TeamComposition) => {
+    // Noted before sending: a create whose answer is lost may still have made the draft.
+    const changed = sentQuestions.current !== null && sentQuestions.current !== askFirst;
+    sentQuestions.current ??= askFirst;
+    const created = await create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...questionsOff, ...(origin ? { origin } : {}), ...(images ? { images } : {}) });
+    if (created.status === "saved") sentQuestions.current = askFirst;
+    if (created.status !== "conflict" || !changed || planningStatus !== "ready" || !recordMatches(created.team) || created.team.planner ||
+        created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
+    const corrected = await save({ hostId: scope.hostId, id: created.team.id, expectedRevision: created.team.revision, composition: values, plannerQuestions: askFirst ? "on" : "off" });
+    if (corrected.status === "saved") sentQuestions.current = askFirst;
+    return corrected;
+  };
   const saveForm = () => {
-    if (!composition || conflict || !draft || proposalInProgress || (record === null && (!plannerAvailable || originLoading))) return;
+    if (!composition || conflict || !draft || proposalInProgress || (record === null && (!plannerAvailable || originLoading || !askFirstSettled))) return;
     const values = composition;
     void perform(
       () => record === null
-        ? create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}), ...(images ? { images } : {}) })
-        : save({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, composition: values }),
+        ? createDraft(values)
+        : save({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, composition: values, ...(askFirstChanged ? { plannerQuestions: askFirst ? "on" as const : "off" as const } : {}) }),
       (team) => { setBaseline(team.composition); setForm(editTeamForm(team.composition)); onRemember(team.composition); },
       record === null ? values : undefined,
     );
   };
   const proposeNewTeam = () => {
-    if (record || !composition || !executionPath || originLoading || !plannerAvailable) return;
+    if (record || !composition || !executionPath || originLoading || !plannerAvailable || !askFirstSettled) return;
     const values = composition;
     setRequestingProposal(true);
     const request = ++plannerRequest.current;
     void perform(async () => {
-      const created = await create({ hostId: scope.hostId, projectId: scope.projectId, id: draftId, composition: values, ...(origin ? { origin } : {}), ...(images ? { images } : {}) });
+      const created = await createDraft(values);
       if (request !== plannerRequest.current || (created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
           created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
       onRecord(created.team);
@@ -544,16 +612,24 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     }).finally(() => setRequestingProposal(false));
   };
 
+  const reply = (value: PlannerReply) => {
+    if (!record || !questionRound || locked) return;
+    const forget = plannerAnswers.forget;
+    setRequestingProposal(true);
+    void perform(() => answerPlanner({ hostId: scope.hostId, id: record.id, roundId: questionRound.id, reply: value }), forget).finally(() => setRequestingProposal(false));
+  };
+
   const resetForm = () => {
     if (!record) return;
+    setAskFirstChoice(null);
     setBaseline(record.composition);
     setForm(editTeamForm(record.composition));
     setConfirm(null);
     setError(null);
   };
   const showGoalForm = draft && !hasPlanner && !proposalInProgress;
-  const canGenerate = showGoalForm && !!composition && !!executionPath && plannerAvailable && !originLoading && !conflict && imagesSendable;
-  const canSave = !!composition && !proposalInProgress && !conflict && (record ? dirty : plannerAvailable && !originLoading && imagesSendable);
+  const canGenerate = showGoalForm && !!composition && !!executionPath && plannerAvailable && !originLoading && !conflict && imagesSendable && (record !== null || askFirstSettled);
+  const canSave = !!composition && !proposalInProgress && !conflict && (record ? dirty : plannerAvailable && !originLoading && imagesSendable && askFirstSettled);
   const savedImages = <SavedGoalImages p={p} items={savedGoalImages(record, goalImages.images)} />;
   const editor = {
     form: shownForm,
@@ -614,8 +690,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const isRetryable = (proposal === "proposalMissing" || proposal === "proposalFailed") && canSend;
   const canEditFallback = !!record && !showGoalForm && !reviewable && (proposal === "proposalMissing" || proposal === "proposalFailed");
   const showFallback = canEditFallback && manualFallback;
-  const showRefinement = draft && !!record && hasPlanner && !showFallback;
-  const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing");
+  const showRefinement = draft && !!record && hasPlanner && !showFallback && !questionRound;
+  const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing" || proposal === "proposalChecking");
 
   // Asking the planner waits for local edits to be saved; reading its conversation never does.
   const showRefinementActions = showRefinement && !refinementOpen && !proposalInProgress && !dirty;
@@ -624,7 +700,12 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
     <KeyboardScrollView ref={editorScroll} testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
-      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}>
+      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}
+      onScrollBeginDrag={() => { followRefinement.current = false; }}
+      onLayout={() => {
+        // At once, so the focused field is already in view when KeyboardScrollView checks it.
+        if (followRefinement.current && refinementInput.current?.isFocused()) editorScroll.current?.scrollToEnd({ animated: false });
+      }}>
     {header}
     {draft && <CreationRail p={p} phase={phase} />}
     {showGoalForm && <>
@@ -639,6 +720,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
           {savedImages}
         </>}
       </View>
+      <PlannerQuestionsSwitch p={p} value={askFirst} status={planningStatus} disabled={!editable || !!planner || (record !== null && planningStatus !== "ready")}
+        onChange={(value) => { setAskFirstChoice(value); onAskFirst(value); }} />
       <TeamSection p={p} title={t("planner")}>
         <Note p={p}>{t("creationPlanIntro")}</Note>
         <TeamCard p={p} compact>
@@ -669,7 +752,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {!executionPath && <Note p={p} error>{t(workspaceId === null ? "scopeUnavailable" : "workspaceUnavailable")}</Note>}
       {record && proposal && <Note p={p} error>{t(proposal)}</Note>}
     </>}
-    {showPlannerStatus && !showGoalForm && <View accessibilityRole="alert" testID="team-planner-status" style={{ gap: 12, padding: 16, borderWidth: 1, borderColor: p.guide, borderRadius: 12, backgroundColor: p.hover }}>
+    {questionRound && <>
+      <PlannerQuestionCard p={p} round={questionRound} answers={plannerAnswers.answers} onChange={plannerAnswers.change}
+        failed={planner?.status === "failed"} disabled={locked} />
+      {record && <Text numberOfLines={3} style={{ color: p.muted, ...TYPE.body }}>{record.composition.goal}</Text>}
+      {savedImages}
+    </>}
+    {showPlannerStatus && !showGoalForm && !questionRound && <View accessibilityRole="alert" testID="team-planner-status" style={{ gap: 12, padding: 16, borderWidth: 1, borderColor: p.guide, borderRadius: 12, backgroundColor: p.hover }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: p.background, borderWidth: 1, borderColor: p.guide, alignItems: "center", justifyContent: "center" }}>
           {proposalInProgress ? <ActivityIndicator size="small" color={p.running} />
@@ -677,7 +766,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         </View>
         <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
           <Text style={{ color: p.foreground, fontSize: 16, fontWeight: "700", lineHeight: 22 }}>{t(proposal!)}</Text>
-          <Note p={p}>{t(proposalInProgress ? "creationPlanIntro" : proposal === "proposalBlocked" ? "proposalBlockedHint" : "proposalMissingHint")}</Note>
+          <Note p={p}>{t(proposalInProgress ? "creationPlanIntro" : proposal === "proposalBlocked" ? "proposalBlockedHint" : proposal === "proposalChecking" ? "proposalCheckingHint" : "proposalMissingHint")}</Note>
         </View>
       </View>
       {proposalInProgress && <Note p={p}>{t("proposalProgressHint")}</Note>}
@@ -711,11 +800,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {savedImages}
       {originSection}
     </>}
-    {showRefinement && refinementOpen && <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
+    {showRefinement && refinementOpen && <TeamRefinement p={p} inputRef={refinementInput} message={message} onMessageChange={(value) => { followRefinement.current = false; setMessage(value); messageId.current = newTeamId(); }}
         onLayout={() => {
           // The request form is at the end of the editor. Wait until it has a layout and only scroll once per open.
           if (!revealRefinement.current || !editorScroll.current) return;
           revealRefinement.current = false;
+          followRefinement.current = true;
+          refinementInput.current?.focus();
           editorScroll.current.scrollToEnd({ animated: !reducedMotion });
         }}
         onSend={send} onOpenConversation={!showPlannerStatus ? openPlanner : undefined}
@@ -748,12 +839,14 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {error && <Note p={p} error>{t(error)}</Note>}
       {!usedRolesRetained && <Note p={p} error>{t("roleInUse")}</Note>}
       {showGoalForm && !!form.goal.trim() && !plannerAvailable && <Note p={p}>{t("plannerRequired")}</Note>}
+      {showGoalForm && record === null && !!form.goal.trim() && !askFirstSettled && <Note p={p}>{t("askFirstChecking")}</Note>}
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
       {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
       {reviewable && !dirty && !proposalInProgress && !leaderChosen && <Note p={p} error>{t("leaderAiRequired")}</Note>}
       {/* Why Start (or Approve) is off; the role row itself carries a "choose a mode" chip. */}
       {((reviewable && !dirty && !proposalInProgress) || canEditActive || (!draft && record?.status === "starting")) && modeChoicePending && <Note p={p} error>{t("modeChoiceRequired")}</Note>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {questionRound && <PlannerQuestionActions p={p} round={questionRound} answers={plannerAnswers.answers} disabled={locked} onReply={reply} onOpenConversation={openPlanner} />}
         {showGoalForm && (record === null || plannerMayStart && !dirty) && <Action label={t("startPlanner")} p={p} primary
           disabled={locked || !canGenerate || (!!record && (dirty || changedRemotely))}
           onPress={record === null ? proposeNewTeam : start} />}

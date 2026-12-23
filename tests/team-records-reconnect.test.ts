@@ -4,6 +4,9 @@ import { createReact, loadClient } from "./helpers/client-sandbox";
 import * as rpc from "../shared/team/rpc";
 import * as form from "../client/team/form";
 
+/** The planner-questions feed has its own tests; here it must not take part. */
+const planningFeedStub = { usePlanningFeed: () => ({ status: "ready", teams: new Map() }), withPlanning: (records: unknown) => records };
+
 test("manual refresh reopens a terminal subscription generation without changing host scope", async () => {
   const { mount, react } = createReact();
   let state = "live";
@@ -17,7 +20,7 @@ test("manual refresh reopens a terminal subscription generation without changing
           return { status: state };
         },
       },
-      "../../shared/team/rpc": rpc, "./form": form,
+      "../../shared/team/rpc": rpc, "./form": form, "./planning-feed": planningFeedStub,
     },
   });
   const h = mount(mod.useTeamRecords, "host-a");
@@ -48,7 +51,7 @@ test("snapshots, overlapping refreshes and reconnects reject obsolete list and s
           return { status: stream };
         },
       },
-      "../../shared/team/rpc": rpc, "./form": form,
+      "../../shared/team/rpc": rpc, "./form": form, "./planning-feed": planningFeedStub,
     },
   });
   const ready: rpc.TeamListResult = { status: "ready", collection: { version: 2, hostId: "a", teams: [] } };

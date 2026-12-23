@@ -1,6 +1,6 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { AiSelection } from "../../shared/team/model";
-import { adaptAiSelection, isModeUnselected, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField, type AiProfileChoices } from "../../shared/team/ai-compat";
+import { adaptAiSelection, adaptThinking, isModeUnselected, teamDefaultModeId, withTeamDefaultMode, type AdjustedAiField, type AiProfileChoices } from "../../shared/team/ai-compat";
 
 type Snapshot = Awaited<ReturnType<ReturnType<typeof getPaseoClient>["providers"]["snapshot"]>>;
 type Entry = Snapshot["entries"][number];
@@ -129,8 +129,10 @@ export function withTeamDefaultModeFor(providers: readonly TeamProvider[], selec
 export { teamDefaultModeId };
 export { isModeUnselected, MODE_UNSELECTED } from "../../shared/team/ai-compat";
 
-export function selectTeamModel(selection: AiSelection, modelId: string | null): AiSelection {
-  return { ...selection, modelId, thinkingOptionId: null };
+/** Another model of the same profile: the reasoning effort carries over like on a profile switch. */
+export function selectTeamModel(selection: AiSelection, modelId: string | null, provider: TeamProvider): AiSelection {
+  const supported = selectedTeamModel(provider, modelId)?.thinkingOptions.map(option => option.id) ?? [];
+  return { ...selection, modelId, thinkingOptionId: adaptThinking(selection.thinkingOptionId, supported) };
 }
 
 /** The server resolves model IDs against the requested provider's selectable catalog.

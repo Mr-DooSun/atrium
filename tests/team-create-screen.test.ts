@@ -6,6 +6,8 @@ import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork, type AiSelection, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
 import * as rpc from "../shared/team/rpc.ts";
 import * as operations from "../shared/team/operations-rpc.ts";
+import * as planning from "../shared/team/planning.ts";
+import * as planningRpc from "../shared/team/planning-rpc.ts";
 import * as aiSelection from "../client/team/ai-selection.ts";
 import * as form from "../client/team/form.ts";
 import * as openBus from "../client/team/open-bus.ts";
@@ -127,12 +129,14 @@ const palette: Palette = {
 
 type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (props: unknown) => unknown };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const plannerQuestions = loadClient<typeof import("../client/team/planner-questions.tsx")>("client/team/planner-questions.tsx", [], { modules: { "../../shared/team/planning": planning } });
 const refinement = loadClient<typeof import("../client/team/refinement.tsx")>("client/team/refinement.tsx");
-function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown; touch?: boolean } = {}) {
+function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown; touch?: boolean; askFirst?: boolean; planningStatus?: string } = {}) {
   const { react, mount } = createReact({ runEffects });
   const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
   const saved: TeamRecord[] = [];
   const remembered: TeamComposition[] = [];
+  const askFirstSaved: boolean[] = [];
   let result: unknown = { status: "error", code: "sdk-failed" };
   const mod = loadClient<ScreenModule>("client/team/screen.tsx", ["TeamEditor"], {
     react,
@@ -144,6 +148,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch" },
       "../../shared/team/rpc": rpc, "../../shared/team/operations-rpc": operations,
+      "../../shared/team/planning-rpc": planningRpc, "../../shared/team/planning": planning, "./planner-questions": plannerQuestions,
       "../../shared/team/model": { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork },
       "../theme": { palette: () => palette }, "./status": status,
       "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => availableCatalog },
@@ -155,7 +160,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
   });
   const props = {
     record, draftId: "stable-draft", scope: { ...scope, ...(options.originAgentId ? { originAgentId: options.originAgentId } : {}) }, rootPath: "/example/root", workspaces: options.noWorkspaces ? [] : [workspace],
-    defaults: null, p: palette, disabled: false, onDirty() {}, onBusy() {},
+    defaults: null, askFirstDefault: options.askFirst ?? true, planningStatus: options.planningStatus ?? "ready", onAskFirst: (value: boolean) => askFirstSaved.push(value), p: palette, disabled: false, onDirty() {}, onBusy() {},
     navigation: options.navigation, onRecord: (team: TeamRecord) => saved.push(team), onRemember: (value: TeamComposition) => remembered.push(value),
   };
   const component = mount(mod.TeamEditor, props);
@@ -172,7 +177,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
     const row = el("Pressable", params => params.testID === testID)!;
     row.onPress();
   };
-  return { calls, saved, remembered, action, field, el, disclose, component, props, confirm, setResult: (value: unknown) => { result = value; } };
+  return { calls, saved, remembered, askFirstSaved, action, field, el, disclose, component, props, confirm, setResult: (value: unknown) => { result = value; } };
 }
 
 function planned(team = draft()): TeamRecord {
@@ -372,10 +377,13 @@ test("detail and creation require one online host and an unambiguous project on 
   const target = () => findAll(gate.tree(), el => typeName(el) === "TeamProjectScreen")[0]?.props;
   assert.equal(target().projectRef, local.ref);
   assert.equal(target().hostLabel, "Same · host-1");
+  // An open screen stays while its host reconnects, locked (see the reconnect test below).
   hosts = [{ ...a, status: "offline" }, b];
   gate.update(props);
-  assert.equal(target(), undefined);
-  assert.match(textOf(gate.tree()), /hostOffline/);
+  assert.equal(target().hostAway, "hostOffline");
+  hosts = [a, b];
+  gate.update(props);
+  assert.equal(target().hostAway, undefined);
   hosts = [a, a, b];
   gate.update(props);
   assert.equal(target(), undefined);
@@ -429,6 +437,9 @@ test("native workspace panel scopes the team tab to the exact current host and w
   assert.equal(findAll(panel.tree(), (el) => typeName(el) === "WorkspaceTeamGate").length, 0);
 });
 
+/** Records only: the planner-questions feed has its own tests (team-planner-questions). */
+const planningFeedStub = { usePlanningFeed: () => ({ status: "ready", teams: new Map() }), withPlanning: (records: unknown) => records };
+
 test("the live record hook refuses foreign snapshots and never exposes old-host teams after a route change", () => {
   const { mount, react } = createReact();
   let callback: (result: rpc.TeamListResult) => void = () => { throw new Error("no subscription"); };
@@ -442,7 +453,7 @@ test("the live record hook refuses foreign snapshots and never exposes old-host 
           return { status: "live" };
         },
       },
-      "../../shared/team/rpc": rpc, "./form": form,
+      "../../shared/team/rpc": rpc, "./form": form, "./planning-feed": planningFeedStub,
     },
   });
   const view = mount<string>(mod.useTeamRecords, "host-1");
@@ -750,6 +761,7 @@ test("a session workspace panel has no saved team list; explicit detail cloning 
       },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
       "../../shared/team/rpc": rpc, "../../shared/team/operations-rpc": operations,
+      "../../shared/team/planning-rpc": planningRpc, "../../shared/team/planning": planning, "./planner-questions": plannerQuestions,
       "./form": form, "./status": status, "./management-logic": managementLogic,
       "./use-team-records": { useTeamRecords: () => ({ records, status: "ready", applyRecord: (team: TeamRecord) => { records = [...records, team]; } }) },
       "./management-panel": { TeamManagementView: "TeamManagementView" },
@@ -1330,4 +1342,211 @@ test("after creation the editor shows the saved images instead of the picker", (
   assert.equal(h.el("GoalImagePicker", () => true), undefined);
   const saved = h.el("SavedGoalImages", () => true)!;
   assert.deepEqual(saved.items.map((item: { name: string }) => item.name), ["mockup.png"]);
+});
+
+test("an open draft screen survives a host reconnect instead of being rebuilt at the top", () => {
+  const { react, mount } = createReact();
+  const projectRef = { kind: "project", id: scope.projectId, hostId: scope.hostId, key: "project-key" };
+  let host = { serverId: scope.hostId, label: "Phone host", status: "online" };
+  let hosts = [host];
+  let projects = [projectRef];
+  const mod = loadClient<ScreenModule & { TeamProjectGate: (props: unknown) => any }>("client/team/screen.tsx", ["TeamProjectGate"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useHosts: () => hosts, useProjects: () => projects },
+      "./strings": { teamText: {} }, "./settings": {},
+    },
+  });
+  const view = mount(mod.TeamProjectGate, { scope, props: { params: {} }, p: palette });
+  const screen = () => { const tree = view.tree(); return typeName(tree) === "TeamProjectScreen" ? tree.props : null; };
+  const go = (status: string, listed: typeof projects) => { host = { ...host, status }; hosts = [host]; projects = listed; view.update({ scope, props: { params: {} }, p: palette }); };
+  assert.equal(screen()?.hostAway, undefined);
+  // The same component stays mounted (with the draft's local edits and scroll position), locked.
+  for (const [status, listed] of [["offline", []], ["connecting", [projectRef]], ["error", []], ["online", []]] as const) {
+    go(status, [...listed]);
+    assert.equal(screen()?.projectRef, projectRef, status);
+    assert.equal(screen()?.hostAway, status === "online" ? "scopeUnavailable" : "hostOffline", status);
+  }
+  go("online", [projectRef]);
+  assert.equal(screen()?.hostAway, undefined);
+  // A project removed while the host stayed connected still closes the screen.
+  go("online", []);
+  assert.equal(screen(), null);
+  // So does a host that is no longer listed.
+  go("online", [projectRef]);
+  hosts = []; view.update({ scope, props: { params: {} }, p: palette });
+  assert.equal(screen(), null);
+});
+
+test("a screen opened on a disconnected host still says so", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<ScreenModule & { TeamProjectGate: (props: unknown) => any }>("client/team/screen.tsx", ["TeamProjectGate"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useHosts: () => [{ serverId: scope.hostId, label: "Phone host", status: "offline" }], useProjects: () => [] },
+      "./strings": { teamText: {} }, "./settings": {},
+    },
+  });
+  const view = mount(mod.TeamProjectGate, { scope, props: { params: {} }, p: palette });
+  assert.notEqual(typeName(view.tree()), "TeamProjectScreen");
+  assert.match(textOf(view.tree()) + JSON.stringify(view.tree()), /hostOffline/);
+});
+
+test("asking for changes focuses the request field and keeps Send in view while the keyboard opens", () => {
+  const h = setup(planned());
+  const content = () => h.el("KeyboardScrollView", () => true)!;
+  const request = () => h.el("TeamRefinement", () => true)!;
+  const scrolls: unknown[] = [];
+  content().ref.current = { scrollToEnd: (options: unknown) => scrolls.push(plain(options)) };
+  let focused = false, focusCalls = 0;
+  const open = () => {
+    h.action("creationRefine").onPress();
+    request().inputRef.current = { focus: () => { focused = true; focusCalls++; }, isFocused: () => focused };
+    request().onLayout();
+  };
+  open();
+  assert.equal(focusCalls, 1);
+  assert.deepEqual(scrolls, [{ animated: true }]);
+  // The keyboard takes its room: the form's end (field and Send) is brought back into view at once.
+  content().onLayout();
+  assert.deepEqual(scrolls, [{ animated: true }, { animated: false }]);
+  // Once the user types, nothing moves the page for them.
+  request().onMessageChange("A");
+  content().onLayout();
+  request().onLayout();
+  assert.equal(scrolls.length, 2);
+  // Closing and opening again works the same way; so does scrolling away by hand.
+  request().onClose();
+  open();
+  assert.equal(focusCalls, 2);
+  content().onScrollBeginDrag();
+  content().onLayout();
+  assert.equal(scrolls.length, 3);
+  // Nor while another field has the focus.
+  request().onClose();
+  open();
+  focused = false;
+  content().onLayout();
+  assert.equal(scrolls.length, 4);
+});
+
+/** The goal filled in and a planner chosen: everything but the question setting is ready. */
+function goalForm(options: Parameters<typeof setup>[2] = {}) {
+  const h = setup(null, false, options);
+  h.field("goal").onChange("Implement a feature");
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  const toggle = () => h.el("PlannerQuestionsSwitch", () => true)!;
+  const notes = () => findAll(h.component.tree(), item => typeName(item) === "Note").map(item => textOf(item.props.children));
+  return { ...h, toggle, notes };
+}
+const asking = { id: "round-1", askedAt: now, questions: [{ question: "Which?", options: [{ label: "A" }, { label: "B" }] }] };
+
+test("questions first is on by default and sent only when turned off, which is remembered", async () => {
+  const on = goalForm();
+  assert.equal(on.toggle().value, true);
+  on.action("saveDraft").onPress();
+  await flush();
+  assert.equal("plannerQuestions" in on.calls[0].input, false);
+  const off = goalForm();
+  off.toggle().onChange(false);
+  assert.deepEqual(off.askFirstSaved, [false]);
+  off.action("saveDraft").onPress();
+  await flush();
+  assert.equal(off.calls[0].input.plannerQuestions, "off");
+  // The device's last choice is where a new team starts.
+  assert.equal(goalForm({ askFirst: false }).toggle().value, false);
+});
+
+test("a host that cannot confirm the setting blocks an off choice visibly; one without it needs nothing sent", async () => {
+  for (const planningStatus of ["loading", "error"]) {
+    const h = goalForm({ planningStatus, askFirst: false });
+    assert.equal(h.action("startPlanner").disabled, true);
+    assert.equal(h.action("saveDraft").disabled, true);
+    assert.ok(h.notes().includes("askFirstChecking"));
+    h.toggle().onChange(true);
+    assert.equal(h.action("startPlanner").disabled, false);
+    assert.ok(!h.notes().includes("askFirstChecking"));
+  }
+  const old = goalForm({ planningStatus: "unsupported", askFirst: false });
+  old.action("saveDraft").onPress();
+  await flush();
+  assert.equal("plannerQuestions" in old.calls[0].input, false);
+});
+
+test("a choice changed after a create whose answer was lost corrects the draft that was made", async () => {
+  const h = goalForm();
+  h.action("startPlanner").onPress();
+  await flush();
+  h.toggle().onChange(false);
+  const made = { ...draft("stable-draft"), composition: form.buildTeamComposition({ ...form.blankTeamForm(), goal: "Implement a feature", plannerAi: ai })! };
+  const corrected = { ...made, revision: 1 };
+  h.setResult([{ status: "conflict", team: made }, { status: "saved", team: corrected }, { status: "saved", team: { ...corrected, revision: 2 } }]);
+  h.action("startPlanner").onPress();
+  await flush(); await flush();
+  assert.deepEqual(h.calls.map(call => call.name), ["team.create", "team.create", "team.draft.save", "team.planner.start"]);
+  assert.equal(h.calls[2].input.plannerQuestions, "off");
+  assert.equal(h.calls[3].input.expectedRevision, 1);
+});
+
+test("a saved draft shows its own choice, saves a change, and an active team is never left unsaved by it", async () => {
+  const h = setup({ ...draft(), planning: { questions: "off" } }, false, { askFirst: true });
+  const toggle = () => h.el("PlannerQuestionsSwitch", () => true)!;
+  assert.equal(toggle().value, false);
+  assert.equal(h.action("saveDraft"), undefined);
+  toggle().onChange(true);
+  h.action("saveDraft").onPress();
+  await flush();
+  assert.equal(h.calls[0].input.plannerQuestions, "on");
+  assert.equal(setup(draft(), false, { planningStatus: "error" }).el("PlannerQuestionsSwitch", () => true)!.disabled, true);
+
+  const live = setup({ ...draft(), planning: { questions: "off" } });
+  live.el("PlannerQuestionsSwitch", () => true)!.onChange(false);
+  live.component.update({ ...live.props, record: { ...planned(), status: "active", leader: { ...planned().planner!, id: "lead", agentId: "lead-agent" } } });
+  assert.equal(live.action("discardChanges"), undefined);
+});
+
+test("questions replace the planner status and the refinement; the reply goes to that round", async () => {
+  const empty = planned({ ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } });
+  const h = setup({ ...empty, planning: { rounds: [asking] } }, false, { navigation: {} });
+  assert.ok(h.el("PlannerQuestionCard", () => true));
+  assert.equal(h.el("View", props => props.testID === "team-planner-status"), undefined);
+  assert.equal(h.action("creationRefine"), undefined);
+  const actions = () => h.el("PlannerQuestionActions", () => true)!;
+  h.setResult({ status: "error", code: "already-answered" });
+  actions().onReply({ kind: "answer", answers: [{ choices: [0], text: "" }] });
+  await flush();
+  assert.equal(h.calls[0].name, "team.planner.answer");
+  assert.deepEqual(h.calls[0].input, { hostId: "host-1", id: "team-1", roundId: "round-1", reply: { kind: "answer", answers: [{ choices: [0], text: "" }] } });
+  assert.ok(findAll(h.component.tree(), item => typeName(item) === "Note").some(item => textOf(item.props.children) === "questionsAlreadyAnswered"));
+  assert.equal(h.el("PlannerQuestionCard", () => true)!.failed, false);
+  h.component.update({ ...h.props, record: { ...empty, planner: { ...empty.planner!, status: "failed" }, planning: { rounds: [asking] } } });
+  assert.equal(h.el("PlannerQuestionCard", () => true)!.failed, true);
+});
+
+test("while the questions cannot be read the draft says so and offers no retry", () => {
+  const empty = planned({ ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } });
+  const h = setup({ ...empty, planningUnknown: true } as TeamRecord, false, { planningStatus: "error" });
+  const card = h.el("View", props => props.testID === "team-planner-status")!;
+  assert.match(textOf(card.children), /proposalChecking/);
+  assert.equal(h.action("retry"), undefined);
+});
+
+test("while the host is away the questions stay, locked, with the answers typed so far", () => {
+  const empty = planned({ ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } });
+  const record = { ...empty, planning: { rounds: [{ ...asking, id: "round-away" }] } };
+  const h = setup(record, false, { navigation: {} });
+  const card = () => h.el("PlannerQuestionCard", () => true)!;
+  const actions = () => h.el("PlannerQuestionActions", () => true)!;
+  assert.equal(card().disabled, false);
+  card().onChange(0, { choices: [1], text: "Because" });
+  // What the editor gets while its screen waits for the host: locked, no navigation, feed unread.
+  h.component.update({ ...h.props, record, disabled: true, navigation: undefined, planningStatus: "error" });
+  assert.equal(card().disabled, true);
+  assert.equal(actions().disabled, true);
+  assert.deepEqual(plain(card().answers), [{ choices: [1], text: "Because" }]);
+  actions().onReply({ kind: "skip" });
+  assert.deepEqual(h.calls, []);
+  h.component.update({ ...h.props, record });
+  assert.equal(actions().disabled, false);
+  assert.deepEqual(plain(actions().answers), [{ choices: [1], text: "Because" }]);
 });

@@ -1,6 +1,7 @@
 import { isModeUnselected, type AdjustedAiField } from "../../shared/team/ai-compat";
 import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
+import { hasProposal, openRound, roundMessageId, undeliveredRound } from "../../shared/team/planning";
 import { suggestTeamName } from "./team-name";
 import { TEAM_GOAL_IMAGE_MAX_BYTES, TEAM_GOAL_IMAGE_MAX_COUNT, TEAM_GOAL_IMAGE_NAME_MAX, TEAM_GOAL_IMAGES_MAX_TOTAL_BYTES, base64ByteLength, checkTeamGoalImageFile, checkTeamGoalImages, isTeamGoalImageMimeType, type TeamGoalImage, type TeamGoalImageMimeType, type TeamGoalImageProblem } from "../../shared/team/attachments";
 
@@ -157,15 +158,27 @@ export function sameComposition(left: TeamComposition, right: TeamComposition): 
 }
 
 /** Proposal progress is derived from durable session state, not the editor's local busy flag. */
-export function proposalState(team: TeamRecord | null): "proposalStarting" | "proposalAnalyzing" | "proposalBlocked" | "proposalReady" | "proposalMissing" | "proposalFailed" | null {
+export type ProposalState = "proposalStarting" | "proposalAnalyzing" | "proposalBlocked" | "proposalQuestions" | "proposalChecking" | "proposalReady" | "proposalMissing" | "proposalFailed";
+export function proposalState(team: (TeamRecord & { planningUnknown?: boolean }) | null): ProposalState | null {
   if (!team || team.status !== "draft") return null;
   const planner = team.planner;
   if (!planner) return null;
   if (planner.status === "creating") return "proposalStarting";
   if (planner.status === "blocked") return "proposalBlocked";
+  // The planner's turn ended with questions stored for the user ("blocked" above is a session stuck
+  // on its own prompt, answered in its conversation). A failed turn leaves them answerable.
+  const settled = (planner.status === "idle" || planner.status === "failed") && !planner.pendingMessage;
+  if (!hasProposal(team.composition)) {
+    if (settled && openRound(team.planning)) return "proposalQuestions";
+    // A stored reply not known to have arrived: the reservation of that very message may still be held.
+    const unsent = undeliveredRound(team.planning);
+    if (unsent && (settled || (planner.pendingMessage?.id === roundMessageId(unsent) && !planner.pendingMessage.acknowledged))) return "proposalQuestions";
+  }
   if (planner.status === "running" || planner.pendingMessage) return "proposalAnalyzing";
   if (["creation-failed", "failed", "missing", "archived", "removed", "cancelled"].includes(planner.status)) return "proposalFailed";
-  return team.composition.roles.length || team.composition.leaderInstructions.trim() ? "proposalReady" : "proposalMissing";
+  if (hasProposal(team.composition)) return "proposalReady";
+  // Questions may be waiting that could not be read yet; that is not "no proposal".
+  return team.planningUnknown ? "proposalChecking" : "proposalMissing";
 }
 
 

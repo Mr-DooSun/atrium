@@ -22,12 +22,14 @@ export function keyboardOverlap(boxBottom: number, keyboardTop: number): number 
 
 /**
  * How far to scroll so a field spanning `field` shows inside `view` (same coordinates). Positive
- * scrolls down. A field taller than the view shows its bottom, where typing goes on; 0 when in view.
+ * scrolls down. A field taller than the view shows its bottom, where typing goes on, and is never
+ * pulled back up to its start while any of it shows; 0 when in view.
  */
 export function revealOffset(field: { top: number; bottom: number }, view: { top: number; bottom: number }, margin = REVEAL_MARGIN): number {
   if (field.bottom + margin > view.bottom) return field.bottom + margin - view.bottom;
-  if (field.top - margin < view.top) return field.top - margin - view.top;
-  return 0;
+  if (field.top - margin >= view.top) return 0;
+  if (field.bottom - field.top + margin * 2 <= view.bottom - view.top) return field.top - margin - view.top;
+  return field.bottom > view.top ? 0 : field.bottom + margin - view.bottom;
 }
 
 /** The keyboard's top edge in window y while it is shown, and a count of its show/move events. */
@@ -83,16 +85,23 @@ type Measurable = { measureLayout(relativeTo: unknown, onSuccess: (x: number, y:
 
 /**
  * The host's ScrollView that, inside an `avoidKeyboard` screen, scrolls the focused field above the
- * keyboard when it opens or focus moves. Fields outside this scroll view are left alone.
+ * keyboard when it opens or focus moves. A field taller than the view is scrolled to once per focus:
+ * the keyboard also reports suggestion bar and input language changes, and the caret may be anywhere
+ * in it. Fields outside this scroll view are left alone.
  */
 export const KeyboardScrollView = forwardRef<NativeScrollView, ScrollViewProps>(function KeyboardScrollView({ onScroll, onLayout, ...props }, outer) {
   const inner = useRef<NativeScrollView>(null);
   useImperativeHandle(outer, () => inner.current as NativeScrollView, []);
   const offset = useRef(0);
   const height = useRef(0);
+  /** The focused field already revealed since the keyboard opened. */
+  const revealed = useRef<Measurable | null>(null);
   const keyboard = useContext(KeyboardContext);
   useEffect(() => {
-    if (!keyboard) return;
+    if (!keyboard) {
+      revealed.current = null;
+      return;
+    }
     const timer = setTimeout(() => {
       const scroll = inner.current;
       const field = NativeTextInput.State.currentlyFocusedInput?.() as unknown as Measurable | null;
@@ -100,6 +109,10 @@ export const KeyboardScrollView = forwardRef<NativeScrollView, ScrollViewProps>(
       if (!scroll || !field || !content) return;
       // Fails when the field is not inside this scroll view, e.g. in a Modal above it.
       field.measureLayout(content, (_x, y, _w, h) => {
+        const again = revealed.current === field;
+        revealed.current = field;
+        const tall = h + REVEAL_MARGIN * 2 > height.current;
+        if (again && tall && y < offset.current + height.current && y + h > offset.current) return;
         const delta = revealOffset({ top: y, bottom: y + h }, { top: offset.current, bottom: offset.current + height.current });
         if (delta !== 0) scroll.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
       }, () => {});

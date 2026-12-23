@@ -103,3 +103,24 @@ export function chatFamily(
   }
   return { descendants, emptiesWorkspace: workspaceAgents.every((key) => family.has(key)) };
 }
+
+export interface DeleteScope {
+  descendants: number;
+  emptied: { workspaces: number; worktrees: number };
+}
+
+/** The sub-sessions a delete takes, wherever they run, and the workspaces that leaves with no session. */
+export function deleteScope(
+  rootKey: string,
+  children: ReadonlyMap<string, readonly string[]>,
+  workspaceAgents: ReadonlyMap<string, readonly string[]>,
+  worktreeKeys: ReadonlySet<string>,
+): DeleteScope {
+  const { descendants } = chatFamily(rootKey, children, []);
+  const family = new Set([rootKey, ...descendants]);
+  const emptied = [...workspaceAgents].filter(([, agents]) => agents.length > 0 && agents.every((key) => family.has(key)));
+  return {
+    descendants: descendants.length,
+    emptied: { workspaces: emptied.length, worktrees: emptied.filter(([key]) => worktreeKeys.has(key)).length },
+  };
+}

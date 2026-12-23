@@ -1,4 +1,5 @@
-import { ActivityIndicator, Text, View, type ViewProps } from "react-native";
+import type { Ref } from "react";
+import { ActivityIndicator, Text, View, type TextInput as NativeTextInput, type ViewProps } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Palette } from "../theme";
@@ -32,7 +33,7 @@ export function canRequestRefinement({ record, disabled, dirty, revising, messag
     !!record.planner?.agentId && ["idle", "failed"].includes(record.planner.status) && !record.planner.pendingMessage;
 }
 
-export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConversation, onClose, onLayout, disabled, revising, unsaved }: {
+export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConversation, onClose, onLayout, inputRef, disabled, revising, unsaved }: {
   p: Palette;
   message: string;
   onMessageChange(message: string): void;
@@ -40,6 +41,7 @@ export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConv
   onOpenConversation?: () => void;
   onClose?: () => void;
   onLayout?: ViewProps["onLayout"];
+  inputRef?: Ref<NativeTextInput>;
   disabled: boolean;
   revising: boolean;
   unsaved: boolean;
@@ -49,7 +51,7 @@ export function TeamRefinement({ p, message, onMessageChange, onSend, onOpenConv
   return <View onLayout={onLayout} style={{ gap: 12, borderWidth: 1, borderColor: p.guide, borderRadius: 12, padding: 16, backgroundColor: p.background, minWidth: 0 }}>
     <Text accessibilityRole="header" style={{ color: p.foreground, fontWeight: "600", fontSize: 15, lineHeight: 21 }}>{t("refinementTitle")}</Text>
     <Note p={p}>{t("refinementHint")}</Note>
-    <Field label={t("plannerMessage")} p={p} value={message} onChange={onMessageChange} disabled={locked}
+    <Field inputRef={inputRef} label={t("plannerMessage")} p={p} value={message} onChange={onMessageChange} disabled={locked}
       placeholder={t("refinementPlaceholder")} multiline />
     {unsaved && <Note p={p}>{t("refinementUnsaved")}</Note>}
     {revising && <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
