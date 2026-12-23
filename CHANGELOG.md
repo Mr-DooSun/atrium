@@ -10,7 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
-- When you create a team, the team planner can ask you up to three questions first, but only if the answers would change the team. Answer them on the team screen by picking options or typing, or continue with assumptions. Until then the draft shows as waiting for your reply in the team list and the sidebar. **Ask me questions first if needed** under the goal turns this off; the choice is remembered on this device. The host needs this version of Atrium.
+- When you create a team, the team planner can ask you questions first (up to three at a time, at most twice), but only if the answers would change the team. Answer them on the team screen by picking options or typing, or continue with assumptions. Until then the draft shows as waiting for your reply in the team list and the sidebar. **Ask me questions first if needed** under the goal turns this off; the choice is remembered on this device. The host needs this version of Atrium.
 
 ### Changed
 
