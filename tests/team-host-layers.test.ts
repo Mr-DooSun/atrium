@@ -107,3 +107,21 @@ test("only a registry with every read method is used", () => {
   assert.equal(isForeignRegistry({ route() {} }), false);
   assert.equal(isForeignRegistry(undefined), false);
 });
+
+test("a host the development build reports as not installed still uses the release installation", async () => {
+  let clock = 0;
+  const dev = createHostRegistry(() => clock);
+  const release = createHostRegistry();
+  const mbp = installation("mbp");
+  cleanups.push(release.install(mbp.client));
+  await Promise.resolve();
+  const layered = layerRegistries(dev, () => release);
+  layered.setOnline(new Set(["mbp"]));
+  clock = 60_000;
+  assert.equal(dev.snapshot("mbp", "MBP", true).status, "not-installed");
+  mbp.feeds[0](ready("mbp", ["m"]));
+  assert.equal(layered.snapshot("mbp", "MBP", true).release, true);
+  assert.ok(layered.readyRoute("mbp"));
+  // With neither build there, the host reads as not installed rather than unknown.
+  assert.equal(layerRegistries(dev, () => null).snapshot("mbp", "MBP", true).status, "not-installed");
+});

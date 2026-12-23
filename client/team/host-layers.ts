@@ -19,7 +19,8 @@ export function isForeignRegistry(value: unknown): value is ForeignRegistry {
  */
 export function layerRegistries(own: Registry, findRelease: () => ForeignRegistry | null) {
   // A host this build has a source for, even one that is loading or failing, stays on this build.
-  const mine = (hostId: string) => own.snapshot(hostId, "", true).status !== "unavailable";
+  const absent = (status: TeamHost["status"]) => status === "unavailable" || status === "not-installed";
+  const mine = (hostId: string) => !absent(own.snapshot(hostId, "", true).status);
   const release = (hostId: string) => mine(hostId) ? null : findRelease();
   let known: ForeignRegistry | null = null;
   let releaseRead = 0;
@@ -33,9 +34,9 @@ export function layerRegistries(own: Registry, findRelease: () => ForeignRegistr
     },
     snapshot(hostId: string, label: string, online: boolean): TeamHost & { release?: true } {
       const base = own.snapshot(hostId, label, online);
-      if (base.status !== "unavailable") return base;
+      if (!absent(base.status)) return base;
       const other = findRelease()?.snapshot(hostId, label, online);
-      return other && other.status !== "unavailable" ? { ...other, release: true } : base;
+      return other && !absent(other.status) ? { ...other, release: true } : base;
     },
     setOnline(ids: ReadonlySet<string>) {
       own.setOnline(ids);

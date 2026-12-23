@@ -8,7 +8,7 @@ import { teamText } from "./team/strings";
 import { refreshSidebarDirectory } from "./sidebar-directory";
 import { hideArchiving } from "./archiving-store";
 import { useOwnHost } from "./own-host";
-import { archiveDescendants, checkRemoteArchive, checkRemoteEmptied, remotePlanIds, type RemoteArchivePlan } from "./team/remote-archive";
+import { archiveDescendants, checkRemoteArchive, checkRemoteEmptied, checkRemoteEmptyWorktree, remotePlanIds, type RemoteArchivePlan } from "./team/remote-archive";
 import { getReadyTeamRoute } from "./team/host-routes";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
@@ -114,6 +114,7 @@ export function useArchive(
   const generation = useRef(0);
   const emptyWorkspace = target?.kind === "workspace" && !target.rootAgent;
   const emptyLocal = emptyWorkspace && !target.worktree && !target.emptied.refs.length;
+  const emptyWorktree = emptyWorkspace && !!target.worktree && !target.emptied.refs.length;
   const root = target?.kind === "workspace" ? target.rootAgent : null;
   const sameHost = !!target?.ref.hostId && (!root || root.hostId === target.ref.hostId) &&
     (!project || project.hostId === target.ref.hostId) && target.emptied.refs.every(ref => ref.hostId === target.ref.hostId);
@@ -121,8 +122,11 @@ export function useArchive(
     target.emptied.refs.map(ref => ref.id).sort(), target.emptied.worktrees, affectedAgentKeys && [...affectedAgentKeys].sort(),
     target.kind === "workspace" && [target.rootAgent?.id, target.worktree, target.hasChanges, emptyLocal]]) : "";
   const unavailable = t("workspaceBarCheckFailed");
-  const remoteError = useCallback((reason: Awaited<ReturnType<typeof checkRemoteArchive>>) =>
-    reason === "busy" ? tt("archiveBlockedBusy") : unavailable, [tt, unavailable]);
+  const remoteError = useCallback((reason: Awaited<ReturnType<typeof checkRemoteEmptyWorktree>>) =>
+    reason === "busy" ? tt("archiveBlockedBusy") : reason === "changes" ? t("workspaceBarRemoteWorktreeChanges") : unavailable, [t, tt, unavailable]);
+  // Another host's empty worktree is checked there for changes; other targets as before.
+  const remoteCheck = (target: NonNullable<typeof scope>) => emptyWorktree
+    ? checkRemoteEmptyWorktree(target.hostId, target.id) : checkRemoteArchive(target, emptyLocal, root?.id);
   const currentKey = useRef(key);
   currentKey.current = key;
   const previewKey = useRef("");
@@ -138,13 +142,13 @@ export function useArchive(
     if (!rpc) {
       // Team sessions on another host can still be archived (see checkRemoteArchive); only a
       // whole team has to be closed by the Atrium on its own host.
-      if (!ownHost || (emptyWorkspace && !emptyLocal) || scope.kind === "team") {
+      if (!ownHost || (emptyWorkspace && !emptyLocal && !emptyWorktree) || scope.kind === "team") {
         setError(ownHost && scope.kind === "team" ? tt("archiveRemoteTeamHost")
           : ownHost && emptyWorkspace && target.worktree ? t("workspaceBarRemoteWorktree") : unavailable);
         return;
       }
       setPreviewPending(true);
-      const result = await checkRemoteArchive(scope, emptyLocal, root?.id);
+      const result = await remoteCheck(scope);
       if (attempt !== generation.current) return;
       setPreviewPending(false);
       if (key !== currentKey.current) return;
@@ -228,7 +232,7 @@ export function useArchive(
         }
       } else {
         const result = !remotePlan || !ownHost || rpc
-          ? "unavailable" : await checkRemoteArchive(scope, emptyLocal, root?.id);
+          ? "unavailable" : await remoteCheck(scope);
         if (typeof result === "string" || result.family !== remotePlan?.family) {
           setError(remoteError(result)); setRemotePlan(null); setRemoteTeam(false); return;
         }
@@ -261,6 +265,8 @@ export function useArchive(
       const archiveEmpty = async (ref: WorkspaceRef, needsCheck: boolean): Promise<string | null> => {
         if (needsCheck && !await stillEmpty(ref)) return await gone(ref) ? null : unavailable;
         const result = await paseo.workspaces.ref(ref).archive();
+        // Paseo's own warnings block the archive without changing anything; that is not done.
+        if (!result.error && result.warnings?.length && !result.archivedAt) return await gone(ref) ? null : t("workspaceBarArchiveWarned");
         return !result.error || await gone(ref) ? null : result.error;
       };
       ordinaryStarted = true;
