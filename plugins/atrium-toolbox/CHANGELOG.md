@@ -9,7 +9,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
-- With the keyboard open, a long field is no longer pulled back up to its first line when its end is already showing.
+- With the keyboard open, a long field no longer jumps between its end and its first line, or back to its end while you edit the middle. The page scrolls to a field taller than the space left once each time you focus it.
 
 ## [0.1.3] - 2026-12-15
 

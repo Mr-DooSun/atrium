@@ -20,7 +20,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Changing the model of a team lead, role or planner keeps the reasoning effort. A model without that effort gets the closest one it offers, and the screen says reasoning was adjusted.
 - A team draft being edited stays on screen while its host reconnects, for example when a phone comes back from the background. It was replaced by an error and rebuilt at the top, which lost unsaved edits. Actions are disabled until the host is back.
-- With the keyboard open, a long instructions field is no longer pulled back up to its first line when its end is already showing.
+- With the keyboard open, a long instructions field no longer jumps between its end and its first line, or back to its end while you edit the middle. The page scrolls to a field taller than the space left once each time you focus it.
 - Chats with no project (Paseo 0.22 and later) can be archived and deleted from General. Paseo does not show these sessions to a plugin's server, so Atrium answered that the chat could not be checked or was not found. Atrium now reads them through the Paseo CLI and applies the same checks as for any other session. After archiving or deleting the chat you had open, a new chat opens on that host.
 - The confirmation for deleting a session now also counts open sub-sessions in another project or in a workspace with no project. Sub-sessions you archived earlier are deleted too, as before, but are not in the count.
 
