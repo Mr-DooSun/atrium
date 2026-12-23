@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useState, type ReactNode, type Ref } from "react";
+import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import type { Palette } from "../theme";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
@@ -35,15 +35,15 @@ export function Action({ label, onPress, p, disabled = false, danger = false, pr
   </Pressable>;
 }
 
-export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage, maxLength, large = false }: {
-  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string; maxLength?: number; large?: boolean;
+export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage, maxLength, large = false, inputRef }: {
+  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string; maxLength?: number; large?: boolean; inputRef?: Ref<NativeTextInput>;
 }) {
   const [focused, setFocused] = useState(false);
   const [touched, setTouched] = useState(false);
   const fieldError = error ?? (touched && !disabled && !value.trim() ? requiredMessage : undefined);
   return <View style={{ gap: SPACE.sm, minWidth: 0 }}>
     <Text style={{ color: p.foreground, ...TYPE.control }}>{label}</Text>
-    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} maxLength={maxLength} editable={!disabled} multiline={multiline}
+    <TextInput ref={inputRef} accessibilityLabel={label} value={value} onChangeText={onChange} maxLength={maxLength} editable={!disabled} multiline={multiline}
       placeholder={placeholder} placeholderTextColor={p.muted} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setTouched(true); }}
       keyboardType={numeric ? "numeric" : "default"} style={{
         borderColor: fieldError ? p.danger : focused ? p.running : p.guide, borderWidth: 1, borderRadius: RADIUS.md, paddingHorizontal: SPACE.md, paddingVertical: SPACE.md,

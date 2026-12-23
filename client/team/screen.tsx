@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
 import { useHosts, useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { KeyboardScrollView } from "../keyboard";
@@ -386,6 +386,10 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const [refinementOpen, setRefinementOpen] = useState(false);
   const editorScroll = useRef<NativeScrollView>(null);
   const revealRefinement = useRef(false);
+  // The request form ends the page. Until the user types or scrolls, its end (field and Send) is
+  // brought back into view whenever the keyboard takes room from the page.
+  const refinementInput = useRef<NativeTextInput>(null);
+  const followRefinement = useRef(false);
   const reducedMotion = useReducedMotion();
   const [requestingProposal, setRequestingProposal] = useState(false);
   const retryProposalId = useRef(newTeamId());
@@ -638,7 +642,12 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
     <KeyboardScrollView ref={editorScroll} testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
-      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}>
+      contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}
+      onScrollBeginDrag={() => { followRefinement.current = false; }}
+      onLayout={() => {
+        // At once, so the focused field is already in view when KeyboardScrollView checks it.
+        if (followRefinement.current && refinementInput.current?.isFocused()) editorScroll.current?.scrollToEnd({ animated: false });
+      }}>
     {header}
     {draft && <CreationRail p={p} phase={phase} />}
     {showGoalForm && <>
@@ -725,11 +734,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       {savedImages}
       {originSection}
     </>}
-    {showRefinement && refinementOpen && <TeamRefinement p={p} message={message} onMessageChange={(value) => { setMessage(value); messageId.current = newTeamId(); }}
+    {showRefinement && refinementOpen && <TeamRefinement p={p} inputRef={refinementInput} message={message} onMessageChange={(value) => { followRefinement.current = false; setMessage(value); messageId.current = newTeamId(); }}
         onLayout={() => {
           // The request form is at the end of the editor. Wait until it has a layout and only scroll once per open.
           if (!revealRefinement.current || !editorScroll.current) return;
           revealRefinement.current = false;
+          followRefinement.current = true;
+          refinementInput.current?.focus();
           editorScroll.current.scrollToEnd({ animated: !reducedMotion });
         }}
         onSend={send} onOpenConversation={!showPlannerStatus ? openPlanner : undefined}

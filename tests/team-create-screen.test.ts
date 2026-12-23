@@ -1382,3 +1382,41 @@ test("a screen opened on a disconnected host still says so", () => {
   assert.notEqual(typeName(view.tree()), "TeamProjectScreen");
   assert.match(textOf(view.tree()) + JSON.stringify(view.tree()), /hostOffline/);
 });
+
+test("asking for changes focuses the request field and keeps Send in view while the keyboard opens", () => {
+  const h = setup(planned());
+  const content = () => h.el("KeyboardScrollView", () => true)!;
+  const request = () => h.el("TeamRefinement", () => true)!;
+  const scrolls: unknown[] = [];
+  content().ref.current = { scrollToEnd: (options: unknown) => scrolls.push(plain(options)) };
+  let focused = false, focusCalls = 0;
+  const open = () => {
+    h.action("creationRefine").onPress();
+    request().inputRef.current = { focus: () => { focused = true; focusCalls++; }, isFocused: () => focused };
+    request().onLayout();
+  };
+  open();
+  assert.equal(focusCalls, 1);
+  assert.deepEqual(scrolls, [{ animated: true }]);
+  // The keyboard takes its room: the form's end (field and Send) is brought back into view at once.
+  content().onLayout();
+  assert.deepEqual(scrolls, [{ animated: true }, { animated: false }]);
+  // Once the user types, nothing moves the page for them.
+  request().onMessageChange("A");
+  content().onLayout();
+  request().onLayout();
+  assert.equal(scrolls.length, 2);
+  // Closing and opening again works the same way; so does scrolling away by hand.
+  request().onClose();
+  open();
+  assert.equal(focusCalls, 2);
+  content().onScrollBeginDrag();
+  content().onLayout();
+  assert.equal(scrolls.length, 3);
+  // Nor while another field has the focus.
+  request().onClose();
+  open();
+  focused = false;
+  content().onLayout();
+  assert.equal(scrolls.length, 4);
+});

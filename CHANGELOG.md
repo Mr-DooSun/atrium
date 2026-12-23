@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Asking the planner for changes to a team draft now puts the cursor in the request field, and on phones keeps the field and the Send button above the keyboard until you type or scroll.
+
 ### Fixed
 
 - Changing the model of a team lead, role or planner keeps the reasoning effort. A model without that effort gets the closest one it offers, and the screen says reasoning was adjusted.
