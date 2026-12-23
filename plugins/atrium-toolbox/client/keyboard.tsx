@@ -85,16 +85,23 @@ type Measurable = { measureLayout(relativeTo: unknown, onSuccess: (x: number, y:
 
 /**
  * The host's ScrollView that, inside an `avoidKeyboard` screen, scrolls the focused field above the
- * keyboard when it opens or focus moves. Fields outside this scroll view are left alone.
+ * keyboard when it opens or focus moves. A field taller than the view is scrolled to once per focus:
+ * the keyboard also reports suggestion bar and input language changes, and the caret may be anywhere
+ * in it. Fields outside this scroll view are left alone.
  */
 export const KeyboardScrollView = forwardRef<NativeScrollView, ScrollViewProps>(function KeyboardScrollView({ onScroll, onLayout, ...props }, outer) {
   const inner = useRef<NativeScrollView>(null);
   useImperativeHandle(outer, () => inner.current as NativeScrollView, []);
   const offset = useRef(0);
   const height = useRef(0);
+  /** The focused field already revealed since the keyboard opened. */
+  const revealed = useRef<Measurable | null>(null);
   const keyboard = useContext(KeyboardContext);
   useEffect(() => {
-    if (!keyboard) return;
+    if (!keyboard) {
+      revealed.current = null;
+      return;
+    }
     const timer = setTimeout(() => {
       const scroll = inner.current;
       const field = NativeTextInput.State.currentlyFocusedInput?.() as unknown as Measurable | null;
@@ -102,6 +109,10 @@ export const KeyboardScrollView = forwardRef<NativeScrollView, ScrollViewProps>(
       if (!scroll || !field || !content) return;
       // Fails when the field is not inside this scroll view, e.g. in a Modal above it.
       field.measureLayout(content, (_x, y, _w, h) => {
+        const again = revealed.current === field;
+        revealed.current = field;
+        const tall = h + REVEAL_MARGIN * 2 > height.current;
+        if (again && tall && y < offset.current + height.current && y + h > offset.current) return;
         const delta = revealOffset({ top: y, bottom: y + h }, { top: offset.current, bottom: offset.current + height.current });
         if (delta !== 0) scroll.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
       }, () => {});

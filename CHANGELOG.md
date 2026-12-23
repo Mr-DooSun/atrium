@@ -16,7 +16,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Changing the model of a team lead, role or planner keeps the reasoning effort. A model without that effort gets the closest one it offers, and the screen says reasoning was adjusted.
 - A team draft being edited stays on screen while its host reconnects, for example when a phone comes back from the background. It was replaced by an error and rebuilt at the top, which lost unsaved edits. Actions are disabled until the host is back.
-- With the keyboard open, a long instructions field is no longer pulled back up to its first line when its end is already showing.
+- With the keyboard open, a long instructions field no longer jumps between its end and its first line, or back to its end while you edit the middle. The page scrolls to a field taller than the space left once each time you focus it.
 
 ## [0.46.0] - 2026-12-23
 
