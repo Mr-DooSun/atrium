@@ -55,6 +55,13 @@ function nearestThinking(previous: string, candidates: readonly string[]): strin
   return best?.id ?? null;
 }
 
+/** The reasoning effort to run on a model that offers `supported`: the current one when offered,
+ * otherwise the closest. A provider default stays a default, and a model without reasoning gets none. */
+export function adaptThinking(previous: string | null, supported: readonly string[]): string | null {
+  if (previous === null || supported.includes(previous)) return previous;
+  return nearestThinking(previous, supported);
+}
+
 const tokens = (id: string) => new Set(id.toLowerCase().split(/[-_./:\s]+/).filter(Boolean));
 // A shared family or tier name ("claude", "opus", "gpt") matters far more than a shared version digit.
 const tokenWeight = (token: string) => /^\d+$/.test(token) ? 1 : 10;
@@ -96,12 +103,9 @@ export function adaptAiSelection(previous: AiSelection, providerId: string, choi
   if (modelId !== null && modelId === choices.defaultModelId && previous.modelId === null) modelId = null;
   const resolved = choices.models.find(model => model.id === (modelId ?? choices.defaultModelId));
 
-  let thinkingOptionId = previous.thinkingOptionId;
-  if (thinkingOptionId !== null && !resolved?.thinkingOptionIds.includes(thinkingOptionId)) {
-    // Without a resolvable model no effort can be kept; the selector then asks for a model.
-    thinkingOptionId = resolved ? nearestThinking(thinkingOptionId, resolved.thinkingOptionIds) : null;
-    adjusted.push("thinking");
-  }
+  // Without a resolvable model no effort can be kept; the selector then asks for a model.
+  const thinkingOptionId = adaptThinking(previous.thinkingOptionId, resolved?.thinkingOptionIds ?? []);
+  if (thinkingOptionId !== previous.thinkingOptionId) adjusted.push("thinking");
 
   // Modes are kept, or mapped from one unattended team default to the other ("keep running
   // unattended"); anything else is left for the user to choose. Never ranked, never null.

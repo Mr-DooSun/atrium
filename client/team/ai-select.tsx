@@ -92,7 +92,7 @@ export function TeamAiSelect({
   const modeUnselected = isModeUnselected(value);
   const advancedOpen = advancedShown || modeUnselected;
   // The notice belongs to the exact selection it describes and disappears after any other edit.
-  const [lastSwitch, setLastSwitch] = useState<ProviderSwitch | null>(null);
+  const [lastSwitch, setLastSwitch] = useState<ProviderSwitch & { byModel?: boolean } | null>(null);
   if (catalog.state !== "ready") {
     return catalog.state === "loading"
       ? <SettingsRow label={t("loadingProviders")} />
@@ -140,7 +140,7 @@ export function TeamAiSelect({
     />
     {lastSwitch && value && JSON.stringify(lastSwitch.selection) === JSON.stringify(value) && <SettingsRow
       testID="team-ai-adjusted"
-      label={t("aiAdjusted")}
+      label={t(lastSwitch.byModel ? "modelEffortAdjusted" : "aiAdjusted")}
       hint={lastSwitch.adjusted.map((field) => t(field === "model" ? "model" : field === "thinking" ? "reasoning" : "mode")).join(" · ")}
     />}
     {available.length === 0 && <SettingsAction label={t("noProviders")} {...(catalog.error ? { hint: catalog.error } : {})}
@@ -153,7 +153,10 @@ export function TeamAiSelect({
         options={withRetained(modelOptions, value.modelId ?? "", () => t("unavailableModel"))}
         onValueChange={(next) => {
           if (disabled || next === (value.modelId ?? "")) return;
-          if ((next === "" && defaultModel) || models.some((entry) => entry.id === next)) onChange(selectTeamModel(value, next || null));
+          if (!((next === "" && defaultModel) || models.some((entry) => entry.id === next))) return;
+          const selection = selectTeamModel(value, next || null, provider);
+          setLastSwitch(selection.thinkingOptionId === value.thinkingOptionId ? null : { selection, adjusted: ["thinking"], byModel: true });
+          onChange(selection);
         }}
         disabled={disabled || models.length === 0}
         error={model ? undefined : t(models.length === 0 ? "noModels" : "modelRequired")}
