@@ -39,7 +39,7 @@ describe("useProjectOrder: a failed save undoes only what it changed", () => {
         "@tanstack/react-query": { useQuery: (options: Any) => { query = options; return { data: cache }; }, useQueries: () => [], useQueryClient: () => queryClient },
         // One daemon that has not named itself: every setting stays in its own file.
         "./own-host": { useOwnHost: () => null },
-        "./team/host-routes": { getReadyTeamRoute: () => null, useTeamHosts: () => [] },
+        "./team/host-routes": { getReadyAtriumRoute: () => null, useTeamHosts: () => [] },
         "./project-order-hosts": settingsHosts,
         "@getpaseo/plugin/client": {
           useRpc: (rpc: { name: string }) => rpc.name === "project.order.get" ? async () => ({ order: ["server"], nodes: {} }) : send(rpc.name),

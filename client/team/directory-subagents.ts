@@ -79,11 +79,13 @@ export function useRemoteSubagents(hostIds: readonly string[], ownHostId: string
   useEffect(() => {
     // Only hosts settled as having no Atrium: right after a host connects its Atrium may still be
     // identifying itself, and starting the direct stream then would seed every parent twice.
-    const bare = new Set(teamHosts.filter(host => host.status === "not-installed").map(host => host.hostId));
+    // A host whose teams another host's Atrium runs has no Atrium of its own either.
+    const bare = new Set(teamHosts.filter(host => host.status === "not-installed" || !!host.managedBy).map(host => host.hostId));
     const wanted = new Map<Key, (listener: Listener) => () => void>();
     if (enabled) for (const id of hostIds) {
       if (id === ownHostId) continue;
-      const route = getTeamRoute(id);
+      // A managed route (another host's Atrium running this one) has no subagent stream for it.
+      const route = bare.has(id) ? null : getTeamRoute(id);
       // The host's own Atrium stays the source whenever it is there (same rows as its own sidebar).
       // Starters take their value as an argument: Paseo's phone bundle does not give each loop
       // iteration its own `const`, so a closure over `route`/`id` called after the loop would see
@@ -121,7 +123,8 @@ export function useRemoteSubagents(hostIds: readonly string[], ownHostId: string
   // a replaced route starts a new stream above, which changes `maps`.
   return useCallback((id: string) => {
     if (!enabled) return empty;
-    const route = getTeamRoute(id);
+    const managed = teamHosts.some(host => host.hostId === id && !!host.managedBy);
+    const route = managed ? null : getTeamRoute(id);
     return maps.get(route ?? id) ?? empty;
-  }, [enabled, maps]);
+  }, [enabled, maps, teamHosts]);
 }

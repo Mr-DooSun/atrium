@@ -17,7 +17,7 @@ import { ROW, type Palette } from "./look";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PROJECT_ORDER_KEY, hostSettingsKey, type Saved } from "./project-order";
 import { useOwnHost } from "./own-host";
-import { getReadyTeamRoute } from "./team/host-routes";
+import { getReadyAtriumRoute } from "./team/host-routes";
 import { ProjectTile } from "./project-tile";
 import { sidebarText } from "./sidebar-strings";
 
@@ -57,7 +57,7 @@ export function useHideProject(reference: ProjectRef): HideProjectState {
     }
     setPending(true);
     setError(null);
-    const route = ownHost !== null && reference.hostId !== ownHost ? getReadyTeamRoute(reference.hostId) : null;
+    const route = ownHost !== null && reference.hostId !== ownHost ? getReadyAtriumRoute(reference.hostId) : null;
     const hide = route ? route.settings.hide : localHide;
     hide({ projectId: reference.id, hostId: reference.hostId })
       .then(({ hiddenProjects }) => {
@@ -93,7 +93,7 @@ export function useUnhideProject() {
     const remote = queryClient.getQueriesData<Saved>({ queryKey: [...PROJECT_ORDER_KEY, "host"] })
       .filter(([, saved]) => held(saved)).map(([key]) => String(key[key.length - 1]));
     for (const host of remote) {
-      const route = getReadyTeamRoute(host);
+      const route = getReadyAtriumRoute(host);
       if (!route) throw new Error("Host settings unavailable");
       await route.settings.unhide(entry);
       queryClient.setQueryData<Saved>(hostSettingsKey(host), (saved) => saved && { ...saved,

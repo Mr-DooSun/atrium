@@ -262,6 +262,9 @@ interface Ctx {
   openTeam(team: TeamRecord): (() => void) | undefined;
   /** This sidebar can run team, archive and delete actions for the host (its own, or a ready route). */
   managedHost(hostId: string | null | undefined): boolean;
+  /** The host's own Atrium is reachable (this one, or a ready route that is not another host's
+   * Atrium running it): agent and project deletes run only there. */
+  atriumHost(hostId: string | null | undefined): boolean;
   /** Opens team creation on the host's own Atrium; undefined when no installation can. */
   createTeam(hostId: string, projectId: string, originAgentId?: string): (() => void) | undefined;
 }
@@ -560,6 +563,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Team, archive and delete actions on another host run on that host's own verified Atrium.
   const managedHost = useCallback((hostId: string | null | undefined) => !!hostId &&
     ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready")), [ownHost, teamHosts]);
+  const atriumHost = useCallback((hostId: string | null | undefined) => !!hostId &&
+    ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready" && !host.managedBy)), [ownHost, teamHosts]);
   const createTeam = useCallback((hostId: string, projectId: string, originAgentId?: string) => {
     if (ownHost !== null && hostId === ownHost) return () => openTeamScreen(hostId, projectId, undefined, undefined, undefined, originAgentId);
     if (!managedHost(hostId)) return undefined;
@@ -1251,6 +1256,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     teamHost: ownHost,
     openTeam,
     managedHost,
+    atriumHost,
     createTeam,
   };
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
@@ -2767,7 +2773,7 @@ function WorkspaceRow({
     hasAgent: !!rootAgent && !!node.agentKey,
     running: (!node.sharedWorkspace && workspaceBucket(ws.indicator) === "running") || !!root?.activeTurn,
     hasActiveDescendants,
-    ownHost: ctx.managedHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
+    ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
     hostId: rootAgent?.hostId,
   });
   const modal = target ? (
@@ -2962,7 +2968,7 @@ function AgentRow({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
     hasActiveDescendants,
-    ownHost: ctx.managedHost(reference.hostId) ? reference.hostId : ownHost,
+    ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ownHost,
     hostId: reference.hostId,
   });
   const worktree = ctx.rowCheckout(node.key);

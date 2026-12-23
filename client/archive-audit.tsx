@@ -9,7 +9,7 @@ import { RADIUS, SPACE, TYPE } from "./tokens";
 import { sidebarText } from "./sidebar-strings";
 import { sidebarHostName } from "./sidebar-visibility";
 import { refreshSidebarDirectory } from "./sidebar-directory";
-import { getReadyTeamRoute } from "./team/host-routes";
+import { getReadyAtriumRoute } from "./team/host-routes";
 
 type AuditResult = Extract<z.output<(typeof auditArchive)["output"]>, { status: "ready" }>;
 type HostAudit =
@@ -59,7 +59,7 @@ export function ArchiveAuditModal({ open, onClose, p }: { open: boolean; onClose
     const attempt = ++run.current;
     setAudits(Object.fromEntries(hostIds.map(id => [id, { status: "checking" } as HostAudit])));
     await Promise.all(hostIds.map(async hostId => {
-      const route = getReadyTeamRoute(hostId);
+      const route = getReadyAtriumRoute(hostId);
       let next: HostAudit;
       if (!route) next = { status: "unavailable" };
       else {
@@ -78,7 +78,7 @@ export function ArchiveAuditModal({ open, onClose, p }: { open: boolean; onClose
   }, [open, key, check]);
 
   const repair = async (hostId: string) => {
-    const route = getReadyTeamRoute(hostId);
+    const route = getReadyAtriumRoute(hostId);
     if (!route || fixing) return;
     setFixing(hostId);
     try {
