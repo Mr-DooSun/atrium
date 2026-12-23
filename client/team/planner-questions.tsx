@@ -6,7 +6,7 @@ import { MAX_ANSWER_TEXT, isAnswered, openRound, undeliveredRound, type TeamAnsw
 import type { PlannerReply } from "../../shared/team/planning-rpc";
 import type { Palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
-import { Action, Field, Note } from "./controls";
+import { Action, Field, Note, TeamCard } from "./controls";
 import type { PlanningStatus } from "./planning-feed";
 import { teamText } from "./strings";
 
@@ -47,9 +47,14 @@ export function PlannerQuestionsSwitch({ p, value, status, disabled, onChange }:
 }) {
   const { t } = useTranslation(teamText);
   const unsupported = status === "unsupported";
-  return <View testID="team-planner-questions" style={{ gap: SPACE.xs, minWidth: 0 }}>
-    <SettingsSwitch label={t("askFirst")} value={value && !unsupported} disabled={disabled || unsupported} onValueChange={onChange} />
-    <Note p={p}>{t(unsupported ? "askFirstUnsupported" : value ? "askFirstHint" : "askFirstOffHint")}</Note>
+  return <View testID="team-planner-questions" style={{ minWidth: 0 }}>
+    <TeamCard p={p} compact>
+      <SettingsSwitch label={t("askFirst")} value={value && !unsupported} disabled={disabled || unsupported} onValueChange={onChange} />
+      {/* In line with the switch's own label. */}
+      <View style={{ paddingHorizontal: SPACE.lg, paddingBottom: SPACE.sm }}>
+        <Note p={p}>{t(unsupported ? "askFirstUnsupported" : value ? "askFirstHint" : "askFirstOffHint")}</Note>
+      </View>
+    </TeamCard>
   </View>;
 }
 

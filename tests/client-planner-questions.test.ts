@@ -57,8 +57,8 @@ function feeds() {
   });
   return { mod, mount, timers, stream, inputs, receive: (event: planningRpc.TeamPlanningEvent) => receive(event) };
 }
-// The text Paseo's plugin host answers with when the installed version has no such subscription.
-const unsupported = new Error("Unknown subscription: team.planning.snapshots");
+// As a real daemon (Paseo with Atrium 0.46.0 installed) answered it; there is no error code to read.
+const unsupported = new Error("Request failed: Plugin atrium does not contribute subscription team.planning.snapshots requestType=plugin.rpc.subscribe.request code=handler_error");
 const event = (teams: { id: string; planning: planning.TeamPlanning }[], hostId = "host-1") => ({ status: "ready" as const, hostId, teams });
 
 test("the feed keeps not supported, not connected and not known yet apart", () => {
@@ -82,6 +82,14 @@ test("the feed keeps not supported, not connected and not known yet apart", () =
   f.stream.status = "error"; f.stream.error = unsupported;
   view.update("host-1");
   assert.equal(view.tree().status, "unsupported");
+});
+
+test("only Paseo's own words for a missing subscription mean not supported", () => {
+  const { mod } = feeds();
+  assert.equal(mod.isPlanningUnsupported(unsupported), true);
+  assert.equal(mod.isPlanningUnsupported(new Error("Unknown subscription: team.planning.snapshots")), true);
+  for (const error of [new Error("Request failed: Plugin is not available: atrium"), new Error("Plugin atrium does not contribute subscription team.snapshots"), new Error("Transport closed"), undefined, null])
+    assert.equal(mod.isPlanningUnsupported(error), false);
 });
 
 test("merging marks drafts whose questions could not be read and never drops a team", () => {

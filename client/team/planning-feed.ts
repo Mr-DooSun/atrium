@@ -15,11 +15,12 @@ export type PlannedTeamRecord = TeamRecord & { planningUnknown?: true };
 const NONE: ReadonlyMap<string, TeamPlanning> = new Map();
 const retryMs = 10_000;
 
-/** Paseo has no error code for this: its plugin host answers a subscription the installed version
- * never registered with the text "Unknown subscription: <name>". Anything else is a failure. */
+/** Paseo has no error code for this, only text. The daemon answers "Plugin <id> does not contribute
+ * subscription <name>" from the installed plugin's catalog; its plugin process, if ever asked, says
+ * "Unknown subscription: <name>". Anything else ("Plugin is not available", a lost connection) is a failure. */
 export function isPlanningUnsupported(error: unknown): boolean {
   const message = (error as { message?: unknown } | null | undefined)?.message;
-  return typeof message === "string" && message.includes("Unknown subscription: " + teamPlanningSnapshots.name);
+  return typeof message === "string" && ["does not contribute subscription ", "Unknown subscription: "].some(text => message.includes(text + teamPlanningSnapshots.name));
 }
 
 export function withPlanning(records: readonly TeamRecord[], feed: PlanningFeed | null): PlannedTeamRecord[] {
