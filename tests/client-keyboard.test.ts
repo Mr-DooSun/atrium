@@ -31,3 +31,11 @@ test("a field already in view does not scroll", () => {
 test("a field taller than the view shows its bottom, where typing goes on", () => {
   assert.equal(revealOffset({ top: 0, bottom: 1000 }, { top: 0, bottom: 400 }, 16), 616);
 });
+
+test("a tall field whose end already shows is not pulled up to its start", () => {
+  // Long instructions, read to the end and tapped there: the keyboard must not jump to the first line.
+  assert.equal(revealOffset({ top: 0, bottom: 800 }, { top: 500, bottom: 900 }, 16), 0);
+  assert.equal(revealOffset({ top: 1000, bottom: 1900 }, { top: 1600, bottom: 1950 }, 16), 0);
+  // Scrolled wholly past it, its end comes back into view.
+  assert.equal(revealOffset({ top: 0, bottom: 800 }, { top: 1000, bottom: 1400 }, 16), -584);
+});

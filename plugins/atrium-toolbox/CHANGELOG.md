@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- With the keyboard open, a long field is no longer pulled back up to its first line when its end is already showing.
+
 ## [0.1.3] - 2026-12-15
 
 ### Changed

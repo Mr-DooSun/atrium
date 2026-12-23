@@ -107,26 +107,39 @@ function TeamProjectGate({ scope, props, p }: { scope: Scope; props: TeamScreenP
   const label = matches[0]?.label || scope.hostId;
   const hostLabel = hosts.some(host => host.serverId !== scope.hostId && (host.label || host.serverId) === label)
     ? label + " · " + scope.hostId : label;
-  if (!props.tab && (matches.length !== 1 || matches[0].status !== "online" || projects.length !== 1)) {
-    const reason = matches.length !== 1 ? "hostUnavailable" : matches[0].status === "offline" ? "hostOffline" : "scopeUnavailable";
+  const online = matches.length === 1 && matches[0].status === "online";
+  // A screen that is already open stays through a reconnect (a phone back from the background,
+  // a daemon restart): replacing it drops unsaved edits and starts the page at the top again.
+  const opened = useRef<{ project: ProjectRef | null; away: boolean }>({ project: null, away: false });
+  if (online && projects.length === 1) opened.current = { project: projects[0], away: false };
+  else if (matches.length === 1 && !online) opened.current.away = true;
+  const held = matches.length === 1 && opened.current.away ? opened.current.project : null;
+  const reason = matches.length !== 1 ? "hostUnavailable" : matches[0].status === "offline" ? "hostOffline" : "scopeUnavailable";
+  if (!held && !props.tab && (!online || projects.length !== 1)) {
     return <View style={{ padding: SPACE.lg, gap: SPACE.md }}>
       <Note p={p} error>{hostLabel + " · " + t(reason)}</Note>
       <Action p={p} label={t("backToTeams")} onPress={() => backToDirectory(props)} />
     </View>;
   }
-  if (projects.length !== 1) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
-  return <TeamProjectScreen scope={scope} props={props} p={p} projectRef={projects[0]}
+  const projectRef = projects.length === 1 ? projects[0] : held;
+  if (!projectRef) return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
+  return <TeamProjectScreen scope={scope} props={props} p={p} projectRef={projectRef} hostAway={held && (!online || projects.length !== 1) ? online ? "scopeUnavailable" : "hostOffline" : undefined}
     hostLabel={!props.tab && hosts.length > 1 ? hostLabel : undefined} />;
 }
 
-function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
+function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }: {
   scope: Scope; props: TeamScreenProps; p: Palette; projectRef: ProjectRef; hostLabel?: string;
+  /** Why the already-open screen cannot act while its host reconnects. */
+  hostAway?: "hostOffline" | "scopeUnavailable";
 }) {
   const { t } = useTranslation(teamText);
   const project = useProject(projectRef);
+  // Kept while the host is away, so the profile selectors (and the page height) do not collapse.
+  const lastRootPath = useRef<string | undefined>(undefined);
+  if (project?.rootPath) lastRootPath.current = project.rootPath;
   const records = useTeamRecords(scope.hostId);
   const disconnected = records.stream === "closed" || records.stream === "error";
-  const unavailable = records.status !== "ready" || (!props.tab && disconnected);
+  const unavailable = records.status !== "ready" || !!hostAway || (!props.tab && disconnected);
   const navigation = !props.tab && unavailable ? undefined : props.navigation;
   const clone = useRpc(cloneTeam);
   const preferences = useSettings(teamAiSettings);
@@ -259,7 +272,8 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
     </View>
     {preferencesFailed && <Note p={p}>{t("preferencesSaveFailed")}</Note>}
     {(selectedId === null || selected) && records.status !== "ready" && <Note p={p} error={records.status === "error"}>{t(records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note>}
-    {disconnected && <Note p={p}>{t("updatesUnavailable")}</Note>}
+    {hostAway && <Note p={p}>{t(hostAway)}</Note>}
+    {disconnected && !hostAway && <Note p={p}>{t("updatesUnavailable")}</Note>}
     {recordsStale && <Action label={t("refreshTeams")} p={p} quiet compact onPress={() => void records.refresh()} disabled={editorBusy || managementBusy || cloneBusy} />}
     {operational && selected && <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, borderBottomWidth: 1, borderBottomColor: p.guide }}>
       {(["management", "configuration"] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: view === item, disabled: editorBusy || managementBusy || cloneBusy }}
@@ -287,7 +301,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
         : selected === null && preferences.status === "loading"
           ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
-            rootPath={project?.rootPath} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
+            rootPath={project?.rootPath ?? lastRootPath.current} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
             disabled={unavailable || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
             onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>

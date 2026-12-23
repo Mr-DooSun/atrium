@@ -372,10 +372,13 @@ test("detail and creation require one online host and an unambiguous project on 
   const target = () => findAll(gate.tree(), el => typeName(el) === "TeamProjectScreen")[0]?.props;
   assert.equal(target().projectRef, local.ref);
   assert.equal(target().hostLabel, "Same · host-1");
+  // An open screen stays while its host reconnects, locked (see the reconnect test below).
   hosts = [{ ...a, status: "offline" }, b];
   gate.update(props);
-  assert.equal(target(), undefined);
-  assert.match(textOf(gate.tree()), /hostOffline/);
+  assert.equal(target().hostAway, "hostOffline");
+  hosts = [a, b];
+  gate.update(props);
+  assert.equal(target().hostAway, undefined);
   hosts = [a, a, b];
   gate.update(props);
   assert.equal(target(), undefined);
@@ -1330,4 +1333,52 @@ test("after creation the editor shows the saved images instead of the picker", (
   assert.equal(h.el("GoalImagePicker", () => true), undefined);
   const saved = h.el("SavedGoalImages", () => true)!;
   assert.deepEqual(saved.items.map((item: { name: string }) => item.name), ["mockup.png"]);
+});
+
+test("an open draft screen survives a host reconnect instead of being rebuilt at the top", () => {
+  const { react, mount } = createReact();
+  const projectRef = { kind: "project", id: scope.projectId, hostId: scope.hostId, key: "project-key" };
+  let host = { serverId: scope.hostId, label: "Phone host", status: "online" };
+  let hosts = [host];
+  let projects = [projectRef];
+  const mod = loadClient<ScreenModule & { TeamProjectGate: (props: unknown) => any }>("client/team/screen.tsx", ["TeamProjectGate"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useHosts: () => hosts, useProjects: () => projects },
+      "./strings": { teamText: {} }, "./settings": {},
+    },
+  });
+  const view = mount(mod.TeamProjectGate, { scope, props: { params: {} }, p: palette });
+  const screen = () => { const tree = view.tree(); return typeName(tree) === "TeamProjectScreen" ? tree.props : null; };
+  const go = (status: string, listed: typeof projects) => { host = { ...host, status }; hosts = [host]; projects = listed; view.update({ scope, props: { params: {} }, p: palette }); };
+  assert.equal(screen()?.hostAway, undefined);
+  // The same component stays mounted (with the draft's local edits and scroll position), locked.
+  for (const [status, listed] of [["offline", []], ["connecting", [projectRef]], ["error", []], ["online", []]] as const) {
+    go(status, [...listed]);
+    assert.equal(screen()?.projectRef, projectRef, status);
+    assert.equal(screen()?.hostAway, status === "online" ? "scopeUnavailable" : "hostOffline", status);
+  }
+  go("online", [projectRef]);
+  assert.equal(screen()?.hostAway, undefined);
+  // A project removed while the host stayed connected still closes the screen.
+  go("online", []);
+  assert.equal(screen(), null);
+  // So does a host that is no longer listed.
+  go("online", [projectRef]);
+  hosts = []; view.update({ scope, props: { params: {} }, p: palette });
+  assert.equal(screen(), null);
+});
+
+test("a screen opened on a disconnected host still says so", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<ScreenModule & { TeamProjectGate: (props: unknown) => any }>("client/team/screen.tsx", ["TeamProjectGate"], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useHosts: () => [{ serverId: scope.hostId, label: "Phone host", status: "offline" }], useProjects: () => [] },
+      "./strings": { teamText: {} }, "./settings": {},
+    },
+  });
+  const view = mount(mod.TeamProjectGate, { scope, props: { params: {} }, p: palette });
+  assert.notEqual(typeName(view.tree()), "TeamProjectScreen");
+  assert.match(textOf(view.tree()) + JSON.stringify(view.tree()), /hostOffline/);
 });
