@@ -25,4 +25,7 @@ if (wasRealHome) {
   process.once("exit", () => rmSync(isolatedHome, { recursive: true, force: true }));
 }
 
+// No test may run the developer's real CLI. One that needs a CLI points this at its own fake.
+process.env.PASEO_BIN = join(isolatedHome, "no-paseo-cli");
+
 if (real(process.env.PASEO_HOME!) === realHome) throw new Error("tests must not use the real Paseo home");

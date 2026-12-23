@@ -11,12 +11,12 @@ const project: ProjectRef = { kind: "project", key: "project", id: "project", ho
 const emptied = { refs: [], worktrees: 0 };
 const workspaceTarget: ArchiveTarget = { kind: "workspace", ref: workspace, rootAgent: agent, worktree: false, hasChanges: false, emptied };
 
-async function archive(target: ArchiveTarget, failure?: "agent" | "workspace") {
+async function archive(target: ArchiveTarget, failure?: "agent" | "workspace", within: ProjectRef | null = project) {
   const { react, mount } = createReact();
   const calls: unknown[] = [];
   const refreshed: string[] = [];
   const { useArchive } = loadClient<{
-    useArchive(target: ArchiveTarget, project: ProjectRef, openProject: (ref: ProjectRef) => void): ArchiveState;
+    useArchive(target: ArchiveTarget, project: ProjectRef | null, openProject: (ref: ProjectRef) => void, affected?: ReadonlySet<string>, leave?: () => void): ArchiveState;
   }>("client/archive.tsx", [], {
     react,
     modules: {
@@ -42,7 +42,7 @@ async function archive(target: ArchiveTarget, failure?: "agent" | "workspace") {
       "@getpaseo/plugin/client/ui": { useToast: () => ({ show: () => undefined, error: (error: string) => calls.push(error) }) },
     },
   });
-  const state = mount(() => useArchive(target, project, (ref) => calls.push(["new workspace", ref])), undefined);
+  const state = mount(() => useArchive(target, within, (ref) => calls.push(["new workspace", ref]), undefined, () => calls.push("leave")), undefined);
   await state.tree().begin();
   return { calls, state, refreshed };
 }
@@ -60,6 +60,15 @@ test("a workspace archive failure still opens a fresh composer if the agent was 
   await state.tree().confirm();
   assert.deepEqual(refreshed, ["host"]);
   assert.deepEqual(calls, ["archive agent", "archive workspace", "workspace archive failed", ["new workspace", project]]);
+});
+
+test("a chat with no project archives only its session and leaves through the caller's own way out", async () => {
+  const { calls, state } = await archive({ kind: "agent", ref: agent, emptied }, undefined, null);
+  await state.tree().confirm();
+  assert.deepEqual(calls, ["archive agent", "leave"]);
+  const failed = await archive({ kind: "agent", ref: agent, emptied }, "agent", null);
+  await failed.state.tree().confirm();
+  assert.deepEqual(failed.calls, ["archive agent", "agent archive failed"]);
 });
 
 test("a failed chat archive leaves the current screen in place", async () => {

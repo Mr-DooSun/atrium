@@ -269,28 +269,14 @@ export function ChatSection({
       }).length,
   );
   const workspaceKeys = useMemo(() => new Set(workspaces.map((w) => w.key)), [workspaces]);
-  // Every active agent in the chat folder, sub-agents included, for the delete scope.
-  const byWorkspace = useAgents({
-    where: (a) => workspaceKeys.has(a.workspace.key) && !a.background,
-    groupBy: (a) => a.workspace.key,
-  });
-  // What deleting a chat takes with it: its sub-sessions, and its workspace if nothing else is in it.
-  const byParent = useAgents({
-    where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !!a.parentAgent,
-    groupBy: (a) => a.parentAgent?.key ?? "",
-  });
-  const activeKeys = useAgents({
-    where: (a) => workspaceKeys.has(a.workspace.key) && isAgentTurnActive(a.status),
-  });
-  const family = useMemo(() => {
+  // A chat's sub-sessions go with it wherever they run, a project's workspace included.
+  const byParent = useAgents({ where: (a) => !!a.parentAgent, groupBy: (a) => a.parentAgent?.key ?? "" });
+  const activeKeys = useAgents({ where: (a) => isAgentTurnActive(a.status) });
+  const activeBelow = useMemo(() => {
     const children = new Map(byParent.map((g) => [String(g.key), g.items.map((ref) => ref.key)]));
-    const inWorkspace = new Map(byWorkspace.map((g) => [String(g.key), g.items.map((ref) => ref.key)]));
     const active = new Set(activeKeys.map((ref) => ref.key));
-    return (root: AgentRef, workspaceKey: string): ChatFamily => {
-      const { descendants, emptiesWorkspace } = chatFamily(root.key, children, inWorkspace.get(workspaceKey) ?? [root.key]);
-      return { descendants: descendants.length, activeBelow: descendants.some((key) => active.has(key)), emptiesWorkspace };
-    };
-  }, [byParent, byWorkspace, activeKeys]);
+    return (root: AgentRef) => chatFamily(root.key, children, []).descendants.some((key) => active.has(key));
+  }, [byParent, activeKeys]);
   // One conversation per root agent; sub-agents it starts open from its own tabs.
   const chats = useAgents({
     where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !a.parentAgent &&
@@ -526,7 +512,8 @@ export function ChatSection({
                     <ChatRow
                       key={ref.key}
                       reference={ref}
-                      family={family}
+                      activeBelow={activeBelow}
+                      onLeave={newChat}
                       solo={solo?.get(ref.key)}
                       subagents={subagents?.(ref) ?? null}
                       showPanes={showPanes}
@@ -558,15 +545,10 @@ export function ChatSection({
   );
 }
 
-interface ChatFamily {
-  descendants: number;
-  activeBelow: boolean;
-  emptiesWorkspace: boolean;
-}
-
 function ChatRow({
   reference,
-  family,
+  activeBelow,
+  onLeave,
   subagents,
   solo,
   showPanes,
@@ -576,7 +558,10 @@ function ChatRow({
   p,
 }: {
   reference: AgentRef;
-  family: (root: AgentRef, workspaceKey: string) => ChatFamily;
+  /** Whether a sub-session of the chat is running, in whichever workspace. */
+  activeBelow: (root: AgentRef) => boolean;
+  /** Opens a new chat on the host, once the open chat is gone and there is no project to return to. */
+  onLeave(hostId: string): Promise<void>;
   subagents: SubagentSummary | null;
   solo?: readonly SoloNode[];
   showPanes: boolean;
@@ -607,14 +592,17 @@ function ChatRow({
     [!!agent, reference],
   );
   const project = useWorkspace(agent?.workspace ?? reference.key, (w) => w.project);
-  const archive = useArchive(target, project, useOpenIfShowing(view.active.agent?.key === reference.key, view.navigation.openProject));
+  const showing = useRef(false);
+  showing.current = view.active.agent?.key === reference.key;
+  const leave = useCallback(() => { if (showing.current) void onLeave(reference.hostId); }, [onLeave, reference.hostId]);
+  const archive = useArchive(target, project, useOpenIfShowing(showing.current, view.navigation.openProject), undefined, leave);
   const ownHost = useOwnHost();
   const routed = useReadyTeamRoute(reference.hostId !== ownHost ? reference.hostId : null);
   const deleteTarget = useMemo(
     () => ({ kind: "session" as const, agentId: reference.id, hostId: reference.hostId }),
     [reference],
   );
-  const del = useDelete(deleteTarget, project, view.navigation.openProject);
+  const del = useDelete(deleteTarget, project, view.navigation.openProject, leave);
   if (!agent) return null;
   const active = view.active.agent?.key === reference.key;
   // Like a tree row: a chat with subagent lines folds them, and folded it shows their running state.
@@ -622,11 +610,10 @@ function ChatRow({
   const bucket = mostUrgent(agentBucket(agent), folded && foldable ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
   const canArchive = !isAgentTurnActive(agent.status);
-  const below = family(reference, agent.workspace.key);
   const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
-    hasActiveDescendants: below.activeBelow,
+    hasActiveDescendants: activeBelow(reference),
     ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,
   });
@@ -645,11 +632,9 @@ function ChatRow({
       {target ? (
         <ArchiveModal state={archive} title={agent.label} target={target} descendants={0} danger={false} p={p} />
       ) : null}
-      {/* The chat folder is never a worktree; the server archives the workspace the delete empties. */}
       <DeleteSessionModal
         title={agent.label}
-        descendants={below.descendants}
-        emptied={{ workspaces: below.emptiesWorkspace ? 1 : 0, worktrees: 0 }}
+        agent={reference}
         state={del}
         p={p}
       />

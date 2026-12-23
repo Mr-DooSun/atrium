@@ -8,6 +8,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Chats with no project (Paseo 0.22 and later) can be archived and deleted from General. Paseo does not show these sessions to a plugin's server, so Atrium answered that the chat could not be checked or was not found. Atrium now reads them through the Paseo CLI and applies the same checks as for any other session. After archiving or deleting the chat you had open, a new chat opens on that host.
+- The confirmation for deleting a session counts every sub-session that goes with it, including those running in another project or in a workspace with no project.
+
 ## [0.46.0] - 2026-12-23
 
 ### Changed
