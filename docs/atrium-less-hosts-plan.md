@@ -51,3 +51,22 @@ SDK가 주는 것:
 1. B1(작음), B2, B3 — 한 사람이 차례로.
 2. B4, B5 — 각각 따로.
 3. 2단계 실험 1~3 — 결과를 이 문서에 덧붙임.
+
+## 2단계 실험 결과 (2026-12-23)
+
+`scripts/experiments/remote-team-probe.mjs`로 격리된 데몬 둘(A, B: 플러그인 없음, 기록만 하는 ACP 공급자)을 띄워 확인했다. 실제 데몬은 건드리지 않는다. Paseo 0.22.4.
+
+| 실험 | 결과 |
+|---|---|
+| 1. A 데몬에 B를 호스트로 등록(`paseo host add`)하고 A의 API로 `hosts.client(B)` | 열린다. B 상태 online, 권한 `workspace.write` · `workspace.manage` · `hub.execute` 포함 |
+| 2. A를 거쳐 B에 만든 에이전트가 호출자가 준 http MCP(`config.mcpServers`, `headers`)를 받는가 | 받는다. 이름 · 주소 · `Authorization` 헤더 그대로. 라벨도 남는다 |
+| 3. B의 에이전트가 B 자신의 기본 `paseo` MCP를 받는가 | 받는다. B 설정에 `mcp`를 안 써도(기본값) B 주소의 `/_internal/mcp/agents`가 붙는다 |
+
+확인하지 못한 것:
+- 실제 Claude · Codex 공급자도 `mcpServers`를 같은 모양으로 넘기는지(공급자마다 바꿔 넘긴다고 타입에 적혀 있다). 실험은 ACP 공급자로만 했다.
+- 서로 다른 네트워크의 실제 호스트 사이. 맥북 프로는 Mac mini에서 직접 닿지 않는다. 그래서 설계안 가의 "B의 에이전트가 A의 http MCP를 부른다"는 그대로는 안 되고 터널이나 relay가 필요하다. `paseo host add`는 페어링 URL도 받으므로 A → B 등록은 relay로 될 수 있으나 해 보지 않았다.
+
+결론:
+- **A가 B를 움직이는 것**(기록을 A에 두고 B에 세션 · 워크스페이스를 만들고 보내기)은 된다. 데몬 등록(`hosts.client`)이나 앱(`getPaseoClient`) 어느 쪽으로도.
+- **팀 도구**는 두 길 다 기술적으로 열려 있다. 네트워크가 막힌 지금 환경에서는 **나(B의 기본 `paseo` MCP만 사용)** 가 현실적이다. 대신 권한 검사가 서버에 없으므로, 팀 도구 중 무엇을 라벨 · 메시지 규약으로 바꿀지 먼저 정해야 한다.
+- 다음 단계: 실제 Claude · Codex로 실험 2를 한 번 더 하고, 나 설계의 규약(보고 · 완료 · 멤버 요청을 무엇으로 나타낼지)을 문서로 정한다. 구현은 `server/team/*`를 크게 바꾸는 다른 팀 작업(팀 목표 역질문)이 머지된 뒤에 시작한다.
