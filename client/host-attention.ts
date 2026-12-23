@@ -18,7 +18,7 @@ export interface HostAttention {
   issues: readonly AttentionIssue[];
 }
 
-export type AttentionIssue = "offline" | "loading" | "session-error" | "team-error" | "team-unavailable" | "team-not-installed";
+export type AttentionIssue = "offline" | "loading" | "session-error" | "team-error" | "team-unavailable";
 
 export function summarizeHostAttention(
   hosts: readonly PluginHostSummary[],
@@ -44,7 +44,7 @@ export function summarizeHostAttention(
       if (team?.status === "loading") issues.push("loading");
       if (team?.status === "error") issues.push("team-error");
       if (!team || team.status === "offline" || team.status === "unavailable") issues.push("team-unavailable");
-      if (team?.status === "not-installed") issues.push("team-not-installed");
+      // A host without Atrium simply has no teams; its sessions are counted below as usual.
 
       const fromTeams = teamAttention(team?.status === "ready" ? team.records : [], serverId);
       summary.reply = fromTeams.approvals;

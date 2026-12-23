@@ -94,6 +94,42 @@ export async function checkRemoteArchive(target: TeamArchiveTarget, emptyLocal: 
   } catch { return "unavailable"; }
 }
 
+/** Why an empty worktree on another host cannot be archived from here, if it cannot. */
+export type RemoteWorktreeCheck = RemoteArchivePlan | "busy" | "unavailable" | "changes";
+
+/**
+ * A worktree with no session on a host without a reachable Atrium. Paseo removes the working
+ * folder, and nothing on that host can show what would be lost, so only a worktree Paseo reports
+ * clean and fully pushed qualifies; anything unknown counts as changed. Team checkouts belong to
+ * the team's lifecycle and are never archived this way.
+ */
+export async function checkRemoteEmptyWorktree(hostId: string, id: string): Promise<RemoteWorktreeCheck> {
+  try {
+    const client = getPaseoClient(hostId);
+    const agents = await listAllAgents(client);
+    if (!agents || agents.some(agent => agent.workspaceId === id && !agent.archivedAt)) return "unavailable";
+    if (agents.some(agent => agent.workspaceId === id && hasTeamOwnershipHint(agent))) return "unavailable";
+    const workspace = await client.workspaces.ref(id).refresh();
+    if (!workspace || workspace.id !== id || workspace.archivingAt || workspace.background || workspace.internal ||
+        workspace.workspaceKind !== "worktree" || hasTeamOwnershipHint(workspace)) return "unavailable";
+    if (workspace.status === "running" || workspace.status === "needs_input") return "busy";
+    if (!["done", "attention", "failed"].includes(workspace.status)) return "unavailable";
+    if (!worktreeIsClean(workspace.gitRuntime)) return "changes";
+    return { kind: "ordinary", family: "[]" };
+  } catch { return "unavailable"; }
+}
+
+type GitRuntime = { isDirty?: boolean | null; aheadOfOrigin?: number | null; aheadBehind?: { ahead: number } | null } | null | undefined;
+
+/** Clean and nothing that exists only in this checkout. Missing facts are never read as clean. */
+export function worktreeIsClean(git: GitRuntime): boolean {
+  if (!git || git.isDirty !== false) return false;
+  // With an upstream, unpushed commits are ahead of origin. Without one, every commit ahead of the
+  // base branch lives only here.
+  if (git.aheadOfOrigin != null) return git.aheadOfOrigin === 0;
+  return git.aheadBehind != null && git.aheadBehind.ahead === 0;
+}
+
 /**
  * A workspace another host's archive left with no live session. Archived along so it does not
  * stay behind as an empty row (on mobile Paseo lists it as a ghost session).

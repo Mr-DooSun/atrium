@@ -2756,10 +2756,9 @@ function WorkspaceRow({
   });
   const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : workspaceBucket(ws.indicator), root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
-  // Remote folder removal has no session to confirm. Keep the safety check in
-  // useArchive too, in case a row changes while its menu is open.
-  const remoteEmptyWorktree = !rootAgent && ws.kind === "worktree" && !ctx.managedHost(reference.hostId);
-  const canArchive = !!target && !remoteEmptyWorktree && (node.sharedWorkspace || workspaceBucket(ws.indicator) !== "running") && !root?.activeTurn && !hasActiveDescendants;
+  // Another host's empty worktree is checked on that host when archived (useArchive): only a clean,
+  // pushed checkout goes without its own Atrium.
+  const canArchive = !!target && (node.sharedWorkspace || workspaceBucket(ws.indicator) !== "running") && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
