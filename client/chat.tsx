@@ -1,7 +1,9 @@
 import type { PopupAnchor } from "./project-add-position";
-// General: conversations that belong to no project. Paseo agents always run in a folder, so
-// they run in one scratch folder on each daemon (~/.paseo-chat). The section is pinned under the
-// tree and gathers every host's chat folder into one list; the tree leaves those folders out.
+// General: conversations that belong to no project. Paseo now has workspaces with no project
+// (its "No project" chats, each in a folder Paseo manages), and General starts new chats there.
+// Hosts too old for them, and chats from before, use one scratch folder on each daemon
+// (~/.paseo-chat). The section is pinned under the tree and gathers both kinds from every host
+// into one list; the tree leaves them out.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
@@ -21,7 +23,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { ensureChatDir } from "../shared/chat/rpc";
-import { CHAT_DIR_NAME, isChatFolder } from "../shared/chat/folder";
+import { CHAT_DIR_NAME, isChatFolder, isGeneralWorkspace } from "../shared/chat/folder";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings";
 import { useOwnHost } from "./own-host";
 import { HostFilter } from "./host-filter";
@@ -32,7 +34,7 @@ import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PopupMenu, usePopup } from "./popup-menu";
-import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
+import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
 import { ArchiveModal, useArchive, useOpenIfShowing, NO_EMPTIED, type ArchiveTarget } from "./archive";
@@ -68,7 +70,15 @@ export interface ChatLauncher {
   start(hostId: string): Promise<void>;
 }
 
-/** Open the General composer against the requested host, even before its first project exists. */
+/** What a start is waiting to see in the SDK before it navigates. */
+type Opening = { hostId: string; kind: "workspace" | "project"; id: string };
+
+/**
+ * Open the General composer against the requested host, even before its first project exists.
+ * A new chat is a Paseo workspace with no project (one Paseo-managed folder per chat); an empty
+ * one that was never prompted is reused rather than made again. A host too old for those opens
+ * its chat folder (~/.paseo-chat) instead, as General did before.
+ */
 export function useStartChat(view: PluginSidebarViewProps, chatDir: string | null): ChatLauncher {
   const toast = useToast();
   const { t } = useTranslation(chatText);
@@ -76,13 +86,23 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
   const ownHost = useOwnHost();
   const hosts = useHosts();
   const projects = useProjects({ where: (project) => isChatFolder(project.rootPath, chatDir) });
+  // Projectless workspaces nobody ever prompted in, nor holds an agent: a chat started and left.
+  const projectless = useWorkspaces({
+    where: (w) => w.projectId === null && !w.background && !w.archivingAt && w.lastPromptAt === null,
+  });
+  const projectlessKeys = useMemo(() => new Set(projectless.map((w) => w.key)), [projectless]);
+  const occupied = useAgents({ where: (a) => projectlessKeys.has(a.workspace.key), groupBy: (a) => a.workspace.key });
+  const unused = useMemo(() => {
+    const taken = new Set(occupied.map((group) => String(group.key)));
+    return projectless.filter((w) => !taken.has(w.key));
+  }, [projectless, occupied]);
   const [startingHost, setStartingHost] = useState<string | null>(null);
-  const [openingProject, setOpeningProject] = useState<{ hostId: string; id: string } | null>(null);
+  const [opening, setOpening] = useState<Opening | null>(null);
   const busy = useRef(false);
 
   const finish = useCallback(() => {
     busy.current = false;
-    setOpeningProject(null);
+    setOpening(null);
     setStartingHost(null);
   }, []);
 
@@ -99,13 +119,18 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
     finish();
   }, [startingGone, finish]);
 
-  const pendingProject = openingProject && projects.find((item) =>
-    item.hostId === openingProject.hostId && item.id === openingProject.id);
+  const pendingProject = opening?.kind === "project"
+    ? projects.find((item) => item.hostId === opening.hostId && item.id === opening.id) ?? null
+    : null;
+  const pendingWorkspace = opening?.kind === "workspace"
+    ? projectless.find((item) => item.hostId === opening.hostId && item.id === opening.id) ?? null
+    : null;
   useEffect(() => {
-    if (!openingProject || startingGone) return;
-    if (pendingProject) {
+    if (!opening || startingGone) return;
+    if (pendingProject || pendingWorkspace) {
       finish();
-      view.navigation.openProject(pendingProject);
+      if (pendingWorkspace) view.navigation.openWorkspace(pendingWorkspace);
+      else if (pendingProject) view.navigation.openProject(pendingProject);
       return;
     }
     const timer = setTimeout(() => {
@@ -113,25 +138,48 @@ export function useStartChat(view: PluginSidebarViewProps, chatDir: string | nul
       toast.error(t("openFailed"));
     }, 5000);
     return () => clearTimeout(timer);
-  }, [openingProject, pendingProject, startingGone, view.navigation, toast, t, finish]);
+  }, [opening, pendingProject, pendingWorkspace, startingGone, view.navigation, toast, t, finish]);
+
+  /** The host's chat folder as a project, for hosts that cannot make a workspace with no project. */
+  const openChatFolder = async (hostId: string, mine: number) => {
+    const project = projects.find((item) => item.hostId === hostId);
+    if (project) {
+      finish();
+      view.navigation.openProject(project);
+      return;
+    }
+    const path = hostId === ownHost ? chatDir ?? (await ensure({})).path : `~/${CHAT_DIR_NAME}`;
+    if (attempt.current !== mine) return;
+    const workspace = await getPaseoClient(hostId).workspaces.open(path);
+    if (attempt.current !== mine) return;
+    if (!workspace.projectId) throw new Error(t("openFailed"));
+    setOpening({ hostId, kind: "project", id: workspace.projectId });
+  };
 
   const start = async (hostId: string) => {
     if (busy.current) return;
-    const project = projects.find((item) => item.hostId === hostId);
-    if (project) {
-      view.navigation.openProject(project);
+    const reusable = unused.find((item) => item.hostId === hostId);
+    if (reusable) {
+      view.navigation.openWorkspace(reusable);
       return;
     }
     busy.current = true;
     const mine = ++attempt.current;
     setStartingHost(hostId);
     try {
-      const path = hostId === ownHost ? chatDir ?? (await ensure({})).path : `~/${CHAT_DIR_NAME}`;
+      let created: { id: string; projectId: string | null } | null = null;
+      try {
+        created = await getPaseoClient(hostId).workspaces.create({ source: { kind: "managed_directory" } });
+      } catch (error: unknown) {
+        // An older host refuses a workspace with no project; its chat folder still works.
+        console.warn("Atrium: could not start a chat with no project; opening the chat folder.", error);
+      }
       if (attempt.current !== mine) return;
-      const workspace = await getPaseoClient(hostId).workspaces.open(path);
-      if (attempt.current !== mine) return;
-      if (!workspace.projectId) throw new Error(t("openFailed"));
-      setOpeningProject({ hostId, id: workspace.projectId });
+      if (created && created.projectId === null) {
+        setOpening({ hostId, kind: "workspace", id: created.id });
+        return;
+      }
+      await openChatFolder(hostId, mine);
     } catch (error: unknown) {
       if (attempt.current !== mine) return;
       finish();
@@ -207,7 +255,7 @@ export function ChatSection({
   // client): the displayed rows follow it, while the delete scope below keeps the SDK's full view.
   const directory = useSidebarDirectory();
   const workspaces = useWorkspaces({
-    where: (w) => isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt,
+    where: (w) => isGeneralWorkspace(w, chatDir) && !w.background && !w.archivingAt,
   });
   // Folded, the header stands in for its chats, as a folded project's header does: the most urgent
   // of Paseo's own state for the chat workspaces, one query per state in a fixed order. Only the
@@ -216,7 +264,7 @@ export function ChatSection({
     (level) =>
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
-        where: (w) => !open && isChatFolder(w.projectRootPath, chatDir) && !w.background && !w.archivingAt && w.indicator === level &&
+        where: (w) => !open && isGeneralWorkspace(w, chatDir) && !w.background && !w.archivingAt && workspaceBucket(w.indicator) === level &&
           directory.hasWorkspace(w.ref) && (selectedHostId === null || w.ref.hostId === selectedHostId),
       }).length,
   );

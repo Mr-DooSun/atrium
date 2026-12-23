@@ -1,7 +1,7 @@
 // Row marks shared by the tree and the free chat section.
 import { useEffect, useRef, type ReactNode } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
-import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../shared/project-rpc";
@@ -116,6 +116,12 @@ export function agentBucket(
   if (isAgentTurnActive(a.status)) return "running";
   if (a.requiresAttention && a.attentionReason === "finished") return "attention";
   return "done";
+}
+
+/** A workspace's indicator as a bucket: `waiting` (idle, but waiting on background work or other
+ * agents) shows as running, as hosts that predate it already report it. */
+export function workspaceBucket(indicator: PluginWorkspaceSnapshot["indicator"]): Bucket {
+  return indicator === "waiting" ? "running" : indicator;
 }
 
 /** The provider's own mark, as on Paseo's agent tabs; a generic bot for unknown providers. */

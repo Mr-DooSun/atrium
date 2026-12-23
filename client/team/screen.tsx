@@ -133,7 +133,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostLabel }: {
   const defaults = preferences.status === "ready" && preferences.values.last?.hostId === scope.hostId
     ? preferences.values.last : null;
   const workspaceGroups = useWorkspaces({
-    where: (w) => w.ref.hostId === scope.hostId && w.project.key === projectRef.key && !w.background && !w.archivingAt,
+    where: (w) => w.ref.hostId === scope.hostId && w.project?.key === projectRef.key && !w.background && !w.archivingAt,
     groupBy: (w) => w.branch ? `${w.title || w.name} · ${w.branch}` : w.title || w.name,
   });
   const workspaces = useMemo(() => workspaceGroups.flatMap(({ key, items }) => items.map((ref) => ({

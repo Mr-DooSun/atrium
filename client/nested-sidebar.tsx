@@ -23,7 +23,7 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent } from "./marks";
+import { HostAttentionMarks, ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -33,7 +33,7 @@ import { ArchiveAuditModal } from "./archive-audit";
 import { useHostAttentionStates, useWorktreeHistory } from "./host-attention-feed";
 import { summarizeHostAttention, type HostAttention } from "./host-attention";
 import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
-import { isChatFolder } from "../shared/chat/folder";
+import { isChatFolder, isGeneralWorkspace } from "../shared/chat/folder";
 import {
   ArchiveModal,
   useArchive,
@@ -336,7 +336,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const byWorkspace = useAgents({ where: liveAgent, groupBy: (a) => a.workspace.key });
   const occupied = useMemo(() => new Set(byWorkspace.map(group => group.key)), [byWorkspace]);
   const projectWorkspace = useCallback((w: PluginWorkspaceSnapshot) =>
-    visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isChatFolder(w.projectRootPath, chatDir), [chatDir, directory]);
+    visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isGeneralWorkspace(w, chatDir), [chatDir, directory]);
   const workspaceHosts = useWorkspaces({ where: projectWorkspace, groupBy: w => w.hostId });
   const history = useWorktreeHistory(workspaceHosts.map(group => group.key));
   const [terminals, setTerminals] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
@@ -361,7 +361,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       w.status === "done" && w.indicator === "done" && !occupied.has(w.ref.key) &&
       !teamClaims(w.ref) &&
       terminals.get(w.hostId)?.has(w.id) === false && history.get(w.hostId)?.ids?.has(w.id) === true,
-    orderBy: ["createdAt", "desc"], groupBy: w => w.project.key,
+    orderBy: ["createdAt", "desc"], groupBy: w => w.project?.key ?? ROOT,
   });
   const completedKeys = useMemo(() => new Set(completed.flatMap(group => group.items.map(r => r.key))), [completed]);
   const inTree = useCallback((w: PluginWorkspaceSnapshot) => projectWorkspace(w) && !completedKeys.has(w.ref.key),
@@ -370,7 +370,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Ordered lists, then the same entities grouped by each relation the tree needs.
   const workspaceOrder = useWorkspaces({ where: inTree, orderBy: ["createdAt", "desc"] });
   const agentOrder = useAgents({ where: liveAgent, orderBy: ["createdAt", "asc"] });
-  const byProject = useWorkspaces({ where: inTree, groupBy: (w) => w.project.key });
+  const byProject = useWorkspaces({ where: inTree, groupBy: (w) => w.project?.key ?? ROOT });
   const byCreator = useWorkspaces({
     where: inTree,
     groupBy: (w) => w.parentAgent?.key ?? ROOT,
@@ -1744,7 +1744,7 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const { index, last } = ctx.projectIndex.get(unit.key) ?? { index: 0, last: 0 };
   const count = unit.blocks.reduce((sum, block) => sum + topLevelSessions(block.roots), 0);
   const activeKey = ctx.view.active.workspace?.key ?? null;
-  const active = useWorkspaces({ where: (w) => !open && w.ref.key === activeKey && keys.has(w.project.key) }).length > 0;
+  const active = useWorkspaces({ where: (w) => !open && w.ref.key === activeKey && !!w.project && keys.has(w.project.key) }).length > 0;
   return (
     <DragItem target={target} inset={0} paddingBottom={PROJECT.blockGap} ctx={ctx}>
       <View style={{ borderWidth: 1, borderColor: dropping ? accent : `${accent}85`, borderRadius: 10, backgroundColor: `${accent}12` }}>
@@ -2591,7 +2591,7 @@ function useUrgentInProjects(keys: ReadonlySet<string>, folded: boolean, ctx: Ct
       // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
       useWorkspaces({
         where: (w) =>
-          folded && keys.has(w.project.key) && !w.background && !w.archivingAt && w.indicator === level
+          folded && !!w.project && keys.has(w.project.key) && !w.background && !w.archivingAt && workspaceBucket(w.indicator) === level
           && ctx.liveWorkspace(w.ref),
       }).length,
   );
@@ -2743,7 +2743,7 @@ function WorkspaceRow({
       : reference && ctx.view.navigation.openWorkspace(reference);
   if (!ws || !reference || label === undefined || (node.agentKey && !rootAgent)) return null;
   const { p } = ctx;
-  const createTeamHere = rootAgent ? ctx.createTeam(reference.hostId, ws.project.id, rootAgent.id) : undefined;
+  const createTeamHere = rootAgent && ws.project ? ctx.createTeam(reference.hostId, ws.project.id, rootAgent.id) : undefined;
   const manageTeam = membership ? ctx.openTeam(membership.team) : undefined;
   const hiddenSessions = open ? 0 : (mergedLeader ? countDescendants(foldNode) : childAgents.size) + countSubagentsUnder(foldNode, ctx.subagents);
   const belowLine = belowSummary({
@@ -2754,16 +2754,16 @@ function WorkspaceRow({
     subagents: countSubagentsUnder(foldNode, ctx.subagents),
     branches: ctx.branchesBelow(node.key),
   });
-  const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : ws.indicator, root?.bucket === "needs_input" ? root.bucket : null, below);
+  const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : workspaceBucket(ws.indicator), root?.bucket === "needs_input" ? root.bucket : null, below);
   // Only finished work: nothing in this row or below it is running.
   // Remote folder removal has no session to confirm. Keep the safety check in
   // useArchive too, in case a row changes while its menu is open.
   const remoteEmptyWorktree = !rootAgent && ws.kind === "worktree" && !ctx.managedHost(reference.hostId);
-  const canArchive = !!target && !remoteEmptyWorktree && (node.sharedWorkspace || ws.indicator !== "running") && !root?.activeTurn && !hasActiveDescendants;
+  const canArchive = !!target && !remoteEmptyWorktree && (node.sharedWorkspace || workspaceBucket(ws.indicator) !== "running") && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
-    running: (!node.sharedWorkspace && ws.indicator === "running") || !!root?.activeTurn,
+    running: (!node.sharedWorkspace && workspaceBucket(ws.indicator) === "running") || !!root?.activeTurn,
     hasActiveDescendants,
     ownHost: ctx.managedHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
     hostId: rootAgent?.hostId,
@@ -3016,7 +3016,7 @@ function AgentRow({
       onOpenInPanes={ctx.showPanes && payload ? () => openInPanes(payload) : undefined}
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
-      onCreateTeam={workspace ? ctx.createTeam(reference.hostId, workspace.project.id, reference.id) : undefined}
+      onCreateTeam={workspace?.project ? ctx.createTeam(reference.hostId, workspace.project.id, reference.id) : undefined}
       archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
       onArchive={canArchive ? archive.begin : undefined}
       onDelete={canDelete ? del.begin : undefined}
@@ -3210,7 +3210,7 @@ function ProjectRow({
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeKey = ctx.view.active.workspace?.key ?? null;
   const holdsActive = useWorkspaces({
-    where: (w) => !open && activeKey !== null && w.ref.key === activeKey && w.project.key === reference.key,
+    where: (w) => !open && activeKey !== null && w.ref.key === activeKey && w.project?.key === reference.key,
   }).length > 0;
   const { p } = ctx;
   const createTeam = ctx.createTeam(reference.hostId, reference.id);

@@ -39,7 +39,7 @@
     "sync:common": "node --import tsx scripts/sync-common.ts"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.16.1",
+    "@getpaseo/plugin": "0.22.4",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^24.19.2",
     "@types/react": "~19.2.0",

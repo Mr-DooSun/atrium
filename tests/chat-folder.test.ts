@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CHAT_DIR_NAME, isChatFolder } from "../shared/chat/folder.ts";
+import { CHAT_DIR_NAME, isChatFolder, isGeneralWorkspace } from "../shared/chat/folder.ts";
 
 describe("isChatFolder: every host's free chat folder goes to General", () => {
   test("this daemon's own folder, by its exact path", () => {
@@ -23,5 +23,16 @@ describe("isChatFolder: every host's free chat folder goes to General", () => {
   });
   test("the server makes its folder under the same name", () => {
     assert.equal(CHAT_DIR_NAME, ".paseo-chat");
+  });
+});
+
+describe("isGeneralWorkspace: General takes workspaces with no project and chat-folder ones", () => {
+  test("a workspace with no project is General's, wherever Paseo keeps its folder", () => {
+    assert.equal(isGeneralWorkspace({ projectId: null, projectRootPath: null }, "/Users/me/.paseo-chat"), true);
+    assert.equal(isGeneralWorkspace({ projectId: null, projectRootPath: null }, null), true);
+  });
+  test("a chat-folder project stays General's; any other project never is", () => {
+    assert.equal(isGeneralWorkspace({ projectId: "p", projectRootPath: "/home/server/.paseo-chat" }, null), true);
+    assert.equal(isGeneralWorkspace({ projectId: "p", projectRootPath: "/Users/me/app" }, "/Users/me/.paseo-chat"), false);
   });
 });

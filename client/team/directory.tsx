@@ -102,7 +102,7 @@ function Directory(props: PluginScreenProps) {
   const workspaceGroups = useWorkspaces({
     groupBy: workspace => JSON.stringify({ branch: workspace.branch, path: workspace.directory, kind: workspace.projectKind, projectId: workspace.projectId }) });
   const workspaceInfo = workspaceGroups.flatMap(group => group.items.map(ref => ({
-    hostId: ref.hostId, id: ref.id, ...JSON.parse(group.key) as { branch: string | null; path: string; kind: string; projectId: string },
+    hostId: ref.hostId, id: ref.id, ...JSON.parse(group.key) as { branch: string | null; path: string; kind: string | null; projectId: string | null },
   })));
   const [target, setTarget] = useState<{ hostId: string; route: TeamRoute } | null>(null);
   const [projectId, setProjectId] = useState("");
@@ -142,10 +142,11 @@ function Directory(props: PluginScreenProps) {
   const workspaces = new Map(workspaceInfo.map(workspace => [autoWorkKey(workspace), workspace]));
   const agentProject = (agent: AutoAgent) => {
     const workspace = agent.workspaceId && workspaces.get(autoWorkKey({ hostId: agent.hostId, id: agent.workspaceId }));
-    const projectKey = workspace ? workspace.projectId : "";
+    const projectKey = workspace ? workspace.projectId ?? "" : "";
     const path = projectOf(agent.hostId, projectKey)?.path;
-    const general = isChatFolder(path, null) || !!workspace && isChatFolder(workspace.path, null);
-    // Distinct workspace/project refs can point to the same host's General chat folder.
+    const general = isChatFolder(path, null) || !!workspace && (workspace.projectId === null || isChatFolder(workspace.path, null));
+    // Distinct workspace/project refs can point to the same host's General chat folder, and a
+    // workspace with no project is a General chat too.
     if (general) return { projectKey: null, project: chat("title") };
     return { projectKey, project: projectKey ? projectName(agent.hostId, projectKey) : "" };
   };

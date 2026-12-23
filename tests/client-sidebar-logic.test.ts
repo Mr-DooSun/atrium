@@ -439,7 +439,7 @@ describe("OtherHostNotice (another host's chat, named as the sidebar names it)",
   });
 });
 
-test("starting the first General chat opens the selected remote host's project", async () => {
+test("on a host too old for chats with no project, starting the first General chat opens that host's chat folder", async () => {
   const { react, mount } = createReact({ runEffects: true });
   let projects: { id: string; hostId: string }[] = [];
   const calls: unknown[] = [];
@@ -449,13 +449,18 @@ test("starting the first General chat opens the selected remote host's project",
       "@getpaseo/plugin/client": {
         useHosts: () => [{ serverId: "mini", label: "Mac mini" }, { serverId: "studio", label: "Mac Studio" }],
         useProjects: () => projects,
+        useWorkspaces: () => [],
+        useAgents: () => [],
         useTranslation: () => ({ t: (key: string) => key }),
         useRpc: () => () => assert.fail("the local daemon must not prepare a remote chat directory"),
         getPaseoClient: (hostId: string) => ({
-          workspaces: { async open(path: string) {
-            calls.push([hostId, path]);
-            return { projectId: "general" };
-          } },
+          workspaces: {
+            async create() { throw new Error("Update the host to use projectless workspaces."); },
+            async open(path: string) {
+              calls.push([hostId, path]);
+              return { projectId: "general" };
+            },
+          },
         }),
       },
       "@getpaseo/plugin/client/ui": { useToast: () => ({ error: assert.fail }) },

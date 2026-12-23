@@ -14,7 +14,7 @@ import { resolvePaseoCommand, paseoHomeArgs } from "./core/paseo-bin.ts";
 import { run, failure } from "./core/exec.ts";
 import { checkWorktreeDirty } from "./core/worktree.ts";
 import { pruneDeletedProject } from "./project-order";
-import { isChatFolder } from "../shared/chat/folder";
+import { isGeneralWorkspace } from "../shared/chat/folder";
 
 export type DeleteAgentRecord = {
   id: string;
@@ -259,8 +259,9 @@ export async function archiveEmptiedWorkspaces(
       // General archive retains its workspace so a different archived chat can be restored.
       // Only the last permanent delete may remove that workspace; do not change project/team
       // workspace cleanup semantics.
-      // General selects by project root, including linked Git worktrees in that project.
-      const general = isChatFolder(workspace.projectRootPath, null);
+      // General selects by project root, including linked Git worktrees in that project, and
+      // takes every workspace that belongs to no project.
+      const general = isGeneralWorkspace(workspace, null);
       if (general && remaining.some(agent => agent.workspaceId === workspace.id)) continue;
       if (hasTeamOwnershipHint(workspace) || (await recordedTeams(paseo)).some(team => teamWorkspaceProtected(team, workspace.id))) {
         kept += 1;
@@ -354,7 +355,7 @@ export async function handleProjectDelete(input: z.infer<typeof projectDeleteInp
     // The daemon has confirmed the delete. A sidebar preference problem must not turn
     // that completed operation into an error (or invite a retry of the destructive CLI).
     try {
-      await pruneDeletedProject(hostId, projectId, project.path ?? workspaces[0]?.projectRootPath);
+      await pruneDeletedProject(hostId, projectId, project.path ?? workspaces[0]?.projectRootPath ?? undefined);
     } catch (error) {
       console.warn("Atrium: could not prune deleted project preferences.", error);
     }
