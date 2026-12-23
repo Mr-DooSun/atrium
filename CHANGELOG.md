@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- If Paseo switched a device back to its default sidebar while it could not load Atrium (for example during a failed plugin build or reload), Atrium now selects its sidebar view again the next time it runs. A switch you make yourself while Atrium runs is kept. A device that already fell back before this release needs to pick Atrium once more under Settings → Sidebar → Sidebar view.
+
 ## [0.46.0] - 2026-12-23
 
 ### Changed

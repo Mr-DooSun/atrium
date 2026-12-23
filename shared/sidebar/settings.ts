@@ -14,5 +14,9 @@ export const sidebarSettings = defineSettings({
     // Set once Atrium has picked its own sidebar view on this device, so a later switch back to
     // Paseo's default sidebar sticks.
     sidebarViewChosen: z.boolean().default(false),
+    // Whether Atrium's view was showing the last time Atrium ran here. Paseo falls back to its
+    // default sidebar while a plugin is down (a failed build or reload) and does not switch back;
+    // a switch made while Atrium runs is the user's and clears this.
+    sidebarViewActive: z.boolean().default(false),
   }),
 });
