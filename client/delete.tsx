@@ -3,11 +3,12 @@
 import { useCallback, useRef, useState } from "react";
 import { Pressable } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRpc, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation, type AgentRef, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { deleteAgent, deleteProject } from "../shared/delete-rpc";
 import { ArchiveModal, type ArchiveState } from "./archive";
 import { deleteFailureText, deleteMayBePartial, sessionDeleteWarning } from "./delete-logic";
+import { useDeleteScope } from "./delete-scope";
 import { TITLE_LINE, type Palette } from "./look";
 import { PROJECT_ORDER_KEY } from "./project-order";
 import { refreshSidebarDirectory } from "./sidebar-directory";
@@ -28,6 +29,8 @@ export function useDelete(
   /** Where to go after a deleted session (its project); none for a deleted project. */
   project: ProjectRef | null,
   openProject: (ref: ProjectRef) => void,
+  /** Instead of the project, for a session that belongs to none. */
+  leave?: () => void,
 ): DeleteState {
   const removeAgent = useRpc(deleteAgent);
   const removeProject = useRpc(deleteProject);
@@ -72,7 +75,10 @@ export function useDelete(
         const kept = target.kind === "session" ? (result.keptWorkspaces ?? 0) : 0;
         if (kept > 0) toast.show(t("deleteSessionKept", { n: kept }));
         else toast.show(t(target.kind === "session" ? "deleteSessionDone" : "deleteWorkspaceDone"));
-        if (target.kind === "session" && project) openProject(project);
+        if (target.kind === "session") {
+          if (project) openProject(project);
+          else leave?.();
+        }
       } else {
         if (deleteMayBePartial(result.code)) refresh();
         setError(deleteFailureText(result, t));
@@ -86,7 +92,7 @@ export function useDelete(
       setPending(false);
       refreshSidebarDirectory(target.hostId);
     }
-  }, [target, confirming, key, removeAgent, removeProject, ownHost, refresh, toast, project, openProject, t]);
+  }, [target, confirming, key, removeAgent, removeProject, ownHost, refresh, toast, project, openProject, leave, t]);
 
   return {
     confirming,
@@ -130,19 +136,17 @@ export function DeleteButton({ onPress, p }: { onPress(): void; p: Palette }) {
 
 export function DeleteSessionModal({
   title,
-  descendants,
-  emptied,
+  agent,
   state,
   p,
 }: {
   title: string;
-  descendants: number;
-  /** Workspaces the delete leaves with no session (archived with it), and how many are worktrees. */
-  emptied?: { workspaces: number; worktrees: number };
+  agent: AgentRef;
   state: DeleteState;
   p: Palette;
 }) {
   const { t } = useTranslation(sidebarText);
+  const { descendants, emptied } = useDeleteScope(agent, state.confirming);
   const warning = sessionDeleteWarning(descendants, emptied)
     .map((line) => t(line.key, line.n === undefined ? undefined : { n: line.n }))
     .join("\n");

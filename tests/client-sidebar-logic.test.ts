@@ -691,7 +691,7 @@ test("General archives just the conversation, even when it is the last session i
       "./look": { ROW: { minHeight: 28, paddingVertical: 4, gap: 0 }, TITLE_LINE: 20 },
     },
   });
-  mount(ChatRow, { reference, family: () => ({ descendants: 0, activeBelow: false, emptiesWorkspace: true }),
+  mount(ChatRow, { reference, activeBelow: () => false,
     subagents: null, folded: false, view: { active: {}, layout: {}, navigation: { openProject() {} } }, p: {} });
   assert.deepEqual(targets, [{ kind: "agent", ref: reference, emptied: { refs: [], worktrees: 0 } }]);
 });

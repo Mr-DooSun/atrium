@@ -1,6 +1,7 @@
 import { previewTeamArchive, executeTeamArchive, type TeamArchiveTarget, type TeamArchivePlan } from "../../shared/team/archive-rpc";
 import { decodeGoalImages } from "./attachments";
 import { calculateTeamArchive } from "./archive";
+import { readSession, withCliSessions } from "../cli-sessions";
 import { agentFamily } from "../../shared/agent-family";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
@@ -127,9 +128,15 @@ export function registerTeam(server: PluginServerContext) {
     catch (error) { return operationFailure(error); }
   }
   const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  /** Every session, those in a workspace with no project included. When the CLI that lists those
+   * fails, the SDK's own list still plans for the sessions it knows; the others stay unavailable. */
+  async function everyAgent(context: PluginHandlerContext, targets: Iterable<string>) {
+    const listed = await allAgents(context.paseo);
+    return withCliSessions(context.paseo, listed, new Set(targets)).catch(() => listed);
+  }
   async function archivePlan(context: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
     const store = await teamStoreFor(context, input.hostId);
-    const [collection, agents, workspaces] = await Promise.all([store.list(), allAgents(context.paseo), allWorkspaces(context.paseo)]);
+    const [collection, agents, workspaces] = await Promise.all([store.list(), everyAgent(context, [input.id]), allWorkspaces(context.paseo)]);
     return calculateTeamArchive(input, collection.teams, agents, workspaces);
   }
   server.handle(previewTeamArchive, async (input, context) => {
@@ -142,20 +149,20 @@ export function registerTeam(server: PluginServerContext) {
   async function archiveExtraSessions(context: PluginHandlerContext, hostId: string, plan: TeamArchivePlan) {
     if (!plan.extraAgentIds.length) return;
     const wanted = new Set(plan.extraAgentIds);
-    const agents = await allAgents(context.paseo);
+    const agents = await everyAgent(context, wanted);
     const family = agentFamily(plan.agentIds, agents, hostId);
     if (family.collision) throw new TeamOperationError("request-conflict");
     const order = family.members.map(agent => agent.id).filter(id => wanted.has(id));
     if (order.length !== wanted.size) throw new TeamOperationError("request-conflict");
     for (const id of order) {
       const handle = context.paseo.agents.ref(id);
-      const agent = (await handle.refresh())?.agent;
+      const agent = (await handle.refresh())?.agent ?? await readSession(context.paseo, id);
       if (!agent || agent.id !== id) throw new TeamOperationError("request-conflict");
       if (agent.archivedAt) continue;
       if (!["idle", "closed", "error"].includes(agent.status) || agent.activeTurn || agent.pendingPermissions?.length) throw new TeamOperationError("request-conflict");
       // Earlier leaf archives can take time. Re-check the remaining cascade before
       // each operation, including children that arrived since the approved plan.
-      const snapshot = await allAgents(context.paseo);
+      const snapshot = await everyAgent(context, wanted);
       const latest = agentFamily(plan.agentIds, snapshot, hostId);
       if (latest.collision || !latest.members.some(agent => agent.id === id) ||
           agentFamily([id], snapshot, hostId).members.some(child => child.id !== id && !child.archivedAt))

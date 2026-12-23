@@ -47,6 +47,8 @@ export interface ArchiveState {
   /** Blocked only until the user agrees to archive those sessions too. */
   consent?: boolean;
   remoteOrdinary?: boolean;
+  /** How many sessions the check of a host without a reachable Atrium found to archive. */
+  remoteCount?: number;
   /** The remote archive offered is of an idle team session; the dialog says what that means. */
   remoteTeam?: boolean;
   previewPending?: boolean;
@@ -68,6 +70,8 @@ export function useArchive(
   project: ProjectRef | null,
   openProject: (ref: ProjectRef) => void,
   affectedAgentKeys?: ReadonlySet<string>,
+  /** Where to go instead of the project, for a session that belongs to none. */
+  leave?: () => void,
 ): ArchiveState {
   const paseo = usePaseo();
   const toast = useToast();
@@ -298,13 +302,15 @@ export function useArchive(
       // An RPC can reject after the daemon already archived some or all of the family.
       refreshSidebarDirectory(scope.hostId);
     }
-    if (archived && project) openProject(project);
-  }, [paseo, target, scope, sameHost, root, project, openProject, toast, t, tt, plan, consent, remoteOrdinary, remotePlan, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError, remoteTeam]);
+    if (!archived) return;
+    if (project) openProject(project);
+    else leave?.();
+  }, [paseo, target, scope, sameHost, root, project, openProject, leave, toast, t, tt, plan, consent, remoteOrdinary, remotePlan, ownHost, evidence, execute, preview, previewPending, key, emptyLocal, unavailable, remoteError, remoteTeam]);
 
   return {
     confirming,
     pending,
-    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, remoteOrdinary, remoteTeam,
+    begin, cancel, plan, affectedTitles, extraTitles, consent, previewPending, remoteOrdinary, remoteCount: remotePlan ? remotePlanIds(remotePlan).size : undefined, remoteTeam,
     error: confirming && previewKey.current !== key ? unavailable : error,
     confirmHidden: previewPending || previewKey.current !== key || (!plan && !remoteOrdinary) || (!!plan?.blockedReason && !consent),
     confirm,
@@ -396,7 +402,8 @@ export function ArchiveModal({
     warning = content.warning;
   } else {
     const { target } = content;
-    const descendants = state.plan?.kind === "ordinary" ? Math.max(0, state.plan.agentIds.length - (target.kind === "agent" || target.rootAgent ? 1 : 0)) : content.descendants;
+    const found = state.plan?.kind === "ordinary" ? state.plan.agentIds.length : state.remoteCount;
+    const descendants = found === undefined ? content.descendants : Math.max(0, found - (target.kind === "agent" || target.rootAgent ? 1 : 0));
     const { refs, worktrees } = target.emptied;
     const parts: string[] = [];
     if (target.kind === "workspace" && target.worktree) {
