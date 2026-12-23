@@ -53,8 +53,11 @@ export async function readSession(paseo: Paseo, id: string): Promise<SdkAgent | 
   const page = await paseo.agents.ref(id).timeline.refetch({ direction: "tail", limit: 1, projection: "projected" }).catch(() => null);
   const agent = page?.agent;
   if (!agent || agent.id !== id) return null;
-  // An archived session that is not loaded carries no count; a live one always does.
-  const waiting = agent.archivedAt ? !!agent.waitingOn : agent.waitingOn !== 0 || !!agent.backgroundWork;
+  // An archived session that is not loaded carries no count; a live one always does. An idle session
+  // still sends a background summary, with zero in it; as in Paseo, only running work counts.
+  const work = agent.backgroundWork;
+  const background = !!work && (work.runningCount ?? work.count) !== 0;
+  const waiting = agent.archivedAt ? !!agent.waitingOn : agent.waitingOn !== 0 || background;
   return SETTLED.has(agent.status) && !agent.activeTurn && waiting
     ? { ...agent, activeTurn: { turnId: "waiting", startedAt: null } }
     : agent;

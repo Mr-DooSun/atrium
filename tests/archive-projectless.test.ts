@@ -23,7 +23,7 @@ chmodSync(bin, 0o755);
 process.env.PASEO_BIN = bin;
 
 let rows: Row[] = [];
-const full = (row: Row) => ({ status: "idle", workspaceId: "w", archivedAt: null, labels: {}, activeTurn: null, pendingPermissions: [], waitingOn: 0, lastUserMessageAt: null, ...row });
+const full = (row: Row) => ({ status: "idle", workspaceId: "w", archivedAt: null, labels: {}, activeTurn: null, pendingPermissions: [], waitingOn: 0, backgroundWork: { count: 0 }, lastUserMessageAt: null, ...row });
 function seed(next: Row[], list?: string) {
   rows = next;
   writeFileSync(listFile, list ?? JSON.stringify(next.map(full).map(({ id, status, workspaceId, archivedAt, labels }) => ({ id, status, workspaceId, archivedAt, labels }))));
@@ -72,7 +72,7 @@ test("the plan names sub-sessions in either direction between a project and none
 });
 
 test("busy, team-owned, foreign and archived chats stay blocked", async () => {
-  for (const extra of [{ status: "running" }, { activeTurn: { turnId: "t" } }]) {
+  for (const extra of [{ status: "running" }, { activeTurn: { turnId: "t" } }, { waitingOn: 1 }, { backgroundWork: { count: 1 } }]) {
     seed([{ id: "a", hidden: true, ...extra }]);
     assert.equal((await preview("a")).blockedReason, "busy");
     seed([{ id: "p" }, kid("p", { hidden: true, ...extra })]);

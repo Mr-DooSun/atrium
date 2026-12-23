@@ -21,7 +21,7 @@ let cleanDir: string;
 
 type Agent = { id: string; status: string; activeTurn?: unknown; labels?: Record<string, string>; metadata?: Record<string, unknown>; parentAgentId?: string | null; workspaceId?: string | null; archivedAt?: string | null;
   /** In a workspace with no project: Paseo leaves it out of the plugin SDK's list. */
-  hidden?: boolean; waitingOn?: number | null; attentionReason?: string; pendingPermissions?: unknown[] };
+  hidden?: boolean; waitingOn?: number | null; backgroundWork?: { count: number; runningCount?: number }; attentionReason?: string; pendingPermissions?: unknown[] };
 type State = {
   agents: Agent[];
   projects: string[];
@@ -97,7 +97,7 @@ function ctx(hostId = "host-1", hooks: { onAgentList?(): void; onWorkspaceList?(
           hooks.onRead?.(id);
           const agent = state().agents.find((a) => a.id === id);
           if (!agent || state().unreadable?.includes(id)) throw new Error("Agent not found");
-          return { agent: { waitingOn: 0, ...agent, labels: agent.parentAgentId ? { "paseo.parent-agent-id": agent.parentAgentId, ...agent.labels } : agent.labels ?? {} } };
+          return { agent: { waitingOn: 0, backgroundWork: { count: 0 }, ...agent, labels: agent.parentAgentId ? { "paseo.parent-agent-id": agent.parentAgentId, ...agent.labels } : agent.labels ?? {} } };
         } } }) },
       workspaces: {
         list: async (o: { filter: { projectId?: string } }) => {
@@ -285,7 +285,7 @@ describe("agent.delete in a workspace with no project", () => {
   });
   for (const [name, extra] of Object.entries({
     running: { status: "running" }, "a status nobody knows": { status: "weird" }, "a turn behind an idle status": { activeTurn: { turnId: "t" } },
-    "a pending permission": { pendingPermissions: [{ id: "x" }] }, "a permission request": { attentionReason: "permission" }, "background work": { waitingOn: 1 },
+    "a pending permission": { pendingPermissions: [{ id: "x" }] }, "a permission request": { attentionReason: "permission" }, "background work": { waitingOn: 1 }, "running background work": { backgroundWork: { count: 1 } },
     "no waiting count": { waitingOn: null },
   } satisfies Record<string, Partial<Agent>>)) {
     test(`refuses with ${name}, on the chat or a sub-session of it`, async () => {
