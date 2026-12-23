@@ -75,6 +75,8 @@ test("the feed keeps not supported, not connected and not known yet apart", () =
   f.stream.status = "live"; f.stream.error = undefined;
   f.timers.at(-1)!();
   assert.deepEqual(f.inputs.at(-1), { hostId: "host-1", reconnect: 1 });
+  // Until the new connection answers, the open questions are still the ones shown.
+  assert.deepEqual([view.tree().status, view.tree().teams.size], ["loading", 1]);
   f.receive(event([]));
   assert.equal(view.tree().status, "ready");
   f.receive(event([], "host-2"));

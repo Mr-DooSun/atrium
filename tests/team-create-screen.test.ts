@@ -1530,3 +1530,23 @@ test("while the questions cannot be read the draft says so and offers no retry",
   assert.match(textOf(card.children), /proposalChecking/);
   assert.equal(h.action("retry"), undefined);
 });
+
+test("while the host is away the questions stay, locked, with the answers typed so far", () => {
+  const empty = planned({ ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } });
+  const record = { ...empty, planning: { rounds: [{ ...asking, id: "round-away" }] } };
+  const h = setup(record, false, { navigation: {} });
+  const card = () => h.el("PlannerQuestionCard", () => true)!;
+  const actions = () => h.el("PlannerQuestionActions", () => true)!;
+  assert.equal(card().disabled, false);
+  card().onChange(0, { choices: [1], text: "Because" });
+  // What the editor gets while its screen waits for the host: locked, no navigation, feed unread.
+  h.component.update({ ...h.props, record, disabled: true, navigation: undefined, planningStatus: "error" });
+  assert.equal(card().disabled, true);
+  assert.equal(actions().disabled, true);
+  assert.deepEqual(plain(card().answers), [{ choices: [1], text: "Because" }]);
+  actions().onReply({ kind: "skip" });
+  assert.deepEqual(h.calls, []);
+  h.component.update({ ...h.props, record });
+  assert.equal(actions().disabled, false);
+  assert.deepEqual(plain(actions().answers), [{ choices: [1], text: "Because" }]);
+});
