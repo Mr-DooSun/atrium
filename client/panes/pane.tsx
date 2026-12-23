@@ -1,7 +1,7 @@
 // One chat column: header (provider, title, status, actions) over the agent's timeline.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View, type GestureResponderEvent, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
-import { useAgent, useHosts, useRpc, useSubscription, useTranslation, useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { getPaseoClient, useAgent, useHosts, useRpc, useSubscription, useTranslation, useWorkspace, type AgentRef, type PluginSubscriptionState, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { FlatList, Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { chatOlder, chatSend, chatTimelines, type ChatItem } from "../../shared/chat/rpc";
 import { panesText } from "../chat-strings";
@@ -15,6 +15,7 @@ import { ChatRow } from "./chat-rows";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
 import { paneGone, paneTitle, showHostRefused } from "./pane-state";
+import { observeRemoteTimeline, remoteOlder, remoteSend, type SendAnswer } from "./remote-chat";
 
 export interface PaneLink {
   /** Family color shared by every pane of the family. */
@@ -37,7 +38,10 @@ export interface PaneProps {
   gap: number;
   p: Palette;
   link: PaneLink;
-  /** The agent's host id when it is another host than the plugin's: its timeline can't load here. */
+  /**
+   * The agent's host id when it is another host than the plugin's. The plugin's chat RPCs only see
+   * its own daemon, so such a pane reads and sends through that host's client API instead.
+   */
   otherHost?: string | null;
   /** The agent has a permission request open (the sidebar's source, not the snapshot alone). */
   waitingPermission?: boolean;
@@ -84,19 +88,6 @@ export const PANE_BAND = 24;
 const NO_REQUESTS: readonly PermissionRequest[] = [];
 /** Rows per snapshot and per older page. */
 export const TAIL = 100;
-
-/** Why another host's chat shows nothing here, naming the host as the sidebar does (its label). */
-function OtherHostNotice({ hostId, p }: { hostId: string; p: Palette }) {
-  const { t } = useTranslation(panesText);
-  // Never the raw server id (srv_…): without a label the notice just says "another host".
-  const host = useHosts().find((h) => h.serverId === hostId)?.label?.trim();
-  return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE.lg, gap: SPACE.sm }}>
-      <Icon name="ServerOff" size={20} color={p.muted} />
-      <Text style={{ color: p.muted, ...TYPE.meta, textAlign: "center" }}>{host ? t("otherHost", { host }) : t("otherHostUnnamed")}</Text>
-    </View>
-  );
-}
 
 export const Pane = memo(function Pane({
   agent,
@@ -245,14 +236,7 @@ export const Pane = memo(function Pane({
         {!card && info && !gone && agentBucket(info, waitingPermission) === "needs_input" ? (
           <PermissionBanner onOpen={() => onOpen(agent)} p={p} />
         ) : null}
-        {otherHost ? (
-          <>
-            <OtherHostNotice hostId={otherHost} p={p} />
-            {card}
-          </>
-        ) : (
-          <PaneBody agent={agent} p={p} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
-        )}
+        <PaneBody agent={agent} p={p} remoteHost={otherHost ?? null} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
       </View>
       {onResize ? <ResizeHandle agent={agent} width={width} gap={gap} onResize={onResize} label={t("resize")} p={p} /> : null}
     </View>
@@ -467,12 +451,14 @@ function ParentLine({ parent, p }: { parent: AgentRef; p: Palette }) {
 }
 
 /**
- * The live part of an own-host pane: its own `chatTimelines` subscription (so scrolling only
- * adds or removes this one), its rows (dropped when the pane unmounts), and the composer.
+ * The live part of a pane: its own timeline subscription (so scrolling only adds or removes this
+ * one), its rows (dropped when the pane unmounts), and the composer.
  */
 function PaneBody(props: {
   agent: AgentRef;
   p: Palette;
+  /** Set for another host's agent: read and send through that host's API (remote-chat.ts). */
+  remoteHost: string | null;
   gone: UnavailableReason | null;
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
@@ -499,23 +485,14 @@ function PaneBody(props: {
     setState((s) => clearTimelineError(s, agentId));
     setNonce(generation.current);
   }, [agentId]);
-  return <LiveBody key={nonce} {...props} state={state} update={(change) => update(nonce, change)} onRetry={onRetry} />;
+  const body = { ...props, state, update: (change: (prev: Timelines) => Timelines) => update(nonce, change), onRetry };
+  return props.remoteHost ? <RemoteLiveBody key={nonce} {...body} remoteHost={props.remoteHost} /> : <OwnLiveBody key={nonce} {...body} />;
 }
 
-function LiveBody({
-  agent,
-  p,
-  gone,
-  onUnavailable,
-  onHostRefused,
-  state,
-  update: setState,
-  onRetry,
-  footer,
-  waitingPermission,
-}: {
+type LiveBodyProps = {
   agent: AgentRef;
   p: Palette;
+  remoteHost: string | null;
   gone: UnavailableReason | null;
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
@@ -525,10 +502,55 @@ function LiveBody({
   /** Changes the rows, unless this body's generation was replaced by a retry. */
   update(change: (prev: Timelines) => Timelines): void;
   onRetry(): void;
-}) {
-  const { t } = useTranslation(panesText);
+};
+type OlderInput = { agentId: string; beforeSeq: number; limit: number; epoch?: string };
+
+/** An own-host pane: the plugin's `chatTimelines` subscription and `chatOlder` pages. */
+function OwnLiveBody(props: LiveBodyProps) {
+  const { agent, update: setState } = props;
   const input = useMemo(() => ({ agentIds: [agent.id], tail: TAIL }), [agent.id]);
   const live = useSubscription(chatTimelines, input, (event) => setState((s) => applyTimelineEvent(s, event)));
+  const fetchOlder = useRpc(chatOlder);
+  return <LiveBody {...props} live={live} fetchOlder={fetchOlder} />;
+}
+
+/**
+ * Another host's pane: the same events, read from that host's API. Its observer retries by itself
+ * and reports failures as timeline errors (the reconnecting/loadFailed banners), so the state is
+ * "live" from the start; it is stopped when the pane unmounts or retries.
+ */
+function RemoteLiveBody(props: LiveBodyProps & { remoteHost: string }) {
+  const { agent, remoteHost, update: setState } = props;
+  const latest = useRef(setState);
+  latest.current = setState;
+  useEffect(
+    () => observeRemoteTimeline(() => getPaseoClient(remoteHost), agent.id, TAIL, (event) => latest.current((s) => applyTimelineEvent(s, event))),
+    [remoteHost, agent.id],
+  );
+  const fetchOlder = useCallback((input: OlderInput) => remoteOlder(getPaseoClient(remoteHost), input), [remoteHost]);
+  return <LiveBody {...props} live={REMOTE_LIVE} fetchOlder={fetchOlder} />;
+}
+const REMOTE_LIVE: PluginSubscriptionState = { status: "live" };
+
+function LiveBody({
+  agent,
+  remoteHost,
+  p,
+  gone,
+  onUnavailable,
+  onHostRefused,
+  state,
+  update: setState,
+  onRetry,
+  footer,
+  waitingPermission,
+  live,
+  fetchOlder,
+}: LiveBodyProps & {
+  live: PluginSubscriptionState;
+  fetchOlder(input: OlderInput): Promise<{ items: ChatItem[]; hasMore: boolean }>;
+}) {
+  const { t } = useTranslation(panesText);
   const timeline: AgentTimeline | undefined = state.get(agent.id);
   // After a plugin reload, daemon restart or a rejected event the subscription ends: say so
   // instead of spinning forever or silently showing stale rows. The user sees a translated line;
@@ -561,7 +583,6 @@ function LiveBody({
     if (timelineError) console.warn(`[atrium] chat pane ${agent.id}: timeline error: ${timelineError}`);
   }, [timelineError, agent.id]);
 
-  const fetchOlder = useRpc(chatOlder);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
   const latest = useRef(timeline);
@@ -645,7 +666,7 @@ function LiveBody({
           </View>
         )}
       {footer}
-      {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} waitingPermission={waitingPermission} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}
+      {gone ? <GoneNotice reason={gone} p={p} /> : <Composer agent={agent} p={p} remoteHost={remoteHost} waitingPermission={waitingPermission} onUnavailable={onUnavailable} onHostRefused={onHostRefused} />}
     </>
   );
 }
@@ -738,12 +759,15 @@ function useMissingAgent(agent: AgentRef, present: boolean): boolean {
 function Composer({
   agent,
   p,
+  remoteHost = null,
   waitingPermission = false,
   onUnavailable,
   onHostRefused,
 }: {
   agent: AgentRef;
   p: Palette;
+  /** Another host's agent: the same checks and send, done through that host's API. */
+  remoteHost?: string | null;
   waitingPermission?: boolean;
   onUnavailable(reason: UnavailableReason): void;
   onHostRefused(): void;
@@ -756,15 +780,19 @@ function Composer({
   const [sending, setSending] = useState(false);
   const canSend = text.trim().length > 0 && !sending;
 
-  // Every pane message goes through chat.send: the server checks the agent, its workspace and its
-  // project before sending, so an archived or orphaned agent can't be woken from here (U-4).
+  // Every pane message goes through chat.send (another host's: remoteSend, the same checks): the
+  // agent, its workspace and its project are checked before sending, so an archived or orphaned
+  // agent can't be woken from here (U-4).
   // Panes send plain text and always steer, never interrupt: a side pane must not cut off a running
   // turn. Attachments and interrupting need Paseo's own chat.
   const send = () => {
     if (!canSend) return;
     const message = text;
     setSending(true);
-    sendChat({ agentId: agent.id, hostId: agent.hostId, text: message })
+    const request: Promise<SendAnswer> = remoteHost
+      ? Promise.resolve().then(() => remoteSend(getPaseoClient(remoteHost), agent.id, message))
+      : sendChat({ agentId: agent.id, hostId: agent.hostId, text: message });
+    request
       .then((answer) => {
         if (answer.ok) {
           setText((cur) => (cur === message ? "" : cur));
