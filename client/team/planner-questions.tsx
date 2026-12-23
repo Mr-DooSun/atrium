@@ -58,12 +58,13 @@ export function PlannerQuestionsSwitch({ p, value, status, disabled, onChange }:
   </View>;
 }
 
+/** aria-checked as well as accessibilityState: react-native-web passes only the former to the page. */
 function OptionRow({ p, label, description, selected, multiple, disabled, onPress }: {
   p: Palette; label: string; description?: string; selected: boolean; multiple: boolean; disabled: boolean; onPress(): void;
 }) {
   const [focused, setFocused] = useState(false);
   return <Pressable accessibilityRole={multiple ? "checkbox" : "radio"} accessibilityLabel={[label, description].filter(Boolean).join(". ")}
-    accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    accessibilityState={{ checked: selected, disabled }} aria-checked={selected} disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     style={({ pressed }) => ({ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md, minHeight: TOUCH_TARGET, paddingHorizontal: SPACE.md, paddingVertical: SPACE.md,
       borderWidth: 1, borderColor: focused ? p.running : selected ? p.foreground : p.guide, borderRadius: RADIUS.md, backgroundColor: selected ? p.selected : pressed ? p.pressed : p.background, minWidth: 0 })}>
     <View style={{ height: TYPE.body.lineHeight, justifyContent: "center" }}>

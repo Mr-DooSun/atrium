@@ -166,6 +166,15 @@ test("the question card offers options and free text, and locks a reply that was
   assert.equal(options().length + fields().length, 0);
 });
 
+test("a chosen option says so to assistive technology, on the web too", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ OptionRow: (props: unknown) => unknown }>("client/team/planner-questions.tsx", ["OptionRow"], { react });
+  for (const [multiple, role] of [[true, "checkbox"], [false, "radio"]] as const) for (const selected of [true, false]) {
+    const { props } = mount(mod.OptionRow, { p: palette, label: "A", selected, multiple, disabled: false, onPress() {} }).tree();
+    assert.deepEqual([props.accessibilityRole, props["aria-checked"], props.accessibilityState.checked], [role, selected, selected]);
+  }
+});
+
 test("one option by default, several when the planner allows it, and typed answers outlive the screen", () => {
   const { mod, mount } = questions();
   const blank = { choices: [], text: "x" };
