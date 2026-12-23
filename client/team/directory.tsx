@@ -19,7 +19,7 @@ import { AutoTeamView } from "./auto-team-view";
 import { autoWaitingCount, directoryTotals, summarizeAutoCard, teamWaitingCount, directoryMeta, directoryStatusNeedsWords, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { getTeamRoute, useTeamHosts, type TeamHost, type TeamRoute } from "./host-routes";
-import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, teamActivity, teamCreationStatus } from "./status";
+import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, plannerAsks, teamActivity, teamCreationStatus } from "./status";
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
@@ -157,7 +157,7 @@ function Directory(props: PluginScreenProps) {
         hostId, key: JSON.stringify([hostId, "team", team.id]),
         team, auto: null, session: null, id: team.id, name: team.composition.name, project: projectName(hostId, team.projectId), projectKey: team.projectId,
         ended: teamListCategory(team) === "ended", activity, updatedAt: team.updatedAt,
-        waiting: teamWaitingCount(team) + (activity === "approval" ? 1 : 0), running: activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0),
+        waiting: teamWaitingCount(team) + (activity === "approval" || plannerAsks(team) ? 1 : 0), running: activeTeamMembers(team).running + (team.leader?.status === "running" ? 1 : 0),
         done: team.status === "completion-pending",
       };
     })),

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { goalImageFiles, type DecodedGoalImage } from "./attachments";
 import { canTransitionTeam, cloneTeamDraft, createTeamDraft } from "../../shared/team/lifecycle";
 import { TeamCollectionSchema, TeamCompositionSchema, TeamIdSchema, TeamRecordSchema, withoutDefaultStaffing, type TeamCollection, type TeamComposition, type TeamRecord, type TeamOrigin } from "../../shared/team/model";
+import type { TeamPlanning } from "../../shared/team/planning";
 import type { TeamMutationResult, TeamRpcErrorCode } from "../../shared/team/rpc";
 
 export class TeamStoreError extends Error {
@@ -12,7 +13,7 @@ export class TeamStoreError extends Error {
 
 type WriteResult = Exclude<TeamMutationResult, { status: "error" }>;
 type TeamListener = (collection: TeamCollection) => void;
-type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition; origin?: TeamOrigin };
+type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition; origin?: TeamOrigin; planning?: TeamPlanning };
 type CloneInput = { id: string; sourceId: string; expectedRevision: number; projectId: string; name?: string };
 
 const queues = new Map<string, Promise<unknown>>();
@@ -187,8 +188,11 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
       const closedAt = current.status === "closed" || current.status === "cancelled"
         ? current.closedAt ?? current.updatedAt
         : next.status === "closed" || next.status === "cancelled" ? updatedAt : undefined;
-      const { closedAt: _ignored, ...record } = next;
-      const parsed = TeamRecordSchema.safeParse({ ...record, composition: withoutDefaultStaffing(record.composition), updatedAt, ...(closedAt ? { closedAt } : {}), revision: current.revision + 1 });
+      const { closedAt: _ignored, planning, ...record } = next;
+      // Planner questions end with the draft. Leaving them out afterwards keeps the file readable by
+      // an older version, whose strict schema would refuse every team of this host over the field.
+      const keptPlanning = next.status === "draft" && planning && (planning.questions || planning.rounds?.length) ? { planning } : {};
+      const parsed = TeamRecordSchema.safeParse({ ...record, ...keptPlanning, composition: withoutDefaultStaffing(record.composition), updatedAt, ...(closedAt ? { closedAt } : {}), revision: current.revision + 1 });
       if (!parsed.success) throw new TeamStoreError("invalid-team");
       await write({ ...collection, teams: collection.teams.map(team => team.id === id ? parsed.data : team) });
       return { status: "saved", team: parsed.data };
@@ -213,11 +217,15 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
     });
   }
 
-  function saveDraft(id: string, expectedRevision: number, composition: TeamComposition): Promise<WriteResult> {
+  /** `questions` changes the saved planner-questions choice; its prompt fixes it once a planner is reserved. */
+  function saveDraft(id: string, expectedRevision: number, composition: TeamComposition, questions?: "on" | "off"): Promise<WriteResult> {
     const snapshot = TeamCompositionSchema.parse(composition);
     return mutate(id, expectedRevision, team => {
       if (team.status !== "draft") throw new TeamStoreError("not-draft");
-      return { ...team, composition: snapshot };
+      if (questions === undefined) return { ...team, composition: snapshot };
+      if (team.planner) throw new TeamStoreError("invalid-team");
+      const { questions: _previous, ...planning } = team.planning ?? {};
+      return { ...team, composition: snapshot, planning: { ...planning, ...(questions === "off" ? { questions } : {}) } };
     });
   }
 

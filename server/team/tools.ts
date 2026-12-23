@@ -5,6 +5,7 @@ import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, lead
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
+import { MAX_QUESTION_ROUNDS, MAX_ROUND_QUESTIONS, TeamQuestionsInputSchema, questionRoundsLeft } from "../../shared/team/planning";
 import { TaskAddInputSchema, TaskUpdateInputSchema } from "./ledger";
 import { plannedAgentId } from "./sessions";
 import { rebriefAfterCompaction } from "./compaction";
@@ -99,7 +100,12 @@ function roster(team: TeamRecord, actual: ReadonlyMap<string, ActualAi> = new Ma
   };
 }
 
-function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations): AgentToolDefinition[] {
+const ASK_GUIDANCE: Record<string, string> = {
+  "questions-pending": "Your questions are already shown to the user. If the user answered or told you to go on in this conversation, save the proposal with team_propose now. Otherwise end your turn and wait.",
+  "questions-closed": "No more questions can be asked for this draft. Propose the team now with team_propose, use reasonable assumptions for what is still open, and state them in your summary.",
+};
+
+function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, mayAsk = false): AgentToolDefinition[] {
   async function call(
     context: AgentToolContext,
     operation: (operations: OperationContext["operations"], actor: TeamActor) => Promise<TeamOperationResult>,
@@ -145,6 +151,14 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations):
           revision: team.revision, ...(team.composition.aiAdjustments ? { adjusted: team.composition.aiAdjustments } : {}),
         })),
       }),
+      ...(mayAsk ? [defineAgentTool({
+        name: "team_ask_user",
+        description: `Ask the user up to ${MAX_ROUND_QUESTIONS} short questions before the first proposal, only when the answers would change the team itself. Ask everything in one call; at most ${MAX_QUESTION_ROUNDS} calls per draft. Give each question 2 to 4 options when you can name them; the user can always type another answer, so never add an "Other" option. multiple lets the user pick several options. The questions appear on the team screen. After this succeeds, end your turn without proposing; the answers arrive as your next message.`,
+        input: z.strictObject({ questions: TeamQuestionsInputSchema }),
+        execute: (input, context) => call(context, (operations, actor) => operations.askUser(actor, input.questions),
+          () => ({ shown: true, guidance: "The questions are shown to the user. End your turn now; the answers arrive as your next message." }),
+          async code => ASK_GUIDANCE[code] ? { guidance: ASK_GUIDANCE[code] } : {}),
+      })] : []),
     ];
   }
   const tools: AgentToolDefinition[] = [
@@ -229,9 +243,11 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
       if (request.purpose === "history" || !request.metadata["atrium.team.session"]) return;
       try {
         const { store } = await resolveOperations(context);
-        const actor = scopedActor((await store.list()).teams, request.agentId, request.workspaceId, request.metadata);
+        const { teams } = await store.list();
+        const actor = scopedActor(teams, request.agentId, request.workspaceId, request.metadata);
         if (!actor) return;
-        const tools = scopedTools(actor, resolveOperations);
+        const team = teams.find(candidate => candidate.id === actor.teamId);
+        const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
         return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))] };
       } catch {
         // Local storage/host problems must never introduce an unscoped tool or block ordinary agents.

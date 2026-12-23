@@ -18,6 +18,16 @@ export const teamAiSettings = defineSettings({
   }),
 });
 
+/** Whether a new team's planner may ask questions first: the last choice made on this device. */
+export const teamPlannerSettings = defineSettings({
+  id: "team-planner-preferences",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    askFirst: z.boolean().default(true),
+  }),
+});
+
 /** The team map's view on this device: "auto" (compact for big teams) until the user picks one. */
 export const teamMapSettings = defineSettings({
   id: "team-map-preferences",

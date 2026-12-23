@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { listTeams, teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
 import type { TeamRecord } from "../../shared/team/model";
 import { mergeTeamRecords } from "./form";
+import { usePlanningFeed, withPlanning } from "./planning-feed";
 
+const NO_RECORDS: readonly TeamRecord[] = [];
 type RecordState = { hostId: string; status: "loading" | "ready" | "error"; records: TeamRecord[] };
 
 /** Mount only in a component whose host is known to match the RPC route. Both the fetched list
@@ -78,5 +80,8 @@ export function useTeamRecords(hostId: string) {
     generation.removed.add(id);
     setState(previous => ({ ...previous, records: previous.records.filter(team => team.id !== id) }));
   }, [generation, current]);
-  return { hostId, status, records: state.hostId === hostId ? state.records : [], stream: stream.status, refresh, applyRecord, removeRecord };
+  const planning = usePlanningFeed(hostId);
+  const own = state.hostId === hostId ? state.records : NO_RECORDS;
+  const records = useMemo(() => withPlanning(own, planning), [own, planning.status, planning.teams]);
+  return { hostId, status, records, planning: planning.status, stream: stream.status, refresh, applyRecord, removeRecord };
 }

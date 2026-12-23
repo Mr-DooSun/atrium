@@ -14,10 +14,14 @@ export function isTeamGenerating(team: TeamRecord): boolean {
   return state === "proposalStarting" || state === "proposalAnalyzing";
 }
 
+/** The planner's stored questions wait for the user; no session is blocked meanwhile. */
+export const plannerAsks = (team: TeamRecord): boolean => proposalState(team) === "proposalQuestions";
+
 export function teamStatusLabel(team: TeamRecord): (typeof TEAM_STATUS)[TeamStatus] | "statusGenerating" | "statusWorking" | "statusAwaitingReply" | "statusStartFailed" {
   const activity = completionActivity(team);
   if (activity) return activity === "running" ? "statusWorking" : "statusAwaitingReply";
   if (teamStartFailed(team)) return "statusStartFailed";
+  if (plannerAsks(team)) return "statusAwaitingReply";
   return isTeamGenerating(team) ? "statusGenerating" : TEAM_STATUS[team.status];
 }
 export const TEAM_SESSION_STATUS = {
@@ -62,6 +66,7 @@ const CREATION_STATUS = {
   reply: { label: "statusAwaitingReply", activity: "reply" },
   approval: { label: "statusAwaitingApproval", activity: "approval" },
   failed: { label: "sessionCreationFailed", activity: "error" },
+  checking: { label: "proposalChecking", activity: null },
   missingProposal: { label: "proposalMissing", activity: null },
 } as const;
 
@@ -78,7 +83,9 @@ export function teamCreationStatus(team: TeamRecord): TeamCreationStatus | null 
   switch (proposalState(team)) {
     case "proposalStarting":
     case "proposalAnalyzing": return CREATION_STATUS.planning;
-    case "proposalBlocked": return CREATION_STATUS.reply;
+    case "proposalBlocked":
+    case "proposalQuestions": return CREATION_STATUS.reply;
+    case "proposalChecking": return CREATION_STATUS.checking;
     case "proposalReady": return CREATION_STATUS.approval;
     case "proposalFailed": return CREATION_STATUS.failed;
     case "proposalMissing": return CREATION_STATUS.missingProposal;
@@ -125,7 +132,8 @@ export function sidebarTeamCounts(records: readonly TeamRecord[], hostId: string
     if (team.hostId !== hostId || ["closed", "cancelled"].includes(team.status)) continue;
     const activity = teamActivity(team);
     if (activity === "working" || activity === "generating") counts.working++;
-    if (activity === "approval") counts.waiting++;
+    // A draft waits for its go-ahead, or for answers to its planner's questions.
+    if (activity === "approval" || plannerAsks(team)) counts.waiting++;
     if (activity === "error") counts.failures++;
     if (activity === "done") counts.done++;
     counts.waiting += [team.planner, team.leader, ...team.members].filter(session => session?.status === "blocked").length;
@@ -158,7 +166,7 @@ export function teamAttention(records: readonly TeamRecord[], hostId: string) {
       }
       continue;
     }
-    if (proposalState(team) === "proposalReady") {
+    if (proposalState(team) === "proposalReady" || plannerAsks(team)) {
       approvals++;
       if (team.planner?.agentId) representedFinishes.add(team.planner.agentId);
     }

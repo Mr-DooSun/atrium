@@ -4,6 +4,7 @@ import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
 import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
+import { usePlanningFeed, withPlanning } from "./planning-feed";
 import { teamMemberFailures, teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
 import { ROW, TITLE_LINE, type Palette } from "../look";
 import { providerMark } from "../provider-icons";
@@ -20,18 +21,21 @@ export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange
 
 function Stream({ hostId, onChange, retry }: { hostId: string; onChange(teams: readonly TeamRecord[]): void; retry(): void }) {
   const [failed, setFailed] = useState(false);
+  const [teams, setTeams] = useState<readonly TeamRecord[] | null>(null);
+  const planning = usePlanningFeed(hostId);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const receive = useCallback((event: TeamListResult) => {
     if (!alive.current) return;
     if (event.status === "ready" && event.collection.hostId === hostId) {
       setFailed(false);
-      onChange(event.collection.teams);
+      setTeams(event.collection.teams);
     } else {
       setFailed(true);
       // Keep the last valid roster until the retry returns an authoritative snapshot.
     }
-  }, [hostId, onChange]);
+  }, [hostId]);
+  useEffect(() => { if (teams) onChange(withPlanning(teams, planning)); }, [teams, planning.status, planning.teams, onChange]);
   const live = useSubscription(teamSnapshots, { hostId }, receive);
   const lost = failed || live.status === "error" || live.status === "closed";
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { TeamRecordSchema, type TeamComposition, type TeamRecord, type TeamOrigin, type TeamStatus } from "./model";
+import { plannerQuestionsOff, type TeamPlanning } from "./planning";
 
 const transitions: Readonly<Record<TeamStatus, readonly TeamStatus[]>> = {
   draft: ["starting", "cancelled"],
@@ -41,6 +42,7 @@ export function createTeamDraft(input: {
   projectId: string;
   workspaceId: string | null;
   origin?: TeamOrigin;
+  planning?: TeamPlanning;
   composition: TeamComposition;
   createdAt: string;
 }): TeamRecord {
@@ -70,6 +72,8 @@ export function cloneTeamDraft(
     hostId: source.hostId,
     projectId: target.projectId,
     workspaceId: null,
+    // The choice is configuration; the questions and answers belonged to the source's planner.
+    ...(plannerQuestionsOff(source.planning) ? { planning: { questions: "off" as const } } : {}),
     composition: { ...source.composition, name: target.name ?? source.composition.name },
     createdAt: target.createdAt,
   });
