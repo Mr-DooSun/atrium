@@ -118,7 +118,7 @@ function fake(actualHost = hostId) {
             projectKind: options.source.projectId === "directory-A" ? "directory" : "git",
             metadata: options.metadata, ...createdWorkspaceFields,
           }));
-        } else workspaces.set(options.workspaceId, workspace({
+        } else if (options.source.kind === "worktree") workspaces.set(options.workspaceId, workspace({
           id: options.workspaceId, workspaceDirectory: options.metadata?.["atrium.team.workspace"] ? "/test/teams/" + options.source.worktreeSlug : "/test/other-tree", metadata: options.metadata,
           projectId: options.source.projectId, workspaceKind: "worktree",
           worktreeSlug: options.source.worktreeSlug?.replaceAll("_", "-"),

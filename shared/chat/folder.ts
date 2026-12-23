@@ -13,3 +13,14 @@ export function isChatFolder(rootPath: string | null | undefined, ownChatDir: st
   const name = trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1);
   return name === CHAT_DIR_NAME;
 }
+
+/**
+ * True for a workspace General lists: one that belongs to no project (Paseo's own "No project"
+ * workspaces, which Paseo keeps in managed folders under its home), or one in a chat folder.
+ */
+export function isGeneralWorkspace(
+  workspace: { readonly projectId: string | null; readonly projectRootPath: string | null },
+  ownChatDir: string | null,
+): boolean {
+  return workspace.projectId === null || isChatFolder(workspace.projectRootPath, ownChatDir);
+}

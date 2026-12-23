@@ -8,6 +8,16 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- General now starts a new chat as a Paseo workspace with no project, the same kind Paseo's own No project button makes, and lists Paseo's No project chats with its own. An empty workspace with no project that was never prompted is opened again rather than made anew. Chats in `~/.paseo-chat` keep showing in General, and a host too old for workspaces with no project still opens that folder.
+
+### Fixed
+
+- The sidebar no longer fails when a host has a workspace with no project (Paseo 0.22 and later). Those workspaces stay out of the project tree and show in General.
+- A workspace that is idle but waiting on background work or other agents (Paseo's new waiting state) shows as running, and is not offered for archiving.
+- While another host is disconnected, its card keeps only its header and a status line until it reconnects; its projects and workspaces, which cannot be used meanwhile, are hidden.
+
 ## [0.45.0] - 2026-12-22
 
 ### Added
