@@ -27,16 +27,35 @@ export function watchedAgents(team: TeamRecord): string[] {
     .map(session => session!.agentId!);
 }
 
-/** A finished turn's ID and the assistant's text in it, or null while one runs or the page is unusable. */
-export async function lastTurn(paseo: Paseo, agentId: string): Promise<{ turnId: string; reply: string } | null> {
-  const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true, projection: "canonical" });
-  if (page.agentId !== agentId || page.error || page.gap || page.staleCursor) return null;
-  const turnId = page.entries.at(-1)?.turnId;
-  if (!turnId) return null;
-  const reply = page.entries
+type Turn = { turnId: string; reply: string };
+const MAX_TURN_PAGES = 6;
+
+function turnOf(entries: readonly { turnId?: string | null; item: { type: string } }[], turnId: string): Turn {
+  const reply = entries
     .filter(entry => entry.turnId === turnId && entry.item.type === "assistant_message")
     .map(entry => (entry.item as { text?: string }).text ?? "").join("\n");
   return { turnId, reply };
+}
+
+/**
+ * The turns after `since`, oldest first, paging back one whole turn at a time (bounded). Without
+ * `since` (first sight of this session) only the latest turn. Null when a page is unusable.
+ */
+export async function turnsSince(paseo: Paseo, agentId: string, since: string | undefined): Promise<Turn[] | null> {
+  const timeline = paseo.agents.ref(agentId).timeline;
+  const found: Turn[] = [];
+  let page = await timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true, projection: "canonical" });
+  for (let pages = 1; ; pages++) {
+    if (page.agentId !== agentId || page.error || page.gap || page.staleCursor) return null;
+    const ids = [...new Set(page.entries.map(entry => entry.turnId).filter((id): id is string => !!id))].reverse();
+    for (const id of ids) {
+      if (id === since) return found.reverse();
+      found.push(turnOf(page.entries, id));
+      if (since === undefined) return found;
+    }
+    if (pages >= MAX_TURN_PAGES || !page.hasOlder || !page.startCursor) return found.reverse();
+    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: 1, wholeTurns: true, projection: "canonical" });
+  }
 }
 
 const settled = (agent: AgentSnapshot) => !agent.activeTurn && agent.status !== "running" && agent.status !== "initializing";
@@ -55,19 +74,27 @@ export function createRemoteTeamWatcher(deps: RemoteWatchDependencies) {
     const state = `${agent.status}:${agent.activeTurn ? "turn" : ""}:${agent.pendingPermissions?.length ?? 0}:${agent.archivedAt ?? ""}`;
     const changed = seen.get(agentId) !== state;
     seen.set(agentId, state);
-    if (settled(agent) && !agent.archivedAt) {
-      const turn = await lastTurn(paseo, agentId);
-      if (turn && turns.get(agentId) !== turn.turnId) {
-        turns.set(agentId, turn.turnId);
+    let handled = false;
+    if (!agent.archivedAt) {
+      const found = await turnsSince(paseo, agentId, turns.get(agentId));
+      // Re-read after the timeline: a turn that started in between is still being written, so
+      // the latest turn counts as finished only while the session is still settled.
+      const after = found?.length ? (await paseo.agents.ref(agentId).refresh())?.agent : null;
+      const finished = !found?.length || !after ? [] : settled(after) ? found : found.slice(0, -1);
+      for (const turn of finished) {
+        if (lifetime.signal.aborted) return;
         const message = await deps.changed(hostId, agent, turn.turnId, turn.reply, lifetime.signal);
-        if (message && !lifetime.signal.aborted) {
+        if (message) {
           const messageId = CALL_RESULTS_PREFIX + createHash("sha256").update(agentId + "\0" + turn.turnId).digest("hex").slice(0, 32);
           await paseo.agents.ref(agentId).send(message, { messageId, activeTurnBehavior: "queue" });
         }
-        return;
+        // Only now: a failure above leaves the turn for the next poll (the results message ID is
+        // fixed per turn, and each tool input carries its own request or message ID).
+        turns.set(agentId, turn.turnId);
+        handled = true;
       }
     }
-    if (changed) await deps.changed(hostId, agent, null, null, lifetime.signal);
+    if (changed && !handled) await deps.changed(hostId, agent, null, null, lifetime.signal);
   }
 
   async function tick(hostId: string) {

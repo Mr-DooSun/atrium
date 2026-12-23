@@ -20,13 +20,18 @@ type HostConnector = Pick<Paseo, "hosts">;
 
 const remotes = new Map<string, Promise<Paseo>>();
 
-async function connect(local: HostConnector, hostId: string): Promise<Paseo> {
+/** The host must still be a host of this daemon, enabled and online, every time it is used: the
+ * user can disable or remove it in Paseo while a connection to it is cached. */
+async function checkRegistered(local: HostConnector, hostId: string): Promise<void> {
   let directory: Awaited<ReturnType<Paseo["hosts"]["list"]>>;
   try { directory = await local.hosts.list(); }
   catch { throw new TeamStoreError("host-mismatch"); }
   const entry = (Array.isArray(directory?.hosts) ? directory.hosts : []).find(host => host.serverId === hostId);
   if (!entry || !entry.enabled) throw new TeamStoreError("host-mismatch");
   if (entry.status !== "online") throw new TeamStoreError("host-unavailable");
+}
+
+async function connect(local: HostConnector, hostId: string): Promise<Paseo> {
   let api: Paseo;
   try { api = await local.hosts.client(hostId); }
   catch { throw new TeamStoreError("host-unavailable"); }
@@ -38,7 +43,9 @@ async function connect(local: HostConnector, hostId: string): Promise<Paseo> {
 }
 
 /** A connection is kept for the process (Paseo owns its lifetime) and dropped if opening failed. */
-function remoteApi(local: HostConnector, hostId: string): Promise<Paseo> {
+async function remoteApi(local: HostConnector, hostId: string): Promise<Paseo> {
+  try { await checkRegistered(local, hostId); }
+  catch (error) { remotes.delete(hostId); throw error; }
   let pending = remotes.get(hostId);
   if (!pending) {
     pending = connect(local, hostId);

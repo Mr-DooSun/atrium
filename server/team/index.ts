@@ -435,7 +435,9 @@ export function registerTeam(pluginServer: PluginServerContext) {
   });
   server.handle(auditArchive, async ({ hostId }, local) => {
     try {
+      // The audit inspects loose worktrees' files and Git, which another host's are not.
       const { host, ctx: context } = await onHost(local, hostId);
+      if (host.remote) throw new TeamStoreError("host-mismatch");
       const store = storeFor(host.hostId);
       return { status: "ready" as const, ...await auditArchiveState(context.paseo, (await store.list()).teams) };
     } catch (error) { return failure(error); }

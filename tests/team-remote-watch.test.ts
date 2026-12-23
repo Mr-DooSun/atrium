@@ -79,3 +79,43 @@ test("a session that cannot be read does not stop the others", async () => {
   assert.deepEqual(seen, ["good"]);
   watcher.stop();
 });
+
+test("every finished turn since the last handled one runs, oldest first; a failed send is retried", async () => {
+  const pages = new Map<string, { turnId: string; reply: string }[]>();
+  const sent: string[] = [];
+  let failSend = true;
+  const agent = { id: "lead", status: "idle", activeTurn: null, pendingPermissions: [], archivedAt: null, workspaceId: "w", metadata: {} };
+  const page = (turns: { turnId: string; reply: string }[], index: number) => ({
+    agentId: "lead", hasOlder: index > 0, startCursor: index > 0 ? String(index) : null,
+    entries: [{ turnId: turns[index].turnId, item: { type: "assistant_message", text: turns[index].reply } }],
+  });
+  const paseo = { agents: { ref: () => ({
+    refresh: async () => ({ agent }),
+    timeline: { refetch: async (options: { direction: string; cursor?: string }) => {
+      const turns = pages.get("lead")!;
+      return page(turns, options.direction === "tail" ? turns.length - 1 : Number(options.cursor) - 1);
+    } },
+    send: async (text: string) => { if (failSend) throw new Error("offline"); sent.push(text); },
+  }) } };
+  const ran: string[] = [];
+  const watcher = createRemoteTeamWatcher({
+    teams: async () => [team("active", ["lead"])],
+    paseo: async () => paseo as never,
+    changed: async (_host, _agent, turnId) => { if (turnId) ran.push(turnId); return turnId ? "results " + turnId : null; },
+  });
+  pages.set("lead", [{ turnId: "t1", reply: "" }]);
+  await watcher.tick("B");
+  assert.deepEqual(ran, ["t1"]);
+  assert.deepEqual(sent, []);
+  // The send failed, so t1 is not marked: it runs again, and now its results go out.
+  failSend = false;
+  await watcher.tick("B");
+  assert.deepEqual(ran, ["t1", "t1"]);
+  assert.deepEqual(sent, ["results t1"]);
+  // Two turns finished between polls: both run, in order.
+  pages.set("lead", [{ turnId: "t1", reply: "" }, { turnId: "t2", reply: "" }, { turnId: "t3", reply: "" }]);
+  await watcher.tick("B");
+  assert.deepEqual(ran.slice(2), ["t2", "t3"]);
+  assert.deepEqual(sent.slice(1), ["results t2", "results t3"]);
+  watcher.stop();
+});

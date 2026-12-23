@@ -26,30 +26,51 @@ export function teamCallGuide(tools: readonly AgentToolDefinition[]): string {
   return [
     "[Atrium team tools on this host]",
     "This session runs on a host without Atrium, so the team tools named in these instructions are not in your tool list. " +
-      `Call one by writing a block in your reply, exactly like ${CALL_OPEN}{"tool":"team_roster","input":{}}${CALL_CLOSE} ` +
-      `with one JSON object per block and at most ${MAX_CALLS_PER_TURN} blocks per turn. ` +
+      `Call one by writing a block on its own line in your reply, exactly like ${CALL_OPEN}{"tool":"team_roster","input":{}}${CALL_CLOSE} ` +
+      `with one plain JSON object per block (no code fence) and at most ${MAX_CALLS_PER_TURN} blocks per turn. ` +
       "Atrium runs them in order after your turn ends and sends the results as your next message, so write your calls, then end your turn and wait for the results before relying on them. " +
       "Write these blocks only to call a team tool, never in examples or quotes. Other tools you have work as usual. " +
-      "File paths of goal images in these instructions are on another computer and cannot be opened here; the images themselves are attached to your first message.",
+      "File paths of goal images in these instructions are on another computer and cannot be opened here; when the images were sent, they are attached to your first message.",
     "Team tools (name, description, input JSON schema):",
     ...tools.map(tool => `- ${tool.name}: ${tool.description}\n  input: ${schemaText(tool)}`),
   ].join("\n");
 }
 
 /** The calls in a reply, in order. Text outside the blocks is ignored. */
+/** Where code fences are open, so a block shown inside one is never run. */
+function fencedRanges(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  const fence = /^[ \t]*```.*$/gm;
+  let open: number | null = null;
+  for (let match = fence.exec(text); match; match = fence.exec(text)) {
+    if (open === null) open = match.index;
+    else { ranges.push([open, match.index + match[0].length]); open = null; }
+  }
+  if (open !== null) ranges.push([open, text.length]);
+  return ranges;
+}
+
+/** A call opens its own line (after optional spaces), outside code fences: a block quoted inside
+ * a sentence, a "> " quote or a fenced example is text, not a call. */
+function isCallStart(text: string, index: number, fences: readonly [number, number][]): boolean {
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+  if (text.slice(lineStart, index).trim() !== "") return false;
+  return !fences.some(([from, to]) => index > from && index < to);
+}
+
 export function extractTeamCalls(text: string): TeamCall[] {
   const calls: TeamCall[] = [];
+  const fences = fencedRanges(text);
   let from = 0;
   for (;;) {
     const start = text.indexOf(CALL_OPEN, from);
     if (start < 0) break;
+    if (!isCallStart(text, start, fences)) { from = start + CALL_OPEN.length; continue; }
     const end = text.indexOf(CALL_CLOSE, start + CALL_OPEN.length);
     if (end < 0) { calls.push({ error: "unclosed-block" }); break; }
     from = end + CALL_CLOSE.length;
     if (calls.length >= MAX_CALLS_PER_TURN) { calls.push({ error: "too-many-calls" }); break; }
-    const body = text.slice(start + CALL_OPEN.length, end).trim()
-      // Models often fence JSON; accept ```json … ``` around the object.
-      .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const body = text.slice(start + CALL_OPEN.length, end).trim();
     if (body.length > MAX_CALL_BYTES) { calls.push({ error: "call-too-large" }); continue; }
     let parsed: unknown;
     try { parsed = JSON.parse(body); }

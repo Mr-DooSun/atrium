@@ -6,9 +6,9 @@ import { CALL_CLOSE, CALL_OPEN, MAX_CALLS_PER_TURN, extractTeamCalls, formatTeam
 
 const block = (body: string) => CALL_OPEN + body + CALL_CLOSE;
 
-test("calls are read in order, fenced JSON accepted, text outside blocks ignored", () => {
-  const text = "I will ask.\n" + block('{"tool":"team_roster","input":{}}') + "\nthen\n" +
-    block('```json\n{"tool":"team_message","input":{"sessionId":"s1","message":"hi","messageId":"m1"}}\n```');
+test("calls are read in order from their own lines, text outside blocks ignored", () => {
+  const text = "I will ask.\n" + block('{"tool":"team_roster","input":{}}') + "\nthen\n  " +
+    block('{"tool":"team_message","input":{"sessionId":"s1","message":"hi","messageId":"m1"}}');
   assert.deepEqual(extractTeamCalls(text), [
     { tool: "team_roster", input: {} },
     { tool: "team_message", input: { sessionId: "s1", message: "hi", messageId: "m1" } },
@@ -21,7 +21,7 @@ test("broken, missing-input and excess calls are reported, never guessed", () =>
   assert.deepEqual(extractTeamCalls(block('{"input":{}}')), [{ error: "invalid-call" }]);
   assert.deepEqual(extractTeamCalls(block('{"tool":"team_roster"}')), [{ tool: "team_roster", input: {} }]);
   assert.deepEqual(extractTeamCalls(CALL_OPEN + '{"tool":"x"}'), [{ error: "unclosed-block" }]);
-  const many = extractTeamCalls(Array.from({ length: MAX_CALLS_PER_TURN + 2 }, () => block('{"tool":"t"}')).join(""));
+  const many = extractTeamCalls(Array.from({ length: MAX_CALLS_PER_TURN + 2 }, () => block('{"tool":"t"}')).join("\n"));
   assert.equal(many.length, MAX_CALLS_PER_TURN + 1);
   assert.deepEqual(many.at(-1), { error: "too-many-calls" });
 });
@@ -57,6 +57,15 @@ test("the guide names every tool with its input schema and the block syntax", ()
   const guide = teamCallGuide([defineAgentTool({ name: "team_roster", description: "Read the roster.", input: z.strictObject({}), execute: () => ({}) })]);
   assert.ok(guide.includes(CALL_OPEN) && guide.includes(CALL_CLOSE));
   assert.match(guide, /- team_roster: Read the roster\.\n {2}input: \{/);
-  // The guide's own example is a user-visible prompt, not an assistant reply, so it is never run.
-  assert.equal(extractTeamCalls(guide).length, 1);
+  // The guide's example sits inside a sentence, so even quoted back it is not a call.
+  assert.equal(extractTeamCalls(guide).length, 0);
+});
+
+test("a block inside a sentence, a quote or a code fence is not a call", () => {
+  const call = block('{"tool":"team_roster","input":{}}');
+  assert.deepEqual(extractTeamCalls("The member wrote " + call + " earlier."), []);
+  assert.deepEqual(extractTeamCalls("> " + call), []);
+  assert.deepEqual(extractTeamCalls("Example:\n```\n" + call + "\n```\n"), []);
+  assert.deepEqual(extractTeamCalls("```\nopen fence\n" + call), []);
+  assert.equal(extractTeamCalls("```\nx\n```\n" + call).length, 1);
 });

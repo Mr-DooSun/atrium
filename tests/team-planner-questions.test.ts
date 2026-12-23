@@ -402,7 +402,7 @@ test("a remote planner's calls in its reply run as that planner; another agent's
   const resolve = async () => f.open();
   const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: f.plannerId, kind: "planner" } };
   const agent = { id: f.actor.agentId, workspaceId: team.planner!.workspaceId, metadata };
-  const reply = "Reading first.\n" + CALL_OPEN + JSON.stringify({ tool: "team_roster", input: {} }) + CALL_CLOSE +
+  const reply = "Reading first.\n" + CALL_OPEN + JSON.stringify({ tool: "team_roster", input: {} }) + CALL_CLOSE + "\n" +
     CALL_OPEN + JSON.stringify({ tool: "team_report_completion", input: { report: "x" } }) + CALL_CLOSE;
   const message = await remoteSessionChanged(agent, {} as never, resolve as never, "turn-1", reply, new AbortController().signal);
   assert.ok(message);
