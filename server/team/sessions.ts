@@ -1,11 +1,12 @@
 import { isModeUnselected } from "../../shared/team/ai-compat";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { deleteIdSchema } from "../../shared/delete-rpc";
 import { AiSelectionSchema, TeamIdSchema, type AiSelection, type TeamSessionStatus } from "../../shared/team/model";
 import { agentFamily, hasLocalParentHost } from "../../shared/agent-family";
 import { run, failure } from "../core/exec";
+import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import { ownHostId } from "../core/host-id";
 import { paseoHomeArgs, resolvePaseoCommand } from "../core/paseo-bin";
 
@@ -337,11 +338,20 @@ export function teamSessionStatus(agent: Pick<AgentSnapshot, "status" | "archive
   return "idle";
 }
 
+/** A host without Atrium that this plugin drives through its daemon connection. Its sessions get no
+ * plugin tools or hooks, its files and Git are out of reach, and Paseo offers no stop command
+ * there, so the adapter works in the project folder and appends how to call the team tools. */
+export interface RemoteSessions {
+  /** Appended to a session's launch prompt: the team tools it may call and how. */
+  guide(kind: TeamSessionKind): string;
+}
+
 interface AdapterDependencies {
   getOwnHostId: typeof ownHostId;
   resolveCommand: typeof resolvePaseoCommand;
   homeArgs: typeof paseoHomeArgs;
   runCommand: typeof run;
+  remote: RemoteSessions | null;
 }
 
 const defaultDependencies: AdapterDependencies = {
@@ -349,7 +359,11 @@ const defaultDependencies: AdapterDependencies = {
   resolveCommand: resolvePaseoCommand,
   homeArgs: paseoHomeArgs,
   runCommand: run,
+  remote: null,
 };
+
+/** What an interrupted remote session reads instead of Paseo's stop command. */
+export const REMOTE_STOP_MESSAGE = "[Atrium team] The user paused this team. Stop working now: do not run more commands or start new work, and end your turn with a one-line note of where you stopped.";
 
 /**
  * Exact-ID access to sessions created through persisted team reservations. The store/controller
@@ -358,6 +372,12 @@ const defaultDependencies: AdapterDependencies = {
  */
 export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides: Partial<AdapterDependencies> = {}) {
   const deps = { ...defaultDependencies, ...overrides };
+  /** A deferred launch prompt is sent later as a message; it carries the guide the same way. */
+  function withGuide(text: string, kind: TeamSessionKind): string {
+    if (!deps.remote || !splitTeamLaunchPrompt(text)) return text;
+    return text + "\n\n" + deps.remote.guide(kind);
+  }
+
   async function guardHost() {
     exactId(hostId);
     if (await deps.getOwnHostId(paseo) !== hostId) refuse("other-host");
@@ -459,7 +479,9 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       return id;
     }
     if (target.existingWorkspaceId !== undefined) refuse("workspace-unavailable");
-    const baseRef = project.projectKind === "git" ? await readCommittedHead(project.projectRootPath) : null;
+    // A remote host's Git is out of reach, so its team works in the project folder, as for a
+    // folder that is not a Git repository.
+    const baseRef = project.projectKind === "git" && !deps.remote ? await readCommittedHead(project.projectRootPath) : null;
     const branch = baseRef ? await chooseTeamBranch(project.projectRootPath, target.teamId, target.title) : "";
     const expected = baseRef
       ? { version: 2 as const, ...identity, mode: "worktree" as const, branch, baseRef }
@@ -557,6 +579,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     } else if (target.parentAgentId) refuse("invalid-parent");
     const { config, resolvedModelId } = await selectConfig(target.ai, workspace.workspaceDirectory!);
     const id = plannedAgentId(hostId, target.teamId, target.sessionId);
+    // The first prompt is always the launch prompt (the planner's is unmarked).
+    const prompt = target.prompt === undefined ? undefined : deps.remote ? target.prompt + "\n\n" + deps.remote.guide(target.kind) : target.prompt;
     const operationKey = "atrium-team-session-" + hash(hostId, target.teamId, "session", target.sessionId);
     const created = await sdk(() => handle.agents.create({
       agentId: id,
@@ -564,7 +588,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       config,
       title: target.title,
       ...(target.parentAgentId ? { parent: target.parentAgentId } : {}),
-      ...(target.prompt === undefined ? {} : { prompt: target.prompt, clientMessageId: id }),
+      ...(prompt === undefined ? {} : { prompt, clientMessageId: id }),
       ...(target.images?.length ? { images: target.images } : {}),
       labels: {
         [teamLabelKey]: target.teamId,
@@ -592,6 +616,8 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
   async function createWorktree(target: TeamWorktreeCreate): Promise<TeamWorktreeObservation> {
     const existing = await reconcileWorktree(target);
     if (existing) return existing;
+    // Cleanup could not check a remote worktree's Git state, so a remote team makes none.
+    if (deps.remote) refuse("workspace-unavailable");
     const { workspace } = await openWorkspace(target.sourceWorkspaceId, target.projectId);
     if (workspace.projectKind !== "git") refuse("workspace-unavailable");
     if (target.callerAgentId) await readParent(target.callerAgentId, target);
@@ -649,7 +675,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     }
     // Any failure from here on is uncertain: the daemon can report an error after the provider took
     // the message (it answers a retry with agent_request_outcome_unknown), or the reply can be lost.
-    await sdk(() => found.handle.send(message, {
+    await sdk(() => found.handle.send(withGuide(message, target.kind), {
       messageId: options.messageId,
       ...(options.sourceAgentId ? { sourceAgentId: options.sourceAgentId, sourceAgentServerId: hostId } : {}),
       activeTurnBehavior: "steer",
@@ -660,6 +686,12 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     const found = await requireSession(target);
     if (found.observation.status === "archived" || found.observation.status === "idle") return found.observation;
     const id = found.observation.agentId;
+    if (deps.remote) {
+      // No stop command reaches another host; interrupting the turn with a stop request is the
+      // closest. The session ends that turn itself.
+      await sdk(() => found.handle.send(REMOTE_STOP_MESSAGE, { messageId: "atrium-team-stop-" + randomUUID(), activeTurnBehavior: "interrupt" }));
+      return (await requireSession(target)).observation;
+    }
     const home = deps.homeArgs();
     if (!home.length) refuse("cli-failed");
     const command = await deps.resolveCommand();

@@ -20,23 +20,47 @@ export function isForeignRegistry(value: unknown): value is ForeignRegistry {
 export function layerRegistries(own: Registry, findRelease: () => ForeignRegistry | null) {
   // A host this build has a source for, even one that is loading or failing, stays on this build.
   const absent = (status: TeamHost["status"]) => status === "unavailable" || status === "not-installed";
-  const mine = (hostId: string) => !absent(own.snapshot(hostId, "", true).status);
+  // A host this build runs only on another host's behalf (it has no Atrium of this build) goes to
+  // the release installation when that host has one of its own.
+  const releaseOwns = (hostId: string) => {
+    const other = findRelease()?.snapshot(hostId, "", true);
+    return !!other && !absent(other.status) && !other.managedBy;
+  };
+  const mine = (hostId: string) => {
+    const base = own.snapshot(hostId, "", true);
+    return !absent(base.status) && !(base.managedBy && releaseOwns(hostId));
+  };
   const release = (hostId: string) => mine(hostId) ? null : findRelease();
   let known: ForeignRegistry | null = null;
   let releaseRead = 0;
 
   return {
     route(hostId: string): TeamRoute | null {
-      return own.route(hostId) ?? release(hostId)?.route(hostId) ?? null;
+      return (mine(hostId) ? own.route(hostId) : null) ?? release(hostId)?.route(hostId) ?? null;
     },
     readyRoute(hostId: string): TeamRoute | null {
-      return own.readyRoute(hostId) ?? release(hostId)?.readyRoute(hostId) ?? null;
+      return (mine(hostId) ? own.readyRoute(hostId) : null) ?? release(hostId)?.readyRoute(hostId) ?? null;
+    },
+    teamRoute(hostId: string): TeamRoute | null {
+      const other = release(hostId);
+      return (mine(hostId) ? own.teamRoute(hostId) : null) ??
+        (other ? "teamRoute" in other && typeof other.teamRoute === "function" ? (other.teamRoute as Registry["teamRoute"])(hostId) : other.route(hostId) : null);
+    },
+    readyTeamRoute(hostId: string): TeamRoute | null {
+      const other = release(hostId);
+      return (mine(hostId) ? own.readyTeamRoute(hostId) : null) ??
+        (other ? "readyTeamRoute" in other && typeof other.readyTeamRoute === "function" ? (other.readyTeamRoute as Registry["readyTeamRoute"])(hostId) : other.readyRoute(hostId) : null);
+    },
+    /** Only this build's own registry: its managing installation is the one rendering the screen. */
+    managedBy(hostId: string): string | null {
+      return mine(hostId) ? own.managedBy(hostId) : null;
     },
     snapshot(hostId: string, label: string, online: boolean): TeamHost & { release?: true } {
       const base = own.snapshot(hostId, label, online);
-      if (!absent(base.status)) return base;
+      if (!absent(base.status) && !base.managedBy) return base;
       const other = findRelease()?.snapshot(hostId, label, online);
-      return other && !absent(other.status) ? { ...other, release: true } : base;
+      if (other && !absent(other.status) && !(base.managedBy && other.managedBy)) return { ...other, release: true };
+      return base;
     },
     setOnline(ids: ReadonlySet<string>) {
       own.setOnline(ids);

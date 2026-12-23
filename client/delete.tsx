@@ -14,7 +14,7 @@ import { PROJECT_ORDER_KEY } from "./project-order";
 import { refreshSidebarDirectory } from "./sidebar-directory";
 import { sidebarText } from "./sidebar-strings";
 import { useOwnHost } from "./own-host";
-import { getReadyTeamRoute } from "./team/host-routes";
+import { getReadyAtriumRoute } from "./team/host-routes";
 
 export interface DeleteState extends ArchiveState {
   error: string | null;
@@ -64,7 +64,7 @@ export function useDelete(
     try {
       // Delete runs on the Atrium of the target's host. Another host's goes through its own
       // verified installation; without one the server answers other-host and the dialog says so.
-      const route = target.hostId !== ownHost ? getReadyTeamRoute(target.hostId) : null;
+      const route = target.hostId !== ownHost ? getReadyAtriumRoute(target.hostId) : null;
       const result =
         target.kind === "session"
           ? await (route ? route.deleteAgent : removeAgent)({ agentId: target.agentId, hostId: target.hostId })

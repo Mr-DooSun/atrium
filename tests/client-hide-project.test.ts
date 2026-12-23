@@ -55,7 +55,7 @@ describe("useHideProject and the hidden list", () => {
         "./sidebar-visibility": visibility,
         "./project-order": { PROJECT_ORDER_KEY: ORDER_KEY, hostSettingsKey: (host: string) => [...ORDER_KEY, "host", host] },
         "./own-host": { useOwnHost: () => ownHost },
-        "./team/host-routes": { getReadyTeamRoute: (host: string) => routes.get(host) ?? null },
+        "./team/host-routes": { getReadyAtriumRoute: (host: string) => routes.get(host) ?? null },
         "./project-tile": { ProjectTile: "ProjectTile" },
         "./archive": { ArchiveModal: "ArchiveModal" },
         "./look": { ROW: { minHeight: 1, paddingVertical: 1 } },

@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Agent teams can run on a host without Atrium. Register that host on the daemon whose Atrium draws your sidebar (`paseo host add`), and that Atrium keeps the team's records and drives its sessions there through the daemon's host connection. Those sessions call the team tools by writing tagged JSON in their replies; Atrium runs each call as that session, with the same checks as the plugin tools, and answers in its next message. Such a team works in the project folder (no team worktrees), and pausing interrupts the running turn with a stop request.
+
 ## [0.47.0] - 2026-12-24
 
 ### Added

@@ -393,3 +393,23 @@ test("the projection touches records only and copies nothing it does not change"
   assert.equal(withoutPlanning(clean), clean);
   assert.equal(TeamRecordSchema.safeParse({}).success, false);
 });
+
+test("a remote planner's calls in its reply run as that planner; another agent's identity runs nothing", async t => {
+  const { remoteSessionChanged } = await import("../server/team/tools.ts");
+  const { CALL_OPEN, CALL_CLOSE } = await import("../server/team/remote-protocol.ts");
+  const f = await fixture(t);
+  const team = await f.read();
+  const resolve = async () => f.open();
+  const metadata = { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId: f.plannerId, kind: "planner" } };
+  const agent = { id: f.actor.agentId, workspaceId: team.planner!.workspaceId, metadata };
+  const reply = "Reading first.\n" + CALL_OPEN + JSON.stringify({ tool: "team_roster", input: {} }) + CALL_CLOSE + "\n" +
+    CALL_OPEN + JSON.stringify({ tool: "team_report_completion", input: { report: "x" } }) + CALL_CLOSE;
+  const message = await remoteSessionChanged(agent, {} as never, resolve as never, "turn-1", reply, new AbortController().signal);
+  assert.ok(message);
+  assert.match(message, /1\. team_roster: \{"status":"saved","result":\{"teamId":"team"/);
+  // Lead-only tools are not offered to a planner.
+  assert.match(message, /2\. team_report_completion failed: .*unknown-tool/);
+
+  const impostor = { ...agent, id: "someone-else" };
+  assert.equal(await remoteSessionChanged(impostor, {} as never, resolve as never, "turn-2", reply, new AbortController().signal), null);
+});

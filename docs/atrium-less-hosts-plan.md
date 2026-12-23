@@ -113,3 +113,32 @@ SDK가 주는 것:
 2. 수명 훅 대신 구독.
 3. 나(라벨 규약)부터 — 맥북 프로가 목표.
 4. 가(http MCP)는 네트워크가 닿는 호스트가 생기면.
+
+## 2단계 구현 (2026-12-24)
+
+설계 초안의 나(라벨 규약)를 바꿔, **응답 안의 호출 블록**으로 구현했다. 라벨은 아무 에이전트나 쓸 수 있지만, 응답은 그 세션 자신의 타임라인이라 누가 쓴 호출인지가 확실하다.
+
+- 호스트 고르기(`server/team/team-host.ts`): RPC의 `hostId`가 자기 호스트가 아니면, 데몬에 연결된 호스트 목록에 있고 online인지 확인한 뒤 `hosts.client(B)`를 연다(프로세스 동안 재사용). 없으면 `host-mismatch`, 오프라인이면 `host-unavailable`.
+- 기록: A의 팀 저장소에 B의 hostId로 둔다(파일 형식 그대로, 새 필드 없음).
+- 어댑터(`sessions.ts`의 `remote` 의존성):
+  - 팀 워크스페이스는 프로젝트 폴더(버전 1)로 만든다. B의 git을 읽을 수 없어서다.
+  - worktree는 만들지 않는다.
+  - 멈춤은 CLI 대신 `interrupt` 메시지로 한다.
+  - 첫 프롬프트에 호출 안내를 붙인다.
+  - 목표 이미지는 매 실행에 첨부해 보낸다.
+- 정리(`cleanup.ts`): 원격용 의존성은 파일 · git 읽기를 모두 실패로 돌려(ENOENT 아님) "모름 → 남김"이 되게 한다. 쓸어 담기(`sweepWorkspaces`, `repairArchive`)는 원격에서 거부한다.
+- 팀 도구(`remote-protocol.ts`, `tools.ts`의 `remoteSessionChanged`):
+  - 세션이 `<atrium-team-call>{"tool":…,"input":…}</atrium-team-call>`을 응답에 쓰면, 턴이 끝난 뒤 A가 같은 scoped 도구로 실행한다. 한 턴에 8개까지다.
+  - 결과는 큐 메시지로 돌려보낸다. 메시지 ID는 턴마다 고정이다.
+- 수명 훅 대신(`remote-watch.ts`): 살아 있는 팀 세션을 4초마다 읽는다.
+  - 상태가 바뀌면 `refreshTeam`을 부른다.
+  - 새로 끝난 턴이 있으면 호출을 실행한 뒤 `refreshTeam`(턴 ID 포함)과 압축 재브리핑을 한다.
+  - 감시는 그 호스트의 첫 팀 작업 때 시작해 프로세스가 끝날 때까지 이어진다.
+- 확인:
+  - 단위 테스트: `tests/team-remote-*.test.ts`, `team-planner-questions`의 원격 호출 테스트.
+  - 두 격리 데몬 e2e: `scripts/experiments/remote-team-e2e.mjs`. 등록 전에는 거부되고, 등록 후 플래너가 응답 호출로 제안을 저장한다. 승인하면 B의 리드가 응답 호출로 완료를 보고한다.
+
+남은 한계:
+- A 데몬이 재시작한 뒤에는 앱이 한 번 열려야 감시가 다시 시작된다.
+- B 계정의 Claude 사용량은 플래너에게 보이지 않는다.
+- 멤버끼리 직접 보내는 메시지(B의 기본 `paseo` MCP)는 막을 수 없다.

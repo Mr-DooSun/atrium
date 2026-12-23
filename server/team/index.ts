@@ -18,18 +18,37 @@ import { planningEvent, withPlanningStripped } from "./planning";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
 import { completedTurnContainsMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
+import { hostContext, remoteCleanupOverrides, resolveTeamHost, type TeamHost } from "./team-host";
+import { createRemoteTeamWatcher } from "./remote-watch";
+import { remoteSessionChanged, remoteTeamGuide } from "./tools";
 import { archiveRecordedSessions, auditArchiveState } from "./archive-audit";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
-/** Resolve the serving daemon, never trust a caller-provided host or filesystem path. */
-export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
-  const hostId = await ownHostId(context?.paseo);
-  if (!hostId) throw new TeamStoreError("host-unavailable");
-  if (expectedHostId !== undefined && hostId !== expectedHostId) throw new TeamStoreError("host-mismatch");
+/** Records for a host live on this daemon's disk under that host's ID, a host without Atrium included. */
+function storeFor(hostId: string) {
   const home = process.env.PASEO_HOME;
   if (!home) throw new TeamStoreError("storage-unavailable");
   return createTeamStore(teamStorePath(home, hostId), hostId);
 }
+
+/** Resolve the serving daemon or a host it is connected to; never trust a caller-provided path. */
+export async function teamStoreFor(context: PluginHandlerContext, expectedHostId?: string) {
+  return storeFor((await resolveTeamHost(context, expectedHostId)).hostId);
+}
+
+/** The team host and a handler context whose `paseo` reaches it. */
+async function onHost(context: PluginHandlerContext, hostId: string) {
+  const host = await resolveTeamHost(context, hostId);
+  return { host, ctx: hostContext(context, host) };
+}
+
+/** Another host's files and Git cannot be read from here; cleanup keeps what it cannot check. */
+const cleanupOverrides = (host: TeamHost) => host.remote ? { overrides: remoteCleanupOverrides(host.hostId) } : {};
+
+// Hooks fire only for this daemon's agents; remote teams are polled instead. The poll for a host
+// starts with the first team operation for it and reuses that request's daemon connection.
+let remoteWatcher: ReturnType<typeof createRemoteTeamWatcher> | null = null;
+const remoteContexts = new Map<string, PluginHandlerContext>();
 
 /** A location must exist on the serving daemon and the selected workspace must belong to the exact project. */
 export async function validateTeamScope(context: PluginHandlerContext, projectId: string, workspaceId: string | null): Promise<void> {
@@ -90,10 +109,19 @@ function failure(error: unknown): { status: "error"; code: TeamRpcErrorCode } {
 }
 
 export async function teamOperationsFor(context: PluginHandlerContext, expectedHostId?: string, requireIdleArchive = false) {
-  const hostId = await ownHostId(context?.paseo);
-  if (!hostId) throw new TeamStoreError("host-unavailable");
-  const store = await teamStoreFor(context, expectedHostId);
-  const rawAdapter = createTeamSessionAdapter(context.paseo, hostId);
+  const host = await resolveTeamHost(context, expectedHostId);
+  const hostId = host.hostId;
+  const local = context;
+  context = hostContext(context, host);
+  const store = storeFor(hostId);
+  const rawAdapter = createTeamSessionAdapter(host.paseo, hostId, host.remote ? {
+    getOwnHostId: async () => hostId,
+    remote: { guide: kind => remoteTeamGuide(kind, () => teamOperationsFor(local, hostId)) },
+  } : {});
+  if (host.remote && remoteWatcher) {
+    remoteContexts.set(hostId, local);
+    remoteWatcher.watch(hostId);
+  }
   const adapter = requireIdleArchive ? { ...rawAdapter, archive: (target: Parameters<typeof rawAdapter.archive>[0]) => rawAdapter.archive(target, true) } : rawAdapter;
   return { store, operations: createTeamOperations({
     hostId, store, adapter,
@@ -104,10 +132,11 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       if (!workspace?.workspaceDirectory || workspace.id !== team.workspaceId || workspace.projectId !== team.projectId ||
           workspace.archivingAt || workspace.internal || workspace.background) throw new TeamSdkError("workspace-unavailable");
       const catalog = await readProviderCatalog(context.paseo, workspace.workspaceDirectory);
-      return attachProfileQuotas(catalog, await cachedProviderUsage());
+      // Usage figures are this daemon's own accounts; another host's quotas are unknown here.
+      return host.remote ? catalog : attachProfileQuotas(catalog, await cachedProviderUsage());
     },
     async finalizeClosure(teamId) {
-      const options = { store, adapter, paseo: context.paseo, hostId, teamId };
+      const options = { store, adapter, paseo: context.paseo, hostId, teamId, ...cleanupOverrides(host) };
       const team = await finalizeTeamClosure(options);
       if (team.status !== "closed") return team;
       // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
@@ -120,6 +149,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       return team;
     },
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
+    inlineGoalImages: host.remote,
     confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),
   }) };
 }
@@ -131,15 +161,33 @@ export function registerTeam(pluginServer: PluginServerContext) {
     catch (error) { return operationFailure(error); }
   }
   const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  const watcher = createRemoteTeamWatcher({
+    teams: async hostId => (await storeFor(hostId).list()).teams,
+    paseo: async hostId => {
+      const context = remoteContexts.get(hostId);
+      if (!context) throw new TeamStoreError("host-unavailable");
+      return (await resolveTeamHost(context, hostId)).paseo;
+    },
+    changed: async (hostId, agent, turnId, reply, signal) => {
+      const context = remoteContexts.get(hostId);
+      if (!context) return null;
+      const paseo = (await resolveTeamHost(context, hostId)).paseo;
+      const observed = { id: agent.id, workspaceId: agent.workspaceId ?? null, metadata: (agent.metadata ?? {}) as Record<string, unknown> };
+      return remoteSessionChanged(observed, paseo, () => teamOperationsFor(context, hostId), turnId, reply, signal);
+    },
+  });
+  remoteWatcher = watcher;
   /** Every session, those in a workspace with no project included. When the CLI that lists those
    * fails, the SDK's own list still plans for the sessions it knows; the others stay unavailable. */
-  async function everyAgent(context: PluginHandlerContext) {
+  async function everyAgent(context: PluginHandlerContext, remote = false) {
     const listed = await allAgents(context.paseo);
-    return withCliSessions(context.paseo, listed).catch(() => listed);
+    // The CLI lists this daemon's sessions; another host's come from its SDK list only.
+    return remote ? listed : withCliSessions(context.paseo, listed).catch(() => listed);
   }
-  async function archivePlan(context: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
-    const store = await teamStoreFor(context, input.hostId);
-    const [collection, agents, workspaces] = await Promise.all([store.list(), everyAgent(context), allWorkspaces(context.paseo)]);
+  async function archivePlan(local: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
+    const { host, ctx: context } = await onHost(local, input.hostId);
+    const store = storeFor(host.hostId);
+    const [collection, agents, workspaces] = await Promise.all([store.list(), everyAgent(context, host.remote), allWorkspaces(context.paseo)]);
     const plan = (from: typeof agents) => calculateTeamArchive(input, collection.teams, from, workspaces);
     // The first plan names every session the archive would touch, a whole team's included. Read
     // those and plan again; one that joined in between is unverified, so the plan says busy.
@@ -153,10 +201,11 @@ export function registerTeam(pluginServer: PluginServerContext) {
   /** Sessions opened under the team's sessions go first, leaf-first: Paseo's archive cascades
    * down the parent chain and a team session with live children refuses to archive. The plan was
    * just re-verified; each one is re-read so nothing that started working since is archived. */
-  async function archiveExtraSessions(context: PluginHandlerContext, hostId: string, plan: TeamArchivePlan) {
+  async function archiveExtraSessions(local: PluginHandlerContext, hostId: string, plan: TeamArchivePlan) {
     if (!plan.extraAgentIds.length) return;
+    const { host, ctx: context } = await onHost(local, hostId);
     const wanted = new Set(plan.extraAgentIds);
-    const agents = await everyAgent(context);
+    const agents = await everyAgent(context, host.remote);
     const family = agentFamily(plan.agentIds, agents, hostId);
     if (family.collision) throw new TeamOperationError("request-conflict");
     const order = family.members.map(agent => agent.id).filter(id => wanted.has(id));
@@ -169,7 +218,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
       if (!["idle", "closed", "error"].includes(agent.status) || agent.activeTurn || agent.pendingPermissions?.length) throw new TeamOperationError("request-conflict");
       // Earlier leaf archives can take time. Re-check the remaining cascade before
       // each operation, including children that arrived since the approved plan.
-      const snapshot = await everyAgent(context);
+      const snapshot = await everyAgent(context, host.remote);
       const latest = agentFamily(plan.agentIds, snapshot, hostId);
       if (latest.collision || !latest.members.some(agent => agent.id === id) ||
           agentFamily([id], snapshot, hostId).members.some(child => child.id !== id && !child.archivedAt))
@@ -191,7 +240,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
       // Run the latest membership and busy-state check under the owner's team operation lock.
       const precondition = async (current: typeof team) => {
         if (!same(await archivePlan(context, target))) throw new TeamOperationError("request-conflict");
-        const adapter = createTeamSessionAdapter(context.paseo, target.hostId);
+        const { host } = await onHost(context, target.hostId);
+        const adapter = createTeamSessionAdapter(host.paseo, target.hostId, host.remote ? { getOwnHostId: async () => target.hostId } : {});
         // No partial start on a known identity mismatch. The finalizer repeats its own checks.
         for (const { kind, session } of sessionEntries(current)) {
           if (latest.kind === "member" && session.id !== latest.sessionId) continue;
@@ -241,9 +291,10 @@ export function registerTeam(pluginServer: PluginServerContext) {
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
   async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {
-    const store = await teamStoreFor(context, hostId);
-    const adapter = createTeamSessionAdapter(context.paseo, hostId);
-    return { store, adapter, paseo: context.paseo, hostId, teamId };
+    const { host } = await onHost(context, hostId);
+    const store = storeFor(host.hostId);
+    const adapter = createTeamSessionAdapter(host.paseo, hostId, host.remote ? { getOwnHostId: async () => hostId } : {});
+    return { store, adapter, paseo: host.paseo, hostId, teamId, ...cleanupOverrides(host) };
   }
   server.handle(inspectTeamClosure, async ({ hostId, id }, context) => {
     try {
@@ -294,9 +345,10 @@ export function registerTeam(pluginServer: PluginServerContext) {
       return team ? { status: "ready", team } : { status: "not-found" };
     } catch (error) { return failure(error); }
   });
-  server.handle(createTeam, async ({ hostId, id, projectId, composition, origin, images, plannerQuestions }, context) => {
+  server.handle(createTeam, async ({ hostId, id, projectId, composition, origin, images, plannerQuestions }, local) => {
     try {
-      const store = await teamStoreFor(context, hostId);
+      const { ctx: context } = await onHost(local, hostId);
+      const store = await teamStoreFor(local, hostId);
       const decoded = decodeGoalImages(images);
       if (!decoded) throw new TeamStoreError("invalid-attachment");
       await validateTeamScope(context, projectId, null);
@@ -305,22 +357,24 @@ export function registerTeam(pluginServer: PluginServerContext) {
         ...(plannerQuestions ? { planning: { questions: plannerQuestions } } : {}), workspaceId: null }, decoded);
     } catch (error) { return failure(error); }
   });
-  server.handle(cloneTeam, async ({ hostId, ...input }, context) => {
+  server.handle(cloneTeam, async ({ hostId, ...input }, local) => {
     try {
-      const store = await teamStoreFor(context, hostId);
+      const { ctx: context } = await onHost(local, hostId);
+      const store = await teamStoreFor(local, hostId);
       await validateTeamScope(context, input.projectId, null);
       return await store.clone(input);
     } catch (error) { return failure(error); }
   });
-  server.handle(previewTeamOrigin, async ({ hostId, projectId, agentId }, context) => {
+  server.handle(previewTeamOrigin, async ({ hostId, projectId, agentId }, local) => {
     try {
-      await teamStoreFor(context, hostId);
+      const { ctx: context } = await onHost(local, hostId);
       return { status: "ready" as const, context: await readTeamOriginPreview(context, projectId, agentId) };
     } catch (error) { return failure(error); }
   });
-  server.handle(saveTeamDraft, async ({ hostId, id, expectedRevision, composition, plannerQuestions }, context): Promise<TeamMutationResult> => {
+  server.handle(saveTeamDraft, async ({ hostId, id, expectedRevision, composition, plannerQuestions }, local): Promise<TeamMutationResult> => {
     try {
-      const store = await teamStoreFor(context, hostId);
+      const { ctx: context } = await onHost(local, hostId);
+      const store = await teamStoreFor(local, hostId);
       const current = await store.get(id);
       if (!current) return { status: "not-found" };
       if (current.revision !== expectedRevision) return { status: "conflict", team: current };
@@ -361,6 +415,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
   /** Empty workspaces go after their sessions; closed teams' worktrees through the team's own
    * cleanup, under its lock, so the record stays true. */
   async function sweep(context: PluginHandlerContext, hostId: string, options: { only?: ReadonlySet<string>; dryRun?: boolean }) {
+    // Sweeping reads each worktree's files and Git, which another host's are not.
+    if ((await resolveTeamHost(context, hostId)).remote) throw new TeamStoreError("host-mismatch");
     const store = await teamStoreFor(context, hostId);
     const result = await sweepEmptyWorkspaces(context.paseo, (await store.list()).teams, options);
     if (!options.dryRun) {
@@ -377,14 +433,18 @@ export function registerTeam(pluginServer: PluginServerContext) {
     try { return { status: "ready" as const, ...await sweep(context, hostId, { dryRun }) }; }
     catch (error) { return failure(error); }
   });
-  server.handle(auditArchive, async ({ hostId }, context) => {
+  server.handle(auditArchive, async ({ hostId }, local) => {
     try {
-      const store = await teamStoreFor(context, hostId);
+      // The audit inspects loose worktrees' files and Git, which another host's are not.
+      const { host, ctx: context } = await onHost(local, hostId);
+      if (host.remote) throw new TeamStoreError("host-mismatch");
+      const store = storeFor(host.hostId);
       return { status: "ready" as const, ...await auditArchiveState(context.paseo, (await store.list()).teams) };
     } catch (error) { return failure(error); }
   });
   server.handle(repairArchive, async ({ hostId }, context) => {
     try {
+      if ((await resolveTeamHost(context, hostId)).remote) throw new TeamStoreError("host-mismatch");
       const store = await teamStoreFor(context, hostId);
       const sessions = await archiveRecordedSessions(context.paseo, (await store.list()).teams, hostId);
       const { archived, kept } = await sweep(context, hostId, {});
@@ -398,5 +458,9 @@ export function registerTeam(pluginServer: PluginServerContext) {
   const removeSweepHook = server.addHook("agent.archive.after", async ({ agent }, context) => {
     await queue.add(agent.workspaceId, context as PluginHandlerContext);
   });
-  return () => { removeSweepHook(); queue.stop(); removeHooks(); };
+  return () => {
+    removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
+    if (remoteWatcher === watcher) remoteWatcher = null;
+    remoteContexts.clear();
+  };
 }

@@ -15,7 +15,7 @@ import { ROW, TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { useOwnHost } from "./own-host";
-import { getReadyTeamRoute, useTeamHosts } from "./team/host-routes";
+import { getReadyAtriumRoute, useTeamHosts } from "./team/host-routes";
 import { mergeSettings, nodeGroupHost, orderKeyHost, recordOfflineEdit, settingsOwner, splitOrder, splitProjectGroups, staleCopies, takeOfflineEdits, unreachableHost } from "./project-order-hosts";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
@@ -95,7 +95,7 @@ export function useProjectOrder(): ProjectOrder {
   const self = ownHost ?? "";
   const teamHosts = useTeamHosts();
   const remotes = useMemo(() => ownHost === null ? [] :
-    teamHosts.filter((host) => host.status === "ready" && host.hostId !== ownHost).map((host) => host.hostId), [teamHosts, ownHost]);
+    teamHosts.filter((host) => host.status === "ready" && !host.managedBy && host.hostId !== ownHost).map((host) => host.hostId), [teamHosts, ownHost]);
   const remoteKey = remotes.join("\n");
   const cacheKey = useCallback((host: string) => host === self ? KEY : hostSettingsKey(host), [self]);
   const local: SettingsCalls = useMemo(() => ({
@@ -104,7 +104,7 @@ export function useProjectOrder(): ProjectOrder {
   }), [get, set, setNodes, setFolderGroups, setName]);
   const calls = useCallback((host: string): SettingsCalls => {
     if (host === self) return local;
-    const route = getReadyTeamRoute(host);
+    const route = getReadyAtriumRoute(host);
     if (!route) throw new Error("Host settings unavailable");
     return route.settings as unknown as SettingsCalls;
   }, [self, local]);
@@ -166,7 +166,7 @@ export function useProjectOrder(): ProjectOrder {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const lost = () => { clearTimeout(retry); retry = setTimeout(() => setRemoteAttempt((n) => n + 1), ORDER_FEED_RETRY_MS); };
     const handles = remoteKey ? remoteKey.split("\n").map((host) => {
-      try { return getReadyTeamRoute(host)?.settings.observe(refresh, lost) ?? null; } catch { return null; }
+      try { return getReadyAtriumRoute(host)?.settings.observe(refresh, lost) ?? null; } catch { return null; }
     }) : [];
     return () => {
       clearTimeout(retry);

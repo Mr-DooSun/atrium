@@ -77,6 +77,11 @@ function Directory(props: PluginScreenProps) {
     return label === all || (labelCounts.get(label) ?? 0) > 1
       ? label + " · " + host.hostId : label;
   };
+  // The host whose Atrium runs a host that has none (its teams are kept and driven there).
+  const managerLabel = (hostId: string) => {
+    const manager = hosts.find(host => host.hostId === hostId);
+    return manager ? labelOf(manager) : hostId;
+  };
   const [picker, setPicker] = useState<"filter" | "create" | null>(null);
   const [hostQuery, setHostQuery] = useState("");
   const [selection, select] = useState(props.params.initialHostId || null);
@@ -527,6 +532,7 @@ function Directory(props: PluginScreenProps) {
         </View>}
         <View style={{ gap: SPACE.lg, padding: grouped ? compact ? SPACE.sm : SPACE.lg : 0 }}>
           {"release" in host && host.release && <Note p={p}>{t("hostReleaseBuild")}</Note>}
+          {host.managedBy && <Note p={p}>{t("hostManagedBy", { host: managerLabel(host.managedBy) })}</Note>}
           {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
           {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
           {content}

@@ -9,9 +9,12 @@ import { MAX_QUESTION_ROUNDS, MAX_ROUND_QUESTIONS, TeamQuestionsInputSchema, que
 import { TaskAddInputSchema, TaskUpdateInputSchema } from "./ledger";
 import { plannedAgentId } from "./sessions";
 import { rebriefAfterCompaction } from "./compaction";
+import { extractTeamCalls, formatTeamCallResults, runTeamCalls, teamCallGuide } from "./remote-protocol";
 
 type OperationContext = { store: TeamStore; operations: ReturnType<typeof createTeamOperations> };
 type ResolveOperations = (context: PluginHandlerContext) => Promise<OperationContext>;
+type Paseo = PluginHandlerContext["paseo"];
+type ObservedAgent = { id: string; workspaceId: string | null; metadata: Metadata };
 const message = z.string().trim().min(1);
 const placement = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("inherit") }), z.strictObject({ kind: z.literal("team") }),
@@ -255,23 +258,10 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
       }
     }),
   ];
-  async function onChange(agent: { id: string; workspaceId: string | null; metadata: Metadata }, context: PluginHandlerContext, completedTurnId?: string | null) {
+  async function onChange(agent: ObservedAgent, context: PluginHandlerContext, completedTurnId?: string | null) {
     if (!agent.metadata["atrium.team.session"]) return;
-    try {
-      const { store, operations } = await resolveOperations(context);
-      const parsed = identity.safeParse(agent.metadata["atrium.team.session"]);
-      if (!parsed.success) return;
-      const team = await store.get(parsed.data.teamId);
-      if (!team || team.hostId !== parsed.data.hostId || team.projectId !== parsed.data.projectId) return;
-      // Terminal and former-leader sessions still need to reconcile on their final lifecycle events.
-      const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members];
-      const session = sessions.find(candidate => candidate?.id === parsed.data.sessionId);
-      if (!session || session.workspaceId !== agent.workspaceId || (session.agentId !== null && session.agentId !== agent.id)) return;
-      // A stale observation never admits queued work when identity cannot be independently verified.
-      if (plannedAgentId(team.hostId, team.id, session.id) !== agent.id) return;
-      await rebriefAfterCompaction(context.paseo, operations, team, session.id, completedTurnId ?? null);
-      await operations.refreshTeam(team.id, true, completedTurnId ? { sessionId: session.id, turnId: completedTurnId } : undefined);
-    } catch { /* Lifecycle notifications are best-effort; explicit refresh is always available. */ }
+    try { await sessionChanged(agent, context.paseo, await resolveOperations(context), completedTurnId ?? null); }
+    catch { /* Lifecycle notifications are best-effort; explicit refresh is always available. */ }
   }
   remove.push(server.addHook("agent.create.after", async ({ agent }, context) => onChange(agent, context)));
   remove.push(server.addHook("agent.turn.before", async ({ agent }, context) => onChange(agent, context)));
@@ -281,4 +271,56 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
   remove.push(server.addHook("agent.archive.after", async ({ agent }, context) => onChange(agent, context)));
   remove.push(server.addHook("agent.close.after", async ({ agent }, context) => onChange(agent, context)));
   return () => { for (const dispose of remove) dispose(); };
+}
+
+/** The team session an observed agent is, checked against its reservation, or null. */
+async function verifiedSession(agent: ObservedAgent, store: TeamStore) {
+  if (!agent.metadata["atrium.team.session"]) return null;
+  const parsed = identity.safeParse(agent.metadata["atrium.team.session"]);
+  if (!parsed.success) return null;
+  const team = await store.get(parsed.data.teamId);
+  if (!team || team.hostId !== parsed.data.hostId || team.projectId !== parsed.data.projectId) return null;
+  // Terminal and former-leader sessions still need to reconcile on their final lifecycle events.
+  const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members];
+  const session = sessions.find(candidate => candidate?.id === parsed.data.sessionId);
+  if (!session || session.workspaceId !== agent.workspaceId || (session.agentId !== null && session.agentId !== agent.id)) return null;
+  // A stale observation never admits queued work when identity cannot be independently verified.
+  if (plannedAgentId(team.hostId, team.id, session.id) !== agent.id) return null;
+  return { team, session };
+}
+
+async function sessionChanged(agent: ObservedAgent, paseo: Paseo, { store, operations }: OperationContext, completedTurnId: string | null) {
+  const found = await verifiedSession(agent, store);
+  if (!found) return;
+  await rebriefAfterCompaction(paseo, operations, found.team, found.session.id, completedTurnId);
+  await operations.refreshTeam(found.team.id, true, completedTurnId ? { sessionId: found.session.id, turnId: completedTurnId } : undefined);
+}
+
+/** What a remote session of this kind is told about its team tools. The tools are only described. */
+export function remoteTeamGuide(kind: TeamActor["kind"], resolveOperations: ResolveOperations): string {
+  return teamCallGuide(scopedTools({ teamId: "", sessionId: "", agentId: "", kind }, resolveOperations, kind === "planner"));
+}
+
+/**
+ * A session on a host without Atrium changed. After a finished turn, its own reply's team calls
+ * run as that session (scoped exactly as plugin tools are), then the team refreshes as after
+ * agent.turn.after. Returns the results message to send back, or null when there were no calls.
+ */
+export async function remoteSessionChanged(agent: ObservedAgent, paseo: Paseo, resolveOperations: ResolveOperations,
+  completedTurnId: string | null, reply: string | null, signal: AbortSignal): Promise<string | null> {
+  let message: string | null = null;
+  const context = { paseo } as PluginHandlerContext;
+  const resolved = await resolveOperations(context);
+  const calls = reply ? extractTeamCalls(reply) : [];
+  if (calls.length) {
+    const actor = scopedActor((await resolved.store.list()).teams, agent.id, agent.workspaceId, agent.metadata);
+    if (actor) {
+      const team = await resolved.store.get(actor.teamId);
+      const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
+      const toolContext = { agent, paseo, signal } as unknown as AgentToolContext;
+      message = formatTeamCallResults(await runTeamCalls(calls, tools, toolContext));
+    }
+  }
+  await sessionChanged(agent, paseo, resolved, completedTurnId);
+  return message;
 }

@@ -30,6 +30,7 @@ import { TeamProposalOverview } from "./proposal-overview";
 import { aiModelLabels, launchFacts, limitsSummary, roleSummaryParts } from "./proposal-logic";
 import { SPACE, TYPE } from "../tokens";
 import { openTeamDirectory } from "./open-bus";
+import { useManagedTeamHost } from "./host-routes";
 import { TeamRefinement, buildRefinementPrompt, canRequestRefinement, buildProposalRetryPrompt } from "./refinement";
 
 type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
@@ -88,7 +89,14 @@ export function TeamScreen(props: TeamScreenProps) {
   const { t } = useTranslation(teamText);
   const p = palette(props.theme.colors);
   const { hostId, projectId, workspaceId, teamId, originAgentId } = props.params;
-  if (!hostId || hostId !== props.host.id || !projectId ||
+  // A host with no Atrium of its own has its teams run by this installation's Atrium: the screen
+  // runs here and every team RPC names that host. Any other foreign host is refused. Once
+  // accepted, a reconnect of the managing feed does not tear down an open screen.
+  const managed = useManagedTeamHost(hostId, props.host.id);
+  const accepted = useRef<string | null>(null);
+  if (managed && hostId) accepted.current = hostId;
+  const served = hostId === props.host.id || (!!hostId && accepted.current === hostId);
+  if (!hostId || !served || !projectId ||
     (teamId !== undefined && !TeamIdSchema.safeParse(teamId).success)) {
     return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
   }

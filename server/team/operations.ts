@@ -253,6 +253,8 @@ export function createTeamOperations(deps: {
   readProviderCatalog(team: TeamRecord): Promise<CatalogProvider[]>;
   confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
   finalizeClosure?: (teamId: string) => Promise<TeamRecord>;
+  /** Another host cannot open this daemon's image files, so every launch carries the images. */
+  inlineGoalImages?: boolean;
   now?: () => string;
   newId?: () => string;
 }) {
@@ -343,7 +345,7 @@ export function createTeamOperations(deps: {
       observation = await adapter.createSession({
         ...target(team, kind, session), title: session.launchTitle!,
         ...(session.deferLaunchPrompt ? {} : { prompt: session.launchPrompt }),
-        ...(kind === "planner" && team.goalImages?.length ? { images: await store.readGoalImages(team) } : {}),
+        ...((kind === "planner" || deps.inlineGoalImages) && team.goalImages?.length && !session.deferLaunchPrompt ? { images: await store.readGoalImages(team) } : {}),
       });
     } catch (error) {
       // The resource may have been provisioned before the request failed; retain the stable reservation.
