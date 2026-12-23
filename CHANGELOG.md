@@ -10,6 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Panes now show chats of agents on another host, with or without Atrium there, instead of a notice to open them in Paseo. History, live rows and sending go straight through that host's connection in the app, with the same checks before sending as on the plugin's own host.
 - Linked worktrees on another host show their branch and folder badge too, from what Paseo reports about that host's workspaces; no Atrium is needed there. Paseo does not report a default branch or detached HEAD for other hosts, so their main checkouts show no badge.
 - Claude Code and Codex subagent rows show under sessions on a host without Atrium too. The app that draws the sidebar reads that host's subagent events and timelines through Paseo, with the same limits as Atrium's own server; a host with Atrium still sends its own.
 - A worktree with no sessions on a host without Atrium can be archived from here when Paseo reports it clean with nothing unpushed. Anything unknown counts as changed, team checkouts are left to their team, and otherwise the dialog points to that host.

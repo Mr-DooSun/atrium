@@ -142,4 +142,4 @@ Atrium runs on the daemon host with your user's permissions. It sends nothing to
 
 **Safeguards and limits**
 
-- Panes show agents of the host the plugin runs on. Agents from other hosts open in Paseo instead.
+- Panes show agents of every connected host. An agent on another host is read and sent to through that host's Paseo connection in the app, so its host needs no Atrium: the same history pages, live rows, permission cards and checks before sending (not archived, its workspace and project still exist) as on the plugin's own host. Family links come only from the app's live session data for those agents.
