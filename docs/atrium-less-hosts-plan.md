@@ -63,10 +63,53 @@ SDK가 주는 것:
 | 3. B의 에이전트가 B 자신의 기본 `paseo` MCP를 받는가 | 받는다. B 설정에 `mcp`를 안 써도(기본값) B 주소의 `/_internal/mcp/agents`가 붙는다 |
 
 확인하지 못한 것:
-- 실제 Claude · Codex 공급자도 `mcpServers`를 같은 모양으로 넘기는지(공급자마다 바꿔 넘긴다고 타입에 적혀 있다). 실험은 ACP 공급자로만 했다.
+- ~~실제 Claude · Codex 공급자도 `mcpServers`를 넘기는지~~ → 확인함(아래 실험 2-실제).
 - 서로 다른 네트워크의 실제 호스트 사이. 맥북 프로는 Mac mini에서 직접 닿지 않는다. 그래서 설계안 가의 "B의 에이전트가 A의 http MCP를 부른다"는 그대로는 안 되고 터널이나 relay가 필요하다. `paseo host add`는 페어링 URL도 받으므로 A → B 등록은 relay로 될 수 있으나 해 보지 않았다.
 
 결론:
 - **A가 B를 움직이는 것**(기록을 A에 두고 B에 세션 · 워크스페이스를 만들고 보내기)은 된다. 데몬 등록(`hosts.client`)이나 앱(`getPaseoClient`) 어느 쪽으로도.
 - **팀 도구**는 두 길 다 기술적으로 열려 있다. 네트워크가 막힌 지금 환경에서는 **나(B의 기본 `paseo` MCP만 사용)** 가 현실적이다. 대신 권한 검사가 서버에 없으므로, 팀 도구 중 무엇을 라벨 · 메시지 규약으로 바꿀지 먼저 정해야 한다.
 - 다음 단계: 실제 Claude · Codex로 실험 2를 한 번 더 하고, 나 설계의 규약(보고 · 완료 · 멤버 요청을 무엇으로 나타낼지)을 문서로 정한다. 구현은 `server/team/*`를 크게 바꾸는 다른 팀 작업(팀 목표 역질문)이 머지된 뒤에 시작한다.
+
+### 실험 2-실제 (2026-12-24)
+
+`scripts/experiments/real-provider-mcp-probe.mjs`: 127.0.0.1에 임시 http MCP 서버(토큰 헤더 확인)를 띄우고, Mac mini 데몬에 숨김(background) 에이전트를 공급자마다 하나 만들어 "probe_ping을 한 번 부르고 결과만 답하라"고 시킨 뒤 보관했다.
+
+| 공급자 | 연결 | 헤더 인증 | 도구 목록 | 도구 호출 |
+|---|---|---|---|---|
+| Claude (`claude-sonnet-5-5`, Bypass) | 됨 | 됨 | 됨 | 됨 |
+| Codex (`gpt-5.6-luna`, Full access) | 됨 | 됨 | 됨 | 됨 |
+
+그래서 설계안 가의 걸림돌은 공급자가 아니라 **네트워크**(B가 A의 MCP 주소에 닿는가)뿐이다.
+
+## 2단계 설계 초안
+
+호스트마다 고른다: B에서 A의 MCP 주소에 닿으면 **가**, 닿지 않으면 **나**. 맥스튜디오 ↔ Mac mini는 가를 쓸 수 있을지 확인이 필요하고(같은 망인지), 맥북 프로는 나다.
+
+공통(A의 Atrium이 맡음):
+- 팀 기록은 A의 디스크에 B의 hostId로 둔다(`teamStoreFor`의 자기 호스트 검사를 "A가 대신 맡은 호스트"까지 넓힌다). 기록에 `managedBy: <A의 hostId>`를 적어, B에 나중에 Atrium이 깔려도 두 곳이 같은 팀을 동시에 고치지 않게 한다.
+- 세션 · 워크스페이스 만들기, 보내기, 타임라인, 정리는 `createTeamSessionAdapter`에 B의 `PaseoApi`(`hosts.client(B)` 또는 앱의 `getPaseoClient`)를 넘겨 지금 코드를 쓴다.
+- 수명 훅 대신 A가 B의 에이전트 목록을 구독해 `refreshTeam`을 부른다.
+- 이미지 첨부는 경로 대신 `images`로 직접 보낸다.
+
+가(팀 도구를 A의 http MCP로):
+- A의 Atrium이 플러그인 안에서 `node:http`로 MCP를 연다. 지금 `server/team/tools.ts`의 도구 정의를 그대로 노출한다.
+- 세션마다 토큰을 만들어 `config.mcpServers.atrium-team.headers.Authorization`에 넣고, A는 토큰 → (팀, 세션)으로 바꿔 지금의 `scopedActor` 검사를 그대로 한다. 세션이 끝나면 토큰을 버린다.
+
+나(B의 기본 `paseo` MCP만):
+
+| 팀 도구 | 대신하는 것 | 검사 |
+|---|---|---|
+| `team_message` | `send_agent_prompt`(B 안에서) | 없음(누구에게나 보낼 수 있음) |
+| `team_request_member` | 리드가 라벨 `atrium.team-request`(JSON: 요청 ID · 역할 · 작업)를 자기에게 단다 → A가 보고 멤버를 만든다 | A가 역할 · 한도를 검사(지금과 같음) |
+| `team_report_completion` | 리드가 라벨 `atrium.team-report`를 단다 → A가 읽어 완료 대기로 | A가 리드인지 확인 |
+| `team_task_*`, `team_tasks`, `team_roster` | 리드 지시문에 현재 상태를 넣고, 바뀌면 A가 메시지로 알린다 | 쓰기는 라벨 요청으로만 |
+| `team_propose`(planner) | planner는 A에서 돌린다(B에 둘 이유 없음) | 지금과 같음 |
+
+나의 한계: 라벨은 아무 에이전트나 쓸 수 있으므로 "리드만" 같은 검사는 A가 라벨을 단 에이전트가 리드인지 보는 것으로만 한다. 멤버끼리 직접 보내는 메시지는 막을 수 없다.
+
+구현 순서(다른 팀의 `server/team/*` 작업이 머지된 뒤):
+1. 기록 위치 · `managedBy` · 원격 어댑터(가 · 나 공통).
+2. 수명 훅 대신 구독.
+3. 나(라벨 규약)부터 — 맥북 프로가 목표.
+4. 가(http MCP)는 네트워크가 닿는 호스트가 생기면.
