@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-23
+
 ### Changed
 
 - General now starts a new chat as a Paseo workspace with no project, the same kind Paseo's own No project button makes, and lists Paseo's No project chats with its own. An empty workspace with no project that was never prompted is opened again rather than made anew. Chats in `~/.paseo-chat` keep showing in General, and a host too old for workspaces with no project still opens that folder.
@@ -740,7 +742,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.45.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.46.0...HEAD
+[0.46.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.46.0
 [0.45.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.45.0
 [0.44.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.44.0
 [0.43.2]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.43.2
