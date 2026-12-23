@@ -28,16 +28,38 @@
 // last 30 minutes, so a handful of small reads a minute, through the same 4-at-a-time limit as
 // seeding. Listening for agent updates instead would mean an agent-list subscription that streams
 // every status change of every agent, far more traffic for this one fact.
-import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
 import { SUBAGENT_DONE_LINE_MS, sidebarSubagents, type SubagentSummary } from "./rpc";
 import { SubagentStore, type ProviderSubagent, type TimelineSeedEntry } from "./summary";
 
-type Paseo = PluginSubscriptionContext["paseo"];
-type Stream = ReturnType<Paseo["observeEvents"]>;
-type StreamMessage = Parameters<Parameters<Stream["subscribe"]>[0]["update"]>[0];
+// The part of Paseo's API this hub uses, written out here: a shared module may not import
+// `@getpaseo/plugin/server` (Paseo's plugin bundler rejects it even as a type), and the client
+// passes the API from `getPaseoClient`. Both Paseo APIs must stay assignable to it (tsc checks).
+type StreamMessage =
+  | { type: "agent.provider_subagents.update"; payload:
+      | { kind: "timeline" }
+      | { kind: "upsert"; subagent: unknown }
+      | { kind: "remove"; parentAgentId: string; subagentId: string } }
+  | { type: string; payload?: unknown };
+type Stream = {
+  subscribe(handlers: { snapshot(): void; update(message: never): void; error(error: unknown): void }): unknown;
+  release(): Promise<void>;
+};
+type HubAgent = { id: string; archivedAt?: string | null; updatedAt: string; status: string; provider?: string };
+export type HubPaseo = {
+  agents: {
+    list(input: { filter: { includeArchived: boolean }; includeBackground: boolean; page: { limit: number; cursor?: string } }):
+      Promise<{ entries: readonly { agent: HubAgent }[]; pageInfo?: { nextCursor?: string | null } | null }>;
+    ref(id: string): {
+      refresh(): Promise<{ agent: { archivedAt?: string | null; provider?: string } } | null>;
+      timeline: { refetch(input: { direction: "tail"; limit: number; projection: "projected" }): Promise<{ entries?: unknown } | null | undefined> };
+    };
+  };
+  observeEvents(types: ["agent.provider_subagents.update"]): Stream;
+};
+type Paseo = HubPaseo;
 type SubagentEvent = z.infer<typeof sidebarSubagents.event>;
-type SubscriberContext = Pick<PluginSubscriptionContext<SubagentEvent>, "paseo" | "push" | "signal">;
+type SubscriberContext = { paseo: Paseo; push(event: SubagentEvent): Promise<void>; signal: AbortSignal };
 
 /** Updates are coalesced over this window. */
 const FLUSH_MS = 250;
@@ -246,7 +268,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
 
   function receive(message: StreamMessage) {
     if (message.type !== "agent.provider_subagents.update") return;
-    const payload = message.payload;
+    const payload = (message as Extract<StreamMessage, { type: "agent.provider_subagents.update" }>).payload;
     // A subagent's inner timeline: the bulk of this stream. The sidebar has no use for it.
     if (payload.kind === "timeline") return;
     let parentId: string | undefined;
@@ -281,7 +303,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
         if (!live(gen)) return;
         // Unknown shape: leave the parent unread for the next reseed rather than seed it empty.
         if (!Array.isArray(page?.entries)) throw new Error("Paseo returned a timeline page without entries.");
-        const entries: TimelineSeedEntry[] = page.entries;
+        const entries = page.entries as TimelineSeedEntry[];
         unread.delete(agent.id);
         if (store.seedTimeline(agent.id, provider ?? store.providerOf(agent.id), entries, now(), readTick)) markDirty(agent.id);
       } catch {
@@ -405,7 +427,7 @@ export function createSubagentHub(options: SubagentHubOptions = {}) {
           store.markStale();
           void runSeeds();
         },
-        update: (message) => {
+        update: (message: StreamMessage) => {
           if (!live(gen)) return;
           try {
             receive(message);
