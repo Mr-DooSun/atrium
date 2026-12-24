@@ -76,7 +76,7 @@ test("on a phone a new chat opens the app's link, and the plain screen when that
   assert.equal(opened.at(-1), "paseo://new");
 });
 
-function mountHeader(hosts: { serverId: string; label: string; status: string }[]) {
+function mountHeader(hosts: { serverId: string; label: string; status: string }[], open = false) {
   const { react, mount } = createReact();
   const started: string[] = [];
   const { ChatSection } = loadClient<Any>("client/chat.tsx", [], {
@@ -91,7 +91,7 @@ function mountHeader(hosts: { serverId: string; label: string; status: string }[
       },
       "../shared/chat/settings": settings,
       "./own-host": { useOwnHost: () => "mini" },
-      "./collapsed-store": { useCollapsed: () => [new Set<string>(["atrium:general"]), () => {}] },
+      "./collapsed-store": { useCollapsed: () => [new Set<string>(open ? [] : ["atrium:general"]), () => {}] },
       "./sidebar-directory": { useSidebarDirectory: () => ({ hasAgent: () => true, hasWorkspace: () => true }) },
       "./marks": { URGENT: ["running"], isAgentTurnActive: () => false, mostUrgent: () => "done" },
       "./look": { ROW: { minHeight: 36, paddingVertical: 4, gap: 2 }, TITLE_LINE: 18 },
@@ -128,4 +128,23 @@ test("with several hosts, new chat asks which one; a host that is offline cannot
   items[1].props.onPress();
   assert.deepEqual(started, ["studio"]);
   assert.equal(menu().props.open, false);
+});
+
+test("each host's line starts a new chat there without asking, unless the host is offline", () => {
+  const { section, started, menu } = mountHeader([
+    { serverId: "mini", label: "Mini", status: "online" },
+    { serverId: "studio", label: "Studio", status: "online" },
+    { serverId: "old", label: "Old", status: "offline" },
+  ], true);
+  const buttons = findAll(section.tree(), (el) => typeName(el) === "HostNewChatButton");
+  assert.deepEqual(buttons.map((el) => [el.props.label, el.props.online]),
+    [["newChat · Mini", true], ["newChat · Studio", true], ["newChat · Old", false]]);
+  for (const button of buttons.slice(0, 2)) button.props.onPress();
+  assert.deepEqual(started, ["mini", "studio"]);
+  assert.equal(menu().props.open, false);
+});
+
+test("with one host there is no host line, so only the header's button", () => {
+  const { section } = mountHeader([{ serverId: "mini", label: "Mini", status: "online" }], true);
+  assert.equal(findAll(section.tree(), (el) => typeName(el) === "HostNewChatButton").length, 0);
 });

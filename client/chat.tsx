@@ -415,7 +415,7 @@ export function ChatSection({
             </View>
           ) : null}
           <ScrollView style={{ flexGrow: 0, flexShrink: 1, maxHeight: ROW.minHeight * (compact ? 4 : 6) }}>
-            {visibleHosts.map(({ serverId: hostId }) => {
+            {visibleHosts.map(({ serverId: hostId, status }) => {
               // Each host shows its own first chats and its own "more", so a busy host never
               // pushes another host's chats out of view.
               const hostChats = filteredChats.filter((chat) => chat.hostId === hostId);
@@ -431,7 +431,7 @@ export function ChatSection({
                       alignItems: "center",
                       gap: 8,
                       paddingLeft: 16,
-                      paddingRight: 12,
+                      paddingRight: 8,
                       minHeight: compact ? ROW.minHeight : undefined,
                       paddingVertical: compact ? ROW.paddingVertical : 4,
                     }}>
@@ -439,6 +439,13 @@ export function ChatSection({
                       <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 11, fontWeight: "600" }}>
                         {label}
                       </Text>
+                      <HostNewChatButton
+                        label={`${t("newChat")} · ${label}`}
+                        online={status === "online"}
+                        compact={compact}
+                        onPress={() => void newChat(hostId)}
+                        p={p}
+                      />
                     </View>
                   ) : null}
                   {shown.map((ref) => (
@@ -474,6 +481,40 @@ export function ChatSection({
         </>
       ) : null}
     </View>
+  );
+}
+
+/** New chat on one host, at the end of its line. Faint until hovered; full strength on touch layouts. */
+function HostNewChatButton({ label, online, compact, onPress, p }: {
+  label: string;
+  online: boolean;
+  compact: boolean;
+  onPress(): void;
+  p: Palette;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !online }}
+      disabled={!online}
+      hitSlop={compact ? 10 : 4}
+      onPress={onPress}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      style={({ pressed }) => ({
+        width: 24,
+        height: compact ? 24 : 20,
+        borderRadius: 6,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: !online ? DISABLED_OPACITY : compact || hovered ? 1 : 0.6,
+        backgroundColor: pressed || (hovered && online) ? p.pressed : "transparent",
+      })}
+    >
+      <Icon name="SquarePen" size={13} color={hovered && online ? p.foreground : p.muted} />
+    </Pressable>
   );
 }
 

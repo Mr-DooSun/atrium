@@ -14,7 +14,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- With several hosts, the new chat button in General asks which host to start on. Hosts that are not connected cannot be picked.
+- With several hosts, the new chat button in General asks which host to start on. Hosts that are not connected cannot be picked. Each host's line in General also has its own new chat button, which starts there without asking.
 
 ### Fixed
 
