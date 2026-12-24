@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { MAX_ANSWER_TEXT, isAnswered, openRound, undeliveredRound, type TeamAnswer, type TeamPlanning, type TeamQuestionRound } from "../../shared/team/planning";
 import type { PlannerReply } from "../../shared/team/planning-rpc";
 import type { Palette } from "../theme";
-import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { Action, Field, Note, TeamCard } from "./controls";
 import type { PlanningStatus } from "./planning-feed";
 import { teamText } from "./strings";
@@ -58,23 +58,52 @@ export function PlannerQuestionsSwitch({ p, value, status, disabled, onChange }:
   </View>;
 }
 
-/** aria-checked as well as accessibilityState: react-native-web passes only the former to the page. */
+/** Lines up the question's number and every option's mark, so their texts share one left edge. */
+const LEAD = SPACE.xl;
+/** A card's side padding. An option row spends SPACE.xxs of it on its focus edge. */
+const CARD_PAD = SPACE.md + SPACE.xxs;
+
+/** Round for one choice, square for several; filled with a check once chosen. */
+function OptionMark({ p, multiple, selected }: { p: Palette; multiple: boolean; selected: boolean }) {
+  const size = SPACE.lg + SPACE.xxs;
+  return <View style={{ width: LEAD, height: TYPE.body.lineHeight, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ width: size, height: size, borderRadius: multiple ? SPACE.xs : RADIUS.lg, borderWidth: 1, borderColor: selected ? p.foreground : p.muted,
+      backgroundColor: selected ? p.foreground : "transparent", alignItems: "center", justifyContent: "center" }}>
+      {selected && <Icon name="Check" size={14} color={p.background} />}
+    </View>
+  </View>;
+}
+
+/** A row of the question's card, not a box of its own. The edge is always there and only takes a
+ * color on focus, so no state moves the text.
+ * aria-checked as well as accessibilityState: react-native-web passes only the former to the page. */
 function OptionRow({ p, label, description, selected, multiple, disabled, onPress }: {
   p: Palette; label: string; description?: string; selected: boolean; multiple: boolean; disabled: boolean; onPress(): void;
 }) {
   const [focused, setFocused] = useState(false);
   return <Pressable accessibilityRole={multiple ? "checkbox" : "radio"} accessibilityLabel={[label, description].filter(Boolean).join(". ")}
     accessibilityState={{ checked: selected, disabled }} aria-checked={selected} disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-    style={({ pressed }) => ({ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md, minHeight: TOUCH_TARGET, paddingHorizontal: SPACE.md, paddingVertical: SPACE.md,
-      borderWidth: 1, borderColor: focused ? p.running : selected ? p.foreground : p.guide, borderRadius: RADIUS.md, backgroundColor: selected ? p.selected : pressed ? p.pressed : p.background, minWidth: 0 })}>
-    <View style={{ height: TYPE.body.lineHeight, justifyContent: "center" }}>
-      <Icon name={multiple ? selected ? "SquareCheck" : "Square" : selected ? "CircleDot" : "Circle"} size={16} color={selected ? p.foreground : p.muted} />
-    </View>
+    style={({ pressed }) => ({ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md, minHeight: TOUCH_TARGET, paddingHorizontal: SPACE.md, paddingVertical: SPACE.sm,
+      borderWidth: SPACE.xxs, borderColor: focused ? p.running : "transparent",
+      backgroundColor: pressed ? selected ? p.hover : p.pressed : selected ? p.selected : p.background, opacity: disabled ? DISABLED_OPACITY : 1, minWidth: 0 })}>
+    <OptionMark p={p} multiple={multiple} selected={selected} />
     <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
-      <Text style={{ color: p.foreground, ...TYPE.body }}>{label}</Text>
+      <Text style={{ color: p.foreground, ...TYPE.body, fontWeight: selected ? "600" : "400" }}>{label}</Text>
       {description && <Text style={{ color: p.muted, ...TYPE.meta }}>{description}</Text>}
     </View>
   </Pressable>;
+}
+
+/** What the questions are about, under them and named, so the goal is not read as one of them. */
+export function PlannerGoalContext({ p, goal, children }: { p: Palette; goal: string; children?: ReactNode }) {
+  const { t } = useTranslation(teamText);
+  return <View testID="team-planner-goal" style={{ gap: SPACE.md, borderTopWidth: 1, borderTopColor: p.muted, paddingTop: SPACE.lg, minWidth: 0 }}>
+    <View style={{ gap: SPACE.xs, minWidth: 0 }}>
+      <Text accessibilityRole="header" style={{ color: p.foreground, ...TYPE.control }}>{t("goal")}</Text>
+      <Text numberOfLines={3} style={{ color: p.muted, ...TYPE.body }}>{goal}</Text>
+    </View>
+    {children}
+  </View>;
 }
 
 /** The planner's questions, in place of its status card. A stored reply is shown but not editable. */
@@ -84,7 +113,7 @@ export function PlannerQuestionCard({ p, round, answers, onChange, failed, disab
   const { t } = useTranslation(teamText);
   const undelivered = !!round.resolution;
   const locked = disabled || undelivered;
-  return <View testID="team-planner-question-card" style={{ gap: SPACE.lg, minWidth: 0 }}>
+  return <View testID="team-planner-question-card" style={{ gap: SPACE.xxl, minWidth: 0 }}>
     <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md, minWidth: 0 }}>
       <View style={{ height: TYPE.heading.lineHeight, justifyContent: "center" }}><Icon name="MessageCircleQuestion" size={20} color={p.warning} /></View>
       <View style={{ flex: 1, gap: SPACE.xs, minWidth: 0 }}>
@@ -95,15 +124,30 @@ export function PlannerQuestionCard({ p, round, answers, onChange, failed, disab
     </View>
     {round.resolution?.kind === "skipped" ? <Note p={p}>{t("questionsSkipped")}</Note> : round.questions.map((question, index) => {
       const answer = answers[index] ?? { choices: [], text: "" };
-      return <View key={index} style={{ gap: SPACE.sm, minWidth: 0 }}>
-        <Text style={{ color: p.foreground, ...TYPE.body, fontWeight: "600" }}>{`${index + 1}. ${question.question}`}</Text>
-        {question.multiple && question.options && <Note p={p}>{t("questionMultiple")}</Note>}
-        {question.options && <View accessibilityRole={question.multiple ? undefined : "radiogroup"} accessibilityLabel={question.question} style={{ gap: SPACE.sm }}>
-          {question.options.map((option, choice) => <OptionRow key={choice} p={p} label={option.label} description={option.description} multiple={!!question.multiple}
-            selected={answer.choices.includes(choice)} disabled={locked} onPress={() => onChange(index, toggleChoice(answer, choice, question.multiple))} />)}
+      // A card per question, against standards §2.2 (space and titles only): the user still could not tell the numbered questions apart and chose cards (2026-12-24).
+      return <View key={index} testID="team-planner-question" style={{ borderWidth: 1, borderColor: p.muted, borderRadius: RADIUS.lg, overflow: "hidden", minWidth: 0 }}>
+        {/* `panel`, fainter than a chosen row's `selected`, so the first row never reads as part of the header. */}
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE.md, padding: CARD_PAD, backgroundColor: p.panel, borderBottomWidth: 1, borderBottomColor: p.muted }}>
+          {/* The title's own label carries the number for a screen reader. */}
+          <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            style={{ width: LEAD, height: LEAD, borderRadius: RADIUS.lg, backgroundColor: p.foreground, alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: p.background, ...TYPE.control }}>{index + 1}</Text>
+          </View>
+          <View style={{ flex: 1, gap: SPACE.xs, minWidth: 0 }}>
+            <Text accessibilityRole="header" accessibilityLabel={`${index + 1}. ${question.question}`} style={{ color: p.foreground, ...TYPE.heading }}>{question.question}</Text>
+            {question.multiple && question.options && <Text style={{ color: p.muted, ...TYPE.meta }}>{t("questionMultiple")}</Text>}
+          </View>
+        </View>
+        {question.options && <View accessibilityRole={question.multiple ? undefined : "radiogroup"} accessibilityLabel={question.question}>
+          {question.options.map((option, choice) => <View key={choice} style={{ borderBottomWidth: 1, borderBottomColor: p.guide }}>
+            <OptionRow p={p} label={option.label} description={option.description} multiple={!!question.multiple}
+              selected={answer.choices.includes(choice)} disabled={locked} onPress={() => onChange(index, toggleChoice(answer, choice, question.multiple))} />
+          </View>)}
         </View>}
-        <Field label={t(question.options ? "questionOwnAnswer" : "questionAnswer")} p={p} value={answer.text} maxLength={MAX_ANSWER_TEXT} multiline={!question.options}
-          onChange={text => onChange(index, { ...answer, text })} disabled={locked} />
+        <View style={{ padding: CARD_PAD }}>
+          <Field label={t(question.options ? "questionOwnAnswer" : "questionAnswer")} p={p} value={answer.text} maxLength={MAX_ANSWER_TEXT} multiline={!question.options}
+            onChange={text => onChange(index, { ...answer, text })} disabled={locked} outlined />
+        </View>
       </View>;
     })}
   </View>;

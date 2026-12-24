@@ -14,7 +14,7 @@ import { blankGoalImages, blankTeamForm, buildTeamComposition, goalImagesForRpc,
 import { teamAiSettings, teamPlannerSettings } from "./settings";
 import { answerTeamPlanner, type PlannerReply } from "../../shared/team/planning-rpc";
 import { plannerQuestionsOff } from "../../shared/team/planning";
-import { PlannerQuestionActions, PlannerQuestionCard, PlannerQuestionsSwitch, shownRound, usePlannerAnswers } from "./planner-questions";
+import { PlannerGoalContext, PlannerQuestionActions, PlannerQuestionCard, PlannerQuestionsSwitch, shownRound, usePlannerAnswers } from "./planner-questions";
 import type { PlannedTeamRecord, PlanningStatus } from "./planning-feed";
 import { GoalImagePicker, SavedGoalImages } from "./goal-images";
 import { teamText } from "./strings";
@@ -34,7 +34,8 @@ import { useManagedTeamHost } from "./host-routes";
 import { TeamRefinement, buildRefinementPrompt, canRequestRefinement, buildProposalRetryPrompt } from "./refinement";
 
 type WorkspaceOption = { id: string; ref: WorkspaceRef; label: string };
-// Drafts created by screens opened without a teamId, by what the screen was opened for.
+// Drafts created by screens opened without a teamId, by the press that opened the screen (its
+// request) and what it was opened for. A workspace tab has no request: it keeps its last draft.
 const createdDrafts = new Map<string, string>();
 const DRAFT_STORAGE = "atrium:team-screen-drafts";
 function draftStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } | null {
@@ -59,7 +60,7 @@ function rememberDraft(key: string, id: string | null) {
   } catch { /* memory still holds it for this bundle */ }
 }
 
-type Scope = { hostId: string; projectId: string; workspaceId: string | null; teamId: string | null; originAgentId?: string };
+type Scope = { hostId: string; projectId: string; workspaceId: string | null; teamId: string | null; originAgentId?: string; request?: string };
 
 type TeamScreenProps = PluginScreenProps & { tab?: PluginTab };
 
@@ -88,7 +89,7 @@ function WorkspaceTeamGate({ workspaceRef, props }: { workspaceRef: WorkspaceRef
 export function TeamScreen(props: TeamScreenProps) {
   const { t } = useTranslation(teamText);
   const p = palette(props.theme.colors);
-  const { hostId, projectId, workspaceId, teamId, originAgentId } = props.params;
+  const { hostId, projectId, workspaceId, teamId, originAgentId, request } = props.params;
   // A host with no Atrium of its own has its teams run by this installation's Atrium: the screen
   // runs here and every team RPC names that host. Any other foreign host is refused. Once
   // accepted, a reconnect of the managing feed does not tear down an open screen.
@@ -100,7 +101,7 @@ export function TeamScreen(props: TeamScreenProps) {
     (teamId !== undefined && !TeamIdSchema.safeParse(teamId).success)) {
     return <View style={{ padding: 16 }}><Note p={p} error>{t("scopeUnavailable")}</Note></View>;
   }
-  const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null, ...(originAgentId ? { originAgentId } : {}) };
+  const scope: Scope = { hostId, projectId, workspaceId: workspaceId || null, teamId: teamId || null, ...(originAgentId ? { originAgentId } : {}), ...(request && !teamId ? { request } : {}) };
   return <TeamCompactContext.Provider value={!!props.layout?.compact}>
     <TeamProjectGate key={JSON.stringify(scope)} scope={scope} props={props} p={p} />
   </TeamCompactContext.Provider>;
@@ -166,11 +167,11 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     id: ref.id, ref, label: String(key),
   }))), [workspaceGroups]);
   const teams = teamsInScope(records.records, scope.hostId, scope.projectId);
-  const draftKey = JSON.stringify([scope.hostId, scope.projectId, scope.workspaceId, scope.originAgentId ?? null]);
+  const draftKey = JSON.stringify([scope.hostId, scope.projectId, scope.workspaceId, scope.originAgentId ?? null, ...(scope.request ? [scope.request] : [])]);
   const [selectedId, select] = useState<string | null>(scope.teamId ?? recalledDraft(draftKey));
   // Opened without a team, the screen's params never learn the draft it creates. Remember it, so a
   // screen rebuilt after a reconnect shows that draft (its planner may still be working) instead
-  // of an empty form; only while it is still a draft, so a later "new team" starts fresh.
+  // of an empty form; only while it is still a draft. A new press has its own request, so it starts empty.
   const setSelectedId = (id: string | null) => {
     select(id);
     if (!scope.teamId) rememberDraft(draftKey, id);
@@ -763,8 +764,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {questionRound && <>
       <PlannerQuestionCard p={p} round={questionRound} answers={plannerAnswers.answers} onChange={plannerAnswers.change}
         failed={planner?.status === "failed"} disabled={locked} />
-      {record && <Text numberOfLines={3} style={{ color: p.muted, ...TYPE.body }}>{record.composition.goal}</Text>}
-      {savedImages}
+      {record && <PlannerGoalContext p={p} goal={record.composition.goal}>{savedImages}</PlannerGoalContext>}
     </>}
     {showPlannerStatus && !showGoalForm && !questionRound && <View accessibilityRole="alert" testID="team-planner-status" style={{ gap: 12, padding: 16, borderWidth: 1, borderColor: p.guide, borderRadius: 12, backgroundColor: p.hover }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>

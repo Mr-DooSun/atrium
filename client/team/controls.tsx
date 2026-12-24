@@ -35,8 +35,10 @@ export function Action({ label, onPress, p, disabled = false, danger = false, pr
   </Pressable>;
 }
 
-export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage, maxLength, large = false, inputRef }: {
-  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string; maxLength?: number; large?: boolean; inputRef?: Ref<NativeTextInput>;
+export function Field({ label, value, onChange, p, multiline = false, numeric = false, disabled = false, error, placeholder, requiredMessage, maxLength, large = false, outlined = false, inputRef }: {
+  label: string; value: string; onChange(value: string): void; p: Palette; multiline?: boolean; numeric?: boolean; disabled?: boolean; error?: string; placeholder?: string; requiredMessage?: string; maxLength?: number; large?: boolean;
+  /** A resting border in `muted`, for a screen whose other controls are outlined that strongly. */
+  outlined?: boolean; inputRef?: Ref<NativeTextInput>;
 }) {
   const [focused, setFocused] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -46,7 +48,7 @@ export function Field({ label, value, onChange, p, multiline = false, numeric = 
     <TextInput ref={inputRef} accessibilityLabel={label} value={value} onChangeText={onChange} maxLength={maxLength} editable={!disabled} multiline={multiline}
       placeholder={placeholder} placeholderTextColor={p.muted} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setTouched(true); }}
       keyboardType={numeric ? "numeric" : "default"} style={{
-        borderColor: fieldError ? p.danger : focused ? p.running : p.guide, borderWidth: 1, borderRadius: RADIUS.md, paddingHorizontal: SPACE.md, paddingVertical: SPACE.md,
+        borderColor: fieldError ? p.danger : focused ? p.running : outlined ? p.muted : p.guide, borderWidth: 1, borderRadius: RADIUS.md, paddingHorizontal: SPACE.md, paddingVertical: SPACE.md,
         fontSize: large ? TYPE.heading.fontSize : TYPE.body.fontSize, lineHeight: large ? TYPE.heading.lineHeight : TYPE.body.lineHeight, color: p.foreground, backgroundColor: p.hover, width: "100%", minHeight: multiline ? large ? 160 : 104 : TOUCH_TARGET,
         opacity: disabled ? DISABLED_OPACITY : 1, ...(multiline ? { textAlignVertical: "top" } : {}),
       }} />

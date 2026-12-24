@@ -38,11 +38,16 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
   let workspaceSnapshots: any[] = [];
   let projectSnapshots = [{ id: "p1", displayName: "One", rootPath: "/one" }, { id: "p2", displayName: "Two", rootPath: "/two" }];
   const opened: Record<string,string>[] = [];
+  const requests = new Set<string>();
   const getHosts = (): TeamHost[] => [{ hostId: "host", label: "Laptop", records, status: stream === "live" ? listStatus : "error" }, ...extraHosts];
   const makeRoute = (hostId: string) => ({
     open(input: Record<string,string>) {
       assert.equal(input.hostId, hostId);
-      opened.push(plain(input));
+      // Creating names this press; opening a team does not.
+      const { request, ...params } = plain(input);
+      assert.equal(!!request, !input.teamId);
+      if (request) { assert.ok(!requests.has(request)); requests.add(request); }
+      opened.push(params);
       openBus.openTeamScreen(hostId, input.projectId, input.workspaceId, input.teamId);
     },
     async inspect(input: { hostId: string }) {
@@ -89,7 +94,7 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
       } },
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status,
       "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
-      "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
+      "./open-bus": openBus, "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
     },
   });
   const screen = mount(mod.Directory, { navigation: { openAgent: (input: unknown) => calls.push(plain(input)) }, host: { id: "host" }, theme: { colors: {} }, params: { initialHostId, projectId: "p2" } });
@@ -101,7 +106,7 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
   const item = (label: string, index = 0) => menu(index).find(entry => entry.label === label)!;
   const search = (value: string) => elements("TextInput").find(el => el.props.accessibilityLabel === "directorySearch")!.props.onChangeText(value);
   const picker = (mode = "filter") => elements("Pressable").find(el => el.props.testID === "directory-host-" + mode)!.props;
-  return { screen, calls, picker, opened, routes, action, elements, titles, menu, item, search, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
+  return { screen, calls, picker, opened, requests, routes, action, elements, titles, menu, item, search, setInspectionRows: (rows: any[]) => { inspectionRows = rows; }, setRecords: (value: TeamRecord[]) => { records = value; }, setWorkspaces: (value: any[]) => { workspaceSnapshots = value; }, setProjects: (value: typeof projectSnapshots) => { projectSnapshots = value; }, setAvailability: (value: typeof listStatus, live: typeof stream) => { listStatus = value; stream = live; } };
 }
 test("directory includes every current host project, excludes ended by default, searches project names and supports category filter", () => {
   const h = setup();
@@ -580,6 +585,12 @@ test("creation requires a host and its project, invalidates a previous selection
   choose("One");
   create().onPress();
   assert.deepEqual(h.opened, [{ hostId: "other", projectId: "p1", returnHostId: "" }]);
+  h.action("newTeam")[0]!.props.onPress();
+  choose("Laptop · other");
+  choose("One");
+  create().onPress();
+  assert.equal(h.opened.length, 2);
+  assert.equal(h.requests.size, 2, "every press asks for a new team of its own");
 });
 
 test("worktree inspection and deletion use only the original host and a confirmation expires with the route", async () => {
