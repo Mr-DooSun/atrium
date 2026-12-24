@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-24
+
 ### Added
 
 - Agent teams can run on a host without Atrium. Register that host on the daemon whose Atrium draws your sidebar (`paseo host add`), and that Atrium keeps the team's records and drives its sessions there through the daemon's host connection. Those sessions call the team tools by writing tagged JSON in their replies; Atrium runs each call as that session, with the same checks as the plugin tools, and answers in its next message. Such a team works in the project folder (no team worktrees), and pausing interrupts the running turn with a stop request.
@@ -781,7 +783,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.48.0
 [0.47.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.47.0
 [0.46.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.46.0
 [0.45.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.45.0
