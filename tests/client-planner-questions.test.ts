@@ -8,6 +8,7 @@ import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
 import * as planningRpc from "../shared/team/planning-rpc.ts";
 import * as planning from "../shared/team/planning.ts";
+import * as theme from "../client/theme.ts";
 import type { Palette } from "../client/theme.ts";
 
 const now = "2026-12-20T00:00:00.000Z";
@@ -207,4 +208,75 @@ test("the footer sends, skips or resends the stored reply", () => {
   action("answersResend").onPress();
   assert.deepEqual(replies, [{ kind: "skip" }, { kind: "answer", answers: resolution.answers }, { kind: "resend" }]);
   assert.ok(action("refinementConversation"));
+});
+
+test("unchosen, chosen, pressed, focused and locked options each look different, and none moves the text", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ OptionRow: (props: unknown) => unknown }>("client/team/planner-questions.tsx", ["OptionRow"], { react });
+  const look = (selected: boolean, { pressed = false, focused = false, disabled = false, multiple = false } = {}) => {
+    const row = mount(mod.OptionRow, { p: palette, label: "A", selected, multiple, disabled, onPress() {} });
+    if (focused) row.tree().props.onFocus();
+    const [mark] = findAll(row.tree(), el => typeName(el) === "OptionMark");
+    const [label] = findAll(row.tree(), el => el.type === "Text");
+    return { style: plain(row.tree().props.style({ pressed })), mark: plain(mark.props), weight: label.props.style.fontWeight };
+  };
+  const states = [look(false), look(true), look(false, { pressed: true }), look(true, { pressed: true }), look(false, { focused: true }),
+    look(true, { focused: true }), look(false, { disabled: true }), look(true, { disabled: true })];
+  assert.equal(new Set(states.map(({ style, mark }) => JSON.stringify([style.borderColor, style.backgroundColor, style.opacity, mark.selected]))).size, states.length);
+  assert.deepEqual([look(false).weight, look(true).weight], ["400", "600"]);
+  for (const key of ["borderWidth", "paddingHorizontal", "paddingVertical"]) assert.equal(new Set(states.map(({ style }) => style[key])).size, 1, key);
+  assert.ok(states.every(({ style }) => style.minHeight === 44));
+});
+
+test("one choice is marked round and several square, filled only when chosen", () => {
+  const { react, mount } = createReact();
+  const mod = loadClient<{ OptionMark: (props: unknown) => unknown }>("client/team/planner-questions.tsx", ["OptionMark"], { react });
+  const mark = (multiple: boolean, selected: boolean) => {
+    const [, box] = findAll(mount(mod.OptionMark, { p: palette, multiple, selected }).tree(), el => el.type === "View");
+    return [box.props.style.borderRadius >= box.props.style.width / 2, box.props.style.backgroundColor, !!box.props.children];
+  };
+  assert.deepEqual([mark(false, false), mark(false, true), mark(true, false), mark(true, true)],
+    [[true, "transparent", false], [true, "foreground", true], [false, "transparent", false], [false, "foreground", true]]);
+});
+
+test("each question is a numbered card, and the goal under them is named", () => {
+  const { mod, mount } = questions();
+  const card = mount(mod.PlannerQuestionCard, { p: palette, round, answers: mod.blankAnswers(round), onChange() {}, failed: false, disabled: false });
+  const blocks = findAll(card.tree(), el => el.props.testID === "team-planner-question");
+  assert.equal(blocks.length, round.questions.length);
+  blocks.forEach((block, index) => {
+    assert.equal(block.props.style.borderWidth, 1);
+    // The number is drawn apart from the title, and read with it.
+    const [title] = findAll(block, el => el.props.accessibilityRole === "header");
+    assert.equal(title.props.accessibilityLabel, `${index + 1}. ${round.questions[index].question}`);
+    assert.equal(textOf(title), round.questions[index].question);
+    const [badge] = findAll(block, el => el.props["aria-hidden"] === true);
+    assert.equal(textOf(badge), String(index + 1));
+  });
+  // The header's surface is not the one a chosen row takes, in either theme.
+  for (const colors of [{ surface0: "#181B1A", surface1: "#1E2120", surface2: "#272A29" }, { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5" }]) {
+    const real = theme.palette({ ...colors, border: "#000000", foreground: "#000000", foregroundMuted: "#000000" } as never);
+    assert.notEqual(real.panel, real.selected);
+  }
+  assert.ok(findAll(blocks[0], el => el.props.style?.backgroundColor === "panel").length === 1);
+  const goal = mount(mod.PlannerGoalContext, { p: palette, goal: "Ship it" });
+  assert.equal(textOf(goal.tree()), "goalShip it");
+});
+
+test("only the question card outlines its inputs; a Field rests as it did elsewhere", () => {
+  const { react, mount } = createReact();
+  const controls = loadClient<typeof import("../client/team/controls.tsx")>("client/team/controls.tsx", [], { react });
+  const border = (more: { outlined?: boolean; error?: string }, focused = false) => {
+    const field = mount(controls.Field, { p: palette, label: "A", value: "x", onChange() {}, ...more });
+    const input = () => findAll(field.tree(), el => "onChangeText" in el.props)[0];
+    if (focused) input().props.onFocus();
+    return input().props.style.borderColor;
+  };
+  assert.deepEqual([border({}), border({ outlined: true })], ["guide", "muted"]);
+  for (const outlined of [false, true]) assert.deepEqual([border({ outlined }, true), border({ outlined, error: "no" }, true)], ["running", "danger"]);
+  const { mod, mount: render } = questions();
+  const card = render(mod.PlannerQuestionCard, { p: palette, round, answers: mod.blankAnswers(round), onChange() {}, failed: false, disabled: false });
+  const fields = findAll(card.tree(), el => typeName(el) === "Field");
+  assert.equal(fields.length, round.questions.length);
+  assert.ok(fields.every(el => el.props.outlined === true));
 });

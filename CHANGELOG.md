@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- The team planner's questions are easier to tell apart. Each question is a card with its number and title at the top and its options as a list inside, and chosen options stand out. The team goal and its images are under their own heading below the questions.
+
+### Fixed
+
+- **Create team** opens an empty form every time, even while another team draft in that project is still being set up. It opened that draft instead. Earlier drafts stay in the team list and the sidebar, and a screen that comes back after a reconnect still shows the draft it was making. With several hosts, the host whose Atrium opens the team screen needs this version.
+
 ## [0.48.0] - 2026-12-24
 
 ### Added

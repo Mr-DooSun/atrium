@@ -13,6 +13,7 @@ import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import type { TeamRecord } from "../shared/team/model.ts";
 import * as teamView from "../shared/team/view.ts";
 import * as settings from "../shared/sidebar/settings-logic.ts";
+import * as openBus from "../client/team/open-bus.ts";
 import * as teamSidebar from "../client/team/sidebar-logic.ts";
 import * as visibility from "../client/sidebar-visibility.ts";
 import * as subagents from "../client/subagent-rows-logic.ts";
@@ -117,6 +118,7 @@ function host(hostId: string) {
 function sidebar(own: string, configured: ReturnType<typeof host>[], unavailable?: string) {
   const { react, mount } = createReact({ runEffects: true });
   let online = [...configured];
+  const opened: Record<string, string>[] = [];
   const sdk = stubModule({
     getPaseoClient: (id: string) => {
       const host = online.find(host => host.hostId === id);
@@ -142,7 +144,10 @@ function sidebar(own: string, configured: ReturnType<typeof host>[], unavailable
     "./project-order": stubModule({ useProjectOrder: () => ({ saved: [], nodes: {}, groups: [], projectGroups: [], projectNames: {}, hidden: [] }) }),
     "./team/host-routes": stubModule({ useTeamHosts: () => configured.map(h => ({
       hostId: h.hostId, status: h.hostId === unavailable ? "unavailable" : "ready", records: h.teams,
-    })) }),
+    })), getTeamRoute: (hostId: string) => ({ open: (params: Record<string, string>) => { opened.push({ via: hostId, ...params }); } }) }),
+    "./team/open-bus": { ...openBus, openTeamScreen: (hostId: string, projectId: string, _workspace?: string, teamId?: string, _view?: string, originAgentId?: string) => {
+      opened.push({ via: "own screen", hostId, projectId, ...(teamId ? { teamId } : {}), ...(originAgentId ? { originAgentId } : {}) });
+    } },
     "../shared/team/archive-rpc": archive,
     "../shared/tree": tree, "../shared/project-order": projectOrder, "../shared/project-groups": projectGroups,
     "../shared/session-groups": sessionGroups, "../shared/team/view": teamView, "../shared/sidebar/settings-logic": settings,
@@ -156,6 +161,10 @@ function sidebar(own: string, configured: ReturnType<typeof host>[], unavailable
   const props = { active: {}, layout: { compact: false }, theme: { colors: {} }, navigation: {} };
   const mounted = mount(NestedSidebar, props);
   return {
+    opened,
+    /** What the project + button, its menu and a session's menu call to create a team. */
+    createTeam: (hostId: string, projectId: string, originAgentId?: string): (() => void) | undefined =>
+      findAll(mounted.tree(), el => typeName(el) === "ProjectBlock")[0]!.props.ctx.createTeam(hostId, projectId, originAgentId),
     completed() {
       return findAll(mounted.tree(), el => typeName(el) === "CompletedWorkspaces")
         .flatMap(el => el.props.refs.map((r: Ref) => r.key)).sort();
@@ -320,4 +329,26 @@ test("team labels without a reachable team registry cannot resurrect archived ch
   remote.publish("parent", false);
   assert.deepEqual(app.completed(), []);
   assert.ok(app.rows().includes(remote.workspace.key));
+});
+
+test("creating a team on another host names a new request at every press, also from a menu that stays drawn", async t => {
+  const a = host("A"), b = host("B");
+  const app = sidebar("A", [a, b]);
+  t.after(() => app.unmount());
+  await flush();
+  const project = app.createTeam("B", "project")!;
+  project();
+  project();
+  app.createTeam("B", "project", "parent")!();
+  const requests = app.opened.map(({ request }) => request);
+  assert.ok(requests.every(Boolean));
+  assert.equal(new Set(requests).size, 3);
+  assert.deepEqual(app.opened.map(({ request: _request, ...params }) => params), [
+    { via: "B", hostId: "B", projectId: "project" }, { via: "B", hostId: "B", projectId: "project" },
+    { via: "B", hostId: "B", projectId: "project", originAgentId: "parent" },
+  ]);
+  // This installation's own host goes through the plugin entry, which names the request.
+  app.opened.length = 0;
+  app.createTeam("A", "project", "parent")!();
+  assert.deepEqual(app.opened, [{ via: "own screen", hostId: "A", projectId: "project", originAgentId: "parent" }]);
 });

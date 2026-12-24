@@ -89,7 +89,7 @@ import type { TeamRecord } from "../shared/team/model";
 import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
 import { indexProjectTeamCreations, indexWorkspaceClaims, excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
 import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamRoleGroupHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
-import { openTeamScreen } from "./team/open-bus";
+import { newTeamRequest, openTeamScreen } from "./team/open-bus";
 import { TeamGeneratingIndicator, useMotionAllowed } from "./team/activity-indicator";
 import { TEAM_ACTIVITY, type TeamCreationStatus } from "./team/status";
 import {
@@ -569,7 +569,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (ownHost !== null && hostId === ownHost) return () => openTeamScreen(hostId, projectId, undefined, undefined, undefined, originAgentId);
     if (!managedHost(hostId)) return undefined;
     return () => {
-      try { getTeamRoute(hostId)?.open({ hostId, projectId, ...(originAgentId ? { originAgentId } : {}) }); } catch { /* the host just went away */ }
+      try { getTeamRoute(hostId)?.open({ hostId, projectId, request: newTeamRequest(), ...(originAgentId ? { originAgentId } : {}) }); } catch { /* the host just went away */ }
     };
   }, [ownHost, managedHost]);
 

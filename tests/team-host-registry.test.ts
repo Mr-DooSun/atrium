@@ -49,6 +49,26 @@ test("identical team IDs stay on their installation for screens, inspections and
   assert.equal(b.calls.length, 4);
 });
 
+test("a caller that names no request, such as an older Atrium's sidebar, still opens a new team each time", async t => {
+  const registry = createHostRegistry();
+  const b = installation("B");
+  const opened: Record<string, string>[] = [];
+  const client = Object.assign(b.client, { openScreen: ({ params }: { params: Record<string, string> }) => { opened.push(params); } });
+  t.after(registry.install(client));
+  await Promise.resolve();
+  registry.setOnline(new Set(["B"]));
+  b.feeds[0].receive(snapshot("B", ["same"]));
+  const route = registry.route("B")!;
+  const create = { hostId: "B", projectId: "p" };
+  route.open(create);
+  route.open(create);
+  route.open({ ...create, request: "pressed" });
+  route.open({ ...create, teamId: "same" });
+  assert.deepEqual(create, { hostId: "B", projectId: "p" });
+  assert.ok(opened[0].request && opened[1].request && opened[0].request !== opened[1].request);
+  assert.deepEqual(opened.slice(2), [{ ...create, request: "pressed" }, { ...create, teamId: "same" }]);
+});
+
 test("offline, missing, failed and confirmed empty are distinct and a retired stream cannot refill them", async t => {
   const registry = createHostRegistry();
   const a = installation("A");

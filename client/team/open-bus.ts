@@ -1,3 +1,10 @@
+import { newGroupId } from "../../shared/session-groups";
+
+/** One press of "create team". It travels in the screen's params, so every press opens an empty
+ * form while a screen rebuilt from the same params finds the draft it made (see screen.tsx).
+ * Call it when the user presses, never while rendering. */
+export const newTeamRequest = (): string => newGroupId();
+
 export interface TeamScreenTarget {
   hostId: string;
   projectId: string;

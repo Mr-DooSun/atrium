@@ -10,7 +10,7 @@ import { useDirectoryAutoTeams } from "./use-auto-teams";
 import { summarizeAutoCard } from "./directory-logic";
 import { getSidebarTeamHost, useTeamHosts } from "./host-routes";
 import { TeamDirectoryScreen } from "./directory";
-import { onOpenTeamDirectory, onOpenTeamScreen } from "./open-bus";
+import { newTeamRequest, onOpenTeamDirectory, onOpenTeamScreen } from "./open-bus";
 import { onOpenTeamPanel } from "./panel-bus";
 import { listTeams } from "../../shared/team/rpc";
 import { findManagementTeam } from "./management-logic";
@@ -87,7 +87,7 @@ export function registerTeam(client: PluginClientContext): () => void {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
       hostId, projectId,
       ...(workspaceId ? { workspaceId } : {}),
-      ...(teamId ? { teamId } : {}),
+      ...(teamId ? { teamId } : { request: newTeamRequest() }),
       ...(view ? { view } : {}),
       ...(originAgentId ? { originAgentId } : {}),
       ...(clone ? { clone: "true" } : {}),

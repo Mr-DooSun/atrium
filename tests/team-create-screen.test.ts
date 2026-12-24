@@ -103,6 +103,10 @@ test("screen registration passes correct scope and optional source session ID to
   openBus.openTeamScreen("host-1", "project-1", "workspace-1", "team-2");
   openBus.openTeamScreen("host-1", "project-1");
   openBus.openTeamScreen("host-1", "project-1", undefined, undefined, undefined, "origin-agent");
+  // Creating carries this press's own request; opening a team never does.
+  const requests = (received as { params: Record<string, string> }[]).map(({ params }) => { const { request } = params; delete params.request; return request; });
+  assert.equal(requests[0], undefined);
+  assert.ok(requests[1] && requests[2] && requests[1] !== requests[2]);
   assert.deepEqual(received, [
     { screenId: "team-create", params: { hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1", teamId: "team-2" } },
     { screenId: "team-create", params: { hostId: "host-1", projectId: "project-1" } },
@@ -1390,6 +1394,125 @@ test("a screen opened on a disconnected host still says so", () => {
   const view = mount(mod.TeamProjectGate, { scope, props: { params: {} }, p: palette });
   assert.notEqual(typeName(view.tree()), "TeamProjectScreen");
   assert.match(textOf(view.tree()) + JSON.stringify(view.tree()), /hostOffline/);
+});
+
+/** Opens "create team" screens the way Paseo does: each set of params is a URL, a new or rebuilt
+ * screen mounts from it, and a change of the project screen's key replaces what is mounted. */
+function createScreens() {
+  let records: TeamRecord[] = [];
+  const stored = new Map<string, string>();
+  const sessionStorage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } };
+  const load = () => {
+    const runtime = createReact({ runEffects: true });
+    const mod = loadClient<ScreenModule & { TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
+      react: runtime.react, globals: { sessionStorage },
+      modules: {
+        "@getpaseo/plugin/client": {
+          useTranslation: () => ({ t: (key: string) => key }),
+          useProject: () => ({ displayName: "Fixture", rootPath: "/fixture" }),
+          useRpc: () => async () => { throw Error("Unexpected action"); },
+          useWorkspaces: () => [], useSettings: () => ({ status: "ready", values: {} }),
+        },
+        "../../shared/team/model": { DEFAULT_TEAM_LIMITS, TeamIdSchema: { safeParse: () => ({ success: true }) } },
+        "../theme": { palette: () => palette }, "./form": form, "./status": status, "./management-logic": managementLogic,
+        // A host with no Atrium of its own, whose teams this installation runs.
+        "./host-routes": { useManagedTeamHost: (hostId: string) => hostId === "host-2" },
+        "./use-team-records": { useTeamRecords: () => ({ records, status: "ready", stream: "live", applyRecord: (team: TeamRecord) => { records = [...records.filter(item => item.id !== team.id), team]; } }) },
+      },
+    });
+    return { mod, mount: runtime.mount };
+  };
+  let bundle = load();
+  const gateOf = (params: Record<string, string>) => {
+    const screen = bundle.mount(bundle.mod.TeamScreen, { host: { id: "host-1" }, theme: { colors: {} }, params } as unknown as Parameters<ScreenModule["TeamScreen"]>[0]);
+    return findAll(screen.tree(), el => typeName(el) === "TeamProjectGate")[0] as unknown as { props: { scope: typeof scope } };
+  };
+  return {
+    /** What tells React to replace the mounted screen when an open one gets new params. The test JSX runtime drops keys, and the key is the scope. */
+    identity: (params: Record<string, string>) => JSON.stringify(gateOf(params).props.scope),
+    open(params: Record<string, string>) {
+      const { scope: opened } = gateOf(params).props;
+      const screen = bundle.mount(bundle.mod.TeamProjectScreen, { scope: opened, props: { params }, p: palette, projectRef: {} });
+      const editor = () => findAll(screen.tree(), el => typeName(el) === "TeamEditor")[0]!.props;
+      return {
+        shown: (): string | null => editor().record?.id ?? null,
+        reserved: (): string => editor().draftId,
+        origin: (): string | undefined => editor().scope.originAgentId,
+        /** The editor's own create answered: it reports the draft it made under its reserved ID. */
+        create(): string {
+          const { draftId, onRecord } = editor();
+          onRecord(draft(draftId, opened.hostId, opened.projectId, null));
+          return draftId;
+        },
+      };
+    },
+    /** The app or the plugin reloaded: only the browser's session storage is left. */
+    reload() { bundle = load(); },
+    records: () => records,
+  };
+}
+
+/** The params each press of "create team" sends, through the real screen registration. */
+function pressCreate(open: () => void): Record<string, string> {
+  const received: Record<string, string>[] = [];
+  const { registerTeam } = loadClient<typeof import("../client/team/index.tsx")>("client/team/index.tsx", [], {
+    modules: { "./open-bus": openBus, "./panel-bus": panelBus, "./strings": { teamText: { message: (key: string) => key } }, "../keyboard": { avoidKeyboard: (component: unknown) => component } },
+  });
+  const none = () => () => {};
+  const cleanup = registerTeam({ addScreen: none, addWorkspacePanel: none, addAgentPanel: none, addSidebarHeaderItem: none,
+    openScreen: (value: { params: Record<string, string> }) => { received.push(plain(value.params)); } } as unknown as Parameters<typeof registerTeam>[0]);
+  try { open(); } finally { cleanup(); }
+  assert.equal(received.length, 1);
+  return received[0]!;
+}
+
+for (const [name, open] of [
+  ["project menu", () => openBus.openTeamScreen("host-1", "project-1")],
+  ["session menu", () => openBus.openTeamScreen("host-1", "project-1", undefined, undefined, undefined, "origin-agent")],
+  ["managed host", () => openBus.openTeamScreen("host-2", "project-1")],
+] as const) {
+  test(`create team opens an empty form while drafts exist, and each screen finds its own again: ${name}`, () => {
+    const app = createScreens();
+    const firstParams = pressCreate(open);
+    const first = app.open(firstParams);
+    assert.equal(first.shown(), null);
+    const firstDraft = first.create();
+    assert.equal(first.shown(), firstDraft);
+
+    // Pressed again: another screen, or new params for the open one. Either way it starts empty,
+    // with an ID of its own so a create cannot be answered with the first draft.
+    const secondParams = pressCreate(open);
+    const replaced = app.identity(secondParams) !== app.identity(firstParams);
+    const second = app.open(secondParams);
+    assert.equal(second.shown(), null, "a second press shows an empty form, not the first draft");
+    assert.ok(replaced, "an open screen that only gets new params is replaced");
+    assert.notEqual(second.reserved(), firstDraft);
+    assert.equal(second.origin(), name === "session menu" ? "origin-agent" : undefined);
+    const secondDraft = second.create();
+    assert.notEqual(secondDraft, firstDraft);
+
+    // Rebuilt from the same params after a reconnect, or after a reload: each its own draft.
+    for (const rebuild of [() => {}, app.reload]) {
+      rebuild();
+      assert.equal(app.open(firstParams).shown(), firstDraft);
+      assert.equal(app.open(secondParams).shown(), secondDraft);
+      assert.equal(app.open(pressCreate(open)).shown(), null);
+    }
+    assert.deepEqual(app.records().map(team => [team.id, team.status]), [[firstDraft, "draft"], [secondDraft, "draft"]]);
+    // The list and the sidebar open a draft by its team ID.
+    const { hostId, projectId } = firstParams as { hostId: string; projectId: string };
+    assert.equal(app.open({ hostId, projectId, teamId: firstDraft }).shown(), firstDraft);
+  });
+}
+
+test("a workspace tab, which has no request, still shows the draft it made", () => {
+  const app = createScreens();
+  const params = { hostId: "host-1", projectId: "project-1", workspaceId: "workspace-1" };
+  const made = app.open(params).create();
+  assert.equal(app.open(params).shown(), made);
+  app.reload();
+  assert.equal(app.open(params).shown(), made);
+  assert.equal(app.open(pressCreate(() => openBus.openTeamScreen("host-1", "project-1"))).shown(), null);
 });
 
 test("asking for changes focuses the request field and keeps Send in view while the keyboard opens", () => {

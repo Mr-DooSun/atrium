@@ -19,6 +19,7 @@ import { AutoTeamView } from "./auto-team-view";
 import { autoWaitingCount, directoryTotals, summarizeAutoCard, teamWaitingCount, directoryMeta, directoryStatusNeedsWords, relativeTime, summarizeTeamCard, type CardDot } from "./directory-logic";
 import { Action, Field, Note } from "./controls";
 import { getTeamRoute, useTeamHosts, type TeamHost, type TeamRoute } from "./host-routes";
+import { newTeamRequest } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, plannerAsks, teamActivity, teamCreationStatus } from "./status";
 import { teamText } from "./strings";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
@@ -219,7 +220,7 @@ function Directory(props: PluginScreenProps) {
     }
     try {
       route.open({ hostId, projectId, returnHostId: selected?.hostId ?? "",
-        ...(team ? { teamId: team.id } : {}), ...(team?.workspaceId ? { workspaceId: team.workspaceId } : {}),
+        ...(team ? { teamId: team.id } : { request: newTeamRequest() }), ...(team?.workspaceId ? { workspaceId: team.workspaceId } : {}),
         ...(clone ? { clone: "true" } : {}) });
       setCreating(false);
     } catch { setRouteError(true); }

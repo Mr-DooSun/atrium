@@ -11,6 +11,7 @@ import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectName, set
 import { setProjectGroups } from "../../shared/project-groups";
 import { hideProject, unhideProject } from "../../shared/project-rpc";
 import type { SubagentEvent } from "../subagent-rows-logic";
+import { newTeamRequest } from "./open-bus";
 
 type Call<C extends { input: z.ZodType; output: z.ZodType }> =
   (params: z.input<C["input"]>) => Promise<z.output<C["output"]>>;
@@ -215,7 +216,9 @@ export function createHostRegistry(now: () => number = Date.now) {
       const route: TeamRoute = {
         open(params) {
           check(params.hostId);
-          client.openScreen({ screenId: "team-create", params });
+          // The caller may be another host's older Atrium, which sends no request of its own.
+          client.openScreen({ screenId: "team-create",
+            params: params.teamId || params.request ? params : { ...params, request: newTeamRequest() } });
         },
         async inspect(input) { check(input.hostId); return client.rpc(inspectTeamWorktrees, input); },
         async clean(input) { check(input.hostId); return client.rpc(cleanTeamWorktree, input); },
