@@ -35,7 +35,7 @@ The Panes screen puts the chats of many agents next to each other, across projec
 ## More sidebar features
 
 - Use the folder-plus button at the top of the tree to add a workspace bar. Choose the host that owns the folder and select a project or enter a folder path on that host. The + beside a project still starts a chat or team in that project.
-- With multiple hosts, choose a host at the top of the sidebar to narrow the project tree, session groups and General chats together. Choose All hosts to clear the filter. The view also returns to All hosts if the selected host disconnects. The selection leaves the open session, saved order and hidden projects unchanged.
+- With multiple hosts, choose a host at the top of the sidebar to narrow the project tree and session groups. General has its own host choice, in its gear menu. Choose All hosts to clear the filter. The view also returns to All hosts if the selected host disconnects. The selection leaves the open session, saved order and hidden projects unchanged.
 - Archive an empty local checkout or ordinary folder from its row’s ⋯ menu to remove the workspace while keeping its files. To hide the entire project heading, use the project’s ⋯ menu and remove it from the sidebar. A managed worktree has different rules because archiving can remove its directory.
 - Each Git session shows its branch under its title, with one color per linked worktree. Paseo’s default sidebar can also show the badge from its Show menu.
 - Drag projects and sessions to set your own order, which every client sees. On mobile, long-press a project header instead. The + on a session creates a child session in the same workspace with its parent's configured provider/model, not a team. Session actions are available in an anchored menu.
