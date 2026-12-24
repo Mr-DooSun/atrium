@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-25
+
 ### Changed
 
 - The team planner's questions are easier to tell apart. Each question is a card with its number and title at the top and its options as a list inside, and chosen options stand out. The team goal and its images are under their own heading below the questions.
@@ -791,7 +793,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.48.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.49.0...HEAD
+[0.49.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.49.0
 [0.48.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.48.0
 [0.47.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.47.0
 [0.46.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.46.0
