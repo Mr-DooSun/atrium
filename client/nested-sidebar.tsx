@@ -304,7 +304,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const { showSubagents, showWorktreeBadges, showPanes } = sidebarFeatures(sidebarPrefs);
   // Every host's free chat folder lives in the pinned General section below, not in the tree.
   const chatDir = useChatDir();
-  const hostChat = useStartChat(view, chatDir);
+  const hostChat = useStartChat(view);
   const hosts = useHosts();
   const agentStates = useHostAttentionStates(hosts.filter(host => host.status === "online").map(host => host.serverId));
   const hasPendingPermission = useCallback((ref: AgentRef) => {
@@ -1567,7 +1567,7 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
   const running = useAgents({ where: (a) => a.ref.hostId === hostId && ctx.agentRefs.has(a.ref.key) && !a.background && isAgentTurnActive(a.status) }).length;
   const anyProjectOpen = projectKeys.some((projectKey) => !ctx.collapsed.has(projectKey));
   const dot = online ? p.success : host?.status === "connecting" ? p.warning : p.muted;
-  const canStart = online && launcher.startingHost === null;
+  const canStart = online;
   const itemStyle = ({ pressed }: { pressed: boolean }) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
@@ -1692,7 +1692,7 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${t("startChat")} · ${label}`}
-              accessibilityState={{ disabled: !canStart, busy: launcher.startingHost === hostId }}
+              accessibilityState={{ disabled: !canStart }}
               disabled={!canStart}
               onPress={ctx.guard(() => void launcher.start(hostId))}
               style={({ pressed }) => ({

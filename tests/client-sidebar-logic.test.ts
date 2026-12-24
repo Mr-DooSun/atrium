@@ -408,49 +408,6 @@ describe("reordering one host leaves the others' keys in place, saved or not", (
   });
 });
 
-test("on a host too old for chats with no project, starting the first General chat opens that host's chat folder", async () => {
-  const { react, mount } = createReact({ runEffects: true });
-  let projects: { id: string; hostId: string }[] = [];
-  const calls: unknown[] = [];
-  const { useStartChat } = loadClient<Any>("client/chat.tsx", [], {
-    react,
-    modules: {
-      "@getpaseo/plugin/client": {
-        useHosts: () => [{ serverId: "mini", label: "Mac mini" }, { serverId: "studio", label: "Mac Studio" }],
-        useProjects: () => projects,
-        useWorkspaces: () => [],
-        useAgents: () => [],
-        useTranslation: () => ({ t: (key: string) => key }),
-        useRpc: () => () => assert.fail("the local daemon must not prepare a remote chat directory"),
-        getPaseoClient: (hostId: string) => ({
-          workspaces: {
-            async create() { throw new Error("Update the host to use projectless workspaces."); },
-            async open(path: string) {
-              calls.push([hostId, path]);
-              return { projectId: "general" };
-            },
-          },
-        }),
-      },
-      "@getpaseo/plugin/client/ui": { useToast: () => ({ error: assert.fail }) },
-      "../shared/chat/folder": { CHAT_DIR_NAME: ".paseo-chat" },
-      "./own-host": { useOwnHost: () => "mini" },
-    },
-  });
-  const view = { navigation: { openProject: (project: unknown) => calls.push(project) } };
-  const hook = mount(() => useStartChat(view, "/mini/.paseo-chat"), {});
-  await Promise.all([hook.tree().start("studio"), hook.tree().start("studio")]);
-  assert.equal(hook.tree().startingHost, "studio");
-  projects = [{ id: "general", hostId: "mini" }];
-  hook.update({});
-  assert.deepEqual(calls, [["studio", "~/.paseo-chat"]]);
-  const remote = { id: "general", hostId: "studio" };
-  projects = [...projects, remote];
-  hook.update({});
-  assert.equal(hook.tree().startingHost, null);
-  assert.deepEqual(calls, [["studio", "~/.paseo-chat"], remote]);
-});
-
 test("a host card folds the whole host, counts its running sessions and has a menu for that host only", () => {
   const { react, mount } = createReact();
   const calls: string[] = [];
@@ -487,7 +444,7 @@ test("a host card folds the whole host, counts its running sessions and has a me
   const props = {
     hostId: "studio", empty: true, projectKeys: [] as string[], attention: undefined, only: false,
     onOnly: (next: boolean) => only.push(next),
-    launcher: { startingHost: null, start: async (id: string) => calls.push(id) },
+    launcher: { start: async (id: string) => calls.push(id) },
     children: "rows", ctx: ctx(),
   };
   const view = mount(HostCard, props);
@@ -551,7 +508,6 @@ test("General saves the chat limit and applies it to each host after its own fil
     modules: {
       "./popup-menu": popupStub(react as Any),
       "./sidebar-visibility": sidebarVisibility,
-      "./host-filter": { HostFilter: "HostFilter" },
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => query.groupBy ? [] : chats,
         useHosts: () => hosts,
@@ -578,7 +534,7 @@ test("General saves the chat limit and applies it to each host after its own fil
       "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
-  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: { startingHost: null } };
+  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: {} };
   const sidebar = mount(ChatSection, props);
   const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
   const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];
@@ -594,15 +550,15 @@ test("General saves the chat limit and applies it to each host after its own fil
   assert.deepEqual(shown(), [0, 2, 4, 1, 3, 6]);
 
   hostToggle("a").props.onPress();
-  const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
-  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu")[0];
+  const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "options")[0];
+  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu" && el.props.label === "options")[0];
   assert.equal(limitPopup().props.open, false);
   limitButton.props.onPress();
   assert.equal(limitPopup().props.open, true, "the gear opens a small popup under it");
   // Like the ⋯ menu: one row per limit, the saved one checked; picking one saves it and closes.
   const choice = (n: number) => findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === `chatCount ${n}`)[0];
   assert.deepEqual(findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio").map((el) => el.props.accessibilityLabel),
-    ["chatCount 1", "chatCount 3", "chatCount 5", "chatCount 10"]);
+    ["hostFilterAll", "a", "b", "chatCount 1", "chatCount 3", "chatCount 5", "chatCount 10"]);
   assert.equal(choice(3).props.accessibilityState.checked, true);
   choice(1).props.onPress();
   await new Promise((resolve) => setImmediate(resolve));
@@ -615,7 +571,7 @@ test("General saves the chat limit and applies it to each host after its own fil
   values = { ...values, visibleChats: 2 };
   sidebar.update({ ...props, view: { layout: { compact: true, platform: "ios" } } });
   assert.deepEqual(findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio").map((el) => [el.props.accessibilityLabel, el.props.accessibilityState.checked]),
-    [["chatCount 1", false], ["chatCount 2", true], ["chatCount 3", false], ["chatCount 5", false], ["chatCount 10", false]]);
+    [["hostFilterAll", true], ["a", false], ["b", false], ["chatCount 1", false], ["chatCount 2", true], ["chatCount 3", false], ["chatCount 5", false], ["chatCount 10", false]]);
   limitPopup().props.onClose();
   assert.deepEqual(shown(), [0, 2, 1, 3]);
   assert.equal(sidebar.tree().props.style.paddingBottom, 8, "the General panel only adds its own padding");
@@ -631,7 +587,9 @@ test("General saves the chat limit and applies it to each host after its own fil
   const firstHostToggle = findAll(sidebar.tree(), (el) => el.props.accessibilityHint === "a" && textOf(el) === "showLess")[0];
   firstHostToggle.props.onPress();
   assert.deepEqual(shown(), [0, 2, 1, 3, 6], "collapsing the first host leaves the other expanded");
-  findAll(sidebar.tree(), (el) => typeName(el) === "HostFilter")[0].props.onSelect("a");
+  limitButton.props.onPress();
+  findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === "a")[0].props.onPress();
+  assert.equal(limitPopup().props.open, false, "picking a host closes the popup");
   assert.deepEqual(shown(), [0, 2]);
   assert.ok(button("showMore 2"));
   button("showMore 2").props.onPress();

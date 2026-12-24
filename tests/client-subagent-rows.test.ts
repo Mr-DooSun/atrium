@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import * as sidebarVisibility from "../client/sidebar-visibility.ts";
 import assert from "node:assert/strict";
 import {
   applySubagentEvent,
@@ -246,7 +247,7 @@ function loadGeneral(options: { indicators: string[]; collapsed: boolean; runnin
   });
   const summary = options.running ? { parentId: "c1", running: [], runningTotal: 1, failed: [], done: null } : null;
   const solo = options.work ? new Map([["h:c1", [{ kind: "soloBackground", count: 2 }]]]) : undefined;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents: () => summary, solo };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: {}, subagents: () => summary, solo };
   const header = mount(ChatSection, props).tree();
   return findAll(header, (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
 }
@@ -278,6 +279,7 @@ test("a folded General header follows General's own host filter, like its count 
     react,
     modules: {
       "./popup-menu": popupStub(react as never),
+      "./sidebar-visibility": sidebarVisibility,
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => (query.groupBy ? [] : chats),
         useHosts: () => [{ serverId: "a", label: "a", status: "online" }, { serverId: "b", label: "b", status: "online" }],
@@ -287,7 +289,6 @@ test("a folded General header follows General's own host filter, like its count 
         useTranslation: () => ({ t: (key: string) => key }),
         useWorkspaces: (query: { where?: (w: unknown) => boolean }) => workspaces.filter((w) => query.where?.(w) ?? true),
       },
-      "./host-filter": { HostFilter: "HostFilter" },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: Object.assign(() => null, { Content: "ModalContent" }), useToast: () => ({}) },
       "../shared/chat/settings": { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT },
       "../shared/chat/folder": { isChatFolder: () => true, isGeneralWorkspace: () => true, CHAT_DIR_NAME: ".paseo-chat" },
@@ -304,18 +305,12 @@ test("a folded General header follows General's own host filter, like its count 
   // Host a: a failed chat. Host b: idle, but its chat's subagents run.
   const subagents = (chat: { hostId: string }) =>
     chat.hostId === "b" ? { parentId: "cb", running: [], runningTotal: 1, failed: [], done: null } : null;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: {}, subagents };
   const section = mount(ChatSection, props);
   const marks = () => findAll(section.tree(), (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
-  // The filter sits in the open panel; a folded panel keeps the host it last chose.
-  const select = (hostId: string | null) => {
-    const folded = collapsed;
-    collapsed = new Set();
-    section.update(props);
-    findAll(section.tree(), (el) => typeName(el) === "HostFilter")[0].props.onSelect(hostId);
-    collapsed = folded;
-    section.update(props);
-  };
+  // The filter is in the gear menu, open or folded.
+  const select = (hostId: string | null) =>
+    findAll(section.tree(), (el) => el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === (hostId ?? "hostFilterAll"))[0].props.onPress();
 
   const chatKeys = () => findAll(section.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.key);
   assert.deepEqual(chatKeys(), ["a:ca", "b:cb"]);
@@ -323,7 +318,6 @@ test("a folded General header follows General's own host filter, like its count 
   assert.deepEqual(chatKeys(), ["b:cb"]);
   collapsed = new Set(["atrium:general"]);
   section.update(props);
-  assert.equal(findAll(section.tree(), (el) => typeName(el) === "HostFilter").length, 0, "folded, General shows no filter");
   assert.deepEqual(marks(), ["running"], "only host b: its running subagents, not host a's failure");
 
   // Host a only: its failure, and host b's subagents no longer count.
