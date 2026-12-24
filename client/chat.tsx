@@ -1,18 +1,15 @@
 import type { PopupAnchor } from "./project-add-position";
 // General: conversations that belong to no project. Paseo now has workspaces with no project
 // (its "No project" chats, each in a folder Paseo manages), and General starts new chats there.
-// Hosts too old for them, and chats from before, use one scratch folder on each daemon
-// (~/.paseo-chat). The section is pinned under the tree and gathers both kinds from every host
+// Chats from before are in one scratch folder on each daemon (~/.paseo-chat). The section is pinned under the tree and gathers both kinds from every host
 // into one list; the tree leaves them out.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
-  getPaseoClient,
   useAgent,
   useAgents,
   useHosts,
-  useProjects,
   useRpc,
   useSettings,
   useTranslation,
@@ -23,7 +20,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { ensureChatDir } from "../shared/chat/rpc";
-import { CHAT_DIR_NAME, isChatFolder, isGeneralWorkspace } from "../shared/chat/folder";
+import { isGeneralWorkspace } from "../shared/chat/folder";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings";
 import { useOwnHost } from "./own-host";
 import { HostFilter } from "./host-filter";
@@ -32,7 +29,8 @@ import { useSidebarDirectory } from "./sidebar-directory";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { ROW, TITLE_LINE, type Palette } from "./look";
-import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
+import { openNewChatScreen } from "./new-chat-screen";
+import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PopupMenu, usePopup } from "./popup-menu";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
@@ -66,131 +64,27 @@ export function useChatDir(): string | null {
 }
 
 export interface ChatLauncher {
-  startingHost: string | null;
   start(hostId: string): Promise<void>;
 }
 
-/** What a start is waiting to see in the SDK before it navigates. */
-type Opening = { hostId: string; kind: "workspace" | "project"; id: string };
-
-/**
- * Open the General composer against the requested host, even before its first project exists.
- * A new chat is a Paseo workspace with no project (one Paseo-managed folder per chat); an empty
- * one that was never prompted is reused rather than made again. A host too old for those opens
- * its chat folder (~/.paseo-chat) instead, as General did before.
- */
-export function useStartChat(view: PluginSidebarViewProps, chatDir: string | null): ChatLauncher {
+/** Starts a General chat: Paseo's New workspace screen on that host, with no project chosen. Nothing
+ * is made on the host until the first message is sent. */
+export function useStartChat(view: PluginSidebarViewProps): ChatLauncher {
   const toast = useToast();
   const { t } = useTranslation(chatText);
-  const ensure = useRpc(ensureChatDir);
-  const ownHost = useOwnHost();
-  const hosts = useHosts();
-  const projects = useProjects({ where: (project) => isChatFolder(project.rootPath, chatDir) });
-  // Projectless workspaces nobody ever prompted in, nor holds an agent: a chat started and left.
-  const projectless = useWorkspaces({
-    where: (w) => w.projectId === null && !w.background && !w.archivingAt && w.lastPromptAt === null,
-  });
-  const projectlessKeys = useMemo(() => new Set(projectless.map((w) => w.key)), [projectless]);
-  const occupied = useAgents({ where: (a) => projectlessKeys.has(a.workspace.key), groupBy: (a) => a.workspace.key });
-  const unused = useMemo(() => {
-    const taken = new Set(occupied.map((group) => String(group.key)));
-    return projectless.filter((w) => !taken.has(w.key));
-  }, [projectless, occupied]);
-  const [startingHost, setStartingHost] = useState<string | null>(null);
-  const [opening, setOpening] = useState<Opening | null>(null);
-  const busy = useRef(false);
-
-  const finish = useCallback(() => {
-    busy.current = false;
-    setOpening(null);
-    setStartingHost(null);
-  }, []);
-
-  // Which start is current. A host that drops (or is removed) while its folder is being opened ends
-  // that start for good: an answer that arrives after it reconnects (same host id) must not
-  // navigate the user.
-  const attempt = useRef(0);
-  const startingEntry = hosts.find((item) => item.serverId === startingHost);
-  const startingGone = startingHost !== null &&
-    (startingEntry === undefined || (startingEntry.status !== undefined && startingEntry.status !== "online"));
-  useEffect(() => {
-    if (!startingGone) return;
-    attempt.current += 1;
-    finish();
-  }, [startingGone, finish]);
-
-  const pendingProject = opening?.kind === "project"
-    ? projects.find((item) => item.hostId === opening.hostId && item.id === opening.id) ?? null
-    : null;
-  const pendingWorkspace = opening?.kind === "workspace"
-    ? projectless.find((item) => item.hostId === opening.hostId && item.id === opening.id) ?? null
-    : null;
-  useEffect(() => {
-    if (!opening || startingGone) return;
-    if (pendingProject || pendingWorkspace) {
-      finish();
-      if (pendingWorkspace) view.navigation.openWorkspace(pendingWorkspace);
-      else if (pendingProject) view.navigation.openProject(pendingProject);
-      return;
-    }
-    const timer = setTimeout(() => {
-      finish();
-      toast.error(t("openFailed"));
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [opening, pendingProject, pendingWorkspace, startingGone, view.navigation, toast, t, finish]);
-
-  /** The host's chat folder as a project, for hosts that cannot make a workspace with no project. */
-  const openChatFolder = async (hostId: string, mine: number) => {
-    const project = projects.find((item) => item.hostId === hostId);
-    if (project) {
-      finish();
-      view.navigation.openProject(project);
-      return;
-    }
-    const path = hostId === ownHost ? chatDir ?? (await ensure({})).path : `~/${CHAT_DIR_NAME}`;
-    if (attempt.current !== mine) return;
-    const workspace = await getPaseoClient(hostId).workspaces.open(path);
-    if (attempt.current !== mine) return;
-    if (!workspace.projectId) throw new Error(t("openFailed"));
-    setOpening({ hostId, kind: "project", id: workspace.projectId });
-  };
-
-  const start = async (hostId: string) => {
-    if (busy.current) return;
-    const reusable = unused.find((item) => item.hostId === hostId);
-    if (reusable) {
-      view.navigation.openWorkspace(reusable);
-      return;
-    }
-    busy.current = true;
-    const mine = ++attempt.current;
-    setStartingHost(hostId);
+  const { compact, platform } = view.layout;
+  const { dismiss } = view;
+  const start = useCallback(async (hostId: string) => {
     try {
-      let created: { id: string; projectId: string | null } | null = null;
-      try {
-        created = await getPaseoClient(hostId).workspaces.create({ source: { kind: "managed_directory" } });
-      } catch (error: unknown) {
-        // An older host refuses a workspace with no project; its chat folder still works.
-        console.warn("Atrium: could not start a chat with no project; opening the chat folder.", error);
-      }
-      if (attempt.current !== mine) return;
-      if (created && created.projectId === null) {
-        setOpening({ hostId, kind: "workspace", id: created.id });
-        return;
-      }
-      await openChatFolder(hostId, mine);
+      // On a phone the sidebar covers the screen this opens.
+      if (compact) dismiss();
+      await openNewChatScreen(hostId, platform);
     } catch (error: unknown) {
-      if (attempt.current !== mine) return;
-      finish();
-      const message = error instanceof Error ? error.message : t("openFailed");
-      const host = hosts.find((item) => item.serverId === hostId)?.label || hostId;
-      toast.error(hostId !== ownHost && message.startsWith("Directory not found:")
-        ? t("missingHostFolder", { host })
-        : message);
+      console.warn("Atrium: could not open a new chat.", error);
+      toast.error(t("openFailed"));
     }
-  };
-  return { startingHost, start };
+  }, [compact, dismiss, platform, toast, t]);
+  return useMemo(() => ({ start }), [start]);
 }
 
 /** The limits the gear menu offers, plus the saved one when it is none of them (set before this
@@ -220,7 +114,7 @@ export function ChatSection({
 }) {
   const { t } = useTranslation(chatText);
   const { t: tSidebar } = useTranslation(sidebarText);
-  const { startingHost, start: newChat } = launcher;
+  const { start: newChat } = launcher;
   // Folded state kept across reloads with the tree's (web, Electron).
   const [collapsed, toggleCollapsed] = useCollapsed();
   const open = !collapsed.has(GENERAL_KEY);
@@ -247,6 +141,7 @@ export function ChatSection({
   }, [selectedHostId]);
   const limitPopup = usePopup();
   const limitOpen = limitPopup.open;
+  const hostPopup = usePopup();
   const settings = useSettings(chatSettings);
   const limit = settings.status === "ready" ? settings.values.visibleChats : DEFAULT_CHAT_LIMIT;
 
@@ -435,29 +330,67 @@ export function ChatSection({
           <Icon name="Settings" size={14} color={limitOpen ? p.foreground : p.muted} />
         </Pressable>
         </View>
+        <View ref={hostPopup.ref} style={{ marginRight: 8 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("newChat")}
+          accessibilityState={multipleHosts ? { expanded: hostPopup.open } : undefined}
           hitSlop={6}
-          disabled={defaultHost === null || startingHost !== null}
-          onPress={() => { if (defaultHost !== null) void newChat(defaultHost); }}
+          disabled={!multipleHosts && defaultHost === null}
+          onPress={() => {
+            if (multipleHosts) hostPopup.show();
+            else if (defaultHost !== null) void newChat(defaultHost);
+          }}
           style={({ pressed }) => ({
             width: 24,
             height: 24,
-            marginRight: 8,
             borderRadius: 6,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: pressed ? p.pressed : "transparent",
+            backgroundColor: pressed ? p.pressed : hostPopup.open ? p.selected : "transparent",
           })}
         >
-          {startingHost !== null || defaultHost === null ? (
+          {!multipleHosts && defaultHost === null ? (
             <ActivityIndicator size="small" color={p.muted} />
           ) : (
-            <Icon name="SquarePen" size={14} color={p.muted} />
+            <Icon name="SquarePen" size={14} color={hostPopup.open ? p.foreground : p.muted} />
           )}
         </Pressable>
+        </View>
       </View>
+      <PopupMenu open={hostPopup.open} anchor={hostPopup.anchor} onClose={hostPopup.close} closeLabel={tSidebar("close")} label={t("newChatHost")} width={240} p={p}>
+        <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs, fontWeight: "600" }}>{t("newChatHost")}</Text>
+        {hosts.map(({ serverId, status }) => {
+          const online = status === "online";
+          const name = sidebarHostName(hosts, serverId);
+          return (
+            <Pressable
+              key={serverId}
+              accessibilityRole="menuitem"
+              accessibilityLabel={online ? name : `${name}, ${tSidebar("hostOffline")}`}
+              accessibilityState={{ disabled: !online }}
+              disabled={!online}
+              onPress={() => {
+                hostPopup.close();
+                void newChat(serverId);
+              }}
+              style={({ pressed }) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: SPACE.sm,
+                minHeight: compact ? TOUCH_TARGET : 34,
+                paddingHorizontal: SPACE.sm,
+                borderRadius: RADIUS.sm,
+                opacity: online ? 1 : DISABLED_OPACITY,
+                backgroundColor: pressed ? p.pressed : "transparent",
+              })}
+            >
+              <Icon name="Server" size={14} color={p.muted} />
+              <Text numberOfLines={1} style={{ ...TYPE.control, fontWeight: "400", flex: 1, color: p.foreground }}>{name}</Text>
+            </Pressable>
+          );
+        })}
+      </PopupMenu>
       {/* A small popup under the gear, like the ⋯ list menu, so the setting never pushes the chats down. */}
       <PopupMenu open={limitOpen} anchor={limitPopup.anchor} onClose={limitPopup.close} closeLabel={tSidebar("close")} label={t("visibleChats")} width={220} p={p}>
         <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingTop: SPACE.xs, fontWeight: "600" }}>{t("visibleChats")}</Text>
@@ -526,11 +459,10 @@ export function ChatSection({
                   {shown.length === 0 ? (
                     <Pressable
                       accessibilityRole="button"
-                      disabled={startingHost !== null}
                       onPress={() => void newChat(hostId)}
                       style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 30, paddingVertical: 8 }}
                     >
-                      {startingHost === hostId ? <ActivityIndicator size="small" color={p.muted} /> : <Icon name="SquarePen" size={12} color={p.muted} />}
+                      <Icon name="SquarePen" size={12} color={p.muted} />
                       <Text style={{ color: p.muted, fontSize: 12 }}>{tSidebar("startChat")}</Text>
                     </Pressable>
                   ) : null}

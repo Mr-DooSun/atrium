@@ -12,6 +12,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 - Agent teams can run on a host without Atrium. Register that host on the daemon whose Atrium draws your sidebar (`paseo host add`), and that Atrium keeps the team's records and drives its sessions there through the daemon's host connection. Those sessions call the team tools by writing tagged JSON in their replies; Atrium runs each call as that session, with the same checks as the plugin tools, and answers in its next message. Such a team works in the project folder (no team worktrees), and pausing interrupts the running turn with a stop request.
 
+### Changed
+
+- With several hosts, the new chat button in General asks which host to start on. Hosts that are not connected cannot be picked.
+
+### Fixed
+
+- A new chat in General opens Paseo's New workspace screen with No project chosen, ready to type in. It made an empty workspace first and opened that, which showed a New tab page instead. Nothing is made on the host now until you send the first message. A host whose Paseo has no workspaces without a project shows that screen's project choice instead of opening `~/.paseo-chat`.
+
 ## [0.47.0] - 2026-12-24
 
 ### Added

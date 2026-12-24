@@ -246,7 +246,7 @@ function loadGeneral(options: { indicators: string[]; collapsed: boolean; runnin
   });
   const summary = options.running ? { parentId: "c1", running: [], runningTotal: 1, failed: [], done: null } : null;
   const solo = options.work ? new Map([["h:c1", [{ kind: "soloBackground", count: 2 }]]]) : undefined;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents: () => summary, solo };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: {}, subagents: () => summary, solo };
   const header = mount(ChatSection, props).tree();
   return findAll(header, (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
 }
@@ -304,7 +304,7 @@ test("a folded General header follows General's own host filter, like its count 
   // Host a: a failed chat. Host b: idle, but its chat's subagents run.
   const subagents = (chat: { hostId: string }) =>
     chat.hostId === "b" ? { parentId: "cb", running: [], runningTotal: 1, failed: [], done: null } : null;
-  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: { startingHost: null }, subagents };
+  const props = { view: { layout: { compact: false } }, p: {}, chatDir: "/chat", launcher: {}, subagents };
   const section = mount(ChatSection, props);
   const marks = () => findAll(section.tree(), (el) => typeName(el) === "StatusMark").map((el) => el.props.bucket);
   // The filter sits in the open panel; a folded panel keeps the host it last chose.

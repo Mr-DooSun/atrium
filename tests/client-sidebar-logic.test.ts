@@ -408,49 +408,6 @@ describe("reordering one host leaves the others' keys in place, saved or not", (
   });
 });
 
-test("on a host too old for chats with no project, starting the first General chat opens that host's chat folder", async () => {
-  const { react, mount } = createReact({ runEffects: true });
-  let projects: { id: string; hostId: string }[] = [];
-  const calls: unknown[] = [];
-  const { useStartChat } = loadClient<Any>("client/chat.tsx", [], {
-    react,
-    modules: {
-      "@getpaseo/plugin/client": {
-        useHosts: () => [{ serverId: "mini", label: "Mac mini" }, { serverId: "studio", label: "Mac Studio" }],
-        useProjects: () => projects,
-        useWorkspaces: () => [],
-        useAgents: () => [],
-        useTranslation: () => ({ t: (key: string) => key }),
-        useRpc: () => () => assert.fail("the local daemon must not prepare a remote chat directory"),
-        getPaseoClient: (hostId: string) => ({
-          workspaces: {
-            async create() { throw new Error("Update the host to use projectless workspaces."); },
-            async open(path: string) {
-              calls.push([hostId, path]);
-              return { projectId: "general" };
-            },
-          },
-        }),
-      },
-      "@getpaseo/plugin/client/ui": { useToast: () => ({ error: assert.fail }) },
-      "../shared/chat/folder": { CHAT_DIR_NAME: ".paseo-chat" },
-      "./own-host": { useOwnHost: () => "mini" },
-    },
-  });
-  const view = { navigation: { openProject: (project: unknown) => calls.push(project) } };
-  const hook = mount(() => useStartChat(view, "/mini/.paseo-chat"), {});
-  await Promise.all([hook.tree().start("studio"), hook.tree().start("studio")]);
-  assert.equal(hook.tree().startingHost, "studio");
-  projects = [{ id: "general", hostId: "mini" }];
-  hook.update({});
-  assert.deepEqual(calls, [["studio", "~/.paseo-chat"]]);
-  const remote = { id: "general", hostId: "studio" };
-  projects = [...projects, remote];
-  hook.update({});
-  assert.equal(hook.tree().startingHost, null);
-  assert.deepEqual(calls, [["studio", "~/.paseo-chat"], remote]);
-});
-
 test("a host card folds the whole host, counts its running sessions and has a menu for that host only", () => {
   const { react, mount } = createReact();
   const calls: string[] = [];
@@ -487,7 +444,7 @@ test("a host card folds the whole host, counts its running sessions and has a me
   const props = {
     hostId: "studio", empty: true, projectKeys: [] as string[], attention: undefined, only: false,
     onOnly: (next: boolean) => only.push(next),
-    launcher: { startingHost: null, start: async (id: string) => calls.push(id) },
+    launcher: { start: async (id: string) => calls.push(id) },
     children: "rows", ctx: ctx(),
   };
   const view = mount(HostCard, props);
@@ -578,7 +535,7 @@ test("General saves the chat limit and applies it to each host after its own fil
       "./marks": stubModule({ URGENT: ["needs_input", "failed", "running", "attention"], mostUrgent: () => "done" }),
     },
   });
-  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: { startingHost: null } };
+  const props = { view: { layout: { compact: false, platform: "web" } }, p: {}, chatDir: null, launcher: {} };
   const sidebar = mount(ChatSection, props);
   const shown = () => findAll(sidebar.tree(), (el) => typeName(el) === "ChatRow").map((el) => el.props.reference.id);
   const button = (label: string) => findAll(sidebar.tree(), (el) => el.props.accessibilityRole === "button" && textOf(el) === label)[0];
@@ -595,7 +552,7 @@ test("General saves the chat limit and applies it to each host after its own fil
 
   hostToggle("a").props.onPress();
   const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
-  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu")[0];
+  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu" && el.props.label === "visibleChats")[0];
   assert.equal(limitPopup().props.open, false);
   limitButton.props.onPress();
   assert.equal(limitPopup().props.open, true, "the gear opens a small popup under it");
