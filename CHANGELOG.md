@@ -14,7 +14,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- With several hosts, the new chat button in General asks which host to start on. Hosts that are not connected cannot be picked. Each host's line in General also has its own new chat button, which starts there without asking.
+- With several hosts, each host's line in General has its own new chat button. The button in General's header shows only while General is folded, when it asks which host to start on, or with a single host.
+- General's host filter moved from its own line into the gear menu. The gear stays highlighted while only one host is shown.
 
 ### Fixed
 

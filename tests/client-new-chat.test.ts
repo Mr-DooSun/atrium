@@ -148,3 +148,12 @@ test("with one host there is no host line, so only the header's button", () => {
   const { section } = mountHeader([{ serverId: "mini", label: "Mini", status: "online" }], true);
   assert.equal(findAll(section.tree(), (el) => typeName(el) === "HostNewChatButton").length, 0);
 });
+
+test("the header's button shows only where no host line has one", () => {
+  const two = [{ serverId: "mini", label: "Mini", status: "online" }, { serverId: "studio", label: "Studio", status: "online" }];
+  const header = (hosts: typeof two, open: boolean) =>
+    findAll(mountHeader(hosts, open).section.tree(), (el) => el.props.accessibilityLabel === "newChat").length;
+  assert.equal(header(two, true), 0);
+  assert.equal(header(two, false), 1);
+  assert.equal(header(two.slice(0, 1), true), 1);
+});

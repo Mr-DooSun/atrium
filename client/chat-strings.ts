@@ -5,6 +5,8 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
   title: "General",
+  options: "General options",
+  shownHosts: "Hosts shown",
   visibleChats: "Chats shown per host",
   chatCount: "Show {{n}}",
   newChat: "New chat",
@@ -17,6 +19,8 @@ const en = {
 
 const zhCN = {
   title: "通用",
+  options: "通用选项",
+  shownHosts: "显示的主机",
   visibleChats: "每个主机默认显示的对话数",
   chatCount: "显示 {{n}} 个",
   newChat: "新对话",
@@ -29,6 +33,8 @@ const zhCN = {
 
 const ptBR = {
   title: "Geral",
+  options: "Opções de Geral",
+  shownHosts: "Hosts exibidos",
   visibleChats: "Conversas exibidas por host",
   chatCount: "Mostrar {{n}}",
   newChat: "Novo chat",
@@ -44,6 +50,8 @@ export const chatText = defineTranslations({
     en,
     ko: {
       title: "일반",
+      options: "일반 설정",
+      shownHosts: "표시할 호스트",
       visibleChats: "호스트별 기본 표시 대화 수",
       chatCount: "{{n}}개",
       newChat: "새 대화",
@@ -55,6 +63,8 @@ export const chatText = defineTranslations({
     },
     ja: {
       title: "一般",
+      options: "一般の設定",
+      shownHosts: "表示するホスト",
       visibleChats: "ホストごとに初期表示するチャット数",
       chatCount: "{{n}} 件表示",
       newChat: "新しいチャット",
@@ -69,6 +79,8 @@ export const chatText = defineTranslations({
     zh: zhCN,
     es: {
       title: "General",
+      options: "Opciones de General",
+      shownHosts: "Hosts visibles",
       visibleChats: "Chats visibles por host",
       chatCount: "Mostrar {{n}}",
       newChat: "Nuevo chat",
@@ -80,6 +92,8 @@ export const chatText = defineTranslations({
     },
     fr: {
       title: "Général",
+      options: "Options de Général",
+      shownHosts: "Hôtes affichés",
       visibleChats: "Discussions affichées par hôte",
       chatCount: "Afficher {{n}}",
       newChat: "Nouvelle discussion",
@@ -93,6 +107,8 @@ export const chatText = defineTranslations({
     pt: ptBR,
     ru: {
       title: "Общее",
+      options: "Настройки раздела «Общее»",
+      shownHosts: "Показываемые хосты",
       visibleChats: "Число чатов на хост по умолчанию",
       chatCount: "Показывать {{n}}",
       newChat: "Новый чат",
@@ -104,6 +120,8 @@ export const chatText = defineTranslations({
     },
     ar: {
       title: "عام",
+      options: "خيارات عام",
+      shownHosts: "المضيفون الظاهرون",
       visibleChats: "عدد المحادثات الظاهرة لكل مضيف",
       chatCount: "عرض {{n}}",
       newChat: "محادثة جديدة",

@@ -508,7 +508,6 @@ test("General saves the chat limit and applies it to each host after its own fil
     modules: {
       "./popup-menu": popupStub(react as Any),
       "./sidebar-visibility": sidebarVisibility,
-      "./host-filter": { HostFilter: "HostFilter" },
       "@getpaseo/plugin/client": {
         useAgents: (query: { groupBy?: unknown }) => query.groupBy ? [] : chats,
         useHosts: () => hosts,
@@ -551,15 +550,15 @@ test("General saves the chat limit and applies it to each host after its own fil
   assert.deepEqual(shown(), [0, 2, 4, 1, 3, 6]);
 
   hostToggle("a").props.onPress();
-  const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "visibleChats")[0];
-  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu" && el.props.label === "visibleChats")[0];
+  const limitButton = findAll(sidebar.tree(), (el) => el.props.accessibilityLabel === "options")[0];
+  const limitPopup = () => findAll(sidebar.tree(), (el) => el.type === "PopupMenu" && el.props.label === "options")[0];
   assert.equal(limitPopup().props.open, false);
   limitButton.props.onPress();
   assert.equal(limitPopup().props.open, true, "the gear opens a small popup under it");
   // Like the ⋯ menu: one row per limit, the saved one checked; picking one saves it and closes.
   const choice = (n: number) => findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === `chatCount ${n}`)[0];
   assert.deepEqual(findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio").map((el) => el.props.accessibilityLabel),
-    ["chatCount 1", "chatCount 3", "chatCount 5", "chatCount 10"]);
+    ["hostFilterAll", "a", "b", "chatCount 1", "chatCount 3", "chatCount 5", "chatCount 10"]);
   assert.equal(choice(3).props.accessibilityState.checked, true);
   choice(1).props.onPress();
   await new Promise((resolve) => setImmediate(resolve));
@@ -572,7 +571,7 @@ test("General saves the chat limit and applies it to each host after its own fil
   values = { ...values, visibleChats: 2 };
   sidebar.update({ ...props, view: { layout: { compact: true, platform: "ios" } } });
   assert.deepEqual(findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio").map((el) => [el.props.accessibilityLabel, el.props.accessibilityState.checked]),
-    [["chatCount 1", false], ["chatCount 2", true], ["chatCount 3", false], ["chatCount 5", false], ["chatCount 10", false]]);
+    [["hostFilterAll", true], ["a", false], ["b", false], ["chatCount 1", false], ["chatCount 2", true], ["chatCount 3", false], ["chatCount 5", false], ["chatCount 10", false]]);
   limitPopup().props.onClose();
   assert.deepEqual(shown(), [0, 2, 1, 3]);
   assert.equal(sidebar.tree().props.style.paddingBottom, 8, "the General panel only adds its own padding");
@@ -588,7 +587,9 @@ test("General saves the chat limit and applies it to each host after its own fil
   const firstHostToggle = findAll(sidebar.tree(), (el) => el.props.accessibilityHint === "a" && textOf(el) === "showLess")[0];
   firstHostToggle.props.onPress();
   assert.deepEqual(shown(), [0, 2, 1, 3, 6], "collapsing the first host leaves the other expanded");
-  findAll(sidebar.tree(), (el) => typeName(el) === "HostFilter")[0].props.onSelect("a");
+  limitButton.props.onPress();
+  findAll(limitPopup(), (el) => el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === "a")[0].props.onPress();
+  assert.equal(limitPopup().props.open, false, "picking a host closes the popup");
   assert.deepEqual(shown(), [0, 2]);
   assert.ok(button("showMore 2"));
   button("showMore 2").props.onPress();

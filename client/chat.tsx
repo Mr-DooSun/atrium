@@ -23,7 +23,6 @@ import { ensureChatDir } from "../shared/chat/rpc";
 import { isGeneralWorkspace } from "../shared/chat/folder";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings";
 import { useOwnHost } from "./own-host";
-import { HostFilter } from "./host-filter";
 import { sidebarHostName } from "./sidebar-visibility";
 import { useSidebarDirectory } from "./sidebar-directory";
 import { chatText } from "./chat-strings";
@@ -239,6 +238,37 @@ export function ChatSection({
     );
   };
 
+  const hostRow = (hostId: string | null, name: string, online: boolean) => {
+    const checked = hostId === selectedHostId;
+    return (
+      <Pressable
+        key={hostId === null ? "all" : `host:${hostId}`}
+        accessibilityRole="radio"
+        accessibilityLabel={online ? name : `${name}, ${tSidebar("hostOffline")}`}
+        accessibilityState={{ checked, disabled: !online }}
+        disabled={!online}
+        onPress={() => {
+          selectHost(hostId);
+          limitPopup.close();
+        }}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE.sm,
+          minHeight: compact ? TOUCH_TARGET : 34,
+          paddingHorizontal: SPACE.sm,
+          borderRadius: RADIUS.sm,
+          opacity: online ? 1 : DISABLED_OPACITY,
+          backgroundColor: pressed ? p.pressed : checked ? p.selected : "transparent",
+        })}
+      >
+        <Icon name={hostId === null ? "Layers" : "Server"} size={14} color={p.muted} />
+        <Text numberOfLines={1} style={{ ...TYPE.control, fontWeight: checked ? "600" : "400", flex: 1, color: p.foreground }}>{name}</Text>
+        <View style={{ width: 16 }}>{checked ? <Icon name="Check" size={15} color={p.foreground} /> : null}</View>
+      </Pressable>
+    );
+  };
+
   const moreButton = (remaining: number, isExpanded: boolean, onPress: () => void, host?: string) => (
     <Pressable
       accessibilityRole="button"
@@ -313,8 +343,8 @@ export function ChatSection({
         <View ref={limitPopup.ref}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t("visibleChats")}
-          accessibilityValue={{ text: String(limit) }}
+          accessibilityLabel={t("options")}
+          accessibilityValue={selectedHostId === null ? undefined : { text: sidebarHostName(hosts, selectedHostId) }}
           accessibilityState={{ expanded: limitOpen }}
           hitSlop={4}
           onPress={limitPopup.show}
@@ -324,12 +354,15 @@ export function ChatSection({
             borderRadius: 6,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: pressed ? p.pressed : limitOpen ? p.selected : "transparent",
+            backgroundColor: pressed ? p.pressed : limitOpen || selectedHostId !== null ? p.selected : "transparent",
           })}
         >
-          <Icon name="Settings" size={14} color={limitOpen ? p.foreground : p.muted} />
+          {/* Marked while a host is chosen: the other hosts' chats are out of view. */}
+          <Icon name="Settings" size={14} color={limitOpen || selectedHostId !== null ? p.foreground : p.muted} />
         </Pressable>
         </View>
+        {/* Open with several hosts, each host's line has its own. */}
+        {open && multipleHosts ? null : (
         <View ref={hostPopup.ref} style={{ marginRight: 8 }}>
         <Pressable
           accessibilityRole="button"
@@ -357,6 +390,7 @@ export function ChatSection({
           )}
         </Pressable>
         </View>
+        )}
       </View>
       <PopupMenu open={hostPopup.open} anchor={hostPopup.anchor} onClose={hostPopup.close} closeLabel={tSidebar("close")} label={t("newChatHost")} width={240} p={p}>
         <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs, fontWeight: "600" }}>{t("newChatHost")}</Text>
@@ -392,7 +426,17 @@ export function ChatSection({
         })}
       </PopupMenu>
       {/* A small popup under the gear, like the ⋯ list menu, so the setting never pushes the chats down. */}
-      <PopupMenu open={limitOpen} anchor={limitPopup.anchor} onClose={limitPopup.close} closeLabel={tSidebar("close")} label={t("visibleChats")} width={220} p={p}>
+      <PopupMenu open={limitOpen} anchor={limitPopup.anchor} onClose={limitPopup.close} closeLabel={tSidebar("close")} label={t("options")} width={multipleHosts ? 240 : 220} p={p}>
+        {multipleHosts ? (
+          <>
+            <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingTop: SPACE.xs, fontWeight: "600" }}>{t("shownHosts")}</Text>
+            <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
+            <View accessibilityRole="radiogroup" accessibilityLabel={t("shownHosts")} style={{ marginBottom: SPACE.sm }}>
+              {hostRow(null, tSidebar("hostFilterAll"), true)}
+              {hosts.map(({ serverId, status }) => hostRow(serverId, sidebarHostName(hosts, serverId), status === "online"))}
+            </View>
+          </>
+        ) : null}
         <Text numberOfLines={2} style={{ ...TYPE.meta, color: p.muted, paddingHorizontal: SPACE.sm, paddingTop: SPACE.xs, fontWeight: "600" }}>{t("visibleChats")}</Text>
         <View style={{ height: 1, backgroundColor: p.guide, marginVertical: SPACE.xs, marginHorizontal: SPACE.xs }} />
         {settings.status === "loading" ? <ActivityIndicator size="small" color={p.muted} style={{ margin: SPACE.sm }} /> : null}
@@ -409,11 +453,6 @@ export function ChatSection({
       </PopupMenu>
       {open ? (
         <>
-          {multipleHosts ? (
-            <View style={{ flexDirection: "row", marginBottom: SPACE.xs }}>
-              <HostFilter hosts={hosts} selectedHostId={selectedHostId} onSelect={selectHost} compact={compact} p={p} />
-            </View>
-          ) : null}
           <ScrollView style={{ flexGrow: 0, flexShrink: 1, maxHeight: ROW.minHeight * (compact ? 4 : 6) }}>
             {visibleHosts.map(({ serverId: hostId, status }) => {
               // Each host shows its own first chats and its own "more", so a busy host never
