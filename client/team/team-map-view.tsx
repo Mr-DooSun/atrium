@@ -63,6 +63,14 @@ const webState = (selected: boolean, expanded: boolean | undefined) =>
 
 const nodeRunning = (node: MapNode) => node.kind === "item" ? node.item.status === "running" : node.members.some(member => member.status === "running");
 
+/** Waiting for the user's answer: the session itself, or one inside a closed role group (open, its
+ * own node says so). */
+const nodeAsking = (node: MapNode) => node.kind === "item" ? node.item.status === "blocked" && !node.item.historical
+  : !node.expanded && node.members.some(member => member.status === "blocked");
+/** The ring around a node waiting for an answer: its thickness, and on a canvas (which has room
+ * around the map) how far outside the node it sits. Elsewhere the frame would cut it off. */
+const ASK_RING = { width: 3, outset: 4 } as const;
+
 /** "Running 2 · Failed 1": each state in words with how many members are in it, first seen first. */
 function stateCounts(members: readonly NodeGraphItem[]): string {
   const counts = new Map<string, number>();
@@ -176,7 +184,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   };
 
   // Motion (team-live-view.md §5, §11.5): within the map's budget, none with reduce motion or while the
-  // screen is hidden. Running dots turn, running edges carry a flow dot; the rest stand still.
+  // screen is hidden. Rings around nodes waiting for an answer breathe, running dots turn, running
+  // edges carry a flow dot; the rest stand still.
   const allowed = useMotionAllowed();
   const reduced = useReducedMotion();
   const runningSince = useRef(new Map<string, number>());
@@ -184,8 +193,8 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   for (const id of [...runningSince.current.keys()]) if (!running.has(id)) runningSince.current.delete(id);
   for (const id of running) if (!runningSince.current.has(id)) runningSince.current.set(id, Date.now());
   const selectedId = layout.placements.find(({ node }) => isSelected(node))?.node.id ?? null;
-  const kept = useRef<{ flows: Set<string>; pulses: Set<string> }>({ flows: new Set(), pulses: new Set() });
-  const motion = mapMotion(layout.placements.map(({ node, depth }) => ({ id: node.id, running: running.has(node.id), depth,
+  const kept = useRef<{ asks: Set<string>; flows: Set<string>; pulses: Set<string> }>({ asks: new Set(), flows: new Set(), pulses: new Set() });
+  const motion = mapMotion(layout.placements.map(({ node, depth }) => ({ id: node.id, running: running.has(node.id), asking: nodeAsking(node), depth,
     changedAt: runningSince.current.get(node.id), card: node.kind === "item" && !node.item.historical && !node.item.waiting })),
   { reduced: !allowed, selected: selectedId, keep: kept.current });
   useEffect(() => { kept.current = motion; });
@@ -250,6 +259,7 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
         {/* Drawn in Tab order: branch by branch, parents first. */}
         {mapFocusOrder(layout).map(node => {
           const placement = byId.get(node.id)!;
+          const outset = canvas ? ASK_RING.outset : 0;
           return <Appear key={node.id} fresh={changes.appear.has(node.id)}
             style={{ position: "absolute", left: placement.x, top: placement.y, width: placement.width + (placement.mark?.width ?? 0), height: placement.height }}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -265,6 +275,10 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
                   });
                   onOpen(node);
                 }} />
+              {nodeAsking(node) && <LivePulse animate={motion.asks.has(node.id)} style={{ position: "absolute", left: -outset, top: -outset,
+                width: placement.width + 2 * outset, height: placement.height + 2 * outset }}>
+                <View testID="team-node-asking" style={{ flex: 1, borderRadius: RADIUS.sm + outset, borderWidth: ASK_RING.width, borderColor: p.warning }} />
+              </LivePulse>}
               {placement.mark && <SubagentMark count={mapNodeSubagents(node)} p={p} width={placement.mark.width} />}
             </View>
           </Appear>;
@@ -317,6 +331,7 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
     subagents > 0 ? t("mapSubagentsRunning", { n: subagents }) : ""].filter(Boolean).join(" · ");
   // Not a session: a round outline with a bot, no role bar and no provider of its own.
   const subagent = !!item?.subagent;
+  const asking = nodeAsking(node);
   const quiet = !!item && (item.waiting || item.historical || subagent);
   const dots = group ? statusDots(group.members, 4) : null;
   // One provider for the node: the item's, or the group's when all its members share it.
@@ -331,8 +346,8 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
     style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: subagent ? placement.height / 2 : RADIUS.sm, borderWidth: 1, overflow: "hidden",
       borderStyle: quiet && !subagent && !selected ? "dashed" : "solid",
-      borderColor: selected ? (lead ? p.running : p.foreground) : focused ? p.running : lead ? p.foreground : hovered ? p.muted : subagent ? alpha(p.running, 0.5) : p.guide,
-      backgroundColor: lead ? p.foreground : pressed ? p.pressed : selected || hovered ? p.selected : quiet ? "transparent" : p.hover,
+      borderColor: selected ? (lead ? p.running : p.foreground) : focused ? p.running : asking ? p.warning : lead ? p.foreground : hovered ? p.muted : subagent ? alpha(p.running, 0.5) : p.guide,
+      backgroundColor: lead ? p.foreground : pressed ? p.pressed : selected || hovered ? p.selected : quiet ? "transparent" : asking ? alpha(p.warning, 0.18) : p.hover,
       opacity: lead && (pressed || hovered) ? 0.88 : 1,
       flexDirection: "row", alignItems: "center", gap: SPACE.xs + 2, paddingLeft: SPACE.sm + 2, paddingRight: SPACE.sm,
       ...(transition ? COLOR_TRANSITION : null) })}>

@@ -12,6 +12,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 - The Agent Teams map is one canvas for every host shown. With several hosts, each host is a box around its projects' areas, with its name and counts. Each host had a canvas of its own.
 - On that map a team's members stand in one column under each other, and teams, projects and hosts stand side by side where there is room, in the arrangement that shows the map largest. The page is wider in the map view and the canvas taller. It still opens showing the whole map; zoom in to read it. The running subagents of an AI app (Claude Code, Codex) show there as nodes under their session, with what they are working on: a round outline with a bot, apart from the square cards of sessions. They were only a count beside the node.
+- The map view of Agent Teams has two titled parts, **Teams by host** and **Agent map**, with a line between them. The map looked like one more host in the list.
+- On team maps, a session waiting for your answer has a thick amber ring that slowly pulses, so it stands out even zoomed out. A closed role group has it when one of its members is waiting. With reduce motion the ring stands still.
 
 ### Fixed
 
