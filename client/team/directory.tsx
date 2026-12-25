@@ -22,6 +22,9 @@ import { getTeamRoute, useTeamHosts, type TeamHost, type TeamRoute } from "./hos
 import { newTeamRequest } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, plannerAsks, teamActivity, teamCreationStatus } from "./status";
 import { teamText } from "./strings";
+import { useTempFolders } from "./use-temp-folders";
+import { TempConfirmDialog, TempFolderSection } from "./temp-folder-view";
+import { blocksRecordDelete, showsTempFolder } from "./temp-folder-logic";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { NodeGraph } from "./team-map-view";
@@ -127,6 +130,11 @@ function Directory(props: PluginScreenProps) {
   const [routeError, setRouteError] = useState(false);
   const locked = busy || !ready.length;
   const [autoId, setAutoId] = useState<string | null>(null);
+  // Temporary folders are read only while the ended teams are on screen.
+  const temp = useTempFolders(filter !== "ended" ? [] : ready.flatMap(({ hostId, records }) => {
+    const teamIds = records.filter(team => team.hostId === hostId && teamListCategory(team) === "ended").map(team => team.id);
+    return teamIds.length ? [{ hostId, teamIds }] : [];
+  }), getTeamRoute);
   // Core chats remain accessible even when this installation cannot verify the host's Atrium RPCs.
   const online = new Set(scoped.filter(host => host.status !== "offline").map(host => host.hostId));
   // This screen's own feed of the own host's subagents: on a phone the sidebar that holds one is not
@@ -234,8 +242,11 @@ function Directory(props: PluginScreenProps) {
       && inspectedTree?.state === confirmedTree.state && canClean(confirmation.team, inspectedTree)))
     && confirmedHost?.records.some(team => team.hostId === confirmation.team.hostId && team.projectId === confirmation.team.projectId
       && team.id === confirmation.team.id && team.revision === confirmation.team.revision && teamListCategory(team) === "ended");
+  // The server refuses to delete a record while the team's temporary folder is still there.
+  const folderStays = !!confirmation && !confirmation.worktree &&
+    blocksRecordDelete(temp.host(confirmation.team.hostId)?.folders.get(confirmation.team.id));
   const confirmAction = () => {
-    if (!confirmation || !confirmValid) return;
+    if (!confirmation || !confirmValid || folderStays) return;
     const { team, worktree, route } = confirmation;
     const { hostId } = team;
     if (getTeamRoute(hostId) !== route) return setRouteError(true);
@@ -321,6 +332,8 @@ function Directory(props: PluginScreenProps) {
       const primary = team && workspaceInfo.find(workspace => workspace.hostId === hostId && workspace.id === team.workspaceId && workspace.projectId === team.projectId);
       const canOpen = team ? !!route && !!projectOf(hostId, team.projectId) : !row.session || !!props.navigation;
       const state = team ? teamDisplayState(team) : "idle";
+      const folder = team && ended ? temp.host(hostId)?.folders.get(id) : undefined;
+      const tempRun = team ? temp.run(hostId, id) : null;
       const failures = row.team ? teamMemberFailures(row.team) : row.failures;
       const warning = failures ? t("memberFailures", { n: failures }) : null;
       const statusKey = activity && (!team || activity === "working" || activity === "reply")
@@ -424,6 +437,8 @@ function Directory(props: PluginScreenProps) {
             </View>;
           })}
         </View>}
+        {showsTempFolder(folder, tempRun !== null) && <TempFolderSection folder={folder} run={tempRun} disabled={locked} p={p}
+          onClean={() => temp.clean(hostId, id)} onResume={() => temp.askResume(hostId, id)} />}
       </View>;
   };
   const statusKeys = { loading: "loadingTeams", offline: "hostOffline", "not-installed": "hostNotInstalled",
@@ -553,6 +568,7 @@ function Directory(props: PluginScreenProps) {
   const hostSections = scoped.map(host => {
     const hostRows = visible.filter(row => row.hostId === host.hostId);
     const groups = projectGroups.filter(group => group.hostId === host.hostId);
+    const tempStatus = temp.host(host.hostId)?.status;
     const section = (content: ReactNode) => <View key={host.hostId} testID="directory-host-section"
       style={grouped ? { borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, overflow: "hidden" } : undefined}>
       {grouped && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, padding: SPACE.md,
@@ -566,6 +582,9 @@ function Directory(props: PluginScreenProps) {
         {host.managedBy && <Note p={p}>{t("hostManagedBy", { host: managerLabel(host.managedBy) })}</Note>}
         {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
         {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
+        {tempStatus === "remote" && <Note p={p}>{t("tempRemote")}</Note>}
+        {tempStatus === "error" && <><Note p={p} error>{t("tempLoadFailed")}</Note>
+          <Action p={p} compact label={t("tempReload")} onPress={() => temp.retry(host.hostId)} /></>}
         {content}
       </View>
     </View>;
@@ -668,12 +687,16 @@ function Directory(props: PluginScreenProps) {
         {confirmation?.worktree && <Note p={p}>{[confirmation.worktree.branch, confirmation.worktree.path].filter(Boolean).join(" · ") || t("inspectionUnknown")}</Note>}
         <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree?.state === "unmerged" ? "directoryCleanUnmergedHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
         {!confirmValid && <Note p={p} error>{t("conflict")}</Note>}
+        {folderStays && <Note p={p} error>{t("tempBlocksDelete")}</Note>}
         {error && <Note p={p} error>{t("operationFailed")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
           <Action p={p} label={t("cancel")} disabled={busy} onPress={() => setConfirmation(null)} />
-          <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid} onPress={confirmAction} />
+          <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid || folderStays} onPress={confirmAction} />
         </View>
       </Modal.Content>
     </Modal>
+    <TempConfirmDialog dialog={temp.dialog} valid={temp.dialogValid} disabled={locked} p={p}
+      teamName={rows.find(row => row.team && row.hostId === temp.dialog?.hostId && row.id === temp.dialog.teamId)?.name ?? ""}
+      onCancel={temp.closeDialog} onConfirm={temp.confirm} />
   </ScrollView>;
 }

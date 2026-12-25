@@ -22,6 +22,10 @@ import { hostContext, remoteCleanupOverrides, resolveTeamHost, type TeamHost } f
 import { createRemoteTeamWatcher } from "./remote-watch";
 import { remoteSessionChanged, remoteTeamGuide } from "./tools";
 import { archiveRecordedSessions, auditArchiveState } from "./archive-audit";
+import { cleanTeamTempFolder, listTeamTempFolders } from "../../shared/team/temp-rpc";
+import { realpath } from "node:fs/promises";
+import { createTempCleaner, type TempCleaner } from "./temp-cleaner";
+import { createTempFolders, teamTempBase, teamTempEnv, type TempFolders } from "./temp-folder";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
 /** Records for a host live on this daemon's disk under that host's ID, a host without Atrium included. */
@@ -49,6 +53,27 @@ const cleanupOverrides = (host: TeamHost) => host.remote ? { overrides: remoteCl
 // starts with the first team operation for it and reuses that request's daemon connection.
 let remoteWatcher: ReturnType<typeof createRemoteTeamWatcher> | null = null;
 const remoteContexts = new Map<string, PluginHandlerContext>();
+
+/** This daemon's team folders and their cleanup, made on first use. Null where the feature is off. */
+type TeamTemp = { folders: TempFolders; cleaner: TempCleaner };
+let teamTemp: Promise<TeamTemp | null> | null = null;
+function openTeamTemp(): Promise<TeamTemp | null> {
+  teamTemp ??= (async () => {
+    const base = await teamTempBase();
+    const home = process.env.PASEO_HOME;
+    if (!base || !home) return null;
+    const folders = createTempFolders(base, await realpath(home));
+    return { folders, cleaner: createTempCleaner(folders) };
+  })();
+  const opened = teamTemp;
+  opened.catch(() => { if (teamTemp === opened) teamTemp = null; });
+  return opened;
+}
+/** Also for tests, which choose another directory between runs. */
+export function closeTeamTemp(): void {
+  void teamTemp?.then(temp => temp?.cleaner.stop(), () => {});
+  teamTemp = null;
+}
 
 /** A location must exist on the serving daemon and the selected workspace must belong to the exact project. */
 export async function validateTeamScope(context: PluginHandlerContext, projectId: string, workspaceId: string | null): Promise<void> {
@@ -117,14 +142,22 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
   const rawAdapter = createTeamSessionAdapter(host.paseo, hostId, host.remote ? {
     getOwnHostId: async () => hostId,
     remote: { guide: kind => remoteTeamGuide(kind, () => teamOperationsFor(local, hostId)) },
-  } : {});
+  } : { tempFolder: async teamId => (await openTeamTemp())?.folders.live(hostId, teamId) ?? null });
   if (host.remote && remoteWatcher) {
     remoteContexts.set(hostId, local);
     remoteWatcher.watch(hostId);
   }
   const adapter = requireIdleArchive ? { ...rawAdapter, archive: (target: Parameters<typeof rawAdapter.archive>[0]) => rawAdapter.archive(target, true) } : rawAdapter;
+  // Runs later and on its own; neither closing nor cancelling waits for it.
+  const cleanTempLater = (teamId: string) => {
+    if (host.remote) return;
+    void openTeamTemp().then(temp => temp?.cleaner.schedule({ store, adapter: rawAdapter, paseo: context.paseo, hostId, teamId })).catch(() => {});
+  };
   return { store, operations: createTeamOperations({
     hostId, store, adapter,
+    // Another host's files are out of reach, so its teams get no folder and no path of this one.
+    ...(host.remote ? {} : { prepareTempFolder: async (teamId: string, first: boolean) => (await openTeamTemp())?.folders.ensure(hostId, teamId, first) }),
+    afterCancel: cleanTempLater,
     async readProviderCatalog(team) {
       await validateTeamScope(context, team.projectId, team.workspaceId);
       if (!team.workspaceId) throw new TeamSdkError("workspace-unavailable");
@@ -146,6 +179,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       // the plugin process's API, not a per-request one, so it stays usable after the reply.
       // A failed sweep leaves them for the team directory's cleanup.
       void serializeTeamOperation(hostId, teamId, () => cleanMergedWorktrees(options)).catch(() => {});
+      cleanTempLater(teamId);
       return team;
     },
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
@@ -160,7 +194,11 @@ export function registerTeam(pluginServer: PluginServerContext) {
     try { return await operation((await teamOperationsFor(context, hostId)).operations); }
     catch (error) { return operationFailure(error); }
   }
-  const removeHooks = registerTeamAgentTools(server, teamOperationsFor);
+  const removeHooks = registerTeamAgentTools(server, teamOperationsFor, async (_context, { hostId, teamId }) => {
+    // Hooks fire only for this daemon's sessions, and live() answers only for its own folders.
+    const folder = await (await openTeamTemp())?.folders.live(hostId, teamId);
+    return folder ? teamTempEnv(folder) : null;
+  });
   const watcher = createRemoteTeamWatcher({
     teams: async hostId => (await storeFor(hostId).list()).teams,
     paseo: async hostId => {
@@ -294,6 +332,17 @@ export function registerTeam(pluginServer: PluginServerContext) {
         await operations.refreshTeam(team.id, false).catch(() => {});
       }
     }
+    await cleanLeftTempFolders(context, hostId).catch(() => {});
+  }
+  async function tempOptions(context: PluginHandlerContext, hostId: string) {
+    const { store, adapter, paseo } = await cleanupOptions(context, hostId, "");
+    return (teamId: string) => ({ store, adapter, paseo, hostId, teamId });
+  }
+  /** Folders of ended teams that are still there, such as after a restart. Starts at most. */
+  async function cleanLeftTempFolders(context: PluginHandlerContext, hostId: string) {
+    if ((await resolveTeamHost(context, hostId)).remote) return;
+    const temp = await openTeamTemp();
+    if (temp) await temp.cleaner.kick((await storeFor(hostId).list()).teams, await tempOptions(context, hostId));
   }
   const reconciling = new Map<string, { again: PluginHandlerContext | null }>();
   /** Check the unfinished teams against their sessions without making the caller wait: each check
@@ -369,8 +418,42 @@ export function registerTeam(pluginServer: PluginServerContext) {
   server.handle(deleteTeamRecord, async ({ hostId, id, expectedRevision }, context) => {
     try {
       const options = await cleanupOptions(context, hostId, id);
-      return await serializeTeamOperation(hostId, id, () =>
-        options.store.deleteRecord(id, expectedRevision, team => canDeleteRecordedTeam(options, team)));
+      const { host } = await onHost(context, hostId);
+      const temp = host.remote ? null : await openTeamTemp();
+      return await serializeTeamOperation(hostId, id, async () => {
+        // The folder's path comes from this record's ID, so nothing could find it afterwards. Only a
+        // folder this daemon owns counts, and the disk decides, not what the owner file says.
+        const left = async () => !!temp && (await temp.folders.read(hostId, id)).status === "ours" && !await temp.folders.gone(hostId, id);
+        const result = await options.store.deleteRecord(id, expectedRevision, async team => !await left() && await canDeleteRecordedTeam(options, team));
+        if (result.status === "deleted") await temp?.folders.forget(hostId, id).catch(() => {});
+        return result;
+      });
+    } catch (error) { return failure(error); }
+  });
+  server.handle(listTeamTempFolders, async ({ hostId }, context) => {
+    try {
+      const host = await resolveTeamHost(context, hostId);
+      if (host.remote) return { status: "remote" as const };
+      const temp = await openTeamTemp();
+      if (!temp) return { status: "ready" as const, folders: [] };
+      const { teams } = await storeFor(host.hostId).list();
+      const folders = await Promise.all(teams.map(team => temp.cleaner.describe(team).catch(() => null)));
+      return { status: "ready" as const, folders: folders.filter(folder => folder !== null) };
+    } catch (error) { return failure(error); }
+  });
+  server.handle(cleanTeamTempFolder, async ({ hostId, id, confirmNoRemote, resumeInterrupted }, context) => {
+    try {
+      const host = await resolveTeamHost(context, hostId);
+      if (host.remote) return { status: "remote" as const };
+      const team = await storeFor(host.hostId).get(id);
+      const temp = await openTeamTemp();
+      if (!team || !temp || !await temp.cleaner.describe(team)) return { status: "not-found" as const };
+      if (team.status !== "closed" && team.status !== "cancelled") return { status: "not-ended" as const };
+      const options = (await tempOptions(context, hostId))(id);
+      void temp.cleaner.clean(options, { confirmNoRemote, resumeInterrupted });
+      const folder = await temp.cleaner.describe(team);
+      // The client stops watching at any other state, and the run was only just queued.
+      return folder ? { status: "started" as const, folder: { ...folder, state: "cleaning", noRemoteToken: null, interruptedToken: null } } : { status: "not-found" as const };
     } catch (error) { return failure(error); }
   });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
@@ -469,6 +552,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
           await serializeTeamOperation(hostId, teamId, () => cleanMergedWorktrees(cleanup));
         } catch { /* The team directory still offers cleanup. */ }
       }
+      await cleanLeftTempFolders(context, hostId).catch(() => {});
     }
     return result;
   }
@@ -505,6 +589,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
     removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;
     remoteContexts.clear();
+    closeTeamTemp();
     for (const run of reconciling.values()) run.again = null;
   };
 }
