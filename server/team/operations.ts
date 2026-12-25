@@ -43,14 +43,32 @@ export function operationFailure(error: unknown): TeamOperationResult {
 }
 
 const queues = new Map<string, Promise<unknown>>();
+const queueKey = (hostId: string, id: string) => JSON.stringify([hostId, id]);
 export function serializeTeamOperation<T>(hostId: string, id: string, operation: () => Promise<T>): Promise<T> {
-  const key = JSON.stringify([hostId, id]);
+  const key = queueKey(hostId, id);
   const next = (queues.get(key) ?? Promise.resolve()).then(operation);
   const tail = next.catch(() => {});
   queues.set(key, tail);
   void tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
   return next;
 }
+
+/** A finished turn: the only proof that a fast turn took a pending message (see reconcileOne). */
+type CompletedTurn = { sessionId: string; turnId: string };
+
+/** A queued refresh that later requests for the same team can still join. */
+type WaitingRefresh = {
+  admitQueued: boolean;
+  /** The turns the joined requests reported, one entry per request. */
+  completed: CompletedTurn[];
+  /** Whether a request without a turn joined too. */
+  plain: boolean;
+  /** Its place in the team's queue. */
+  tail: Promise<unknown> | undefined;
+  result: Promise<(completed: CompletedTurn | undefined) => TeamOperationResult>;
+};
+/** The last refresh queued per team, only until it starts. */
+const waitingRefreshes = new Map<string, WaitingRefresh>();
 
 export interface TeamActor {
   teamId: string;
@@ -263,14 +281,17 @@ export function createTeamOperations(deps: {
   const newId = deps.newId ?? randomUUID;
 
   function operation(id: string, revision: number | null, run: (team: TeamRecord) => Promise<TeamRecord>): OperationResult {
-    return serializeTeamOperation(hostId, id, async () => {
-      try {
-        const team = await store.get(id);
-        if (!team) return { status: "not-found" };
-        if (revision !== null && revision !== team.revision) return { status: "conflict", team };
-        return { status: "saved", team: await run(team) };
-      } catch (error) { return operationFailure(error); }
-    });
+    return serializeTeamOperation(hostId, id, () => attempt(id, revision, run));
+  }
+
+  /** Runs inside the team's queue. */
+  async function attempt(id: string, revision: number | null, run: (team: TeamRecord) => Promise<TeamRecord>): Promise<TeamOperationResult> {
+    try {
+      const team = await store.get(id);
+      if (!team) return { status: "not-found" };
+      if (revision !== null && revision !== team.revision) return { status: "conflict", team };
+      return { status: "saved", team: await run(team) };
+    } catch (error) { return operationFailure(error); }
   }
 
   async function save(team: TeamRecord, change: (current: TeamRecord) => TeamRecord): Promise<TeamRecord> {
@@ -301,7 +322,7 @@ export function createTeamOperations(deps: {
     return save(team, current => ({ ...current, workspaceId, workspaceOwnership: "dedicated" }));
   }
 
-  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnId?: string, forArchive = false): Promise<TeamRecord> {
+  async function reconcileOne(team: TeamRecord, kind: SessionKind, session: Session, completedTurnIds: readonly string[] = [], forArchive = false): Promise<TeamRecord> {
     if (session.status === "cancelled" || session.status === "queued" || session.status === "archived" || session.status === "removed") return team;
     if (!session.workspaceId) return team;
     const actual = await adapter.reconcileSession(target(team, kind, session), forArchive);
@@ -318,12 +339,23 @@ export function createTeamOperations(deps: {
     // exact message ID. Otherwise require observed active execution after acknowledgement.
     if (session.pendingMessage && actual.status !== "archived" &&
         (!session.pendingMessage.acknowledged || !["running", "blocked"].includes(actual.status))) {
-      const confirmed = completedTurnId && deps.confirmCompletedMessage &&
-        await deps.confirmCompletedMessage(target(team, kind, session), completedTurnId, session.pendingMessage.id);
-      if (!confirmed) return team;
+      if (!await completedMessage(target(team, kind, session), completedTurnIds, session.pendingMessage.id)) return team;
     }
     if (!session.pendingMessage && actual.status === session.status && actual.agentId === session.agentId && actual.workspaceId === session.workspaceId) return team;
     return save(team, current => settleRound(setSession(current, { ...observed(session, actual), pendingMessage: null }), session.pendingMessage?.id));
+  }
+
+  /** Whether one of the finished turns took this message. A turn that cannot be read fails the check
+   * only when no other turn confirms it. */
+  async function completedMessage(session: TeamSessionTarget, turnIds: readonly string[], messageId: string): Promise<boolean> {
+    if (!deps.confirmCompletedMessage) return false;
+    const failures: unknown[] = [];
+    for (const turnId of new Set(turnIds)) {
+      try { if (await deps.confirmCompletedMessage(session, turnId, messageId)) return true; }
+      catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw failures[0];
+    return false;
   }
 
   /** The planner is known to have an answer whose delivery was uncertain. Without a message ID, any. */
@@ -541,7 +573,7 @@ export function createTeamOperations(deps: {
     return launch(team, "member", member);
   }
 
-  async function refresh(team: TeamRecord, admitQueued = true, completed?: { sessionId: string; turnId: string }, forArchive = false): Promise<TeamRecord> {
+  async function refresh(team: TeamRecord, admitQueued = true, completed: readonly CompletedTurn[] = [], forArchive = false): Promise<TeamRecord> {
     if (team.status === "closed" || team.status === "cancelled") return team;
     // A persisted closing state is the user's prior authorization. Re-enter
     // the same idempotent finalizer under the existing team operation lock.
@@ -550,7 +582,7 @@ export function createTeamOperations(deps: {
       // Queued members and members waiting for a worktree are not yet agents.
       if (old.session.status === "queued" || old.session.status === "cancelled" || old.session.status === "archived" || old.session.status === "removed") continue;
       // Fail closed: no member admission if any observation is uncertain.
-      team = await reconcileOne(team, old.kind, old.session, completed?.sessionId === old.session.id ? completed.turnId : undefined, forArchive);
+      team = await reconcileOne(team, old.kind, old.session, completed.filter(turn => turn.sessionId === old.session.id).map(turn => turn.turnId), forArchive);
     }
     if (admitQueued && team.status === "active") {
       for (const member of team.members.filter(candidate => candidate.status === "queued")) {
@@ -565,8 +597,44 @@ export function createTeamOperations(deps: {
     return team;
   }
 
-  function refreshTeam(id: string, admitQueued = true, completed?: { sessionId: string; turnId: string }): OperationResult {
-    return operation(id, null, team => refresh(team, admitQueued, completed));
+  /**
+   * Every lifecycle event of any session asks for a refresh, and one refresh asks Paseo about every
+   * session of the team. A request therefore joins a refresh that has not started: that one still
+   * reads everything after this request was made. It joins only the last entry of the team's queue,
+   * so nothing queued in between is overtaken, and only one with the same admitQueued.
+   *
+   * If a joined refresh fails, each reported turn (and the requests without one, together) gets its
+   * own attempt, as if nothing had been joined. One session's error then cannot lose the turn
+   * another event reported, and each caller gets the result of its own request.
+   */
+  function refreshTeam(id: string, admitQueued = true, completed?: CompletedTurn): OperationResult {
+    const key = queueKey(hostId, id);
+    let waiting = waitingRefreshes.get(key);
+    if (!waiting || waiting.admitQueued !== admitQueued || waiting.tail !== queues.get(key)) {
+      waiting = queueRefresh(key, id, admitQueued);
+      waitingRefreshes.set(key, waiting);
+    }
+    if (completed) waiting.completed.push(completed);
+    else waiting.plain = true;
+    return waiting.result.then(resultFor => resultFor(completed));
+  }
+
+  function queueRefresh(key: string, id: string, admitQueued: boolean): WaitingRefresh {
+    const waiting: Omit<WaitingRefresh, "result" | "tail"> = { admitQueued, completed: [], plain: false };
+    const result = serializeTeamOperation(hostId, id, async () => {
+      // Started: a later event may be about something this refresh has already read.
+      if (waitingRefreshes.get(key) === queued) waitingRefreshes.delete(key);
+      const { completed, plain } = waiting;
+      const run = (turns: readonly CompletedTurn[]) => attempt(id, null, team => refresh(team, admitQueued, turns));
+      const joined = await run(completed);
+      if (joined.status !== "error" || completed.length + Number(plain) < 2) return () => joined;
+      const own = new Map<CompletedTurn | undefined, TeamOperationResult>();
+      for (const turn of completed) own.set(turn, await run([turn]));
+      if (plain) own.set(undefined, await run([]));
+      return (turn: CompletedTurn | undefined) => own.get(turn) ?? joined;
+    });
+    const queued: WaitingRefresh = Object.assign(waiting, { tail: queues.get(key), result });
+    return queued;
   }
 
   function verifyActor(team: TeamRecord, actor: TeamActor): { kind: SessionKind; session: Session } {
@@ -918,14 +986,14 @@ export function createTeamOperations(deps: {
    * is actually attempted. compose returns null for sessions that get no re-brief (planner,
    * former leads, ended sessions), which drops the pending brief.
    */
-  function rebriefCompactions(id: string, completed: { sessionId: string; turnId: string } | null, detected: { sessionId: string; key: string } | null,
+  function rebriefCompactions(id: string, completed: CompletedTurn | null, detected: { sessionId: string; key: string } | null,
     isNewer: (key: string, than: string | undefined) => boolean,
     compose: (team: TeamRecord, sessionId: string, key: string) => { message: string; messageId: string } | null): OperationResult {
     return operation(id, null, async team => {
       if (team.status !== "active") return team;
       // Observe the sessions first (settling a completed turn, an archived or closed session),
       // without admitting queued members, so the drain decides on current slots and messages.
-      team = await refresh(team, false, completed ?? undefined);
+      team = await refresh(team, false, completed ? [completed] : []);
       if (team.status !== "active") return team;
       if (detected) {
         const found = sessionEntries(team).find(candidate => candidate.session.id === detected.sessionId)?.session;
@@ -1125,7 +1193,7 @@ export function createTeamOperations(deps: {
             // never archive a still-working team as if its report were final.
             // Approval archives the team next. A member Paseo detached when its lead was archived
             // elsewhere is still this team's session; read it the way the archive will.
-            team = await refresh(team, false, undefined, true);
+            team = await refresh(team, false, [], true);
             if (completionActivity(team)) return refuse("invalid-state");
           }
           team = await save(team, current => ({ ...current, status: "closing", completionReport: completed ? current.completionReport : null }));
