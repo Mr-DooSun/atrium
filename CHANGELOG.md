@@ -18,6 +18,7 @@ features or behavior changes go in a minor release (0.2.0).
 - That check is shorter. Atrium remembers the last list of sessions from the Paseo CLI and uses it to describe the archive; it reads a new list when the target is a team or a chat with no project, or the remembered list says it cannot be archived, and always before anything is archived.
 - Agent team screens get smaller updates. Atrium no longer sends each session's starting instructions, which no screen shows, with every change to a team. With many teams that is over a third less data each time.
 - Atrium reads the saved teams from disk only when the file has changed. It read every team again for each session event and each team tool call, which grew slower with every team kept.
+- When many sessions of a team change at the same time, Atrium checks the team once for the changes that are waiting, not once per change. Messages and team tool calls wait less behind those checks.
 
 ### Fixed
 
