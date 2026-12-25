@@ -27,6 +27,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- The app no longer fills with copies of the team list while teams work, which could take gigabytes and crash it on a host with many teams. Each change now sends only the team that changed. A host with an older Atrium still sends its whole list; the app keeps far fewer copies of it.
 - The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
 
