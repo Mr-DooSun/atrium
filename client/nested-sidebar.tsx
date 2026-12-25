@@ -928,8 +928,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const lastX = useRef(0);
   const latestDrag = useRef({ dragMove, dragEnd, endPane });
   latestDrag.current = { dragMove, dragEnd, endPane };
-  /** This gesture pulled a row with no chat (a workspace with no agent yet) toward the panes:
-   *  said so once, and the rest of the gesture is dropped instead of reordering on release. */
+  /** This gesture pulled a row with no chat (a workspace with no agent yet, said so once, or one that
+   *  went away) toward the panes: the rest of the gesture is dropped instead of reordering on release. */
   const noChatDrag = useRef(false);
   /** This gesture began with more sideways than vertical travel. */
   const sideways = useRef(false);
@@ -945,6 +945,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const canDragToPanes = showPanes && !isProjectsGroup(target.group);
     const payload = canDragToPanes ? payloads.current.get(target.key) : undefined;
     if (noChatDrag.current) return;
+    if (paneMode.current && !payload) {
+      // The session being pulled is gone (archived elsewhere, say): the drag ends here. Left open, it
+      // would take the next drag's release, whose own drag and scroll timer then never end.
+      noChatDrag.current = true;
+      endPane(null);
+      return;
+    }
     if (!payload && canDragToPanes && isPaneDrag({
       x: lastX.current,
       startX: pressX.current,

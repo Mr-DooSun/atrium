@@ -222,7 +222,7 @@ test("a project dropped on a folder's header joins it, folded or not, but never 
   }
 });
 
-test("a drag that ends with the sidebar leaves nothing running", () => {
+test("a drag that ends with the sidebar, or with its own session, leaves nothing running", () => {
   const left = sidebar(), root = left.ctx().rootGroup("a:p0"), rows = [{ key: "a:w0", y: 120, height: HEADER }, { key: "a:w1", y: 160, height: HEADER }];
   left.lay(root, rows);
   left.press({ group: root, key: "a:w0" }, 20, 130);
@@ -230,4 +230,26 @@ test("a drag that ends with the sidebar leaves nothing running", () => {
   assert.equal(left.timers.size, 1);
   left.view.unmount();
   assert.equal(left.timers.size, 0, "the sidebar went away mid-drag");
+
+  const s = sidebar(), agent = { hostId: "a", id: "x", key: "a:x" };
+  s.lay(root, rows);
+  s.ctx().setPayload("a:w0", { kind: "atrium.session", agent });
+  s.press({ group: root, key: "a:w0" }, 20, 130);
+  s.grab(20, 145);
+  s.move(400, 150);
+  assert.deepEqual([s.panes.began, plain(s.ctx().drags.read())], [1, { drag: null, mark: null, pane: { group: root, key: "a:w0" } }]);
+  // Archived elsewhere while it is pulled toward the panes.
+  s.ctx().setPayload("a:w0", null);
+  s.move(410, 150);
+  assert.equal(s.ctx().drags.read().pane, null);
+  assert.deepEqual(s.panes.ended, [[null, null]]);
+  s.release();
+  // The next drag is its own: it ends when it is let go.
+  s.press({ group: root, key: "a:w1" }, 20, 170);
+  s.grab(20, 155);
+  s.move(20, 125);
+  s.release();
+  assert.deepEqual(plain(s.saves), [[root, ["a:w1", "a:w0"]]]);
+  assert.equal(s.ctx().drags.read().drag, null);
+  assert.equal(s.timers.size, 0);
 });
