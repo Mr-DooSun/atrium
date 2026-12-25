@@ -245,6 +245,46 @@ describe("repositories without a remote", { concurrency: 6 }, () => {
   });
 });
 
+describe("the time limit", { concurrency: 6 }, () => {
+  test("a check that never answers ends the cleanup, lets the next one run and deletes nothing later", async t => {
+    for (const phase of ["before", "after"] as const) {
+      let release!: () => void;
+      const stuck = new Promise<void>(resolve => { release = resolve; });
+      const f = await setup(t, { checkTimeoutMs: 1_500 });
+      put(join(f.folder, "file"));
+      const { list } = f.options.paseo.agents;
+      const hang = () => { f.options.paseo.agents.list = (async (...args: Parameters<typeof list>) => { await stuck; return list(...args); }) as typeof list; };
+      if (phase === "before") hang(); else f.state.steps.renamed = hang;
+      const next = "team-b";
+      const folder = (await f.folders.ensure(hostId, next, true))!;
+      const team = endedTeam({ id: next, planner: null, leader: null, previousLeaders: [], members: [], status: "cancelled" });
+      const first = f.cleaner.clean(f.options, {});
+      const second = f.cleaner.clean({ ...f.options, teamId: next, paseo: { ...f.options.paseo, agents: { list } } as never, store: { ...f.options.store, get: async () => team } }, {});
+      await first;
+      const shown = await f.describe();
+      assert.deepEqual([shown.state, shown.reasons.map(reason => reason.code).includes("check-timeout")], ["held", true], phase);
+      assert.ok(kept(f), phase);
+      f.state.steps = {};
+      await second;
+      assert.equal(existsSync(folder), false, phase);
+      release(); // The abandoned check finishes now, and finds nothing in the way.
+      await new Promise(resolve => setTimeout(resolve, 200));
+      assert.ok(kept(f) && existsSync(join(f.folder, "file")), phase);
+      f.options.paseo.agents.list = list;
+      assert.equal((await f.clean()).state, "deleted", phase);
+    }
+  });
+
+  test("no command starts after the time is up", async t => {
+    const f = await setup(t, { checkTimeoutMs: 5_000 });
+    f.state.lsof = complete => { f.state.clock += 6_000; return ok(complete); };
+    await f.clean();
+    assert.equal(f.state.ran.filter(([command]) => command!.endsWith("lsof")).length, 1);
+    assert.deepEqual(await f.codes(), ["check-timeout"]);
+    assert.ok(kept(f));
+  });
+});
+
 describe("interrupted deletions", { concurrency: 6 }, () => {
   /** A deletion that stopped after it was committed, as when the daemon was ended. */
   async function interrupted(t: TestContext, confirmed: boolean) {
@@ -266,6 +306,22 @@ describe("interrupted deletions", { concurrency: 6 }, () => {
     assert.equal(existsSync(f.at.trash), true);
     assert.equal((await f.describe()).state, "pending");
     assert.equal((await f.clean()).state, "deleted");
+  });
+
+  test("what appears while the last look is still going counts as new", async t => {
+    const f = await setup(t);
+    put(join(f.folder, "file"));
+    // Right after the walk that follows the move: that walk has not seen it.
+    let lists = 0;
+    f.state.lsof = complete => { if (existsSync(f.at.trash) && !lists++) put(join(f.at.trash, "late.txt")); return ok(complete); };
+    const dying = f.open({ remove: () => new Promise(() => {}) });
+    void dying.clean(f.options, {});
+    await until(async () => (await f.owner()).state === "deleting");
+    const owner = await f.owner();
+    await f.folders.write({ ...owner, runner: { ...owner.runner!, pid: 2 ** 22 + 1 } });
+    assert.equal((await f.clean()).state, "held");
+    assert.deepEqual(await f.codes(), ["changed"]);
+    assert.ok(existsSync(join(f.at.trash, "late.txt")));
   });
 
   test("a confirmed one waits for the user, however often it is tried", async t => {

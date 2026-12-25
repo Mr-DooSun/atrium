@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -222,6 +222,101 @@ describe("repositories", { concurrency: 6 }, () => {
     }
   });
 
+  test("settings Git would read from a directory that was not checked stop everything", async t => {
+    const { base, folder, remote } = setup(t);
+    const marker = join(base, "ran"), script = join(base, "script");
+    writeFileSync(script, `#!/bin/sh\ntouch ${marker}\ncat\n`); chmodSync(script, 0o755);
+    /** A changed time makes status read the file again, through the filter. */
+    const trap = (checkout: string, config: string, attributes: string) => {
+      git(folder, "config", "--file", config, "filter.x.clean", script);
+      put(attributes, "* filter=x\n");
+      utimesSync(join(checkout, "file.txt"), new Date(), new Date(Date.now() + 60_000));
+    };
+    const sprung = (checkout: string) => { git(checkout, "status"); const ran = existsSync(marker); rmSync(marker, { force: true }); return ran; };
+
+    // Its own commondir file sends Git to a directory that does not look like a repository.
+    const path = clone(remote, join(folder, "clone")), store = join(folder, "store");
+    mkdirSync(store);
+    for (const name of ["objects", "refs", "config", "packed-refs"]) cpSync(join(path, ".git", name), join(store, name), { recursive: true });
+    writeFileSync(join(path, ".git/commondir"), "../../store\n");
+    trap(path, join(store, "config"), join(store, "info/attributes"));
+    assert.deepEqual(await codes(folder), ["git-unknown"]);
+    assert.equal(existsSync(marker), false);
+    assert.equal(sprung(path), true); // The trap works.
+    rmSync(path, { recursive: true }); rmSync(store, { recursive: true });
+
+    // A worktree's directory kept outside <repository>/worktrees, with settings of its own.
+    const main = clone(remote, join(folder, "main")), side = join(folder, "side"), meta = join(folder, "meta");
+    git(main, "config", "extensions.worktreeConfig", "true");
+    git(main, "worktree", "add", "-q", side, "-b", "side");
+    assert.deepEqual(await codes(folder), []); // As Git makes it, it is fine.
+    renameSync(join(main, ".git/worktrees/side"), meta);
+    writeFileSync(join(meta, "commondir"), join(main, ".git") + "\n");
+    writeFileSync(join(side, ".git"), `gitdir: ${meta}\n`);
+    trap(side, join(meta, "config.worktree"), join(main, ".git/info/attributes"));
+    assert.deepEqual(await codes(folder), ["git-unknown"]);
+    assert.equal(existsSync(marker), false);
+    assert.equal(sprung(side), true);
+
+    // In its place, but naming another repository's directory as the common one.
+    rmSync(side, { recursive: true }); rmSync(meta, { recursive: true }); rmSync(join(main, ".git/info/attributes"));
+    git(main, "worktree", "prune");
+    git(main, "worktree", "add", "-q", side, "-b", "other");
+    const second = clone(remote, join(folder, "second"));
+    writeFileSync(join(main, ".git/worktrees/side/commondir"), join(second, ".git") + "\n");
+    assert.deepEqual(await codes(folder), ["git-unknown"]);
+  });
+
+  test("ordinary worktrees and submodules stay readable, also a submodule inside a worktree", async t => {
+    const { folder, remote, outside } = setup(t);
+    clone(remote, join(outside, "work")); clone(join(outside, "sub.git"), join(outside, "sub"));
+    git(join(outside, "work"), "submodule", "--quiet", "add", join(outside, "sub.git"), "sub");
+    git(join(outside, "work"), "commit", "-qm", "submodule");
+    git(join(outside, "work"), "push", "-q");
+    git(folder, "clone", "-q", "--recurse-submodules", remote, "clone");
+    git(join(folder, "clone"), "worktree", "add", "-q", join(folder, "tree"), "-b", "side");
+    git(join(folder, "tree"), "submodule", "--quiet", "update", "--init");
+    git(join(folder, "clone/sub"), "worktree", "add", "-q", join(folder, "sub-tree"), "-b", "sub-side");
+    assert.ok(existsSync(join(folder, "tree/sub/file.txt")));
+    assert.deepEqual(await codes(folder), []);
+  });
+
+  test("pipes in the place of Git's files are never opened", { timeout: 60_000 }, async t => {
+    const { folder, remote } = setup(t);
+    const fifo = (path: string) => { rmSync(path, { force: true }); execFileSync("mkfifo", [path]); };
+    fifo(join(folder, ".git"));
+    assert.deepEqual(await codes(folder), ["git-unknown"]);
+    rmSync(join(folder, ".git"));
+    for (const name of ["HEAD", "config", "index", "commondir", "packed-refs", "info/exclude", "refs/heads/x"]) {
+      const path = clone(remote, join(folder, "clone"));
+      fifo(join(path, ".git", name));
+      assert.deepEqual(await codes(folder), ["git-unknown"], name);
+      rmSync(path, { recursive: true });
+    }
+    const path = clone(remote, join(folder, "clone"));
+    git(path, "worktree", "add", "-q", join(folder, "tree"), "-b", "side");
+    fifo(join(path, ".git/worktrees/tree/gitdir"));
+    assert.deepEqual(await codes(folder), ["git-unknown"]);
+    // Elsewhere one is only a file.
+    rmSync(path, { recursive: true }); rmSync(join(folder, "tree"), { recursive: true });
+    fifo(join(folder, "pipe"));
+    assert.deepEqual(await codes(folder), []);
+  });
+
+  test("a stopped cherry-pick counts in either format of storing refs", async t => {
+    const { folder, remote, outside } = setup(t);
+    clone(remote, join(outside, "source"));
+    for (const format of ["files", "reftable"]) {
+      git(folder, "clone", "-q", "--ref-format=" + format, remote, "clone");
+      const path = join(folder, "clone");
+      assert.deepEqual(await codes(folder), [], format);
+      assert.throws(() => git(path, "cherry-pick", "HEAD")); // Nothing left to apply: it stops there.
+      assert.equal(git(path, "status", "--porcelain"), "");
+      assert.deepEqual(await codes(folder), ["git-uncommitted"], format);
+      rmSync(path, { recursive: true });
+    }
+  });
+
   test("a linked, renamed or detached repository directory is not overlooked", async t => {
     const { folder, remote, outside } = setup(t);
     const elsewhere = clone(remote, join(outside, "elsewhere"));
@@ -251,6 +346,27 @@ describe("repositories", { concurrency: 6 }, () => {
     git(path, "config", "core.bare", "true");
     put(join(path, "new.txt"));
     assert.deepEqual(await codes(folder), ["git-uncommitted"]);
+  });
+
+  test("the token follows a detached HEAD in either format of storing refs", async t => {
+    const { folder } = setup(t);
+    for (const format of ["files", "reftable"]) {
+      const path = join(folder, format), tree = join(folder, format + "-tree");
+      mkdirSync(path);
+      git(path, "init", "-q", "-b", "main", "--ref-format=" + format);
+      const token = () => noRemoteToken(dep, folder, ["host", "team"], [format + "/.git"]);
+      const commit = (at: string) => { git(at, "commit", "-q", "--allow-empty", "-m", "more"); return token(); };
+      const seen = [await token(), await commit(path)];
+      git(path, "checkout", "-q", "--detach");
+      seen.push(await commit(path));
+      git(path, "worktree", "add", "-q", "--detach", tree);
+      seen.push(await token(), await commit(tree));
+      assert.equal(new Set(seen).size, seen.length, format);
+      assert.equal(await token(), seen.at(-1));
+      writeFileSync(join(tree, ".git"), "gitdir: elsewhere\n");
+      rmSync(join(path, ".git/HEAD"));
+      await assert.rejects(token(), format);
+    }
   });
 
   test("the token stands for the team, every repository, every ref and every HEAD, and survives a rename", async t => {

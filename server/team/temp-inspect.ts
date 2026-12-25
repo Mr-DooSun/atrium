@@ -1,8 +1,8 @@
 // What a team's temporary folder holds and who uses it. Read-only, and every doubt is a reason to
 // keep the folder: a command that fails, answers partly or takes too long never reads as "free".
 import { createHash } from "node:crypto";
-import type { BigIntStats } from "node:fs";
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants, type BigIntStats } from "node:fs";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_TEMP_EXAMPLES, MAX_TEMP_REPOSITORIES, type TeamTempReason } from "../../shared/team/temp-rpc";
@@ -18,7 +18,7 @@ export interface TempInspectDependencies {
 }
 export const inspectDependencies: TempInspectDependencies = {
   runCommand: run,
-  async probe(folder) { const handle = await open(folder, "r"); return { fd: handle.fd, close: () => handle.close() }; },
+  async probe(folder) { const handle = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NONBLOCK); return { fd: handle.fd, close: () => handle.close() }; },
   now: Date.now,
   walkTimeoutMs: 10 * 60_000,
 };
@@ -130,8 +130,10 @@ export interface TempWalk {
    * out: renaming it changes its own ctime and nothing else. */
   digest: string;
   /** Paths relative to the folder ("" is the folder). */
-  dotGit: { parent: string; path: string; kind: "directory" | "file" | "link" }[];
+  dotGit: { parent: string; path: string; kind: "directory" | "file" | "link" | "special" }[];
   gitDirectories: string[];
+  /** Pipes and devices: whoever opens one may wait forever. */
+  special: string[];
   sockets: Set<string>;
   /** Newest creation time in ms, or null when the file system does not record one. */
   newest: number | null;
@@ -145,7 +147,7 @@ export async function walkFolder(dep: TempInspectDependencies, folder: string, u
   const reasons = new TempReasons();
   const hash = createHash("sha256");
   const linked = new Set<string>();
-  const result: TempWalk = { reasons, bytes: 0, digest: "", dotGit: [], gitDirectories: [], sockets: new Set(), newest: 0 };
+  const result: TempWalk = { reasons, bytes: 0, digest: "", dotGit: [], gitDirectories: [], special: [], sockets: new Set(), newest: 0 };
   let blocks = root.blocks;
   const pending = [""];
   while (pending.length) {
@@ -169,9 +171,10 @@ export async function walkFolder(dep: TempInspectDependencies, folder: string, u
         if (stat.isDirectory() || stat.nlink < 2n || !linked.has(inode)) blocks += stat.blocks;
         if (!stat.isDirectory() && stat.nlink > 1n) linked.add(inode);
         if (stat.isSocket()) result.sockets.add(batch[index]);
+        else if (!stat.isFile() && !stat.isDirectory() && !stat.isSymbolicLink()) result.special.push(path);
         // On a file system that ignores case, Git opens ".GIT" as a repository too.
         if (batch[index].toLowerCase() === ".git")
-          result.dotGit.push({ parent, path, kind: stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "directory" : "file" });
+          result.dotGit.push({ parent, path, kind: kindOfStats(stat) });
         // A mounted volume is already a reason to stay; do not read through it.
         if (stat.isDirectory() && stat.dev === root.dev) children.push(path);
       });
@@ -205,6 +208,8 @@ const allowedSetting = ({ section, key }: Setting) => ALLOWED_KEYS[section] === 
 const GIT_FILES = ["HEAD", "objects", "refs", "config", "config.worktree", "commondir", "gitdir", "index", "packed-refs"];
 /** An operation stopped halfway keeps work outside every branch, status and stash. */
 const UNFINISHED = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer"];
+/** Those of them that are refs, and so not files in every repository. */
+const UNFINISHED_REFS = ["MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
 type Repository = {
   /** Absolute repository directory and its path inside the folder. */
@@ -220,11 +225,13 @@ export interface GitFindings {
   noRemote: { directory: string; repository: NoRemoteRepository }[];
 }
 
-async function kindOf(path: string): Promise<"missing" | "link" | "directory" | "other"> {
-  try {
-    const stat = await lstat(path);
-    return stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "directory" : "other";
-  } catch (error) {
+type Kind = "link" | "directory" | "file" | "special";
+function kindOfStats(stat: Pick<BigIntStats, "isSymbolicLink" | "isDirectory" | "isFile">): Kind {
+  return stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "directory" : stat.isFile() ? "file" : "special";
+}
+async function kindOf(path: string): Promise<Kind | "missing"> {
+  try { return kindOfStats(await lstat(path)); }
+  catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return "missing";
     throw error;
   }
@@ -268,10 +275,19 @@ export function createGitReader(dep: TempInspectDependencies, folder: string) {
 }
 type GitReader = ReturnType<typeof createGitReader>;
 
+/** The text of a small regular file. A pipe under that name would never finish being read. */
+export async function readPlainFile(path: string): Promise<string> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const { size, isFile } = await handle.stat().then(stat => ({ size: stat.size, isFile: stat.isFile() }));
+    if (!isFile || size > 1024 * 1024) throw new TempCheckError("check-failed");
+    return await handle.readFile("utf8");
+  } finally { await handle.close(); }
+}
 const lines = (text: string) => text.split("\n").filter(Boolean);
 /** "gitdir: <path>" of a .git file, or the path in a commondir or gitdir file, made absolute. */
 async function pointer(file: string, prefix = ""): Promise<string | null> {
-  const text = (await readFile(file, "utf8")).replace(/[\r\n]+$/, "");
+  const text = (await readPlainFile(file)).replace(/[\r\n]+$/, "");
   if (!text.startsWith(prefix) || text.length === prefix.length || text.includes("\n") || text.includes("\0")) return null;
   return resolve(dirname(file), text.slice(prefix.length));
 }
@@ -297,7 +313,7 @@ async function acceptedRemotes(repository: Repository, doomed: string): Promise<
     // It must be there now and be a repository. Every team's temporary folder is as good as gone.
     for (const candidate of [path, join(path, ".git"), path + ".git"].map(item => resolve(base, item))) {
       const found = await real(candidate);
-      if (found && await kindOf(join(found, "HEAD")) === "other" && await kindOf(join(found, "objects")) === "directory") return !inside(found, doomed);
+      if (found && await kindOf(join(found, "HEAD")) === "file" && await kindOf(join(found, "objects")) === "directory") return !inside(found, doomed);
     }
     return false;
   };
@@ -317,7 +333,7 @@ function matchesRef(pattern: string, ref: string): boolean {
 }
 
 /** Work in the folder's repositories that exists nowhere else. */
-export async function inspectRepositories(dep: TempInspectDependencies, folder: string, walk: Pick<TempWalk, "dotGit" | "gitDirectories">): Promise<GitFindings> {
+export async function inspectRepositories(dep: TempInspectDependencies, folder: string, walk: Pick<TempWalk, "dotGit" | "gitDirectories" | "special">): Promise<GitFindings> {
   const reasons = new TempReasons();
   const findings: GitFindings = { reasons, noRemote: [] };
   const git = createGitReader(dep, folder);
@@ -338,11 +354,19 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
   for (const repository of repositories.values()) await attempt(repository.directory, async () => {
     const worktrees = join(repository.directory, "worktrees");
     const kind = await kindOf(worktrees);
-    if (kind === "link" || kind === "other") throw new TempCheckError("check-failed");
+    if (kind !== "missing" && kind !== "directory") throw new TempCheckError("check-failed");
     if (kind === "directory") for (const name of await readdir(worktrees)) repository.linkedDirectories.push(join(worktrees, name));
     for (const directory of [repository.directory, ...repository.linkedDirectories]) {
       if (await kindOf(directory) !== "directory") throw new TempCheckError("check-failed");
       for (const name of GIT_FILES) if (await kindOf(join(directory, name)) === "link") { links = true; unknown(directory); }
+    }
+    if (walk.special.some(path => inside(join(folder, path), repository.directory))) return unknown(repository.directory);
+    // Git reads the settings, refs and objects of the directory a commondir file names instead of
+    // this one's. It writes that file for linked worktrees only, and there it names this directory.
+    if (await kindOf(join(repository.directory, "commondir")) !== "missing") return unknown(repository.directory);
+    for (const directory of repository.linkedDirectories) {
+      const common = await pointer(join(directory, "commondir"));
+      if (!common || await real(common) !== repository.directory) return unknown(repository.directory);
     }
   });
 
@@ -350,6 +374,7 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
   for (const { parent, path, kind } of walk.dotGit) await attempt(join(folder, parent), async () => {
     const checkout = join(folder, parent), entry = join(folder, path);
     if (kind === "link") { links = true; return unknown(checkout); }
+    if (kind === "special") return unknown(checkout);
     if (kind === "directory") {
       const repository = repositories.get(entry);
       // Whatever core.bare says, this is a checkout: Git asked without one would miss its changes.
@@ -370,7 +395,9 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       if (!back || await real(back) !== await real(entry)) return unknown(checkout);
     }
     const repository = repositories.get(common);
-    if (repository) repository.checkouts.push({ directory, path: checkout }); else unknown(checkout);
+    // Only these directories' settings are read below, and Git also reads those of the one named here.
+    if (!repository || (directory !== repository.directory && !repository.linkedDirectories.includes(directory))) return unknown(checkout);
+    repository.checkouts.push({ directory, path: checkout });
   });
 
   // Read every repository's settings before running anything in one of them: asking a repository can
@@ -380,7 +407,7 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       const file = join(directory, name);
       const kind = await kindOf(file);
       if (kind === "missing" && (name !== "config" || directory !== repository.directory)) continue;
-      if (kind !== "other") throw new TempCheckError("check-failed");
+      if (kind !== "file") throw new TempCheckError("check-failed");
       repository.settings.push(...await git.settings(file));
     }
     if (!repository.settings.every(allowedSetting)) return unknown(repository.directory);
@@ -390,7 +417,8 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       if (!path || !inside(path, folder) || !repository.checkouts.some(checkout => checkout.path === path)) return unknown(repository.directory);
     }
     const bare = repository.settings.filter(item => item.section === "core" && item.key === "bare").at(-1)?.value === "true";
-    if (!repository.checkouts.length && !bare) return unknown(repository.directory);
+    // An index without a checkout belongs to one kept somewhere else.
+    if (!repository.checkouts.length && (!bare || await kindOf(join(repository.directory, "index")) !== "missing")) return unknown(repository.directory);
     // A worktree registered here may be outside the folder and would lose its repository.
     for (const directory of repository.linkedDirectories) {
       const back = await pointer(join(directory, "gitdir"));
@@ -398,7 +426,7 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       if (inside(await real(back) ?? back, folder)) continue;
       const kind = await kindOf(back);
       // A copied repository still lists the original's worktrees; those name the original instead.
-      const claims = kind === "other" ? await pointer(back, "gitdir: ") : null;
+      const claims = kind === "file" ? await pointer(back, "gitdir: ") : null;
       if (await kindOf(join(directory, "locked")) !== "missing" || (kind !== "missing" && (!claims || await real(claims) === directory)))
         reasons.add("git-linked-worktree", shown(repository.directory));
     }
@@ -412,6 +440,9 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
     const name = shown(repository.checkouts[0]?.path ?? directory);
     for (const holder of [directory, ...repository.linkedDirectories]) for (const marker of UNFINISHED)
       if (await kindOf(join(holder, marker)) !== "missing") reasons.add("git-uncommitted", name);
+    if (repository.settings.some(item => item.section === "extensions" && item.key === "refstorage" && item.value !== "files"))
+      for (const holder of [directory, ...repository.linkedDirectories]) for (const marker of UNFINISHED_REFS)
+        if (await git.revision(holder, marker) !== null) reasons.add("git-uncommitted", name);
     // Not a file check: packed refs and reftable keep the stash elsewhere.
     if (await git.revision(directory, "refs/stash") !== null) reasons.add("git-stash", name);
     for (const checkout of repository.checkouts) if (await changedCheckout(git, checkout, heads)) reasons.add("git-uncommitted", shown(checkout.path));
@@ -457,18 +488,18 @@ async function changedCheckout(git: GitReader, checkout: Repository["checkouts"]
 
 /**
  * Stands for exactly the repositories without a remote and every commit they reach. The folder may
- * have been renamed since they were found, so they are addressed by their path inside it. HEAD files
- * are read as they are: a worktree's own HEAD is not among the refs.
+ * have been renamed since they were found, so they are addressed by their path inside it. A HEAD is
+ * not among the refs, and Git is asked for it: not every repository keeps it in the HEAD file.
  */
 export async function noRemoteToken(dep: TempInspectDependencies, folder: string, key: readonly string[], found: readonly string[]): Promise<string> {
   const git = createGitReader(dep, folder);
   const parts: unknown[] = [];
   for (const path of [...found].sort()) {
     const directory = join(folder, path);
-    const heads = [["HEAD", await readFile(join(directory, "HEAD"), "utf8")]];
+    const heads = [["", await git.revision(directory, "HEAD")]];
     if (await kindOf(join(directory, "worktrees")) === "directory")
-      for (const name of (await readdir(join(directory, "worktrees"))).sort()) heads.push([name, await readFile(join(directory, "worktrees", name, "HEAD"), "utf8")]);
-    parts.push([path, await git.read(directory, null, ["for-each-ref"]), heads]);
+      for (const name of (await readdir(join(directory, "worktrees"))).sort()) heads.push([name, await git.revision(join(directory, "worktrees", name), "HEAD")]);
+    parts.push([path, await git.read(directory, null, ["for-each-ref"]), await git.read(directory, null, ["rev-list", "--count", "--all"]), heads]);
   }
   return createHash("sha256").update(JSON.stringify(["atrium-team-tmp-no-remote", 1, ...key, parts])).digest("hex");
 }

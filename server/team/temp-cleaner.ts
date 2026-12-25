@@ -24,6 +24,8 @@ export interface TempConfirmation { confirmNoRemote?: string; resumeInterrupted?
 export interface TempCleanerDependencies extends TempInspectDependencies {
   /** Waits before each automatic attempt after a team ends: its processes may still be exiting. */
   retryDelaysMs: readonly number[];
+  /** For all checks of one cleanup together. The host's other cleanups wait behind it. */
+  checkTimeoutMs: number;
   remove(path: string): Promise<void>;
   /** Called between the steps of a cleanup, for tests that change something in between. */
   step?(name: "checked" | "renamed" | "committed"): Promise<void>;
@@ -31,6 +33,7 @@ export interface TempCleanerDependencies extends TempInspectDependencies {
 export const cleanerDependencies: TempCleanerDependencies = {
   ...inspectDependencies,
   retryDelaysMs: [3_000, 30_000, 120_000, 600_000],
+  checkTimeoutMs: 15 * 60_000,
   remove: path => rm(path, { recursive: true, force: true }),
 };
 
@@ -110,13 +113,34 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     return reasons;
   }
 
-  /** Collects into `reasons`; a check that could not finish is a reason as well. */
-  async function check<T>(reasons: TempReasons, run: () => Promise<T>): Promise<T | null> {
-    try {
-      const result = await run();
-      if (result instanceof TempReasons) reasons.merge(result);
-      return result;
-    } catch (error) { reasons.add(checkFailure(error)); return null; }
+  /**
+   * The checks of one cleanup, under one time limit. Every check only reads and hands back what it
+   * found; moving and deleting happen in the cleanup itself. So one that is still going when the time
+   * is up is left behind without a say, and its commands stop as well.
+   */
+  function timedChecks() {
+    const deadline = dep.now() + dep.checkTimeoutMs;
+    const left = () => deadline - dep.now();
+    const timed: TempInspectDependencies = {
+      ...dep,
+      get walkTimeoutMs() { return Math.min(dep.walkTimeoutMs, left()); },
+      runCommand: async (command, args, options) => {
+        if (left() <= 0) throw new TempCheckError("check-timeout");
+        return dep.runCommand(command, args, { ...options, timeoutMs: Math.min(options?.timeoutMs ?? 30_000, left()) });
+      },
+    };
+    /** Collects into `reasons`; a check that could not finish is a reason as well. */
+    async function check<T>(reasons: TempReasons, run: () => Promise<T>): Promise<T | null> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (left() <= 0) throw new TempCheckError("check-timeout");
+        const result = await Promise.race([run(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TempCheckError("check-timeout")), left()); })]);
+        if (result instanceof TempReasons) reasons.merge(result);
+        return result;
+      } catch (error) { reasons.add(checkFailure(error)); return null; }
+      finally { clearTimeout(timer); }
+    }
+    return { timed, check };
   }
 
   async function identity(path: string) {
@@ -162,6 +186,7 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     if (await running(owner.runner)) return;
 
     const runner = await newRunner();
+    const { timed, check } = timedChecks();
     async function save(change: Partial<TempOwner>): Promise<void> {
       // Another process may have taken over after this one was thought dead: leave its state alone.
       const current = await folders.read(hostId, teamId);
@@ -208,14 +233,16 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
       await rename(at.folder, at.trash);
       const problems = new TempReasons();
       await dep.step?.("renamed");
+      // Before the last look, so that a restart takes whatever that look could have missed as new.
+      const since = stamp();
       const same = (after: Awaited<ReturnType<typeof identity>>) => after.dev === before.dev && after.ino === before.ino;
       if (await directoryState(at.trash, base.uid) !== "directory" || !same(await identity(at.trash))) problems.add("changed");
       else {
         const latest = await check(problems, readTeam);
         if (latest) await check(problems, () => findSessions(options, latest, names)); else problems.add("session");
-        const after = await check(problems, () => walkFolder(dep, at.trash, base.uid));
+        const after = await check(problems, () => walkFolder(timed, at.trash, base.uid));
         if (after && after.digest !== walk.digest) problems.add("changed");
-        await check(problems, () => findProcesses(dep, at.trash, names, new Set([...walk.sockets, ...after?.sockets ?? []])));
+        await check(problems, () => findProcesses(timed, at.trash, names, new Set([...walk.sockets, ...after?.sockets ?? []])));
         if (confirmed && await check(problems, () => first.tokenOf(at.trash)) !== token) problems.add("changed");
       }
       if (stopped) problems.add("changed");
@@ -235,7 +262,7 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
 
       // From here a restart finishes the deletion instead of starting over. One write says all of it:
       // that it began, on which directory, and that only the user may continue a confirmed one.
-      await save({ ...shown, state: "deleting", reasons: [], noRemoteToken: null, trash: { ...before, at: stamp(), nonce: randomUUID(), manualOnly: confirmed } });
+      await save({ ...shown, state: "deleting", reasons: [], noRemoteToken: null, trash: { ...before, at: since, nonce: randomUUID(), manualOnly: confirmed } });
       await dep.step?.("committed");
       await remove();
     } finally {
@@ -245,14 +272,14 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     /** Every check of the folder in its place. Collects all reasons, not only the first. */
     async function inspect(names: readonly string[], record: TeamRecord, reasons: TempReasons) {
       await check(reasons, () => findSessions(options, record, names));
-      await check(reasons, () => findProcesses(dep, at.folder, names, new Set()));
-      const walk = await check(reasons, () => walkFolder(dep, at.folder, base.uid));
+      await check(reasons, () => findProcesses(timed, at.folder, names, new Set()));
+      const walk = await check(reasons, () => walkFolder(timed, at.folder, base.uid));
       if (walk) reasons.merge(walk.reasons);
-      const git = walk && await check(reasons, () => inspectRepositories(dep, at.folder, walk));
+      const git = walk && await check(reasons, () => inspectRepositories(timed, at.folder, walk));
       if (git) reasons.merge(git.reasons);
-      if (walk) await check(reasons, () => findProcesses(dep, at.folder, names, walk.sockets));
+      if (walk) await check(reasons, () => findProcesses(timed, at.folder, names, walk.sockets));
       const noRemote = git?.noRemote ?? [];
-      const tokenOf = (folder: string) => noRemoteToken(dep, folder, [hostId, teamId], noRemote.map(item => relative(at.folder, item.directory)));
+      const tokenOf = (folder: string) => noRemoteToken(timed, folder, [hostId, teamId], noRemote.map(item => relative(at.folder, item.directory)));
       // Offered only when a confirmation is all that is missing.
       const token = reasons.codes.length === 1 && reasons.has("git-no-remote") ? await check(reasons, () => tokenOf(at.folder)) : null;
       return { walk, token, tokenOf, shown: { ...(walk ? { bytes: walk.bytes, sizeAt: stamp() } : {}), noRemoteToken: token, noRemoteRepositories: shownRepositories(noRemote) } };
@@ -287,13 +314,13 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
       else {
         const names = [...spellings(at.folder), ...spellings(at.trash)];
         await check(reasons, () => findSessions(options, team!, names));
-        const walk: TempWalk | null = await check(reasons, () => walkFolder(dep, at.trash, base.uid));
+        const walk: TempWalk | null = await check(reasons, () => walkFolder(timed, at.trash, base.uid));
         if (walk) {
           reasons.merge(walk.reasons);
           // Something new inside since then was never checked. Without creation times, no telling.
           if (walk.newest === null) reasons.add("check-failed");
-          else if (walk.newest > Date.parse(trash.at)) reasons.add("changed");
-          await check(reasons, () => findProcesses(dep, at.trash, names, walk.sockets));
+          else if (walk.newest >= Date.parse(trash.at)) reasons.add("changed");
+          await check(reasons, () => findProcesses(timed, at.trash, names, walk.sockets));
         }
       }
       if (reasons.codes.length) return finish("held", { reasons: reasons.list() });

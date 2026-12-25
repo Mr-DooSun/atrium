@@ -1,4 +1,6 @@
+import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,6 +85,9 @@ test("a folder or owner file that is not ours is never adopted", async t => {
     assert.equal((await folders.read("host", "team")).status, "not-ours");
   }
   rmSync(at.owner);
+  execFileSync("mkfifo", [at.owner]); // Opening it to read would wait for a writer.
+  assert.equal((await folders.read("host", "team")).status, "not-ours");
+  rmSync(at.owner);
   symlinkSync(join(path, "outside.json"), at.owner);
   writeFileSync(join(path, "outside.json"), JSON.stringify(owner));
   assert.equal((await folders.read("host", "team")).status, "not-ours");
@@ -111,6 +116,11 @@ test("Chrome's own variable is set on macOS only, and only when its socket path 
 
 test("tests never reach the real home", async t => {
   assert.equal(await teamTempBase(), null);
+  // Node sets this only in its test runner, not for a test file run directly.
+  const runner = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  try { assert.equal(await teamTempBase(), null); }
+  finally { if (runner !== undefined) process.env.NODE_TEST_CONTEXT = runner; }
   const { path } = setup(t);
   setTeamTempBase(path);
   t.after(() => setTeamTempBase(null));

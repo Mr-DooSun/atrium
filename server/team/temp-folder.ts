@@ -58,7 +58,8 @@ export function setTeamTempBase(path: string | null): void { testBase = path; }
 export async function teamTempBase(): Promise<TempBase | null> {
   const uid = process.getuid?.();
   if (uid === undefined) return null;
-  if (testBase === null && process.env.NODE_TEST_CONTEXT) return null;
+  // The second one is set by the tests' own helper: Node sets the first only in its test runner.
+  if (testBase === null && (process.env.NODE_TEST_CONTEXT || process.env.ATRIUM_TEST)) return null;
   // Not $HOME: a changed HOME would lose the folders made before.
   const home = testBase ?? userInfo().homedir;
   const path = await realpath(home);
@@ -131,8 +132,9 @@ export function createTempFolders(base: TempBase, home: string) {
     const file = paths(hostId, teamId).owner;
     let text: string;
     try {
-      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-      try { text = await handle.readFile("utf8"); } finally { await handle.close(); }
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      // Opening a session waits for this, and a pipe in its place would never finish being read.
+      try { if (!(await handle.stat()).isFile()) return { status: "not-ours" }; text = await handle.readFile("utf8"); } finally { await handle.close(); }
     } catch (error) { return { status: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "not-ours" }; }
     try {
       const owner = TempOwnerSchema.parse(JSON.parse(text));
