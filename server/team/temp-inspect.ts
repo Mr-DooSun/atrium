@@ -2,7 +2,7 @@
 // keep the folder: a command that fails, answers partly or takes too long never reads as "free".
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_TEMP_EXAMPLES, MAX_TEMP_REPOSITORIES, type TeamTempReason } from "../../shared/team/temp-rpc";
@@ -66,9 +66,10 @@ const tool = (name: "lsof" | "ps") => process.platform !== "darwin" ? name : nam
 /**
  * Processes that use the folder: a working directory, an open or mapped file, a socket, or its path
  * on the command line. `folder` is where it is now; `names` are all spellings it is or was known by
- * (a socket keeps the path it was bound with, also after a rename). `sockets` are the socket files in
- * the folder: one bound by a relative or linked path shows up under that path, so its last name is
- * compared, which can only keep a folder too long.
+ * (a socket keeps the path it was bound with, also after a rename). `sockets` are the names of the
+ * socket files in the folder. A socket reported under another path may be one of them, bound by a
+ * relative path or through a link, so one with such a name counts unless it is shown to be elsewhere:
+ * every Chromium app has its own "SingletonSocket".
  *
  * Processes of root and other users are missing from the list without any warning. Nobody else can
  * enter the folder's 0700 parent, but root is a limit the probe below does not cover.
@@ -92,8 +93,8 @@ export async function findProcesses(dep: TempInspectDependencies, folder: string
     else if (line[0] === "n") {
       if (pid === process.pid && fd === String(probe.fd) && within(value)) { proved = true; continue; }
       // lsof may append details such as " type=STREAM" to a socket's name.
-      const socket = type === "unix" && [...sockets].some(name => basename(value) === name || basename(value).startsWith(name + " "));
-      if (within(value) || socket) reasons.add("process", `${command} (${pid})`);
+      const socket = type === "unix" ? [...sockets].find(name => basename(value) === name || basename(value).startsWith(name + " ")) : undefined;
+      if (within(value) || (socket !== undefined && !await socketElsewhere(join(dirname(value), socket), within))) reasons.add("process", `${command} (${pid})`);
     }
   }
   // The folder was open in this very process; a list without it cannot say who else has it open.
@@ -109,6 +110,17 @@ export async function findProcesses(dep: TempInspectDependencies, folder: string
     if (named) reasons.add("process", `${basename(match[2].split(" ")[0])} (${match[1]})`);
   }
   return reasons;
+}
+
+/** Only a socket that is there now, outside the folder, is somebody else's. A relative path says
+ * nothing: the process may have left the directory it was bound in. Nor does one that leads nowhere,
+ * such as a link to the folder's name before it was moved aside. */
+async function socketElsewhere(path: string, within: (path: string) => boolean): Promise<boolean> {
+  if (!isAbsolute(path)) return false;
+  try {
+    const actual = await realpath(path);
+    return !within(actual) && (await stat(actual)).isSocket();
+  } catch { return false; }
 }
 
 export interface TempWalk {

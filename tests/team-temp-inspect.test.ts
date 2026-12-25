@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { findProcesses, inspectDependencies, inspectRepositories, noRemoteToken, walkFolder } from "../server/team/temp-inspect.ts";
-import { clone, git, put, repository } from "./helpers/team-temp.ts";
+import { clone, git, ok, put, repository } from "./helpers/team-temp.ts";
 
 const dep = inspectDependencies;
 function setup(t: TestContext) {
@@ -325,5 +325,46 @@ describe("processes", { skip: process.platform === "win32" }, () => {
     for (const child of [cwd, file, socket, relative]) assert.equal(child.exitCode ?? child.signalCode, null);
     await Promise.all([cwd, file, socket, relative].map(child => new Promise(resolve => { child.once("exit", resolve); child.kill("SIGKILL"); })));
     assert.equal(await check(moved), 0);
+  });
+
+  test("a socket of the same name elsewhere is not in the way, one bound through a link is", async t => {
+    const base = realpathSync(mkdtempSync("/tmp/atl-"));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const folder = join(base, "f"), moved = folder + ".del", outside = join(base, "outside"), link = join(base, "link");
+    // The name every Chromium app uses; Chrome leaves its file behind when it is ended.
+    const name = "SingletonSocket", other = `linked-${process.pid}.sock`;
+    for (const path of [join(folder, "chrome"), outside]) mkdirSync(path, { recursive: true });
+    symlinkSync(folder, link);
+    const listen = (path: string) => started(t, "/", `require("net").createServer().listen(${JSON.stringify(path)})`);
+    const end = (child: Awaited<ReturnType<typeof listen>>) => new Promise(resolve => { child.once("exit", resolve); child.kill("SIGKILL"); });
+    const check = async (path: string) => {
+      const { sockets } = await walkFolder(dep, path, process.getuid!());
+      return { sockets: [...sockets].sort(), found: (await findProcesses(dep, path, [folder, moved], sockets)).list()[0]?.examples ?? [] };
+    };
+    await end(await listen(join(folder, "chrome", name)));
+    const app = await listen(join(outside, name));
+    assert.deepEqual(await check(folder), { sockets: [name], found: [] });
+    const linked = await listen(join(link, other));
+    const expected = { sockets: [name, other], found: [`${basename(process.execPath)} (${linked.pid})`] };
+    assert.deepEqual(await check(folder), expected);
+    renameSync(folder, moved); // The link now leads nowhere.
+    assert.deepEqual(await check(moved), expected);
+    await end(linked);
+    assert.deepEqual((await check(moved)).found, []);
+    assert.equal(app.exitCode ?? app.signalCode, null);
+  });
+
+  test("a socket whose path cannot be followed counts by its name", async t => {
+    const { folder, outside } = setup(t);
+    symlinkSync(join(outside, "gone"), join(outside, "dangling"));
+    put(join(outside, "file.sock"));
+    const found = async (path: string) => {
+      const list = `p${process.pid}\ncnode\nf99\ntDIR\nn${folder}\np4242\ncapp\nf3\ntunix\nn${path}\n`;
+      const fake = { ...dep, probe: async () => ({ fd: 99, close: async () => {} }), runCommand: async (command: string) => ok(command.endsWith("lsof") ? list : "") };
+      return (await findProcesses(fake, folder, [folder], new Set(["file.sock"]))).codes;
+    };
+    for (const path of ["file.sock", "./sub/file.sock type=STREAM", join(outside, "missing/file.sock"), join(outside, "dangling/file.sock"), join(outside, "file.sock")])
+      assert.deepEqual(await found(path), ["process"], path);
+    assert.deepEqual(await found(join(outside, "another.sock")), []);
   });
 });
