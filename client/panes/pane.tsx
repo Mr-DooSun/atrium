@@ -10,7 +10,7 @@ import { SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
 import { readableOn } from "./layout";
-import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
+import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, reuseEntries, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
 import { ChatRow } from "./chat-rows";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
@@ -618,7 +618,12 @@ function LiveBody({
   // Streamed replies arrive as one row per chunk; join them for display. Newest first for the
   // inverted list, which starts at the bottom and grows upward.
   // Runs of tool calls fold into one line each (groupTools).
-  const data = useMemo(() => (timeline ? groupTools(displayItems(timeline.items)).reverse() : []), [timeline]);
+  // Rows that did not change keep the object last drawn, so ChatRow (memo) skips them.
+  const drawn = useRef<readonly DisplayEntry[]>([]);
+  const data = useMemo(() => (timeline ? reuseEntries(drawn.current, groupTools(displayItems(timeline.items)).reverse()) : []), [timeline]);
+  // Set once shown, not while rendering: an abandoned render must not count as drawn.
+  useEffect(() => { drawn.current = data; }, [data]);
+  const renderItem = useCallback(({ item }: { item: DisplayEntry }) => <ChatRow entry={item} p={p} />, [p]);
 
   return (
     <>
@@ -644,7 +649,7 @@ function LiveBody({
             inverted
             data={data}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <ChatRow entry={item} p={p} />}
+            renderItem={renderItem}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}
