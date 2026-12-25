@@ -33,6 +33,7 @@ import { ArchiveAuditModal } from "./archive-audit";
 import { useHostAttentionStates, useWorktreeHistory } from "./host-attention-feed";
 import { summarizeHostAttention, type HostAttention } from "./host-attention";
 import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
+import { useOwnTeams } from "./team/own-teams";
 import { isChatFolder, isGeneralWorkspace } from "../shared/chat/folder";
 import {
   ArchiveModal,
@@ -89,7 +90,7 @@ import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
+import { indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, waitingRoles, type ProjectTeamRows, type TeamViewIndex } from "../shared/team/view";
 import { indexProjectTeamCreations, indexWorkspaceClaims, excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
 import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamRoleGroupHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { newTeamRequest, openTeamScreen } from "./team/open-bus";
@@ -310,22 +311,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const teamHosts = useTeamHosts();
   // Own-host team records partition the presentation without changing actual parent links.
   const ownHost = useOwnHost();
-  const [teamSnapshot, setTeamSnapshot] = useState<TeamSidebarSnapshot>(() => ({ hostId: ownHost, generation: 0, records: [] }));
-  // Reset before committing a render for a different host, including A → offline → A.
-  const currentTeamSnapshot = resetTeamSidebarHost(teamSnapshot, ownHost);
-  if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
-  const teamGeneration = currentTeamSnapshot.generation;
-  const setTeams = useCallback((records: readonly TeamRecord[]) =>
-    setTeamSnapshot(snapshot => keepSame(snapshot, applyTeamSidebarSnapshot(snapshot, teamGeneration, records))), [teamGeneration]);
+  const { records: ownTeams, standby: askOwnTeams, receive: receiveOwnTeams } = useOwnTeams(ownHost, teamHosts);
   // Other hosts' teams come from their own Atrium installation (a ready, verified registry
   // source), so their sessions read the same here as in that host's own sidebar: grouped in their
   // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
   const teamRecords = useMemo(() => {
-    const own = currentTeamSnapshot.hostId;
-    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== own)
+    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== ownHost)
       .flatMap(host => host.records.filter(team => team.hostId === host.hostId));
-    return remote.length ? [...currentTeamSnapshot.records, ...remote] : currentTeamSnapshot.records;
-  }, [currentTeamSnapshot, teamHosts]);
+    return remote.length ? [...ownTeams, ...remote] : ownTeams;
+  }, [ownTeams, ownHost, teamHosts]);
   const teamViews = useMemo(() => indexSidebarTeamViews(teamRecords), [teamRecords]);
 
   const liveAgent = useCallback((a: PluginAgentSnapshot) => visibleAgent(a) && directory.hasAgent(a.ref), [directory]);
@@ -1268,7 +1262,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       onLayout={compactNative ? measureFooterClearance : undefined}
       style={{ flex: 1, paddingBottom: compactNative ? footerClearance : 0 }}
     >
-    {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
+    {askOwnTeams && ownHost !== null ? <TeamSidebarFeed key={ownHost} hostId={ownHost} onChange={receiveOwnTeams} /> : null}
     {subagentFeed}
     {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
         the tree apart from Paseo's own items (plugins, teams) above. The surface is lighter than the

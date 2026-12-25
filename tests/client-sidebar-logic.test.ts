@@ -849,6 +849,7 @@ test("another host's ready team records shape its rows, and its team opens throu
   const sidebar = mount(NestedSidebar, props);
   const ctx = () => findAll(sidebar.tree(), (el) => typeName(el) === "ProjectBlock")[0].props.ctx;
   const node = (key: string) => ({ kind: "workspace", key, agentKey: null, ownsWorkspace: true, children: [] });
+  assert.equal(findAll(sidebar.tree(), (el) => typeName(el) === "TeamSidebarFeed").length, 0, "the registry follows this host's teams already");
   assert.equal(ctx().hideTeamRow(node("b:w-ended")), true, "b's ended dedicated workspace is no stray row");
   assert.equal(ctx().hideTeamRow(node("a:w-ended")), false, "the same id on a is a plain workspace");
   assert.equal(ctx().teams.byAgent("b", "lead")?.team.id, "active");
