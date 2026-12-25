@@ -442,7 +442,8 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
   const heads = new Map([...repositories.values()].flatMap(repository => repository.checkouts.map(checkout => [checkout.path, checkout.directory] as const)));
   for (const repository of repositories.values()) await attempt(repository.directory, async () => {
     const { directory } = repository;
-    const name = shown(repository.checkouts[0]?.path ?? directory);
+    // Only for people to read: its own checkout's name, not that of a linked worktree found first.
+    const name = shown(repository.checkouts.find(checkout => checkout.directory === directory)?.path ?? directory);
     for (const holder of [directory, ...repository.linkedDirectories]) for (const marker of UNFINISHED)
       if (await kindOf(join(holder, marker)) !== "missing") reasons.add("git-uncommitted", name);
     if (repository.settings.some(item => item.section === "extensions" && item.key === "refstorage" && item.value !== "files"))

@@ -129,6 +129,30 @@ describe("repositories", { concurrency: 6 }, () => {
     assert.ok(Math.abs(Date.parse(found.noRemote[1].lastCommitAt!) - Date.now()) < 3_600_000);
   });
 
+  test("a repository without a remote goes by its own name, not by its worktree's, and the name is not in the token", async t => {
+    const { folder } = setup(t);
+    // Both worktrees come before their repository in the walk.
+    const work = repository(join(folder, "work"));
+    git(work, "worktree", "add", "-q", "--detach", join(folder, "a-tree"));
+    git(folder, "clone", "-q", "--bare", work, "full.git");
+    git(join(folder, "full.git"), "remote", "remove", "origin");
+    git(join(folder, "full.git"), "worktree", "add", "-q", "--detach", join(folder, "b-tree"));
+    const found = await inspect(folder);
+    assert.deepEqual(found.codes, ["git-no-remote"]);
+    assert.deepEqual(found.noRemote.map(item => item.path), ["full.git", "work"]);
+    assert.deepEqual(found.directories, [join(folder, "full.git"), join(work, ".git")]);
+    const token = (where = folder) => noRemoteToken(dep, where, ["host", "team"], ["full.git", "work/.git"]);
+    const first = await token();
+    renameSync(folder, folder + ".del");
+    assert.equal(await token(folder + ".del"), first);
+    renameSync(folder + ".del", folder);
+    // Each worktree's own commits still count.
+    git(join(folder, "a-tree"), "commit", "-q", "--allow-empty", "-m", "in a worktree");
+    const second = await token();
+    git(join(folder, "b-tree"), "commit", "-q", "--allow-empty", "-m", "in a worktree");
+    assert.equal(new Set([first, second, await token()]).size, 3);
+  });
+
   test("a remote that goes with the folder, or is gone already, keeps nothing safe", async t => {
     const { base, folder, remote } = setup(t);
     clone(join(folder, "origin.git"), join(folder, "clone"));
