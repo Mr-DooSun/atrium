@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as graphLogic from "../client/team/dashboard-logic.ts";
 import * as mapLogic from "../client/team/team-map-logic.ts";
+import * as mapPack from "../client/team/map-pack.ts";
 import { mapGroupId, MIN_READABLE_SCALE } from "../client/team/team-map-logic.ts";
 import type { NodeGraphItem } from "../client/team/team-map-view.tsx";
 import type { Palette } from "../client/theme.ts";
@@ -32,7 +33,7 @@ function load(height = 900, expose: string[] = []) {
       "react-native": native(height),
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
-      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./strings": {},
+      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./map-pack": mapPack, "./strings": {},
       "./map-look": { ProviderGlyph: "ProviderGlyph", MONO: "mono", alpha: (color: string) => color },
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => false, useMotionAllowed: () => true },
@@ -170,6 +171,13 @@ test("a node says what it is in words, marks selection and expansion on the web,
   const waiting = pressable({ kind: "item", id: "w", parentId: "lead", item: item("w", "lead", null, { label: "Design", waiting: true, status: "queued", statusLabel: "Not assigned yet" }) });
   assert.equal(style(waiting).borderStyle, "dashed");
   assert.equal(style(waiting).borderWidth, 1);
+
+  // The AI app's own subagent: a round outline with a bot, no role bar, not dashed like an unheld role.
+  const sub = pressable({ kind: "item", id: "s", parentId: "lead", item: item("s", "lead", null, { label: "find it", subagent: true, statusLabel: "Subagent · Running" }) });
+  assert.equal(sub.props.accessibilityLabel, "find it · Subagent · Running");
+  assert.deepEqual([style(sub).borderRadius, style(sub).borderStyle, style(sub).backgroundColor], [15, "solid", "transparent"]);
+  assert.equal(findAll(sub, el => typeName(el) === "Icon")[0]!.props.name, "Bot");
+  assert.equal(findAll(sub, el => el.props.testID === "team-node-role").length, 0);
 
   // The provider's mark sits on the node and is read out; a group shows it when its members share it.
   const onClaude = pressable({ kind: "item", id: "a", parentId: "lead", item: item("a", "lead", "review", { label: "Review", provider: "claude-pb1" }) });

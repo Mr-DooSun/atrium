@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as mapLogic from "../client/team/team-map-logic.ts";
+import { packRegions, type MapPlan } from "../client/team/map-pack.ts";
 import {
   MAP_DOWN_WIDTH, MAP_NODE, MAX_MAP_SCALE, MIN_READABLE_SCALE, ROLE_COLOR_COUNT, clampCamera, fitMap, groupMapItems, layoutMap,
   mapFocusOrder, mapGroupId, panCamera, revealInCamera, roleColorSlots, zoomCamera,
@@ -498,24 +499,72 @@ test("on a free canvas the map can be dragged off centre, but some of it always 
   assert.equal(mapLogic.plainFit(base).free, false);
 });
 
-test("independent chats wrap inside each project after the team's tree without moving its edges", () => {
-  const items = [
-    { id: "lead", parentId: null, groupKey: null, status: "idle", region: "one" },
-    { id: "child", parentId: "lead", groupKey: null, status: "idle", region: "one" },
-    ...Array.from({ length: 7 }, (_, i) => ({ id: String(i), parentId: null, groupKey: null,
-      status: "idle", standalone: true, region: i < 6 ? "one" : "two" })),
-  ];
-  const nodes = mapLogic.groupMapItems(items);
+test("on a canvas teams and areas use the room beside them, never overlapping, and small changes keep the arrangement", () => {
+  type Entry = MapItem & { area: string };
+  const tree = (area: string, name: string, members: number): Entry[] => [{ ...item(area + name, null, null), area },
+    ...Array.from({ length: members }, (_, i) => ({ ...item(area + name + i, area + name, "r" + i), area }))];
+  const items = [...["a", "b", "c", "d", "e"].flatMap(name => tree("h1/one", name, 3)), ...tree("h1/two", "a", 4), ...tree("h2/one", "a", 9),
+    ...["x", "y", "z"].flatMap(name => tree("h2/one", name, 0))];
+  const areaOf = (node: MapNode<Entry>) => (node.kind === "item" ? node.item : node.members[0]!).area;
+  const room = { width: 1200, height: 700 };
+  const pack = (list: Entry[], plan?: MapPlan | null) =>
+    packRegions(mapLogic.layoutMap(mapLogic.groupMapItems(list), "right"), areaOf, room, key => key.split("/")[0]!, plan);
+  const packed = pack(items);
+  const { layout, regions } = packed;
+  const scale = (size: { width: number; height: number }) => Math.min(1, room.width / size.width, room.height / size.height);
+  const stacked = mapLogic.regionLayout(mapLogic.layoutMap(mapLogic.groupMapItems(items), "right"), areaOf, 0, key => key.split("/")[0]!).layout;
+  assert.ok(scale(layout) > 1.5 * scale(stacked), "shown much larger than in one line");
+  type Rect = { x: number; y: number; width: number; height: number };
+  const inside = (r: Rect, o: Rect) => r.x >= o.x && r.y >= o.y && r.x + r.width <= o.x + o.width && r.y + r.height <= o.y + o.height;
+  const apart = (list: Rect[]) => list.forEach((r, i) => list.slice(i + 1).forEach(o =>
+    assert.ok(r.x + r.width <= o.x || o.x + o.width <= r.x || r.y + r.height <= o.y || o.y + o.height <= r.y)));
+  const rect = (key: string) => regions.find(region => region.key === key)!.rect;
+  apart(regions.filter(region => region.outer).map(region => region.rect));
+  apart(regions.filter(region => !region.outer).map(region => region.rect));
+  apart(layout.placements);
+  for (const region of regions) assert.ok(inside(region.rect, region.outer ? { x: 0, y: 0, ...layout } : rect(region.key.split("/")[0]!)));
+  assert.equal(layout.placements.length, items.length);
+  for (const p of layout.placements) assert.ok(inside(p, rect(areaOf(p.node))));
+  // A lead's members still stand in one column, and edges end at their child.
+  assert.equal(new Set(layout.placements.filter(p => p.node.parentId === "h2/onea").map(p => p.x)).size, 1);
+  for (const edge of layout.edges) {
+    const child = layout.placements.find(p => p.node.id === edge.childId)!;
+    const end = edge.segments.at(-1)!;
+    assert.ok(Math.abs(end.x + end.width - child.x) <= 1 && Math.abs(end.y - (child.y + child.height / 2)) <= 1);
+  }
+  // A subagent that starts under a member keeps every team in its column; a new team plans again.
+  const more = pack([...items, { ...item("sub", "h1/onea0", null), area: "h1/one" }], packed.plan);
+  assert.equal(more.plan, packed.plan);
+  assert.notEqual(pack([...items, ...tree("h2/one", "new", 2)], packed.plan).plan, packed.plan);
+  assert.deepEqual(pack([]).regions, []);
+});
+
+test("a stacked map keeps a lead's members in one column however many there are", () => {
+  const nodes = mapLogic.groupMapItems([item("lead", null, null), ...Array.from({ length: 30 }, (_, i) => item("m" + i, "lead", "r" + i))]);
+  const columns = (stacked: boolean) => new Set(mapLogic.fitMap(nodes, { width: 1000, height: 600 }, 1000, stacked).layout.placements
+    .filter(p => p.depth === 1).map(p => p.x)).size;
+  assert.ok(columns(false) > 1);
+  assert.equal(columns(true), 1);
+});
+
+test("a host's box holds its projects' areas, with a name band and room of its own", () => {
+  const entry = (id: string, region: string) => ({ id, parentId: null, groupKey: null, status: "idle", region });
+  const nodes = mapLogic.groupMapItems([entry("a", "h1/one"), entry("b", "h1/two"), entry("c", "h2/one")]);
   const regionOf = (node: (typeof nodes)[number]) => (node.kind === "item" ? node.item : node.members[0]!).region;
-  const { layout, regions } = mapLogic.regionLayout(mapLogic.layoutMap(nodes, "right"), regionOf, 800);
-  const at = (id: string) => layout.placements.find(item => item.node.id === id)!;
-  assert.equal(at("0").y, at("3").y);
-  assert.ok(at("0").y > at("child").y + at("child").height);
-  assert.ok(at("3").x + at("3").width <= layout.width - mapLogic.MAP_REGION.pad);
-  assert.ok(at("4").y > at("0").y + at("0").height);
-  assert.equal(at("4").x, at("0").x);
-  assert.ok(at("6").y > regions[1]!.rect.y);
-  assert.equal(layout.edges.length, 1);
-  const narrow = mapLogic.regionLayout(mapLogic.layoutMap(nodes, "down"), regionOf, 340);
-  assert.equal(new Set(narrow.layout.placements.map(item => item.y)).size, items.length);
+  const { layout, regions } = mapLogic.regionLayout(mapLogic.layoutMap(nodes, "right"), regionOf, 900, key => key.split("/")[0]!);
+  const { header, pad, gap } = mapLogic.MAP_REGION;
+  assert.deepEqual(regions.map(region => [region.key, !!region.outer]), [["h1", true], ["h1/one", false], ["h1/two", false], ["h2", true], ["h2/one", false]]);
+  const rect = (key: string) => regions.find(region => region.key === key)!.rect;
+  for (const key of ["h1/one", "h1/two", "h2/one"]) {
+    const box = rect(key.split("/")[0]!), area = rect(key);
+    assert.deepEqual([area.x, area.width], [box.x + pad, box.width - 2 * pad]);
+    assert.ok(area.y >= box.y + header && area.y + area.height <= box.y + box.height - pad);
+  }
+  assert.equal(rect("h1/two").y + rect("h1/two").height + pad, rect("h1").y + rect("h1").height);
+  assert.equal(rect("h2").y, rect("h1").y + rect("h1").height + gap);
+  assert.deepEqual([layout.width, layout.height], [900, rect("h2").y + rect("h2").height]);
+  for (const placement of layout.placements) {
+    const area = rect(regionOf(placement.node));
+    assert.ok(placement.x === area.x + pad && placement.y === area.y + header + pad);
+  }
 });

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import * as graphLogic from "../client/team/dashboard-logic.ts";
 import { MOTION_BUDGET, mapMotion, motionChanges, teamGraph, teamMapItems } from "../client/team/dashboard-logic.ts";
 import * as mapLogic from "../client/team/team-map-logic.ts";
+import * as mapPack from "../client/team/map-pack.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
 import type { Palette } from "../client/theme.ts";
@@ -79,7 +80,7 @@ function loadGraph(allowed: boolean, reduced = !allowed) {
       "react-native": graphNative(),
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
-      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./strings": {},
+      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./map-pack": mapPack, "./strings": {},
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => reduced, useMotionAllowed: () => allowed },
     },

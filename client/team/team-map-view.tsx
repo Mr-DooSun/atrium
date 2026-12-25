@@ -13,6 +13,7 @@ import {
   canvasFit, clampCamera, fitMap, groupMapItems, MAP_CANVAS, MAP_REGION, plainFit, regionLayout, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
   type CanvasFit, type MapBox, type MapCamera, type MapItem, type MapNode, type MapPlacement,
 } from "./team-map-logic";
+import { packRegions, type MapPlan } from "./map-pack";
 import { Appear, LiveDot, LiveEdge, LivePulse, useMotionAllowed, useReducedMotion } from "./activity-indicator";
 import { teamText } from "./strings";
 import { alpha, MONO, ProviderGlyph } from "./map-look";
@@ -44,6 +45,8 @@ type WheelHost = {
 const GRID = 24;
 /** The room the map may take on screen: this share of the window's height, at least `MIN_BOX`. */
 const BOX_SHARE = 0.6;
+/** A canvas shows several projects at once, so it may take more. */
+const CANVAS_SHARE = 0.8;
 const MIN_BOX = 240;
 
 /** Web only: colors change over MOTION_MS.transition instead of at once (none with reduce motion). */
@@ -76,11 +79,14 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   /** No frame of its own: the map sits straight in a panel that already has one. */
   bare?: boolean;
   /** A canvas: a grid behind the map, zoom and drag always on (the wheel or a pinch zooms on the web,
-   * dragging moves the map anywhere that keeps some of it in view), and every role group starts open. */
+   * dragging moves the map anywhere that keeps some of it in view), every role group starts open, and
+   * a lead's members always stand in one column. Its areas use the room side by side (map-pack.ts). */
   canvas?: boolean;
   /** Areas of one map: each item's area, and what an area shows in its name band and its color.
-   * Items of one area should come together in `items`. */
-  regions?: { of(item: T): string; color(key: string): string; label(key: string): ReactNode };
+   * Items of one area should come together in `items`. `outer` draws a box around the areas that
+   * belong together (a host around its projects); those areas should come together too. */
+  regions?: { of(item: T): string; color(key: string): string; label(key: string): ReactNode;
+    outer?: { of(key: string): string; label(key: string): ReactNode } };
   /** Whether a node shows what the details show (marked with a border and aria-current). */
   isSelected(node: MapNode<T>): boolean;
   /** A node was pressed (or Enter on it): show its details. */
@@ -106,13 +112,18 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   // Inside the frame's padding and 1px border; a canvas has no padding (the grid runs to its edge).
   const frame = canvas ? 0 : bare ? 0 : FRAME;
   const inner = Math.max(0, width - 2 * (frame + (canvas || !bare ? 1 : 0)));
-  const room = Math.max(MIN_BOX, Math.round(window.height * BOX_SHARE));
+  const room = Math.max(MIN_BOX, Math.round(window.height * (canvas ? CANVAS_SHARE : BOX_SHARE)));
   // Areas take room around their trees, so the trees are laid out that much narrower.
-  const regionRoom = regions ? 2 * MAP_REGION.pad : 0;
-  const plain = fitMap(nodes, { width: Math.max(0, inner - regionRoom), height: room }, Math.max(0, inner - regionRoom - modeReserve));
-  // On a canvas the areas fill its width (inside the canvas's own margin) at the scale that shows all.
-  const areaWidth = plain.layout.direction === "down" ? 0 : canvas ? inner - 2 * MAP_CANVAS.pad : inner;
-  const areas = regions ? regionLayout(plain.layout, node => regions.of(node.kind === "item" ? node.item : node.members[0]!), areaWidth) : null;
+  const regionRoom = regions ? (regions.outer ? 4 : 2) * MAP_REGION.pad : 0;
+  const plain = fitMap(nodes, { width: Math.max(0, inner - regionRoom), height: room }, Math.max(0, inner - regionRoom - modeReserve), canvas);
+  // On a canvas trees and areas stand side by side where there is room; the plan is kept while it fits.
+  const plan = useRef<MapPlan | null>(null);
+  const down = plain.layout.direction === "down";
+  const regionOf = (node: MapNode<T>) => regions!.of(node.kind === "item" ? node.item : node.members[0]!);
+  const packed = regions && canvas && !down && inner > 0 ? packRegions(plain.layout, regionOf,
+    { width: inner - 2 * MAP_CANVAS.pad, height: room - 2 * MAP_CANVAS.pad - MAP_CANVAS.controls }, regions.outer?.of, plan.current) : null;
+  useEffect(() => { if (packed) plan.current = packed.plan; });
+  const areas = packed ?? (regions ? regionLayout(plain.layout, regionOf, down ? 0 : inner, regions.outer?.of) : null);
   const base = areas ? { ...plain, layout: areas.layout, boxHeight: plain.layout.direction === "down" ? areas.layout.height : plain.boxHeight } : plain;
   const fit: CanvasFit<MapNode<T>> = canvas ? canvasFit(base, inner, room) : plainFit(base);
   const { layout } = fit;
@@ -221,11 +232,11 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
       <View style={{ position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
         transform: [{ translateX: shift(view.x, layout.width) }, { translateY: shift(view.y, layout.height) }, { scale }] }}>
         {/* Areas first, under everything: a tinted box in the area's color with its name on top. */}
-        {areas?.regions.map(({ key, rect }) => {
-          const color = regions!.color(key);
-          return <View key={"region:" + key} testID="team-map-region" pointerEvents="box-none" style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height,
+        {areas?.regions.map(({ key, rect, outer }) => {
+          const color = outer ? p.muted : regions!.color(key);
+          return <View key={(outer ? "outer:" : "region:") + key} testID={outer ? "team-map-outer-region" : "team-map-region"} pointerEvents="box-none" style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height,
             borderRadius: RADIUS.lg, borderWidth: 1, borderColor: alpha(color, 0.35), backgroundColor: alpha(color, 0.04) }}>
-            <View style={{ height: MAP_REGION.header, flexDirection: "row", alignItems: "center", gap: SPACE.sm, paddingHorizontal: SPACE.md }}>{regions!.label(key)}</View>
+            <View style={{ height: MAP_REGION.header, flexDirection: "row", alignItems: "center", gap: SPACE.sm, paddingHorizontal: SPACE.md }}>{outer ? regions!.outer!.label(key) : regions!.label(key)}</View>
           </View>;
         })}
         {edges.map(edge => {
@@ -304,7 +315,9 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
   const words = [group ? label + " ×" + group.members.length : label, (item ?? group!.members[0])?.provider ?? "",
     ...(group ? [t("roleGroupSessions", { n: group.members.length }), stateCounts(group.members)] : [item!.statusLabel]),
     subagents > 0 ? t("mapSubagentsRunning", { n: subagents }) : ""].filter(Boolean).join(" · ");
-  const quiet = !!item && (item.waiting || item.historical);
+  // Not a session: a round outline with a bot, no role bar and no provider of its own.
+  const subagent = !!item?.subagent;
+  const quiet = !!item && (item.waiting || item.historical || subagent);
   const dots = group ? statusDots(group.members, 4) : null;
   // One provider for the node: the item's, or the group's when all its members share it.
   const providers = new Set((group ? group.members : [item!]).map(member => member.provider ?? ""));
@@ -316,9 +329,9 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
     accessibilityState={{ selected, ...(group ? { expanded: group.expanded } : {}) }} {...webState(selected, group ? group.expanded : undefined)}
     onPress={onPress} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
     onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: RADIUS.sm, borderWidth: 1, overflow: "hidden",
-      borderStyle: quiet && !selected ? "dashed" : "solid",
-      borderColor: selected ? (lead ? p.running : p.foreground) : focused ? p.running : lead ? p.foreground : hovered ? p.muted : p.guide,
+    style={({ pressed }) => ({ width: placement.width, height: placement.height, borderRadius: subagent ? placement.height / 2 : RADIUS.sm, borderWidth: 1, overflow: "hidden",
+      borderStyle: quiet && !subagent && !selected ? "dashed" : "solid",
+      borderColor: selected ? (lead ? p.running : p.foreground) : focused ? p.running : lead ? p.foreground : hovered ? p.muted : subagent ? alpha(p.running, 0.5) : p.guide,
       backgroundColor: lead ? p.foreground : pressed ? p.pressed : selected || hovered ? p.selected : quiet ? "transparent" : p.hover,
       opacity: lead && (pressed || hovered) ? 0.88 : 1,
       flexDirection: "row", alignItems: "center", gap: SPACE.xs + 2, paddingLeft: SPACE.sm + 2, paddingRight: SPACE.sm,
@@ -329,11 +342,12 @@ function GraphPill<T extends NodeGraphItem>({ node, placement, p, borderColor, s
       {dots!.shown.map(member => <View key={member.id} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: sessionTone(member.status, p) }} />)}
       {dots!.more > 0 && <Text maxFontSizeMultiplier={1.2} style={{ color: p.muted, ...TYPE.caption, fontFamily: MONO }}>{"+" + dots!.more}</Text>}
     </View>
+      : subagent ? <Icon name="Bot" size={13} color={p.running} />
       : item!.waiting ? <Icon name="CircleDashed" size={12} color={p.muted} />
         : <LivePulse animate={false} flash={flash} flashKey={item!.status}>
           <LiveDot color={item!.historical ? p.muted : sessionTone(item!.status, p)} running={item!.status === "running"} animate={spin} size={12} />
         </LivePulse>}
-    <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: ink, ...TYPE.meta, fontWeight: "600" }}>{label}</Text>
+    <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: ink, ...TYPE.meta, fontWeight: subagent ? "400" : "600" }}>{label}</Text>
     {group && <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{ flexShrink: 0, color: p.muted, ...TYPE.caption, fontFamily: MONO }}>{"×" + group.members.length}</Text>}
     {accessory}
     {provider ? <ProviderGlyph provider={provider} p={p} size={12} color={lead ? p.background : undefined} /> : null}

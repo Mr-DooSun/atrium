@@ -31,7 +31,6 @@ import { proposalState } from "./form";
 import { activeTeamMembers } from "./sidebar-logic";
 import { useDirectoryAutoTeams } from "./use-auto-teams";
 import { useSubagentMap } from "../subagent-feed";
-import { runningSubagentCount } from "../subagent-rows-logic";
 import { sidebarSettings } from "../../shared/sidebar/settings";
 import { sidebarFeatures } from "../../shared/sidebar/settings-logic";
 import { providerCounts, ProviderStack } from "./map-look";
@@ -286,6 +285,7 @@ function Directory(props: PluginScreenProps) {
   const mapWords = {
     teamName: ({ name }: { name: string }) => name, role: t("role"), waiting: t("waitingRole"),
     chat: t("directoryChat"),
+    subagent: sidebar("subagentTag"), moreSubagents: (n: number) => sidebar("subagentMoreRunning", { n }),
     status: (status: string) => status === "blocked" ? t("waitingNode")
       : status in TEAM_SESSION_STATUS ? t(TEAM_SESSION_STATUS[status as keyof typeof TEAM_SESSION_STATUS]) : status,
   };
@@ -306,7 +306,7 @@ function Directory(props: PluginScreenProps) {
       mapped.flatMap(row => row.auto ? [{ auto: row.auto, name: row.name }] : []),
       mapColors, mapWords,
       mapped.flatMap(row => row.session ? [{ session: row.session, name: row.name }] : []),
-      (team, session) => session.agentId ? runningSubagentCount(subagents({ id: session.agentId, hostId: team.hostId })) : 0);
+      subagents);
   }
   const renderRow = (row: typeof rows[number]) => {
       const { hostId, team, auto, id, name, project, ended, activity } = row;
@@ -496,7 +496,55 @@ function Directory(props: PluginScreenProps) {
     </View>;
   };
   const canCreate = !!target && targetReady && !!projectOf(target.hostId, projectId) && visibleProjects.some(option => option.id === projectId);
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: 920, width: "100%", alignSelf: "center" }}>
+  // The whole map: one canvas for every host shown, a box per host (when there are several) around an
+  // area per project. Areas follow the order of the host sections.
+  const areas = scoped.flatMap(host => projectGroups.filter(group => group.hostId === host.hostId))
+    .map(group => ({ ...group, area: JSON.stringify([group.hostId, group.key]) }));
+  const areaOf = (key: string) => areas.find(group => group.area === key);
+  // Two hosts can hold sessions with the same id.
+  const areaItems = areas.flatMap(({ hostId, area, items }) => items.map(item => ({ ...item, area,
+    id: JSON.stringify([hostId, item.id]), parentId: item.parentId === null ? null : JSON.stringify([hostId, item.parentId]) })));
+  const areaLabel = (mark: ReactNode, name: string, groups: typeof projectGroups) => {
+    const running = groups.reduce((n, group) => n + group.rows.reduce((sum, row) => sum + row.running, 0), 0);
+    const waiting = groups.reduce((n, group) => n + group.rows.reduce((sum, row) => sum + row.waiting, 0), 0);
+    return <>
+      {mark}
+      <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "700", flexShrink: 1 }}>{name}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.md, marginLeft: "auto" }}>
+        {waiting > 0 && <PanelCount n={waiting} label={t("summaryWaiting")} color={p.warning} p={p} icon="MessageCircleQuestion" />}
+        {running > 0 && <PanelCount n={running} label={t("summaryRunning")} color={p.muted} p={p} />}
+        <ProviderStack counts={providerCounts(groups.flatMap(group => group.items))} p={p} />
+      </View>
+    </>;
+  };
+  const map = filter !== "ended" && dirView === "map" && areaItems.length > 0 && <View testID="team-project-map">
+    <NodeGraph<ProjectMapItem & { area: string }> items={areaItems} p={p} canvas isSelected={() => false} fallback={null}
+      regions={{
+        of: item => item.area,
+        color: key => areaOf(key)?.color ?? p.muted,
+        label: key => {
+          const group = areaOf(key);
+          const name = group?.name || t("directoryProjectUnavailable");
+          return group ? areaLabel(<ProjectMark name={name} color={group.color} />, name, [group]) : null;
+        },
+        ...(grouped ? { outer: {
+          of: (key: string) => areaOf(key)?.hostId ?? "",
+          label: (hostId: string) => {
+            const host = scoped.find(candidate => candidate.hostId === hostId);
+            return host ? areaLabel(<Icon name="Server" size={16} color={p.muted} />, labelOf(host), areas.filter(group => group.hostId === hostId)) : null;
+          },
+        } } : {}),
+      }}
+      accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} />
+        : item.team.kind === "session" ? <Icon name="MessageSquare" size={13} color={p.muted} /> : null}
+      onOpen={node => {
+        const owner = projectMapTeamOf(node);
+        const area = areaOf((node.kind === "item" ? node.item : node.members[0])?.area ?? "");
+        const row = owner && area?.rows.find(candidate => candidate.id === owner.id && (candidate.session ? "session" : candidate.auto ? "auto" : "team") === owner.kind);
+        if (row && !busy) openRow(row);
+      }} />
+  </View>;
+  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: map ? 1600 : 920, width: "100%", alignSelf: "center" }}>
     {subagentFeed}
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
@@ -548,15 +596,12 @@ function Directory(props: PluginScreenProps) {
           {grouped && <Text style={{ color: p.muted, ...TYPE.control }}>{group.name || t("directoryProjectUnavailable")}</Text>}
           {group.rows.map(renderRow)}
         </View>));
-      const counts = (group: typeof projectGroups[number]) => ({
-        running: group.rows.reduce((n, row) => n + row.running, 0),
-        waiting: group.rows.reduce((n, row) => n + row.waiting, 0),
-      });
-      const regionItems = groups.flatMap(group => group.items.map(item => ({ ...item, region: group.key })));
-      const groupOf = (key: string) => groups.find(group => group.key === key);
+      const teamGroups = groups.filter(group => group.rows.some(row => !row.session));
+      // Only chats, and nothing to say about the host: they are all on the map below.
+      if (!teamGroups.length && host.status === "ready" && !host.managedBy && !("release" in host && host.release)) return null;
       return section(<>
         {/* Keep the overview compact. Standalone conversations open directly from the map. */}
-        {groups.filter(group => group.rows.some(row => !row.session)).map(group => (
+        {teamGroups.map(group => (
           <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p}>
             {group.rows.filter(row => !row.session).map(row => {
               const creation = row.team ? teamCreationStatus(row.team) : null;
@@ -567,44 +612,16 @@ function Directory(props: PluginScreenProps) {
               const tone = created ? p.success : activity ? p[activity.tone] : p.muted;
               const own = group.items.filter(item => item.team.id === row.id && item.team.kind === (row.auto ? "auto" : "team"));
               return <TeamDirectoryCard key={row.key} name={row.name} statusLabel={t(status)} tone={tone} icon={created ? "CircleCheck" : undefined}
-                activityLabel={activityLabel} waiting={row.waiting} members={own.filter(item => !item.waiting && !item.historical).length}
+                activityLabel={activityLabel} waiting={row.waiting} members={own.filter(item => !item.waiting && !item.historical && !item.subagent).length}
                 providers={<ProviderStack counts={providerCounts(own)} p={p} />}
                 generating={creation?.activity === "generating"} animate={allowed} compact={compact} p={p}
                 disabled={!projectMapped(row) || busy} onPress={() => openRow(row)} />;
             })}
           </ProjectPanel>
         ))}
-        {/* One canvas for every project, each project an area of its own. */}
-        {regionItems.length > 0 && <View testID="team-project-map">
-          <NodeGraph<ProjectMapItem & { region: string }> items={regionItems} p={p} canvas isSelected={() => false} fallback={null}
-            regions={{
-              of: item => item.region,
-              color: key => groupOf(key)?.color ?? p.muted,
-              label: key => {
-                const group = groupOf(key);
-                if (!group) return null;
-                const { running, waiting } = counts(group);
-                return <>
-                  <ProjectMark name={group.name || t("directoryProjectUnavailable")} color={group.color} />
-                  <Text numberOfLines={1} style={{ color: p.foreground, ...TYPE.body, fontWeight: "700", flexShrink: 1 }}>{group.name || t("directoryProjectUnavailable")}</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.md, marginLeft: "auto" }}>
-                    {waiting > 0 && <PanelCount n={waiting} label={t("summaryWaiting")} color={p.warning} p={p} icon="MessageCircleQuestion" />}
-                    {running > 0 && <PanelCount n={running} label={t("summaryRunning")} color={p.muted} p={p} />}
-                    <ProviderStack counts={providerCounts(group.items)} p={p} />
-                  </View>
-                </>;
-              },
-            }}
-            accessory={item => item.status === "blocked" ? <Icon name="MessageCircleQuestion" size={13} color={p.warning} />
-              : item.team.kind === "session" ? <Icon name="MessageSquare" size={13} color={p.muted} /> : null}
-            onOpen={node => {
-              const owner = projectMapTeamOf(node);
-              const row = owner && hostRows.find(candidate => candidate.id === owner.id && (candidate.session ? "session" : candidate.auto ? "auto" : "team") === owner.kind);
-              if (row && !busy) openRow(row);
-            }} />
-        </View>}
       </>);
     })}
+    {map}
     <Modal title={t("newTeam")} open={creating} onOpenChange={setCreating}>
       <Modal.Content>
         {grouped ? hostPicker("create") : multiple && selected ? heading(labelOf(selected)) : null}
