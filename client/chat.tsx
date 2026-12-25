@@ -591,10 +591,10 @@ function ChatRow({
   const agent = useAgent(reference, (a) => ({
     label: a.title ?? t("untitled"),
     provider: a.provider,
-    status: a.status,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
-    backgroundWork: a.backgroundWork,
+    // Not "backgroundWork": Paseo makes that object anew with every update of a session.
+    bucket: agentBucket(a),
+    background: backgroundCount(a),
+    activeTurn: isAgentTurnActive(a.status),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -623,12 +623,12 @@ function ChatRow({
   const active = view.active.agent?.key === reference.key;
   // Like a tree row: a chat with subagent lines folds them, and folded it shows their running state.
   const foldable = !!solo?.length || hasSubagentRows(subagents);
-  const bucket = mostUrgent(agentBucket(agent), folded && (soloRunning(solo) || hasRunningSubagents(subagents)) ? "running" : null);
+  const bucket = mostUrgent(agent.bucket, folded && (soloRunning(solo) || hasRunningSubagents(subagents)) ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
-  const canArchive = !isAgentTurnActive(agent.status);
+  const canArchive = !agent.activeTurn;
   const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: isAgentTurnActive(agent.status),
+    running: agent.activeTurn,
     hasActiveDescendants: activeBelow(reference),
     ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,
@@ -709,10 +709,10 @@ function ChatRow({
         {hovered && !archive.confirming && !del.confirming ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <RowMenuButton onPress={setMenuOpen} p={p} />
-            <SessionMarks bucket={bucket} background={backgroundCount(agent)} p={p} />
+            <SessionMarks bucket={bucket} background={agent.background} p={p} />
           </View>
         ) : (
-          <SessionMarks bucket={bucket} background={backgroundCount(agent)} p={p} />
+          <SessionMarks bucket={bucket} background={agent.background} p={p} />
         )}
         {/* Compact layouts have no hover, so a foldable chat keeps a trailing toggle. */}
         {foldable && view.layout.compact ? (
