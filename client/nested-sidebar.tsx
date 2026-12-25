@@ -82,6 +82,7 @@ import {
   upgradeOrder,
   type BlockLayout,
 } from "../shared/project-order";
+import { keepSame } from "./keep-same";
 import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
@@ -323,7 +324,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
   const teamGeneration = currentTeamSnapshot.generation;
   const setTeams = useCallback((records: readonly TeamRecord[]) =>
-    setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
+    setTeamSnapshot(snapshot => keepSame(snapshot, applyTeamSidebarSnapshot(snapshot, teamGeneration, records))), [teamGeneration]);
   // Other hosts' teams come from their own Atrium installation (a ready, verified registry
   // source), so their sessions read the same here as in that host's own sidebar: grouped in their
   // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
@@ -348,7 +349,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       const next = new Map(current);
       if (ids) next.set(hostId, ids);
       else next.delete(hostId);
-      return next;
+      return keepSame<ReadonlyMap<string, ReadonlySet<string>>>(current, next);
     });
   }, []);
   // Archiving a session leaves its workspace active, still named after that session: Paseo

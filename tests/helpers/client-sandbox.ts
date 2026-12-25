@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { pluginRoot } from "./plugin-root.ts";
 import * as tokens from "../../client/tokens.ts";
+import * as keepSame from "../../client/keep-same.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -185,6 +186,8 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (id === "react-native") return reactNativeStub;
     // Plain size constants: stubbing them would turn every TYPE.x into a function.
     if (/(^|\/)tokens$/.test(id)) return tokens;
+    // A pure comparison every feed relies on; a stub would store nothing.
+    if (/(^|\/)keep-same$/.test(id)) return keepSame;
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });

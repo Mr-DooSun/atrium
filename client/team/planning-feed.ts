@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSubscription, type PluginClientContext, type PluginSubscriptionHandle } from "@getpaseo/plugin/client";
+import { keepSame } from "../keep-same";
 import type { TeamPlanning } from "../../shared/team/planning";
 import { teamPlanningSnapshots, type TeamPlanningEvent } from "../../shared/team/planning-rpc";
 import type { TeamRecord } from "../../shared/team/model";
@@ -39,9 +40,9 @@ export function usePlanningFeed(hostId: string): PlanningFeed {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ hostId: string; attempt: number; failed: boolean; teams: PlanningFeed["teams"] } | null>(null);
   const receive = useCallback((event: TeamPlanningEvent) => {
-    setState(previous => event.status === "ready" && event.hostId === hostId
+    setState(previous => keepSame(previous, event.status === "ready" && event.hostId === hostId
       ? { hostId, attempt, failed: false, teams: teamsOf(event) }
-      : { hostId, attempt, failed: true, teams: previous?.hostId === hostId ? previous.teams : NONE });
+      : { hostId, attempt, failed: true, teams: previous?.hostId === hostId ? previous.teams : NONE }));
   }, [hostId, attempt]);
   const stream = useSubscription(teamPlanningSnapshots, { hostId, reconnect: attempt }, receive);
   const known = state?.hostId === hostId ? state : null;
@@ -72,7 +73,13 @@ export function createPlanningRegistry() {
     let removed = false;
     let stream: PluginSubscriptionHandle | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const set = (feed: PlanningFeed) => { source.feed = feed; notify(); };
+    const set = (feed: PlanningFeed, hostId = source.hostId) => {
+      const kept = keepSame(source.feed, feed);
+      if (kept === source.feed && hostId === source.hostId) return;
+      source.feed = kept;
+      source.hostId = hostId;
+      notify();
+    };
     function connect() {
       const attempt = ++generation;
       const active = () => !removed && attempt === generation;
@@ -89,8 +96,7 @@ export function createPlanningRegistry() {
         const handle = client.subscribe(teamPlanningSnapshots, {}, event => {
           if (!active()) return;
           if (event.status !== "ready") return fail();
-          source.hostId = event.hostId;
-          set({ status: "ready", teams: teamsOf(event) });
+          set({ status: "ready", teams: teamsOf(event) }, event.hostId);
         }, { onClosed: ({ error }) => fail(error) });
         void handle.ready.catch(fail);
         if (active()) stream = handle;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import type { AgentAttention, AgentAttentionState } from "./host-attention";
+import { keepSame } from "./keep-same";
 
 type Agents = ReturnType<typeof getPaseoClient>["agents"];
 type Snapshot = Awaited<ReturnType<Agents["list"]>>;
@@ -108,7 +109,7 @@ function observeHost(hostId: string, kind: Kind, onChange: (state: DirectoryStat
         if (change.placement) placements.set(id, change.placement);
         else placements.delete(id);
         ids = completedIds(placements);
-        onChange({ status: "ready", agents: attention, ids });
+        onChange({ status: "ready", agents: attention, ids, names, known });
         return;
       }
       const previous = names.get(id);
@@ -290,7 +291,10 @@ function observeSharedHost(hostId: string, kind: Kind): HostObservation {
   const controls = observeHost(hostId, kind, next => {
     // A failed retry is not a restore. Keep confirmed membership and names within
     // this lease, and retire stale attention counts until the next snapshot.
-    state = next.status === "error" ? { ...next, ids: state.ids, names: state.names, known: state.known } : next;
+    // Many events (and every re-read) change nothing the sidebar shows: those wake no one.
+    const kept = keepSame(state, next.status === "error" ? { ...next, ids: state.ids, names: state.names, known: state.known } : next);
+    if (kept === state) return;
+    state = kept;
     for (const listener of listeners) listener(state);
   });
   return { get state() { return state; }, listeners, ...controls };
