@@ -131,7 +131,7 @@ test("subscriptions receive a serialized first snapshot and committed writes onl
   const seen: string[][] = [];
   const subscribed = a.subscribe(collection => {
     seen.push(collection.teams.map(team => `${team.id}:${team.revision}`));
-    collection.teams.length = 0; // A subscriber does not mutate the store or another subscriber.
+    assert.throws(() => { collection.teams.length = 0; }, TypeError); // Frozen: no subscriber can change the store or another subscriber.
   }, controller.signal);
   await Promise.all([subscribed, b.create(input)]);
   await b.saveDraft(input.id, 0, { ...composition, name: "Updated" });
@@ -163,7 +163,7 @@ test("subscribers share one frozen snapshot, which nothing else can reach", asyn
   const objects = (value: unknown): object[] => value && typeof value === "object" ? [value, ...Object.values(value).flatMap(objects)] : [];
   assert.ok(objects(seen[1][1]).every(Object.isFrozen));
   assert.ok(objects(saved.team).every(value => !Object.isFrozen(value)));
-  assert.notEqual(seen[1][0], seen[0][0]);
+  assert.equal(seen[1][0], seen[0][0]);
   controller.abort();
 }));
 
