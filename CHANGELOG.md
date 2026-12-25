@@ -29,6 +29,7 @@ features or behavior changes go in a minor release (0.2.0).
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
 - The sidebar no longer redraws every row each time it refreshes branch names or teams and nothing changed. With many sessions open it stutters less.
 - Rows under **Completed** no longer jump back into the tree for a moment when a terminal opens or closes.
+- A chat pane stays smooth while a long conversation is being answered. Each new piece of the answer redrew the finished replies and tool lines around it too; now only the line that changed is drawn again. Dragging the line between two panes no longer redraws the chats beside it.
 
 ## [0.49.0] - 2026-12-25
 
