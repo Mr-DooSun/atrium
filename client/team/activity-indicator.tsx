@@ -3,6 +3,7 @@
 // (`pickAnimated` with their screen's `MOTION_BUDGET`); these only draw.
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from "react-native";
+import { BLINK, BREATH, flowFrames, playOnWeb, useSpin } from "../motion";
 import { edgePath, MOTION_MS, pathStops, type EdgeSegment } from "./dashboard-logic";
 
 /** Native and web spinner, drawn in the small space of a status marker. */
@@ -22,22 +23,15 @@ const nativeDriver = Platform.OS !== "web";
  * around a dot); it turns only when `animate`, otherwise the arc stands still and still reads as
  * running. Not running: a filled dot. `size` is the square it takes (default 14). */
 export function LiveDot({ color, running, animate, size = 14 }: { color: string; running: boolean; animate: boolean; size?: number }) {
-  const spin = useRef(new Animated.Value(0)).current;
   const spinning = running && animate;
-  useEffect(() => {
-    if (!spinning) { spin.setValue(0); return; }
-    const loop = Animated.loop(Animated.timing(spin, { toValue: 1, duration: MOTION_MS.spin, easing: Easing.linear, useNativeDriver: nativeDriver }));
-    loop.start();
-    return () => loop.stop();
-  }, [spin, spinning]);
+  const { ref, transform } = useSpin(spinning, MOTION_MS.spin);
   const ring = Math.max(6, size - 2);
   const dot = Math.max(4, Math.round(size * (running ? 0.43 : 0.57)));
   const circle = { width: ring, height: ring, borderRadius: ring / 2, borderWidth: 1.5 } as const;
   return <View testID={running ? (spinning ? "live-dot-spinning" : "live-dot-still") : "live-dot"} pointerEvents="none"
     style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
     {running && <View style={{ ...circle, position: "absolute", borderColor: color, opacity: 0.3 }} />}
-    {running && <Animated.View style={{ position: "absolute", width: ring, height: ring,
-      transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }}>
+    {running && <Animated.View ref={ref} style={{ position: "absolute", width: ring, height: ring, transform }}>
       <View style={{ ...circle, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />
     </Animated.View>}
     <View style={{ width: dot, height: dot, borderRadius: dot / 2, backgroundColor: color }} />
@@ -59,25 +53,28 @@ export function LiveEdge({ segments, color, endColor, running, animate }: {
   const key = segments.map(({ x, y, width, height }) => [x, y, width, height].join(",")).join("|");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` spells out `segments`.
   const path = useMemo(() => edgePath(segments), [key]);
+  const stops = pathStops(path);
+  const offset = thin / 2 - FLOW_DOT / 2;
+  const dot = useRef<View>(null);
   const travel = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!flowing || path.length < 2) { travel.setValue(0); return; }
+    const stop = playOnWeb(dot.current, flowFrames(path, pathStops(path), offset, MOTION_MS.flow, MOTION_MS.flowRest), MOTION_MS.flow + MOTION_MS.flowRest);
+    if (stop) return stop;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(travel, { toValue: 1, duration: MOTION_MS.flow, easing: Easing.inOut(Easing.quad), useNativeDriver: nativeDriver }),
       Animated.delay(MOTION_MS.flowRest),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [travel, flowing, path]);
-  const stops = pathStops(path);
-  const offset = thin / 2 - FLOW_DOT / 2;
+  }, [travel, flowing, path, offset]);
   return <>
     {segments.map(({ x, y, width, height }, index) => {
       const end = !!endColor && index === segments.length - 1;
       return <View key={index} pointerEvents="none" style={{ position: "absolute", left: x, top: y,
         width: width <= 1 ? thin : width, height: height <= 1 ? thin : height, backgroundColor: end ? endColor : color, opacity: running || end ? 0.9 : 0.46 }} />;
     })}
-    {flowing && path.length >= 2 && <Animated.View testID="live-edge-flow" pointerEvents="none" style={{ position: "absolute", left: 0, top: 0,
+    {flowing && path.length >= 2 && <Animated.View ref={dot} testID="live-edge-flow" pointerEvents="none" style={{ position: "absolute", left: 0, top: 0,
       width: FLOW_DOT, height: FLOW_DOT, borderRadius: FLOW_DOT / 2, backgroundColor: endColor ?? color,
       opacity: travel.interpolate({ inputRange: [0, 0.08, 0.92, 1], outputRange: [0, 1, 1, 0] }),
       transform: [
@@ -93,6 +90,7 @@ export function LiveEdge({ segments, color, endColor, running, animate }: {
 export function LivePulse({ animate, flash = false, flashKey, style, children }: {
   animate: boolean; flash?: boolean; flashKey?: string; style?: StyleProp<ViewStyle>; children?: ReactNode;
 }) {
+  const mark = useRef<View>(null);
   const opacity = useRef(new Animated.Value(1)).current;
   const flashRef = useRef(flash);
   flashRef.current = flash;
@@ -102,6 +100,7 @@ export function LivePulse({ animate, flash = false, flashKey, style, children }:
     if (lastKey.current === flashKey) return;
     lastKey.current = flashKey;
     if (!flashRef.current) return;
+    if (playOnWeb(mark.current, BLINK, MOTION_MS.emphasis, 1)) return;
     const half = MOTION_MS.emphasis / 4;
     const step = (toValue: number) => Animated.timing(opacity, { toValue, duration: half, useNativeDriver: nativeDriver });
     flashing.current?.stop();
@@ -113,6 +112,8 @@ export function LivePulse({ animate, flash = false, flashKey, style, children }:
       if (!flashing.current) opacity.setValue(1);
       return;
     }
+    const stop = playOnWeb(mark.current, BREATH, MOTION_MS.pulse);
+    if (stop) return stop;
     const half = MOTION_MS.pulse / 2;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(opacity, { toValue: 0.45, duration: half, easing: Easing.inOut(Easing.sin), useNativeDriver: nativeDriver }),
@@ -121,7 +122,7 @@ export function LivePulse({ animate, flash = false, flashKey, style, children }:
     loop.start();
     return () => { loop.stop(); opacity.setValue(1); };
   }, [animate, opacity]);
-  return <Animated.View testID={animate ? "live-pulse" : undefined} pointerEvents="none" style={[style, { opacity }]}>{children}</Animated.View>;
+  return <Animated.View ref={mark} testID={animate ? "live-pulse" : undefined} pointerEvents="none" style={[style, { opacity }]}>{children}</Animated.View>;
 }
 
 /** Something that just joined fades in and, unless `rise` is false, rises 8px (MOTION_MS.appear).
