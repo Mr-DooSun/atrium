@@ -14,7 +14,8 @@ import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessio
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
-import { planningEvent, withPlanningStripped } from "./planning";
+import { withClientRecords } from "./client-records";
+import { planningEvent } from "./planning";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
 import { completedTurnContainsMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
@@ -155,7 +156,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
 }
 
 export function registerTeam(pluginServer: PluginServerContext) {
-  const server = withPlanningStripped(pluginServer);
+  const server = withClientRecords(pluginServer);
   async function perform(hostId: string, context: PluginHandlerContext, operation: (operations: ReturnType<typeof createTeamOperations>) => Promise<TeamOperationResult>): Promise<TeamOperationResult> {
     try { return await operation((await teamOperationsFor(context, hostId)).operations); }
     catch (error) { return operationFailure(error); }
