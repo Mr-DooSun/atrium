@@ -62,8 +62,9 @@ test("the panes screen lets go of old renders when the sessions and Paseo's navi
     render();
   }
   assert.equal(tileArea().parentOf("h:b"), "h:a", "the sessions really are in use");
-  await delay(0); // A WeakRef holds its object until the current job ends.
-  gc();
+  // A WeakRef holds its object until the current job ends, and one collection now and then misses a
+  // render that nothing holds any more.
+  for (let i = 0; i < 5; i++) { await delay(10); gc(); }
   const alive = kept.flatMap((families, i) => families.deref() ? [i] : []);
   assert.deepEqual(alive, [kept.length - 1], `of ${kept.length} session lists, only the last is held`);
 });
