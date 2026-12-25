@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
-import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
+import type { TeamListResult } from "../../shared/team/rpc";
+import { useTeamFeed } from "./team-feed";
 import { usePlanningFeed, withPlanning } from "./planning-feed";
 import { teamMemberFailures, teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
 import { ROW, TITLE_LINE, type Palette } from "../look";
@@ -36,7 +37,7 @@ function Stream({ hostId, onChange, retry }: { hostId: string; onChange(teams: r
     }
   }, [hostId]);
   useEffect(() => { if (teams) onChange(withPlanning(teams, planning)); }, [teams, planning.status, planning.teams, onChange]);
-  const live = useSubscription(teamSnapshots, { hostId }, receive);
+  const live = useTeamFeed(hostId, 0, receive);
   const lost = failed || live.status === "error" || live.status === "closed";
   useEffect(() => {
     if (!lost) return;

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { listTeams, teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
+import { useRpc } from "@getpaseo/plugin/client";
+import { listTeams, type TeamListResult } from "../../shared/team/rpc";
 import type { TeamRecord } from "../../shared/team/model";
 import { mergeTeamRecords } from "./form";
+import { useTeamFeed } from "./team-feed";
 import { usePlanningFeed, withPlanning } from "./planning-feed";
 
 const NO_RECORDS: readonly TeamRecord[] = [];
@@ -49,7 +50,7 @@ export function useTeamRecords(hostId: string) {
     try { result = await list({ hostId }); } catch { result = null; }
     if (request === generation.sequence) accept(result);
   }, [accept, hostId, list, generation, current]);
-  const stream = useSubscription(teamSnapshots, { hostId, reconnect: attempt }, receive);
+  const stream = useTeamFeed(hostId, attempt, receive);
   const status = state.generation === generation ? state.status : "loading";
   const disconnected = stream.status === "closed" || stream.status === "error" || status === "error";
   // A terminal SDK subscription does not automatically reconnect. Retain the last known records
