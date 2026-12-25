@@ -25,6 +25,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Going back and forth between Agent Teams, Panes and other screens no longer slows the app down. Paseo keeps every screen you open, and each one kept updating behind the others, so the app did more work and used more memory with every visit. A covered screen now stops, and comes back as you left it: search, filters, map position, open details and scroll. A screen with unsent text, unsaved changes, an open dialog or a request in progress is left running.
+- On the web and desktop, a message you were typing in a pane is still there after you look at another screen. It was lost. The pane also returns to where you had scrolled, with the older messages you had loaded.
 - The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
 
