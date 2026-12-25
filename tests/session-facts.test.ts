@@ -3,12 +3,13 @@ import { test } from "node:test";
 import { createCollectionQuery } from "../node_modules/@getpaseo/plugin/dist/client/query.js";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { workspacesEmptiedBy, type TreeNode } from "../shared/tree";
-import { descendantAgents } from "../client/subagent-rows-logic";
+import * as subagentRows from "../client/subagent-rows-logic";
 import { createReact, loadClient } from "./helpers/client-sandbox";
 import type * as Facts from "../client/session-facts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const marks = loadClient<typeof import("../client/marks")>("client/marks.tsx");
+const { descendantAgents } = subagentRows;
+const marks = loadClient<typeof import("../client/marks")>("client/marks.tsx", [], { modules: { "./subagent-rows-logic": subagentRows } });
 const facts = loadClient<typeof Facts>("client/session-facts.tsx", [], { modules: { "./marks": marks, "../shared/team/archive-rpc": { hasTeamOwnershipHint } } });
 const { agentBucket, isAgentTurnActive, workspaceBucket, URGENT } = marks;
 
@@ -40,6 +41,7 @@ function world(seed: number) {
       const agent = {
         ref: ref("agent", hostId, "a" + i), id: "a" + i, hostId, title: r.pick([null, "", "Same title", "Title " + i]), workspace: null as Any, workspaceId: "",
         status: r.pick(["idle", "running", "initializing", "error", "closed"]), background: r.chance(0.12),
+        backgroundWork: r.pick([undefined, { count: 0 }, { count: 1 }, { count: 3 }]),
         requiresAttention: r.chance(0.35), attentionReason: r.pick([null, "finished", "permission", "error"]), labels: labels(), metadata: metadata(),
         parentAgent: nodes.length && r.chance(0.6) ? r.pick(nodes).ref : null, archived: r.chance(0.12),
       };
@@ -128,14 +130,39 @@ test("a sign of life changes no fact; each thing a row shows does", () => {
   const read = (change: object) => project([{ ...agent, ...change }] as Any, { groupBy: facts.agentFactKey } as Any);
   const first = read({});
   assert.equal(read({ lastActivityAt: "2", updatedAt: "2", model: "other" }), first);
-  for (const change of [{ status: "running" }, { status: "error" }, { background: true }, { title: "U" }, { workspaceId: "x" }, { requiresAttention: true, attentionReason: "finished" }, { labels: { "atrium.team-id": "t" } }]) {
+  // Paseo makes the background work object anew with every update: only going to or from none is a change.
+  const working = read({ backgroundWork: { count: 1 } });
+  assert.equal(read({ backgroundWork: { count: 1 } }), working);
+  assert.equal(read({ backgroundWork: { count: 2 } }), working);
+  for (const change of [{ status: "running" }, { status: "error" }, { backgroundWork: { count: 1 } }, { background: true }, { title: "U" }, { workspaceId: "x" }, { requiresAttention: true, attentionReason: "finished" }, { labels: { "atrium.team-id": "t" } }]) {
     const kept = read({});
     assert.notEqual(read(change), kept, JSON.stringify(change));
   }
   const workspace = { ref: ref("workspace", "A", "w"), project: ref("project", "A", "p"), indicator: "done", background: false, archivingAt: null, kind: "checkout" };
   assert.equal(facts.workspaceFactKey({ ...workspace, diffStat: { additions: 1 } } as Any), facts.workspaceFactKey(workspace as Any));
-  for (const change of [{ indicator: "failed" }, { archivingAt: "now" }, { background: true }, { kind: "worktree" }, { project: null }, { labels: ["atrium.team-id"] }])
+  for (const change of [{ indicator: "failed" }, { indicator: "waiting" }, { archivingAt: "now" }, { background: true }, { kind: "worktree" }, { project: null }, { labels: ["atrium.team-id"] }])
     assert.notEqual(facts.workspaceFactKey({ ...workspace, ...change } as Any), facts.workspaceFactKey(workspace as Any), JSON.stringify(change));
+});
+
+test("background work alone, started and ended, moves the marks above it and nothing else", () => {
+  const agent = { ref: ref("agent", "A", "a"), id: "a", hostId: "A", workspaceId: "w", title: "T", status: "idle", background: false, requiresAttention: false, attentionReason: null, labels: {} };
+  const workspace = { ref: ref("workspace", "A", "w"), project: ref("project", "A", "p"), indicator: "done", background: false, archivingAt: null, kind: "checkout" };
+  const agents = createCollectionQuery(), workspaces = createCollectionQuery();
+  // The refs stay the same objects throughout, as in the app: only the group a ref is in can tell.
+  const read = (change: object, indicator: string) => facts.sessionFacts(agents([{ ...agent, ...change }] as Any, { groupBy: facts.agentFactKey } as Any) as Any, workspaces([{ ...workspace, indicator }] as Any, { groupBy: facts.workspaceFactKey } as Any) as Any);
+  const store = facts.createFactsStore(read({}, "done"));
+  const says = () => [facts.urgentAmong(store.read(), [agent.ref.key], () => false), facts.urgentInProjects(store.read(), new Set([workspace.project.key]), () => true),
+    facts.runningAmong(store.read(), [agent.ref.key], () => false), facts.anyActive(store.read(), [agent.ref.key])];
+  assert.deepEqual(says(), ["done", "done", 0, false]);
+  store.set(read({ backgroundWork: { count: 1 } }, "waiting"));
+  assert.deepEqual(says(), ["waiting", "waiting", 0, false], "left behind, not at work");
+  store.set(read({ backgroundWork: { count: 0 } }, "done"));
+  assert.deepEqual(says(), ["done", "done", 0, false]);
+  // Its own state still comes first, and the background work shows again once that is over.
+  store.set(read({ backgroundWork: { count: 1 }, status: "running" }, "running"));
+  assert.deepEqual(says(), ["running", "running", 1, true]);
+  store.set(read({ backgroundWork: { count: 1 } }, "waiting"));
+  assert.deepEqual(says(), ["waiting", "waiting", 0, false]);
 });
 
 test("the store tells its rows once per change and none after they leave", () => {

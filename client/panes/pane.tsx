@@ -119,6 +119,7 @@ export const Pane = memo(function Pane({
     status: a.status,
     requiresAttention: a.requiresAttention,
     attentionReason: a.attentionReason,
+    backgroundWork: a.backgroundWork,
   }), shallowEqual);
   // Gone from the host's snapshot (archived, or its workspace or project removed), or the server
   // refused a message for that reason: the pane stays readable but takes no input.

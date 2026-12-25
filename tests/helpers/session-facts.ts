@@ -1,6 +1,7 @@
 // Gives a client module loaded in the sandbox the sidebar's shared facts (client/session-facts.tsx),
 // read from the test's own agents and workspaces each time they are asked.
 import { hasTeamOwnershipHint } from "../../shared/team/archive-rpc.ts";
+import * as subagentRows from "../../client/subagent-rows-logic.ts";
 import { loadClient } from "./client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -13,7 +14,7 @@ export function sessionFactsModules(react: Any, options: { ownHost?: string | nu
   const ownHost = options.ownHost ?? null;
   const own = { useOwnHost: () => ownHost, OwnHostContext: react.createContext(ownHost) };
   const facts = loadClient("client/session-facts.tsx", ["FactsContext"], { react, modules: {
-    "../shared/team/archive-rpc": { hasTeamOwnershipHint }, "./marks": loadClient("client/marks.tsx"), "./own-host": own,
+    "../shared/team/archive-rpc": { hasTeamOwnershipHint }, "./marks": loadClient("client/marks.tsx", [], { modules: { "./subagent-rows-logic": subagentRows } }), "./own-host": own,
   } });
   facts.FactsContext._currentValue = {
     read: () => facts.sessionFacts(grouped(options.agents?.() ?? [], facts.agentFactKey), grouped(options.workspaces?.() ?? [], facts.workspaceFactKey)),
