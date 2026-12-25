@@ -6,6 +6,7 @@ import { KeyboardScrollView } from "../keyboard";
 import { inspectTeamClosure, refreshTeam, sendTeamMessage, teamCommand, teamSessionCommand, type TeamClosureIssue, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { roleStaffing, roleSubwork, teamMemberCounts, type AiSelection, type RoleSubwork, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
+import { useHoldScreen, useScreenState } from "../screen-stack";
 import { Action, Field, Note } from "./controls";
 import { ActionMenu, TeamCompactContext } from "./menu";
 import { useTeamProviderCatalog } from "./ai-select";
@@ -131,8 +132,9 @@ function SessionCard({ team, entry, p, navigation, disabled, run, onArchive, onO
   const send = useRpc(sendTeamMessage);
   const sessionCommand = useRpc(teamSessionCommand);
   const [message, setMessage] = useState("");
+  useHoldScreen(message !== "");
   const messageId = useRef(newTeamId());
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useScreenState(`session:${session.id}`, false);
   const sendMessage = () => {
     if (disabled || !commands.send || !message.trim()) return;
     void run(() => send({ hostId: team.hostId, id: team.id, sessionId: session.id, messageId: messageId.current, message: message.trim() }),
@@ -279,15 +281,15 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   const providers = useTeamProviderCatalog(team.hostId)?.providers;
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"operationFailed" | "conflict" | "teamMissing" | null>(null);
+  const [error, setError] = useScreenState<"operationFailed" | "conflict" | "teamMissing" | null>("manage:error", null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
-  const [configurationExpanded, setConfigurationExpanded] = useState(false);
-  const [limitsExpanded, setLimitsExpanded] = useState(false);
-  const [goalExpanded, setGoalExpanded] = useState(false);
+  const [configurationExpanded, setConfigurationExpanded] = useScreenState("manage:configuration", false);
+  const [limitsExpanded, setLimitsExpanded] = useScreenState("manage:limits", false);
+  const [goalExpanded, setGoalExpanded] = useScreenState("manage:goal", false);
   const [width, setWidth] = useState(0);
-  const [selection, setSelection] = useState<MapSelection | null>(null);
-  const [worktreesExpanded, setWorktreesExpanded] = useState(false);
-  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [selection, setSelection] = useScreenState<MapSelection | null>("manage:selection", null);
+  const [worktreesExpanded, setWorktreesExpanded] = useScreenState("manage:worktrees", false);
+  const [historyExpanded, setHistoryExpanded] = useScreenState("manage:history", false);
   const locked = disabled || busy;
   const controls = teamControlAvailability(team);
   const counts = teamMemberCounts(team);
@@ -307,6 +309,9 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   // One status line instead of number cards (standards §11.6): only the states that have sessions.
   const stateSummary = summary.filter(({ count }) => count > 0);
   const wide = width >= DETAILS_PANEL_MIN_SCREEN;
+  // Narrow screens show the details in a sheet, which may not carry this screen's context to the
+  // message field in it: hold for the sheet itself.
+  useHoldScreen(busy || confirm !== null || (selection !== null && !wide));
   useEffect(() => { onBusy?.(busy); return () => { onBusy?.(false); }; }, [busy, onBusy]);
 
   const run: RunAction = async (action, onSaved) => {

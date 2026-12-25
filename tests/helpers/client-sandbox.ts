@@ -183,12 +183,24 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (id === "react") return options.react ?? createReact().react;
     if (id === "react/jsx-runtime") return jsxRuntime;
     if (id === "react-native") return reactNativeStub;
+    // Outside a stacked screen these are plain state (tests/screen-stack.test.ts tests the module).
+    if (/(^|\/)screen-stack$/.test(id)) return screenStackStub(options.react ?? createReact().react);
     // Plain size constants: stubbing them would turn every TYPE.x into a function.
     if (/(^|\/)tokens$/.test(id)) return tokens;
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });
   return exports as T;
+}
+
+function screenStackStub(react: Any) {
+  return {
+    __esModule: true,
+    stackedScreen: <T>(component: T) => component,
+    useScreenState: <T>(_name: string, initial: T | (() => T)) => react.useState(initial),
+    useHoldScreen() {},
+    useScreenScroll: () => ({ onScroll() {}, onScrollBeginDrag() {}, onContentSizeChange() {} }),
+  };
 }
 
 /** Stands in for client/popup-menu: the popup's open state is real; PopupMenu is a plain element
