@@ -177,6 +177,7 @@ test("the sidebar's running ring stands still with reduce motion or a hidden scr
     const { react, mount } = createReact({ runEffects: true });
     const { StatusRing } = loadClient<any>("client/marks.tsx", [], { react, modules: {
       "react-native": animatedNative(log), "./reduced-motion": { useMotionAllowed: () => allowed },
+      "./motion": loadClient("client/motion.ts", [], { react, modules: { "react-native": animatedNative(log) } }),
     } });
     mount(StatusRing, { color: "#0af" });
     assert.deepEqual(log.includes("loop"), allowed);
@@ -187,7 +188,8 @@ test("LivePulse breathes only while animated and flashes only when trouble arriv
   const log: string[] = [];
   const { react, mount } = createReact({ runEffects: true });
   const { LivePulse, Appear } = loadClient<typeof import("../client/team/activity-indicator.tsx")>("client/team/activity-indicator.tsx", [], {
-    react, modules: { "react-native": animatedNative(log), "./dashboard-logic": graphLogic, "../reduced-motion": {} },
+    react, modules: { "react-native": animatedNative(log), "./dashboard-logic": graphLogic, "../reduced-motion": {},
+      "../motion": loadClient("client/motion.ts", [], { react, modules: { "react-native": animatedNative(log) } }) },
   });
   const pulse = mount(LivePulse, { animate: true, flash: false, flashKey: "running" } as Parameters<typeof LivePulse>[0]);
   assert.ok(log.includes("loop"));

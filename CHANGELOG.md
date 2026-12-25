@@ -21,6 +21,7 @@ features or behavior changes go in a minor release (0.2.0).
 - When many sessions of a team change at the same time, Atrium checks the team once for the changes that are waiting, not once per change. Messages and team tool calls wait less behind those checks.
 - Teams on a host without Atrium use less of the connection to it. Atrium still checks their sessions every four seconds, but reads a session's last turn again only when it can have finished a new one, and once a minute to be safe.
 - The sidebar asks Git less about worktrees and branches. Folders of one repository share the answer to what is the same for all of them; with 30 worktrees that is about a third of the Git runs, every 20 seconds.
+- On desktop and web, Atrium uses much less CPU while sessions are running. The turning rings and the moving marks on team maps look the same.
 
 ### Fixed
 

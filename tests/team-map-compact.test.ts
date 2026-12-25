@@ -280,7 +280,8 @@ const animatedStub = new Proxy({
 test("LiveDot turns its ring only when running and allowed to move; LiveEdge flows only then", () => {
   const { react, mount } = createReact();
   const { LiveDot, LiveEdge } = loadClient<typeof import("../client/team/activity-indicator.tsx")>("client/team/activity-indicator.tsx", [], {
-    react, modules: { "./dashboard-logic": graphLogic, "react-native": animatedStub },
+    react, modules: { "./dashboard-logic": graphLogic, "react-native": animatedStub,
+      "../motion": loadClient("client/motion.ts", [], { react, modules: { "react-native": animatedStub } }) },
   });
   const ids = (tree: unknown) => findAll(tree, el => typeof el.props.testID === "string").map(el => el.props.testID);
   assert.deepEqual(ids(mount(LiveDot, { color: "#0af", running: true, animate: true }).tree()), ["live-dot-spinning"]);
