@@ -126,6 +126,7 @@ export const Pane = memo(function Pane({
   // The server could not confirm the agent is on its host (host_unknown / host_mismatch): nothing
   // was sent, and the source chat on the agent's own host is the way on.
   const [hostRefused, setHostRefused] = useState(false);
+  const onHostRefused = useCallback(() => setHostRefused(true), []);
   const gone = paneGone({ refused, present: info !== null, missing });
   // The title it had while it was in the snapshot, so an archived pane keeps its name; a pane
   // restored after a reload never saw one and says what state it is in instead.
@@ -236,7 +237,7 @@ export const Pane = memo(function Pane({
         {!card && info && !gone && agentBucket(info, waitingPermission) === "needs_input" ? (
           <PermissionBanner onOpen={() => onOpen(agent)} p={p} />
         ) : null}
-        <PaneBody agent={agent} p={p} remoteHost={otherHost ?? null} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
+        <PaneBody agent={agent} p={p} remoteHost={otherHost ?? null} gone={gone} onUnavailable={setRefused} onHostRefused={onHostRefused} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
       </View>
       {onResize ? <ResizeHandle agent={agent} width={width} gap={gap} onResize={onResize} label={t("resize")} p={p} /> : null}
     </View>
@@ -452,9 +453,10 @@ function ParentLine({ parent, p }: { parent: AgentRef; p: Palette }) {
 
 /**
  * The live part of a pane: its own timeline subscription (so scrolling only adds or removes this
- * one), its rows (dropped when the pane unmounts), and the composer.
+ * one), its rows (dropped when the pane unmounts), and the composer. Memoised: resizing a pane
+ * changes only the frame around it.
  */
-function PaneBody(props: {
+const PaneBody = memo(function PaneBody(props: {
   agent: AgentRef;
   p: Palette;
   /** Set for another host's agent: read and send through that host's API (remote-chat.ts). */
@@ -487,7 +489,7 @@ function PaneBody(props: {
   }, [agentId]);
   const body = { ...props, state, update: (change: (prev: Timelines) => Timelines) => update(nonce, change), onRetry };
   return props.remoteHost ? <RemoteLiveBody key={nonce} {...body} remoteHost={props.remoteHost} /> : <OwnLiveBody key={nonce} {...body} />;
-}
+});
 
 type LiveBodyProps = {
   agent: AgentRef;
