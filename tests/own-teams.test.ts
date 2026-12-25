@@ -3,7 +3,7 @@ import { mock, test } from "node:test";
 import { projectWorktrees } from "../shared/project-rpc";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import type { TeamRecord } from "../shared/team/model";
-import { teamSnapshots } from "../shared/team/rpc";
+import { teamChanges } from "../shared/team/rpc";
 import { createHostRegistry, type TeamHost } from "../client/team/host-registry";
 import { withPlanning } from "../client/team/planning-feed";
 import { createReact, loadClient } from "./helpers/client-sandbox";
@@ -90,9 +90,9 @@ test("with the real registry one team change is one redraw over one subscription
   const client: Any = {
     rpc: async (contract: Any) => { assert.equal(contract.name, projectWorktrees.name); return { hostId: "A", worktrees: {} }; },
     subscribe(contract: Any, input: Any, send: Any, options: Any) {
-      assert.equal(contract.name, teamSnapshots.name);
+      assert.equal(contract.name, teamChanges.name);
       live++;
-      streams.push({ send: (...teams: TeamRecord[]) => send({ status: "ready", collection: { version: 2, hostId: input.hostId, teams } }), close: () => options.onClosed({}) });
+      streams.push({ send: (...teams: TeamRecord[]) => send({ status: "ready", sequence: 1, collection: { version: 2, hostId: input.hostId, teams } }), close: () => options.onClosed({}) });
       return { ready: Promise.resolve(), release: async () => { live--; } };
     },
   };
