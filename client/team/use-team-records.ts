@@ -36,9 +36,12 @@ export function useTeamRecords(hostId: string) {
     // A deleted local ID also stays absent if an in-flight older snapshot arrives.
     const incoming = result.collection.teams.filter(team => !generation.removed.has(team.id));
     const incomingIds = new Set(incoming.map(team => team.id));
-    changeState(previous => keepSame(previous, { hostId, generation, status: "ready", records: mergeTeamRecords(
-      previous.records.filter(team => incomingIds.has(team.id)), incoming, hostId,
-    ) }));
+    changeState(previous => {
+      const records = keepSame(previous.records, mergeTeamRecords(previous.records.filter(team => incomingIds.has(team.id)), incoming, hostId));
+      // A generation is told apart by its object: a new one that says the same still ends its own wait.
+      return records === previous.records && previous.status === "ready" && previous.generation === generation
+        ? previous : { hostId, generation, status: "ready", records };
+    });
   }, [hostId, generation, current, changeState]);
   const receive = useCallback((result: TeamListResult) => {
     generation.sequence++;
