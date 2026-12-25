@@ -193,6 +193,8 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (/(^|\/)unsupported-subscription$/.test(id)) return unsupportedSubscription;
     // The list's own subscription, over the test's `useSubscription`.
     if (/(^|\/)team-feed$/.test(id)) return loadClient("client/team/team-feed.ts", [], { ...options, modules: { "../../shared/team/rpc": teamRpc, ...options.modules } });
+    // State a feed keeps while it says the same; a stub would never store anything.
+    if (/(^|\/)kept-state$/.test(id)) return loadClient("client/kept-state.ts", [], { react: options.react, root: options.root });
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });
