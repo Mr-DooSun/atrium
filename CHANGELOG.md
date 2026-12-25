@@ -19,6 +19,7 @@ features or behavior changes go in a minor release (0.2.0).
 - Agent team screens get smaller updates. Atrium no longer sends each session's starting instructions, which no screen shows, with every change to a team. With many teams that is over a third less data each time.
 - Atrium reads the saved teams from disk only when the file has changed. It read every team again for each session event and each team tool call, which grew slower with every team kept.
 - When many sessions of a team change at the same time, Atrium checks the team once for the changes that are waiting, not once per change. Messages and team tool calls wait less behind those checks.
+- Teams on a host without Atrium use less of the connection to it. Atrium still checks their sessions every four seconds, but reads a session's last turn again only when it can have finished a new one, and once a minute to be safe.
 
 ### Fixed
 
