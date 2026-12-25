@@ -30,6 +30,8 @@ features or behavior changes go in a minor release (0.2.0).
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
 - The sidebar no longer redraws every row each time it refreshes branch names or teams and nothing changed. With many sessions open it stutters less.
 - With many sessions in the sidebar, opening it and following running sessions takes less work, so the app responds faster.
+- Dragging a project or session in a long sidebar follows the pointer smoothly.
+- If a session is archived elsewhere while you drag it toward the panes, that drag ends. The next drag used to stay on screen after you let go, and the list could keep scrolling by itself.
 - Rows under **Completed** no longer jump back into the tree for a moment when a terminal opens or closes.
 - A chat pane stays smooth while a long conversation is being answered. Each new piece of the answer redrew the finished replies and tool lines around it too; now only the line that changed is drawn again. Dragging the line between two panes no longer redraws the chats beside it.
 
