@@ -1,11 +1,11 @@
 import { previewTeamArchive, executeTeamArchive, type TeamArchiveTarget, type TeamArchivePlan } from "../../shared/team/archive-rpc";
 import { decodeGoalImages } from "./attachments";
 import { calculateTeamArchive } from "./archive";
-import { readSession, verifySessions, withCliSessions } from "../cli-sessions";
+import { readCliSessions, readSession, rememberedCliSessions, verifySessions, withCliSessions } from "../cli-sessions";
 import { agentFamily } from "../../shared/agent-family";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
-import { MAX_TEAM_ORIGIN_CONTEXT } from "../../shared/team/model";
+import { MAX_TEAM_ORIGIN_CONTEXT, type TeamRecord } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
 import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, auditArchive, repairArchive, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
@@ -180,22 +180,43 @@ export function registerTeam(pluginServer: PluginServerContext) {
   /** Every session, those in a workspace with no project included. When the CLI that lists those
    * fails, the SDK's own list still plans for the sessions it knows; the others stay unavailable. */
   async function everyAgent(context: PluginHandlerContext, remote = false) {
-    const listed = await allAgents(context.paseo);
     // The CLI lists this daemon's sessions; another host's come from its SDK list only.
-    return remote ? listed : withCliSessions(context.paseo, listed).catch(() => listed);
+    if (remote) return allAgents(context.paseo);
+    const [listed, sessions] = await Promise.all([allAgents(context.paseo), readCliSessions().catch(() => null)]);
+    return sessions ? withCliSessions(context.paseo, listed, sessions).catch(() => listed) : listed;
   }
   async function archivePlan(local: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
     const { host, ctx: context } = await onHost(local, input.hostId);
-    const store = storeFor(host.hostId);
-    const [collection, agents, workspaces] = await Promise.all([store.list(), everyAgent(context, host.remote), allWorkspaces(context.paseo)]);
-    const plan = (from: typeof agents) => calculateTeamArchive(input, collection.teams, from, workspaces);
+    const [collection, agents, workspaces] = await Promise.all([storeFor(host.hostId).list(), everyAgent(context, host.remote), allWorkspaces(context.paseo)]);
+    return planFrom(context, input, collection.teams, agents, workspaces);
+  }
+  /**
+   * The plan the dialog shows. The CLI's list is the slow part and only adds sessions with no
+   * project, so its last answer is used when the SDK itself lists the target. A team's dialog names
+   * the sessions that go with it, so that is always read anew. A blocked plan may owe that to a
+   * remembered session that is gone, and is worked out again from a new list. archivePlan always
+   * reads everything again before anything is archived.
+   */
+  async function previewPlan(local: PluginHandlerContext, input: TeamArchiveTarget): Promise<TeamArchivePlan> {
+    const { host, ctx: context } = await onHost(local, input.hostId);
+    const sessions = host.remote || input.kind === "team" ? null : rememberedCliSessions();
+    if (!sessions) return archivePlan(local, input);
+    const [collection, listed, workspaces] = await Promise.all([storeFor(host.hostId).list(), allAgents(context.paseo), allWorkspaces(context.paseo)]);
+    if (input.kind === "agent" && !listed.some(agent => agent.id === input.id)) return archivePlan(local, input);
+    const agents = await withCliSessions(context.paseo, listed, sessions).catch(() => null);
+    const plan = agents && await planFrom(context, input, collection.teams, agents, workspaces);
+    return plan?.kind === "ordinary" && !plan.blockedReason ? plan : archivePlan(local, input);
+  }
+  async function planFrom(context: PluginHandlerContext, input: TeamArchiveTarget, teams: readonly TeamRecord[],
+    agents: Awaited<ReturnType<typeof allAgents>>, workspaces: Awaited<ReturnType<typeof allWorkspaces>>): Promise<TeamArchivePlan> {
+    const plan = (from: typeof agents) => calculateTeamArchive(input, teams, from, workspaces);
     // The first plan names every session the archive would touch, a whole team's included. Read
     // those and plan again; one that joined in between is unverified, so the plan says busy.
     const named = plan(agents);
     return plan(await verifySessions(context.paseo, agents, [...named.agentIds, ...named.extraAgentIds]));
   }
   server.handle(previewTeamArchive, async (input, context) => {
-    try { return { status: "ready" as const, plan: await archivePlan(context, input) }; }
+    try { return { status: "ready" as const, plan: await previewPlan(context, input) }; }
     catch (error) { return failure(error); }
   });
   /** Sessions opened under the team's sessions go first, leaf-first: Paseo's archive cascades
