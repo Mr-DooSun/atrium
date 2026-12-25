@@ -210,6 +210,27 @@ test("every text field under a stacked screen is held, kept or has nothing to lo
   assert.match(source("client/team/management-panel.tsx"), /useHoldScreen\(message !== ""\)/);
   assert.match(source("client/team/screen.tsx"), /useHoldScreen\(dirty \|\| busy \|\| requestingProposal \|\| refinementOpen \|\| message !== "" \|\| confirm !== null\)/);
 });
+// Paseo gives a covered web screen no size. The panes were drawn only while there was one, so a
+// half-typed message in them was gone after a look at another screen.
+test("panes stay while their screen is covered, with what is typed in them", () => {
+  const { react, mount } = createReact();
+  const pane = { key: "h:a", hostId: "h", id: "a" };
+  const tile = { tiles: "h:a" };
+  const rect = { x: 0, y: 0, width: 400, height: 300 };
+  const { TileArea } = loadClient<Any>("client/panes/tile-area.tsx", ["TileArea"], { react, modules: {
+    "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+    "./store": { useTiles: () => tile, setTiles() {} },
+    "./tiles": new Proxy({}, { get: (_t, key) => key === "layoutTiles" ? () => ({ rects: new Map([[pane.key, rect]]), dividers: [] }) : () => tile }),
+  } });
+  const view = mount(TileArea, { panes: [pane], parentOf: () => null, linkOf: new Map(), refFor: () => pane, p: {}, permissionRequests: new Map(), fresh: new Set(), gap: 8, pad: 8 } as Any);
+  const panes = () => findAll(view.tree(), el => (el.props as Any).agent === pane).length;
+  const size = (width: number, height: number) => view.tree().props.onLayout(layout(width, height));
+  assert.equal(panes(), 0, "not before there is room for them");
+  size(800, 600);
+  assert.equal(panes(), 1);
+  size(0, 0);
+  assert.equal(panes(), 1);
+});
 test("every screen is registered through stackedScreen", () => {
   for (const file of ["client/team/index.tsx", "client/panes/index.tsx"]) {
     const text = readFileSync(join(pluginRoot, file), "utf8");
