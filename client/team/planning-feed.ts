@@ -3,6 +3,7 @@ import { useSubscription, type PluginClientContext, type PluginSubscriptionHandl
 import type { TeamPlanning } from "../../shared/team/planning";
 import { teamPlanningSnapshots, type TeamPlanningEvent } from "../../shared/team/planning-rpc";
 import type { TeamRecord } from "../../shared/team/model";
+import { isUnsupportedSubscription } from "./unsupported-subscription";
 
 /** Planner questions travel apart from the team records (shared/team/planning-rpc.ts).
  * "unsupported": this host's Atrium has no such subscription, so its planners never ask.
@@ -15,13 +16,7 @@ export type PlannedTeamRecord = TeamRecord & { planningUnknown?: true };
 const NONE: ReadonlyMap<string, TeamPlanning> = new Map();
 const retryMs = 10_000;
 
-/** Paseo has no error code for this, only text. The daemon answers "Plugin <id> does not contribute
- * subscription <name>" from the installed plugin's catalog; its plugin process, if ever asked, says
- * "Unknown subscription: <name>". Anything else ("Plugin is not available", a lost connection) is a failure. */
-export function isPlanningUnsupported(error: unknown): boolean {
-  const message = (error as { message?: unknown } | null | undefined)?.message;
-  return typeof message === "string" && ["does not contribute subscription ", "Unknown subscription: "].some(text => message.includes(text + teamPlanningSnapshots.name));
-}
+export const isPlanningUnsupported = (error: unknown) => isUnsupportedSubscription(error, teamPlanningSnapshots.name);
 
 export function withPlanning(records: readonly TeamRecord[], feed: PlanningFeed | null): PlannedTeamRecord[] {
   return records.map(team => {
