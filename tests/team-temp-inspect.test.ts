@@ -455,7 +455,7 @@ describe("processes", { skip: process.platform === "win32" }, () => {
     const end = (child: Awaited<ReturnType<typeof listen>>) => new Promise(resolve => { child.once("exit", resolve); child.kill("SIGKILL"); });
     const check = async (path: string) => {
       const { sockets } = await walkFolder(dep, path, process.getuid!());
-      return { sockets: [...sockets].sort(), found: (await findProcesses(dep, path, [folder, moved], sockets)).list()[0]?.examples ?? [] };
+      return { sockets: sockets.map(socket => socket.name).sort(), found: (await findProcesses(dep, path, [folder, moved], sockets)).list()[0]?.examples ?? [] };
     };
     await end(await listen(join(folder, "chrome", name)));
     const app = await listen(join(outside, name));
@@ -463,7 +463,12 @@ describe("processes", { skip: process.platform === "win32" }, () => {
     const linked = await listen(join(link, other));
     const expected = { sockets: [name, other], found: [`${basename(process.execPath)} (${linked.pid})`] };
     assert.deepEqual(await check(folder), expected);
+    // Another name of the same directory, which realpath gives back as it is.
+    const alias = "/System/Volumes/Data" + folder, bound = `alias-${process.pid}.sock`;
+    const aliased = existsSync(alias) ? await listen(join(alias, bound)) : null;
+    if (aliased) assert.equal((await check(folder)).found.length, 2);
     renameSync(folder, moved); // The link now leads nowhere.
+    if (aliased) { assert.equal((await check(moved)).found.length, 2); await end(aliased); rmSync(join(moved, bound)); }
     assert.deepEqual(await check(moved), expected);
     await end(linked);
     assert.deepEqual((await check(moved)).found, []);
@@ -477,7 +482,7 @@ describe("processes", { skip: process.platform === "win32" }, () => {
     const found = async (path: string) => {
       const list = `p${process.pid}\ncnode\nf99\ntDIR\nn${folder}\np4242\ncapp\nf3\ntunix\nn${path}\n`;
       const fake = { ...dep, probe: async () => ({ fd: 99, close: async () => {} }), runCommand: async (command: string) => ok(command.endsWith("lsof") ? list : "") };
-      return (await findProcesses(fake, folder, [folder], new Set(["file.sock"]))).codes;
+      return (await findProcesses(fake, folder, [folder], [{ name: "file.sock", id: "1:1" }])).codes;
     };
     for (const path of ["file.sock", "./sub/file.sock type=STREAM", join(outside, "missing/file.sock"), join(outside, "dangling/file.sock"), join(outside, "file.sock")])
       assert.deepEqual(await found(path), ["process"], path);

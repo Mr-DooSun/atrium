@@ -242,7 +242,7 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
         if (latest) await check(problems, () => findSessions(options, latest, names)); else problems.add("session");
         const after = await check(problems, () => walkFolder(timed, at.trash, base.uid));
         if (after && after.digest !== walk.digest) problems.add("changed");
-        await check(problems, () => findProcesses(timed, at.trash, names, new Set([...walk.sockets, ...after?.sockets ?? []])));
+        await check(problems, () => findProcesses(timed, at.trash, names, [...walk.sockets, ...after?.sockets ?? []]));
         if (confirmed && await check(problems, () => first.tokenOf(at.trash)) !== token) problems.add("changed");
       }
       if (stopped) problems.add("changed");
@@ -272,7 +272,7 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     /** Every check of the folder in its place. Collects all reasons, not only the first. */
     async function inspect(names: readonly string[], record: TeamRecord, reasons: TempReasons) {
       await check(reasons, () => findSessions(options, record, names));
-      await check(reasons, () => findProcesses(timed, at.folder, names, new Set()));
+      await check(reasons, () => findProcesses(timed, at.folder, names, []));
       const walk = await check(reasons, () => walkFolder(timed, at.folder, base.uid));
       if (walk) reasons.merge(walk.reasons);
       const git = walk && await check(reasons, () => inspectRepositories(timed, at.folder, walk));
