@@ -32,7 +32,8 @@ function plain(value: object): boolean {
 }
 
 /** `next`, or `previous` itself when both say the same. For a feed about to store what it received:
- * the daemons send whole snapshots again when nothing changed, and a new object would redraw every row. */
+ * the daemons send whole snapshots again when nothing changed, and a new object would redraw every row.
+ * A stored value must never be changed in place: it would equal itself, and the change would be lost. */
 export function keepSame<T>(previous: T, next: T): T {
   return sameContent(previous, next) ? previous : next;
 }

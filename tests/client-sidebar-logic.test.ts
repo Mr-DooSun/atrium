@@ -5,6 +5,7 @@ import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
 import { createReact, findAll, loadClient, plain, popupStub, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { sessionFactsModules } from "./helpers/session-facts.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { chatSettings, DEFAULT_CHAT_LIMIT, MAX_CHAT_LIMIT } from "../shared/chat/settings.ts";
 
@@ -424,6 +425,7 @@ test("a host card folds the whole host, counts its running sessions and has a me
     react,
     modules: {
       "./sidebar-visibility": sidebarVisibility,
+      ...sessionFactsModules(react, { agents: () => agents }),
       "./popup-menu": popupStub(react as Any),
       "./team/count-ring": { CountRing: "CountRing" },
       "../shared/project-order": projectOrder,
@@ -431,7 +433,6 @@ test("a host card folds the whole host, counts its running sessions and has a me
       "./collapsed-store": { setRowsCollapsed: (keys: string[], folded: boolean) => folds.push([keys, folded]), setRowCollapsed() {}, useCollapsed: () => [new Set(), () => {}], useExpanded: () => new Set() },
       "@getpaseo/plugin/client": {
         useHosts: () => [host],
-        useAgents: (query: { where(a: unknown): boolean }) => agents.filter(query.where),
         useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key} ${Object.values(params).join(",")}` : key }),
       },
     },
