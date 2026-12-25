@@ -7,12 +7,16 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../shared/project-rpc";
 import type { HostAttention } from "./host-attention";
 import { SPACE, RADIUS, TYPE } from "./tokens";
-import { ROW, TITLE_LINE, showsFolderChip, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
+import { ROW, TITLE_LINE, backgroundColor, showsFolderChip, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
 import { providerMark } from "./provider-icons";
 import { sidebarText } from "./sidebar-strings";
+import { backgroundCount } from "./subagent-rows-logic";
 import { useMotionAllowed } from "./reduced-motion";
 
 // ── Status mark: same geometry as Paseo's own sidebar ──────────────────
+
+const RING = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 } as const;
+const CORE = { width: 6, height: 6, borderRadius: 3 } as const;
 
 /** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. With reduce
  * motion, or while the screen is hidden, the arc stands still (the same shape still reads as running). */
@@ -33,31 +37,57 @@ export function StatusRing({ color }: { color: string }) {
     return () => loop.stop();
   }, [spin, allowed]);
   const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
-  const circle = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 } as const;
   return (
     <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-      <View style={{ ...circle, position: "absolute", borderColor: color, opacity: 0.3 }} />
+      <View style={{ ...RING, position: "absolute", borderColor: color, opacity: 0.3 }} />
       <Animated.View style={{ position: "absolute", width: 12, height: 12, transform: [{ rotate }] }}>
-        <View style={{ ...circle, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />
+        <View style={{ ...RING, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />
       </Animated.View>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+      <View style={{ ...CORE, backgroundColor: color }} />
     </View>
   );
+}
+
+/** The running ring's still relatives, in the same circle and line: with its dot while something
+ * runs (background work), empty while there is only something to wait for (other agents). The line is
+ * as faint as the running ring's track, so it neither outshines that ring nor reads as a radio button. */
+export function StillRing({ color, filled }: { color: string; filled: boolean }) {
+  return (
+    <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ ...RING, position: "absolute", borderColor: color, opacity: filled ? 0.3 : 0.6 }} />
+      {filled ? <View style={{ ...CORE, backgroundColor: color }} /> : null}
+    </View>
+  );
+}
+
+/** Background work: the still ring with its dot, in a color no session state uses. */
+export function BackgroundMark({ p }: { p: Palette }) {
+  return <StillRing color={backgroundColor(p)} filled />;
 }
 
 const STATUS_LABEL = {
   needs_input: "statusNeedsInput",
   failed: "statusFailed",
   running: "statusRunning",
+  waiting: "statusWaiting",
   attention: "statusAttention",
   done: "statusDone",
 } as const satisfies Record<Bucket, string>;
 
-export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
+export function StatusMark({ bucket, p, onAgents = false }: {
+  bucket: Bucket;
+  p: Palette;
+  /** `waiting` on other agents only: nothing here to stop, so the empty ring. */
+  onAgents?: boolean;
+}) {
   // Read out like Paseo's own sidebar does ("waiting for review" and so on), not left silent.
   const { t } = useTranslation(sidebarText);
   let mark: ReactNode;
   if (bucket === "running") mark = <StatusRing color={p.running} />;
+  // Still, and not the turning ring: no turn is running, only work left behind.
+  else if (bucket === "waiting") mark = onAgents
+    ? <StillRing color={p.muted} filled={false} />
+    : <BackgroundMark p={p} />;
   else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
   else {
     const color = bucket === "failed" ? p.danger : bucket === "attention" ? p.success : p.idle;
@@ -81,6 +111,33 @@ export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
     >
       {mark}
     </View>
+  );
+}
+
+/** A session's own state and its background work are separate facts, so both show when both have
+ * something to say. An idle session with background work shows only that: a second, idle dot would
+ * say nothing and push the mark out of the column the other rows' marks stand in. */
+export function SessionMarks({ bucket, background, finished = false, onAgents, p }: {
+  bucket: Bucket;
+  /** How many background tasks the session has. */
+  background: number;
+  /** Finished and not yet viewed, which a workspace's `waiting` hides. */
+  finished?: boolean;
+  onAgents?: boolean;
+  p: Palette;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const state = background > 0 && bucket === "waiting" ? (finished ? "attention" : "done") : bucket;
+  return (
+    <>
+      {background > 0 ? (
+        <View accessible accessibilityLabel={t("soloBackground", { n: background })}
+          style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}>
+          <BackgroundMark p={p} />
+        </View>
+      ) : null}
+      {background > 0 && state === "done" ? null : <StatusMark bucket={state} onAgents={onAgents} p={p} />}
+    </>
   );
 }
 
@@ -108,20 +165,26 @@ export function isAgentTurnActive(status: PluginAgentSnapshot["status"]) {
 }
 
 export function agentBucket(
-  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason">,
+  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason"> & { backgroundWork?: { count?: number } | undefined },
   hasPendingPermission = false,
 ): Bucket {
   if (a.status === "error" || a.attentionReason === "error") return "failed";
   if (hasPendingPermission || (a.requiresAttention && a.attentionReason === "permission")) return "needs_input";
   if (isAgentTurnActive(a.status)) return "running";
   if (a.requiresAttention && a.attentionReason === "finished") return "attention";
+  if (backgroundCount(a) > 0) return "waiting";
   return "done";
 }
 
-/** A workspace's indicator as a bucket: `waiting` (idle, but waiting on background work or other
- * agents) shows as running, as hosts that predate it already report it. */
+/** A workspace's indicator as a bucket. `waiting` is idle, but waiting on background work or other
+ * agents; hosts that predate it report `running` for that. */
 export function workspaceBucket(indicator: PluginWorkspaceSnapshot["indicator"]): Bucket {
-  return indicator === "waiting" ? "running" : indicator;
+  return indicator;
+}
+
+/** A turn is running, or work it started still is: not offered for archiving or deletion. */
+export function isBusyBucket(bucket: Bucket): boolean {
+  return bucket === "running" || bucket === "waiting";
 }
 
 /** The provider's own mark, as on Paseo's agent tabs; a generic bot for unknown providers. */
@@ -143,7 +206,7 @@ export function ProviderMark({ provider, p }: { provider: string; p: Palette }) 
 }
 
 /** States worth surfacing on a folded row, most urgent first. "done" is never surfaced. */
-export const URGENT: readonly Bucket[] = ["needs_input", "failed", "running", "attention"];
+export const URGENT: readonly Bucket[] = ["needs_input", "failed", "running", "waiting", "attention"];
 
 /** The most urgent of several states; "done" when none is urgent. */
 export function mostUrgent(...buckets: readonly (Bucket | null | undefined)[]): Bucket {
