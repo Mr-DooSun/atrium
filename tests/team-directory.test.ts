@@ -670,9 +670,13 @@ test("standalone project and General chats open on their own host even without a
   buttons[0]!.props.onPress();
   h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
   const maps = h.elements("NodeGraph");
-  assert.equal(maps.length, 2);
+  // One map for both hosts, a box per host around its projects; same session ids stay apart.
+  assert.equal(maps.length, 1);
   assert.equal(h.elements("TeamDirectoryCard").length, 0);
-  assert.notEqual(maps[0]!.props.items[0].id, maps[1]!.props.items[0].id);
+  const { items, regions } = maps[0]!.props;
+  assert.equal(items.length, 2);
+  assert.notEqual(items[0].id, items[1].id);
+  assert.deepEqual(items.map((item: any) => regions.outer.of(regions.of(item))), ["host", "other"]);
   h.elements("DirectorySummary")[0]!.props.onWaitingOnly(true);
   const [graph] = h.elements("NodeGraph");
   assert.equal(h.elements("NodeGraph").length, 1);

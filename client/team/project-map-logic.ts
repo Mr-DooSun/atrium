@@ -7,6 +7,8 @@ import { teamGraph, teamMapItems, teamRoleColorSlots } from "./dashboard-logic";
 import { roleColorSlots } from "./team-map-logic";
 import type { NodeGraphItem } from "./team-map-view";
 import { providerMark } from "../provider-icons";
+import { moreRunning, runningSubagentCount, subagentRowShown } from "../subagent-rows-logic";
+import type { SubagentSummary } from "../../shared/subagents/rpc";
 
 /** Which team a node belongs to, so pressing it opens that team. */
 export type ProjectMapTeam = { kind: "team"; id: string } | { kind: "auto"; id: string } | { kind: "session"; id: string };
@@ -23,6 +25,10 @@ export interface ProjectMapWords {
   status(status: string): string;
   waiting: string;
   chat?: string;
+  /** What a subagent is, for its accessibility label. */
+  subagent?: string;
+  /** The running subagents without a node of their own. */
+  moreSubagents?(n: number): string;
 }
 
 /** Node ids are kept apart per team: two teams can hold sessions with the same id. */
@@ -41,18 +47,27 @@ export function projectMapItems(
   words: ProjectMapWords,
   sessions: readonly { session: AutoAgent; name: string }[] = [],
   /** Running built-in subagents of a team's live session (its lead or a member), like the team's own map. */
-  teamSubagents: (team: TeamRecord, session: TeamSession | TeamMember) => number = () => 0,
+  subagentsOf: (session: { hostId: string; id: string }) => SubagentSummary | null = () => null,
 ): ProjectMapItem[] {
   const items: ProjectMapItem[] = [];
+  /** A session's running subagents as nodes under it, the ones the server left out as one more node. */
+  const addSubagents = ([parent, summary]: [ProjectMapItem, SubagentSummary]) => {
+    const node = (key: string, label: string) => items.push({
+      id: JSON.stringify(["subagent", parent.id, key]), parentId: parent.id, groupKey: null, subagent: true, roleColor: null,
+      status: "running", statusLabel: [words.subagent, words.status("running")].filter(Boolean).join(" · "), label, team: parent.team,
+    });
+    for (const row of summary.running) node("row:" + row.id, subagentRowShown(row) || words.subagent || "");
+    const more = moreRunning(summary);
+    if (more > 0) node("more", words.moreSubagents?.(more) ?? "+" + more);
+  };
   for (const { team, name } of teams) {
     const slots = teamRoleColorSlots(team);
     const owner: ProjectMapTeam = { kind: "team", id: team.id };
     const model = teamGraph(team);
+    // After the team's sessions, so they never push members down.
+    const running: [ProjectMapItem, SubagentSummary][] = [];
     const live = new Map(model.nodes.flatMap(node => node.kind === "session" && !node.historical ? [[node.id, node.entry.session] as const] : []));
-    for (const item of teamMapItems(team, model, id => {
-      const session = live.get(id);
-      return session ? teamSubagents(team, session) : 0;
-    })) {
+    for (const item of teamMapItems(team, model)) {
       const slot = item.kind === "leader" ? undefined : item.role ? slots.get(item.role.id) : undefined;
       items.push({
         ...item,
@@ -65,27 +80,36 @@ export function projectMapItems(
         provider: item.entry?.session.ai.providerId ?? item.role?.ai.providerId ?? null,
         team: owner,
       });
+      const session = live.get(item.id);
+      const summary = session?.agentId ? subagentsOf({ hostId: team.hostId, id: session.agentId }) : null;
+      if (summary) running.push([items.at(-1)!, summary]);
     }
+    running.forEach(addSubagents);
   }
   for (const { auto, name } of autos) {
+    const running: [ProjectMapItem, SubagentSummary][] = [];
     const slots = roleColorSlots(auto.members.map(member => member.role));
     const owner: ProjectMapTeam = { kind: "auto", id: auto.id };
     for (const session of [auto.leader, ...auto.members]) {
       const role = session.depth ? session.role || null : null;
       const slot = role ? slots.get(role) : undefined;
+      const summary = subagentsOf(session);
       items.push({
         id: scoped(auto.id, session.id),
         parentId: session === auto.leader || session.parentId === null ? null : scoped(auto.id, session.parentId),
         groupKey: role === null ? null : scoped(auto.id, role),
         status: session.status,
-        subagents: session.subagentCount,
+        // Its nodes say it; the count stands in while they are not known.
+        subagents: runningSubagentCount(summary) ? 0 : session.subagentCount,
         label: session === auto.leader ? words.teamName({ name }) : role ?? words.role,
         statusLabel: words.status(session.status),
         roleColor: slot === undefined ? null : colors[slot % colors.length] ?? null,
         provider: session.provider,
         team: owner,
       });
+      if (summary) running.push([items.at(-1)!, summary]);
     }
+    running.forEach(addSubagents);
   }
   for (const { session, name } of sessions) {
     items.push({

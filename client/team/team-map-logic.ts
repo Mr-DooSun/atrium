@@ -18,7 +18,9 @@ export type MapItem = {
   historical?: boolean;
   /** The AI app's own subagents running under it: a small mark and count beside the node, not nodes. */
   subagents?: number;
-  /** Independent chats follow the trees of their region and can share a row. */
+  /** One of the AI app's own subagents as a node under its session (the project map): not a session. */
+  subagent?: boolean;
+  /** A chat outside any team. */
   standalone?: boolean;
 };
 
@@ -142,7 +144,8 @@ function route(points: readonly [number, number][]): MapSegment[] {
 }
 
 /** Left to right. Children with children of their own stand one under another, each with its whole
- * branch; childless children follow in columns of at most `rows`, reached by a bus above them. A
+ * branch; childless children follow in columns of at most `rows`, reached by a bus above them (with
+ * no limit, all children stand in one column in their own order). A
  * parent sits level with the middle of its first column of children. */
 function layoutRight<N extends MapNode>(nodes: readonly N[], rows: number): MapLayout<N> {
   const { height: H, width: W, mark: M, columnGap: GAP, rowGap: ROW, bus: BUS } = MAP_NODE;
@@ -156,8 +159,9 @@ function layoutRight<N extends MapNode>(nodes: readonly N[], rows: number): MapL
     const known = shapes.get(node.id);
     if (known) return known;
     const all = kids(node);
-    const branches = all.filter(child => kids(child).length > 0);
-    const leaves = all.filter(child => kids(child).length === 0);
+    // In a single column every child keeps its place, so one that starts something does not jump.
+    const branches = all.filter(child => rows === Infinity || kids(child).length > 0);
+    const leaves = all.filter(child => !branches.includes(child));
     const perColumn = Math.max(1, Math.min(rows, leaves.length));
     const columns = leaves.length ? Math.ceil(leaves.length / perColumn) : 0;
     const centers: number[] = [];
@@ -300,8 +304,10 @@ const scaleFor = (layout: MapLayout, box: MapBox) => Math.min(1,
  *   the real width.
  * - Below `MAP_DOWN_WIDTH` the map runs top to bottom at full size (never scaled), its pills as wide
  *   as the box, and grows downward (the page scrolls); if a pill cannot keep `MAP_NODE.minWidth` in
- *   the box (a deep tree in a very narrow box), `fallback` asks for the compact rows. */
-export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, modeWidth: number = box.width): MapFit<N> {
+ *   the box (a deep tree in a very narrow box), `fallback` asks for the compact rows.
+ * - `stacked` keeps every node's children in one column however many there are: the map only grows
+ *   downward, never into more columns. */
+export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, modeWidth: number = box.width, stacked = false): MapFit<N> {
   const width = Math.max(0, box.width);
   const arrangeWidth = Math.max(0, Math.min(width, modeWidth));
   if (arrangeWidth < MAP_DOWN_WIDTH) {
@@ -311,9 +317,8 @@ export function fitMap<N extends MapNode>(nodes: readonly N[], box: MapBox, mode
     const fallback = width <= 0 || layout.placements.some(p => p.x + MAP_NODE.minWidth + MAP_NODE.mark > width);
     return { layout, fitScale: 1, zoomable: false, fallback, boxHeight: layout.height, maxScale: 1, camera: { scale: 1, x: 0, y: 0 } };
   }
-  const leafRun = longestLeafRun(nodes);
   let best: { layout: MapLayout<N>; scale: number } | null = null;
-  for (const rows of rowCandidates(leafRun)) {
+  for (const rows of stacked ? [Infinity] : rowCandidates(longestLeafRun(nodes))) {
     const layout = layoutMap(nodes, "right", rows);
     const scale = scaleFor(layout, { width: arrangeWidth, height: box.height });
     // Fewer columns win ties (candidates go from one column to many).
@@ -466,50 +471,60 @@ export function canvasFit<N extends MapNode>(fit: MapFit<N>, width: number, maxH
 /** A region's name band on top, room inside its border, and the space between regions. */
 export const MAP_REGION = { header: 36, pad: 16, gap: 16 } as const;
 
-export type MapRegion = { key: string; rect: MapRect };
+/** `outer`: a box around the areas that belong together (a host around its projects). */
+export type MapRegion = { key: string; rect: MapRect; outer?: boolean };
 
 /** Sets the map's trees apart into regions stacked top to bottom: each region (in the order its first
  * node appears) gets a band for its name and room around its trees, and all regions share the map's
  * full width. `regionOf` names a node's region; the trees of one region are expected to sit together,
  * as `layoutMap` stacks roots in order. Nodes and edges keep their shape, only moved. Areas are at
- * least `minWidth` wide, so they can fill the room they are shown in. */
-export function regionLayout<N extends MapNode>(layout: MapLayout<N>, regionOf: (node: N) => string, minWidth = 0): { layout: MapLayout<N>; regions: MapRegion[] } {
+ * least `minWidth` wide, so they can fill the room they are shown in. `outerOf` names the box around a
+ * region (a host around its projects, as a VPC around its instances): regions of one box come together,
+ * and each box has a name band and room of its own. Boxes come before the regions inside them. */
+export function regionLayout<N extends MapNode>(layout: MapLayout<N>, regionOf: (node: N) => string, minWidth = 0, outerOf?: (key: string) => string): { layout: MapLayout<N>; regions: MapRegion[] } {
   if (!layout.placements.length) return { layout, regions: [] };
   const { header, pad, gap } = MAP_REGION;
   const order: string[] = [];
   const band = new Map<string, { top: number; bottom: number }>();
   const regionById = new Map<string, string>();
-  const width = Math.max(layout.width + 2 * pad, Math.floor(minWidth));
-  const columns = Math.floor((width - pad) / (MAP_NODE.width + pad));
-  const grids = new Map<string, { top: number; count: number }>();
-  const packed = layout.placements.map(original => {
-    const key = regionOf(original.node);
-    let placement = original;
-    if (layout.direction === "right" && columns > 1 && original.node.kind === "item" && original.node.item.standalone) {
-      const grid = grids.get(key) ?? { top: original.y, count: 0 };
-      const index = grid.count++;
-      grids.set(key, grid);
-      placement = { ...original, x: (index % columns) * (original.width + pad),
-        y: grid.top + Math.floor(index / columns) * (original.height + MAP_NODE.rowGap) };
-    }
+  // Inside a box, areas sit one more `pad` in from each side.
+  const inset = outerOf ? pad : 0;
+  const width = Math.max(layout.width + 2 * (pad + inset), Math.floor(minWidth));
+  for (const placement of layout.placements) {
+    const key = regionOf(placement.node);
     regionById.set(placement.node.id, key);
     const known = band.get(key);
     if (!known) { order.push(key); band.set(key, { top: placement.y, bottom: placement.y + placement.height }); }
     else { known.top = Math.min(known.top, placement.y); known.bottom = Math.max(known.bottom, placement.y + placement.height); }
-    return placement;
-  });
+  }
   const shift = new Map<string, number>();
   const regions: MapRegion[] = [];
   let cursor = 0;
+  let box = null as MapRegion | null;
+  const closeBox = () => {
+    if (!box) return;
+    // The last area's gap becomes the box's own room at the bottom.
+    cursor += pad - gap;
+    box.rect.height = cursor - box.rect.y;
+    cursor += gap;
+  };
   for (const key of order) {
+    const outer = outerOf?.(key);
+    if (outer !== undefined && box?.key !== outer) {
+      closeBox();
+      box = { key: outer, outer: true, rect: { x: 0, y: cursor, width, height: 0 } };
+      regions.push(box);
+      cursor += header;
+    }
     const { top, bottom } = band.get(key)!;
     shift.set(key, cursor + header + pad - top);
     const height = header + pad + (bottom - top) + pad;
-    regions.push({ key, rect: { x: 0, y: cursor, width, height } });
+    regions.push({ key, rect: { x: inset, y: cursor, width: width - 2 * inset, height } });
     cursor += height + gap;
   }
-  const move = <R extends MapRect>(rect: R, key: string): R => ({ ...rect, x: rect.x + pad, y: rect.y + shift.get(key)! });
-  const placements = packed.map(placement => {
+  closeBox();
+  const move = <R extends MapRect>(rect: R, key: string): R => ({ ...rect, x: rect.x + pad + inset, y: rect.y + shift.get(key)! });
+  const placements = layout.placements.map(placement => {
     const key = regionById.get(placement.node.id)!;
     return { ...move(placement, key), mark: placement.mark ? move(placement.mark, key) : null };
   });

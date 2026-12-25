@@ -5,6 +5,7 @@ import { projectMapItems, projectMapTeamOf, providerCounts, providerFamily } fro
 import { groupMapItems, layoutMap } from "../client/team/team-map-logic.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
 import { DEFAULT_TEAM_LIMITS, type TeamMember, type TeamRecord, type TeamSession } from "../shared/team/model.ts";
+import type { SubagentSummary } from "../shared/subagents/rpc.ts";
 import type { AutoSession, AutoTeam } from "../client/team/auto-team-logic.ts";
 
 const ai = { providerId: "codex", modelId: "model", thinkingOptionId: null, modeId: null };
@@ -57,15 +58,37 @@ test("a pressed node opens its own team; roles keep their team's color", () => {
   assert.deepEqual(projectMapItems([], [], [], words), []);
 });
 
-test("a team's lead and members carry their running built-in subagents, like the team's own map", () => {
+test("running subagents are nodes of their own under their session, apart from sessions", () => {
+  const row = (id: string, label: string) => ({ id, label, type: "general-purpose" });
+  const summary = (parentId: string, rows: ReturnType<typeof row>[], runningTotal = rows.length) =>
+    ({ parentId, running: rows, runningTotal, failed: [], done: null }) as unknown as SubagentSummary;
   const seen: string[] = [];
-  const items = projectMapItems([{ team: team("alpha", [member("a"), member("b")]), name: "Alpha" }], [], ["red"], words, [],
-    (record, s) => { seen.push(record.id + ":" + s.agentId); return s.agentId === "agent-lead" ? 2 : s.agentId === "agent-b" ? 1 : 0; });
-  assert.equal(items.find(item => item.parentId === null)!.subagents, 2, "the lead's own subagents show beside it");
-  assert.deepEqual(items.filter(item => item.parentId !== null).map(item => item.subagents).sort(), [0, 1]);
-  assert.ok(seen.every(entry => entry.startsWith("alpha:")));
-  // Without a counter nothing changes.
-  assert.ok(projectMapItems([{ team: team("alpha", [member("a")]), name: "Alpha" }], [], ["red"], words).every(item => !item.subagents));
+  const items = projectMapItems([{ team: team("alpha", [member("a"), member("b")]), name: "Alpha" }], [{ auto: auto("auto-1"), name: "Auto" }], ["red"],
+    { ...words, subagent: "subagent", moreSubagents: n => "more " + n }, [], ({ hostId, id }) => {
+      seen.push(hostId);
+      return id === "agent-lead" ? summary(id, [row("1", "general-purpose · find it")], 3) : id === "child" ? summary(id, [row("1", "look")]) : null;
+    });
+  const subs = items.filter(item => item.subagent);
+  assert.deepEqual(subs.map(item => item.label), ["find it", "more 2", "look"]);
+  assert.equal(subs[0]!.statusLabel, "subagent · running");
+  const parentOf = (item: (typeof items)[number]) => items.find(candidate => candidate.id === item.parentId)!;
+  assert.deepEqual(subs.map(item => parentOf(item).label), ["team Alpha", "team Alpha", "helper"]);
+  assert.deepEqual(subs.map(item => item.team), subs.map(item => parentOf(item).team));
+  assert.equal(new Set(items.map(item => item.id)).size, items.length);
+  assert.ok(items.every(item => !item.subagents), "not counted a second time beside the node");
+  assert.ok(seen.every(hostId => hostId === "host"));
+  // Not sessions: they add nothing to the provider counts.
+  assert.deepEqual(providerCounts(items), [{ provider: "codex", n: 3 }]);
+  // Members come first: a lead's subagents stand below them.
+  const under = items.filter(item => item.parentId === items[0]!.id).map(item => !!item.subagent);
+  assert.deepEqual(under, [false, false, true, true]);
+  // A member that starts one keeps its place in the column.
+  const ys = (extra: boolean) => {
+    const list = projectMapItems([{ team: team("alpha", [{ ...member("a"), roleId: "x" }, member("b")]), name: "Alpha" }], [], ["red"], words, [],
+      ({ id }) => extra && id === "agent-b" ? summary(id, [row("1", "look")]) : null);
+    return layoutMap(groupMapItems(list), "right").placements.filter(p => p.depth === 1).sort((p, q) => p.y - q.y).map(p => p.node.id);
+  };
+  assert.deepEqual(ys(true), ys(false));
 });
 
 test("nodes carry their provider, and a project counts its live sessions per provider family", () => {
