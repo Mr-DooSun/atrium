@@ -274,6 +274,10 @@ export function createTeamOperations(deps: {
   readProviderCatalog(team: TeamRecord): Promise<CatalogProvider[]>;
   confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
   finalizeClosure?: (teamId: string) => Promise<TeamRecord>;
+  /** A draft was cancelled. Must return at once: the reply does not wait for cleanup. */
+  afterCancel?: (teamId: string) => void;
+  /** Makes the team's temporary folder before its first session (`first`), or checks it again. */
+  prepareTempFolder?: (teamId: string, first: boolean) => Promise<unknown>;
   /** Another host cannot open this daemon's image files, so every launch carries the images. */
   inlineGoalImages?: boolean;
   now?: () => string;
@@ -375,6 +379,10 @@ export function createTeamOperations(deps: {
       team = await save(team, current => setSession(current, { ...session, status: "creating" }));
       session = { ...session, status: "creating" };
     }
+    // A team that already ran a session without a folder is from before this feature and gets none.
+    // The team still starts when its folder cannot be made; it then uses the system's.
+    await deps.prepareTempFolder?.(team.id, sessionEntries(team).every(entry => entry.session.agentId === null))
+      .catch(error => console.warn("[atrium] team: no temporary folder:", error instanceof Error ? error.message : String(error)));
     let observation: TeamSessionObservation;
     try {
       observation = await adapter.createSession({
@@ -1187,7 +1195,9 @@ export function createTeamOperations(deps: {
       if (action === "cancel") {
         if (team.status !== "draft") return refuse("invalid-state");
         if (team.planner) team = await archiveOne(team, "planner", team.planner);
-        return save(team, current => ({ ...current, status: "cancelled" }));
+        team = await save(team, current => ({ ...current, status: "cancelled" }));
+        deps.afterCancel?.(team.id);
+        return team;
       }
       if (action === "replace-leader") return replaceLeader(team);
       if (action === "close") {

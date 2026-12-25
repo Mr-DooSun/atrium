@@ -240,21 +240,48 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
   return tools;
 }
 
-export function registerTeamAgentTools(server: PluginServerContext, resolveOperations: ResolveOperations): () => void {
+/** Environment for a team session about to open, or null to leave its environment alone. */
+export type ResolveSessionEnv = (context: PluginHandlerContext, session: { teamId: string; hostId: string }) => Promise<Record<string, string> | null>;
+
+/** Any session the record names, unlike findTeamActor: a replaced lead still runs in the team. */
+function recordedSession(teams: readonly TeamRecord[], agentId: string, metadata: Metadata): TeamRecord | null {
+  const parsed = identity.safeParse(metadata["atrium.team.session"]);
+  if (!parsed.success) return null;
+  const { hostId, teamId, projectId, sessionId } = parsed.data;
+  const team = teams.find(candidate => candidate.id === teamId && candidate.hostId === hostId && candidate.projectId === projectId);
+  return team && plannedAgentId(hostId, teamId, sessionId) === agentId &&
+    [team.planner, team.leader, ...team.previousLeaders, ...team.members].some(session => session?.id === sessionId) ? team : null;
+}
+
+export function registerTeamAgentTools(server: PluginServerContext, resolveOperations: ResolveOperations, resolveEnv?: ResolveSessionEnv): () => void {
+  // Set on every open and kept nowhere: a session restored after the folder is gone gets the
+  // system's own temporary directory instead of a path that no longer exists.
+  async function sessionEnv(request: { agentId: string; metadata: Metadata }, context: PluginHandlerContext): Promise<Record<string, string> | null> {
+    if (!resolveEnv) return null;
+    try {
+      const { store } = await resolveOperations(context);
+      const team = recordedSession((await store.list()).teams, request.agentId, request.metadata);
+      return team && await resolveEnv(context, { teamId: team.id, hostId: team.hostId });
+    } catch { return null; }
+  }
   const remove = [
-    server.addHook("agent.open.before", async ({ request }, context) => {
-      if (request.purpose === "history" || !request.metadata["atrium.team.session"]) return;
+    server.addHook("agent.open.before", async ({ request: original }, context) => {
+      if (original.purpose === "history" || !original.metadata["atrium.team.session"]) return;
+      // The environment and the tools do not depend on each other: either may fail alone.
+      const env = await sessionEnv(original, context);
+      const request = env ? { ...original, env: { ...original.env, ...env } } : original;
+      const unchanged = env ? request : undefined;
       try {
         const { store } = await resolveOperations(context);
         const { teams } = await store.list();
         const actor = scopedActor(teams, request.agentId, request.workspaceId, request.metadata);
-        if (!actor) return;
+        if (!actor) return unchanged;
         const team = teams.find(candidate => candidate.id === actor.teamId);
         const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
         return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))] };
       } catch {
         // Local storage/host problems must never introduce an unscoped tool or block ordinary agents.
-        return;
+        return unchanged;
       }
     }),
   ];

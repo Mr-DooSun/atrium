@@ -5,6 +5,7 @@ import { sidebarSubagents } from "../../shared/subagents/rpc";
 import type { TeamRecord } from "../../shared/team/model";
 import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, auditArchive, repairArchive } from "../../shared/team/operations-rpc";
 import { teamSnapshots } from "../../shared/team/rpc";
+import { listTeamTempFolders, cleanTeamTempFolder } from "../../shared/team/temp-rpc";
 import { previewTeamArchive, executeTeamArchive } from "../../shared/team/archive-rpc";
 import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
 import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectName, setProjectOrder } from "../../shared/project-order";
@@ -32,6 +33,8 @@ export interface TeamRoute {
   inspect: Call<typeof inspectTeamWorktrees>;
   clean: Call<typeof cleanTeamWorktree>;
   remove: Call<typeof deleteTeamRecord>;
+  /** Ended teams' temporary folders. Absent on a route an earlier Atrium installation built. */
+  temp?: { list: Call<typeof listTeamTempFolders>; clean: Call<typeof cleanTeamTempFolder> };
   /** Archive and delete run on the Atrium that owns the host, the same checks as its own sidebar. */
   archivePreview: Call<typeof previewTeamArchive>;
   archiveExecute: Call<typeof executeTeamArchive>;
@@ -226,6 +229,10 @@ export function createHostRegistry(now: () => number = Date.now) {
         async inspect(input) { check(input.hostId); return client.rpc(inspectTeamWorktrees, input); },
         async clean(input) { check(input.hostId); return client.rpc(cleanTeamWorktree, input); },
         async remove(input) { check(input.hostId); return client.rpc(deleteTeamRecord, input); },
+        temp: {
+          async list(input) { check(input.hostId); return client.rpc(listTeamTempFolders, input); },
+          async clean(input) { check(input.hostId); return client.rpc(cleanTeamTempFolder, input); },
+        },
         async archivePreview(input) { check(input.hostId); return client.rpc(previewTeamArchive, input); },
         async archiveExecute(input) { check(input.hostId); return client.rpc(executeTeamArchive, input); },
         async deleteAgent(input) { own(input.hostId); return client.rpc(deleteAgent, input); },
