@@ -20,6 +20,8 @@ const GIT_CONFIG_ENV = new Set(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_C
 const gitLineEnding = process.platform === "win32" ? /\r?\n$/ : /\n$/;
 const cached = new Map<string, { info: WorktreeInfo; expiresAt: number }>();
 const inFlight = new Map<string, Promise<WorktreeInfo>>();
+/** Running repository lookups by common Git directory. */
+const repositories = new Map<string, Promise<Repository | null>>();
 
 function git(cwd: string, ...args: string[]) {
   // Discover the repository from cwd even when the daemon was launched by Git or a hook.
@@ -67,33 +69,78 @@ async function listWorktrees(cwd: string): Promise<string[][] | null> {
   return lines.stdout.split(/\r?\n\r?\n/).filter(Boolean).map((entry) => entry.split(/\r?\n/));
 }
 
-async function inspectWorktree(cwd: string): Promise<WorktreeInfo> {
-  const topLevel = await git(cwd, "rev-parse", "--show-toplevel");
-  if (failure(topLevel) !== null) return { kind: "none" };
-  const worktreePath = await canonicalGitPath(topLevel.stdout.replace(gitLineEnding, ""));
-  if (worktreePath === null) return { kind: "none" };
-
-  const entries = await listWorktrees(cwd);
-  if (entries === null) return { kind: "none" };
-
-  // Git emits the primary entry first.
-  const [mainEntry] = entries;
-  if (!mainEntry?.[0].startsWith(WORKTREE_PREFIX)) return { kind: "none" };
-  const mainPath = await canonicalGitPath(mainEntry[0].slice(WORKTREE_PREFIX.length));
-  let current = mainPath === worktreePath ? mainEntry : undefined;
-
-  if (!current) {
-    for (const entry of entries.slice(1)) {
-      if (!entry[0].startsWith(WORKTREE_PREFIX)) continue;
-      if (entry.some((field) => field === "prunable" || field.startsWith("prunable "))) continue;
-      const path = await canonicalGitPath(entry[0].slice(WORKTREE_PREFIX.length));
-      if (path === worktreePath) {
-        current = entry;
-        break;
-      }
-    }
+/** Where a folder is: its worktree's top level, and what its repository's lookup is shared under. */
+async function locate(cwd: string): Promise<{ worktreePath: string; shared: string | null } | null> {
+  const both = await git(cwd, "rev-parse", "--show-toplevel", "--git-common-dir");
+  if (failure(both) !== null) return null;
+  const lines = both.stdout.replace(gitLineEnding, "").split(/\r?\n/);
+  if (lines.length === 2) {
+    const worktreePath = await canonicalGitPath(lines[0]);
+    // The common directory is relative to cwd. One that does not exist is only not shared.
+    return worktreePath === null ? null : { worktreePath, shared: await realpath(resolve(cwd, lines[1])).catch(() => null) };
   }
+  // A path with a newline in it: ask for the top level alone, so that it is the whole output.
+  const topLevel = await git(cwd, "rev-parse", "--show-toplevel");
+  if (failure(topLevel) !== null) return null;
+  const worktreePath = await canonicalGitPath(topLevel.stdout.replace(gitLineEnding, ""));
+  return worktreePath === null ? null : { worktreePath, shared: null };
+}
 
+/** What Git answers the same in every worktree of a repository. */
+interface Repository {
+  mainEntry: string[];
+  mainPath: string | null;
+  /** Linked worktrees by canonical path, without prunable ones. */
+  linked: ReadonlyMap<string, string[]>;
+  defaultBranch: string | null;
+}
+
+async function inspectRepository(cwd: string): Promise<Repository | null> {
+  const entries = await listWorktrees(cwd);
+  // Git emits the primary entry first.
+  const mainEntry = entries?.[0];
+  if (!entries || !mainEntry?.[0].startsWith(WORKTREE_PREFIX)) return null;
+  const pathOf = (entry: string[]) => canonicalGitPath(entry[0].slice(WORKTREE_PREFIX.length));
+  const live = entries.slice(1).filter((entry) => entry[0].startsWith(WORKTREE_PREFIX) &&
+    !entry.some((field) => field === "prunable" || field.startsWith("prunable ")));
+  const [mainPath, defaultBranch, ...paths] = await Promise.all([pathOf(mainEntry), findDefaultBranch(cwd), ...live.map(pathOf)]);
+  const linked = new Map<string, string[]>();
+  paths.forEach((path, index) => { if (path !== null && !linked.has(path)) linked.set(path, live[index]); });
+  return { mainEntry, mainPath, linked, defaultBranch };
+}
+
+function entryOf(repository: Repository | null, worktreePath: string): string[] | undefined {
+  return repository?.mainPath === worktreePath ? repository.mainEntry : repository?.linked.get(worktreePath);
+}
+
+/**
+ * The repository lookup, shared by the folders of one repository that ask at the same time (the
+ * sidebar asks about all of them together). Only a running lookup is shared, never a finished one,
+ * so sharing makes no answer older. One that started before this folder asked can still have missed
+ * it (a worktree added just now) or have failed for a reason of its own folder: then ask from here.
+ */
+async function repositoryOf(cwd: string, shared: string | null, worktreePath: string): Promise<Repository | null> {
+  const running = shared === null ? undefined : repositories.get(shared);
+  if (running) {
+    const repository = await running.catch(() => null);
+    if (entryOf(repository, worktreePath)) return repository;
+  }
+  const lookup = inspectRepository(cwd);
+  if (shared === null) return lookup;
+  repositories.set(shared, lookup);
+  try { return await lookup; }
+  finally { if (repositories.get(shared) === lookup) repositories.delete(shared); }
+}
+
+async function inspectWorktree(cwd: string): Promise<WorktreeInfo> {
+  const located = await locate(cwd);
+  if (located === null) return { kind: "none" };
+  const { worktreePath } = located;
+  const repository = await repositoryOf(cwd, located.shared, worktreePath);
+  if (repository === null) return { kind: "none" };
+
+  const { mainEntry, mainPath } = repository;
+  let current = entryOf(repository, worktreePath);
   if (!current) {
     // For a separate Git directory, Git can list that directory as the primary path.
     const gitDir = await git(cwd, "rev-parse", "--absolute-git-dir");
@@ -119,7 +166,7 @@ async function inspectWorktree(cwd: string): Promise<WorktreeInfo> {
     mainWorktreePath,
     isMain,
     branch: detached ? null : (branch?.slice(BRANCH_PREFIX.length) ?? null),
-    defaultBranch: await findDefaultBranch(cwd),
+    defaultBranch: repository.defaultBranch,
     head: /^0+$/.test(objectId) ? null : objectId.slice(0, 7),
     detached,
   };
@@ -166,6 +213,7 @@ export function getWorktreeInfo(cwd: string): Promise<WorktreeInfo> {
 export function clearWorktreeCache(): void {
   cached.clear();
   inFlight.clear();
+  repositories.clear();
 }
 
 /** A destructive-action guard, deliberately uncached. Never treat a failed Git command as clean.
