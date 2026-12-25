@@ -128,8 +128,8 @@ test("the sidebar lets go of old renders and their team records, whichever of it
     sidebar.update(props);
   }
   assert.equal(findAll(sidebar.tree(), el => typeName(el) === "ProjectBlock")[0]!.props.ctx.teams.byAgent("b", "lead")?.team.id, "team", "the records really are in use");
-  await delay(0); // A WeakRef holds its object until the current job ends.
-  gc();
+  // A WeakRef holds its object until the current job ends, and one gc() can leave a free one behind.
+  for (let i = 0; i < 5; i++) { await delay(10); gc(); }
   const alive = records.flatMap((record, i) => record.deref() ? [i] : []);
   // The first render stays: the callbacks that never change (drag, setters) were made in it.
   assert.deepEqual(alive.filter(i => i !== 0 && i !== records.length - 1), [], `renders kept of ${records.length}`);
