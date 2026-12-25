@@ -56,16 +56,19 @@ export function serializeTeamOperation<T>(hostId: string, id: string, operation:
 /** A finished turn: the only proof that a fast turn took a pending message (see reconcileOne). */
 type CompletedTurn = { sessionId: string; turnId: string };
 
+type RefreshRequest = {
+  completed: CompletedTurn | undefined;
+  /** Refreshes through the connection this request came with. */
+  run: (completed: readonly CompletedTurn[]) => Promise<TeamOperationResult>;
+};
+
 /** A queued refresh that later requests for the same team can still join. */
 type WaitingRefresh = {
   admitQueued: boolean;
-  /** The turns the joined requests reported, one entry per request. */
-  completed: CompletedTurn[];
-  /** Whether a request without a turn joined too. */
-  plain: boolean;
+  requests: RefreshRequest[];
   /** Its place in the team's queue. */
   tail: Promise<unknown> | undefined;
-  result: Promise<(completed: CompletedTurn | undefined) => TeamOperationResult>;
+  result: Promise<(request: RefreshRequest) => TeamOperationResult>;
 };
 /** The last refresh queued per team, only until it starts. */
 const waitingRefreshes = new Map<string, WaitingRefresh>();
@@ -603,9 +606,12 @@ export function createTeamOperations(deps: {
    * reads everything after this request was made. It joins only the last entry of the team's queue,
    * so nothing queued in between is overtaken, and only one with the same admitQueued.
    *
+   * Requests can come from different instances of these operations, and another host's connection
+   * may have been replaced while the queue was held. The joined refresh runs as the latest request.
+   *
    * If a joined refresh fails, each reported turn (and the requests without one, together) gets its
-   * own attempt, as if nothing had been joined. One session's error then cannot lose the turn
-   * another event reported, and each caller gets the result of its own request.
+   * own attempt through its own connection, as if nothing had been joined. One session's error then
+   * cannot lose the turn another event reported, and each caller gets the result of its own request.
    */
   function refreshTeam(id: string, admitQueued = true, completed?: CompletedTurn): OperationResult {
     const key = queueKey(hostId, id);
@@ -614,26 +620,27 @@ export function createTeamOperations(deps: {
       waiting = queueRefresh(key, id, admitQueued);
       waitingRefreshes.set(key, waiting);
     }
-    if (completed) waiting.completed.push(completed);
-    else waiting.plain = true;
-    return waiting.result.then(resultFor => resultFor(completed));
+    const request: RefreshRequest = { completed,
+      run: turns => attempt(id, null, team => refresh(team, admitQueued, turns)) };
+    waiting.requests.push(request);
+    return waiting.result.then(resultFor => resultFor(request));
   }
 
   function queueRefresh(key: string, id: string, admitQueued: boolean): WaitingRefresh {
-    const waiting: Omit<WaitingRefresh, "result" | "tail"> = { admitQueued, completed: [], plain: false };
+    const requests: RefreshRequest[] = [];
     const result = serializeTeamOperation(hostId, id, async () => {
       // Started: a later event may be about something this refresh has already read.
       if (waitingRefreshes.get(key) === queued) waitingRefreshes.delete(key);
-      const { completed, plain } = waiting;
-      const run = (turns: readonly CompletedTurn[]) => attempt(id, null, team => refresh(team, admitQueued, turns));
-      const joined = await run(completed);
-      if (joined.status !== "error" || completed.length + Number(plain) < 2) return () => joined;
-      const own = new Map<CompletedTurn | undefined, TeamOperationResult>();
-      for (const turn of completed) own.set(turn, await run([turn]));
-      if (plain) own.set(undefined, await run([]));
-      return (turn: CompletedTurn | undefined) => own.get(turn) ?? joined;
+      const turns = requests.flatMap(request => request.completed ?? []);
+      const plain = requests.filter(request => !request.completed);
+      const joined = await requests.at(-1)!.run(turns);
+      if (joined.status !== "error" || turns.length + Math.min(plain.length, 1) < 2) return () => joined;
+      const own = new Map<RefreshRequest, TeamOperationResult>();
+      for (const request of requests) if (request.completed) own.set(request, await request.run([request.completed]));
+      const shared = plain.length ? await plain.at(-1)!.run([]) : joined;
+      return (request: RefreshRequest) => own.get(request) ?? shared;
     });
-    const queued: WaitingRefresh = Object.assign(waiting, { tail: queues.get(key), result });
+    const queued: WaitingRefresh = { admitQueued, requests, tail: queues.get(key), result };
     return queued;
   }
 

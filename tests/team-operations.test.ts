@@ -128,7 +128,8 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
       return observation;
     },
   } as ReturnType<typeof createTeamSessionAdapter>;
-  const operations = createTeamOperations({ hostId, store, adapter,
+  /** The same team through another connection to its host. */
+  const connect = (connection: Partial<typeof adapter> = {}) => createTeamOperations({ hostId, store, adapter: { ...adapter, ...connection },
     ...(finalizeClosure ? { finalizeClosure: (id: string) => finalizeClosure(id, store) } : {}),
     async readProviderCatalog() {
       return options.catalog ?? projectProviderCatalog([{
@@ -140,6 +141,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     confirmCompletedMessage: async (target, turnId, messageId) => completedMessages.get(JSON.stringify([target.sessionId, turnId])) === messageId,
     newId: () => "reservation-" + ++ids,
   });
+  const operations = connect();
   function actor(team: TeamRecord, kind: "planner" | "leader" | "member", memberId?: string): TeamActor {
     const session = kind === "planner" ? team.planner! : kind === "leader" ? team.leader! : team.members.find(m => m.id === memberId)!;
     return { teamId: team.id, sessionId: session.id, kind, agentId: plannedAgentId(hostId, team.id, session.id) };
@@ -147,7 +149,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   const read = async () => (await store.get(teamId))!;
   const start = async () => saved(await operations.approve(teamId, (await read()).revision));
   const idle = (id: string) => agents.set(id, { ...agents.get(id)!, status: "idle" });
-  return { store, file: join(folder, "teams.json"), operations, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
+  return { store, file: join(folder, "teams.json"), operations, connect, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
     workspaceCreates: () => workspaceCreates,
     failWorkspace: (value: boolean) => { failWorkspace = value; },
     failCreate: (value: boolean) => { failCreate = value; },
@@ -1109,4 +1111,26 @@ test("every caller of a joined refresh gets the error of its own attempt", async
   for (const result of await Promise.all(asked)) assert.deepEqual(result, { status: "error", code: "ownership-mismatch" });
   assert.deepEqual(f.pending(await f.read()), [f.ids[0], "second"], "the turn reported for the readable session still counts");
   assert.equal(f.reads.length, 3 * 3, "one joined run, one for the turn, one for the two plain requests");
+});
+
+test("a request through a new connection is not refreshed through the lost one it joined", async t => {
+  const f = await withFastTurns(t);
+  const lost = f.connect({ async reconcileSession() { f.reads.push("lost"); throw new TeamSdkError("sdk-failed"); } });
+  let queue = holdQueue();
+  let asked = [lost.refreshTeam(teamId, true, f.turn("first")), f.operations.refreshTeam(teamId, true, f.turn("second"))];
+  queue.release();
+  // One run through the latest connection settles both turns, the one the lost connection reported too.
+  for (const result of await Promise.all(asked)) assert.deepEqual(f.pending(saved(result)), [f.ids[0]]);
+  assert.deepEqual(f.reads, f.ids);
+
+  // The other way round the joined run fails, and then each turn is tried through its own connection.
+  f.reads.length = 0;
+  queue = holdQueue();
+  asked = [f.operations.refreshTeam(teamId, true, f.turn(f.ids[0])), f.operations.refreshTeam(teamId), lost.refreshTeam(teamId, true, f.turn("first"))];
+  queue.release();
+  const [reported, plain, failed] = await Promise.all(asked);
+  assert.deepEqual(f.pending(saved(reported)), []);
+  assert.deepEqual(f.pending(saved(plain)), []);
+  assert.deepEqual(failed, { status: "error", code: "sdk-failed" });
+  assert.deepEqual(f.reads, ["lost", ...f.ids, "lost", ...f.ids]);
 });
