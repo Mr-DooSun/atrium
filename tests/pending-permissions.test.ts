@@ -4,17 +4,21 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { loadClient } from "./helpers/client-sandbox.ts";
 
 test("permission subscription tracks snapshots and updates per host and stops after cleanup", async () => {
   type Callbacks = { snapshot: (value: any) => void; update: (value: any) => void; error: () => void };
   const callbacks = new Map<string, Callbacks>();
   const signals = new Map<string, AbortSignal>();
-  let state: ReadonlyMap<string, ReadonlyMap<string, readonly { id: string }[]>> = new Map();
+  // The requests stay in one ref; React only hears that they changed.
+  let kept: { current: ReadonlyMap<string, ReadonlyMap<string, readonly { id: string }[]>> } = { current: new Map() };
   let cleanup: (() => void) | undefined;
   const react = {
-    useState: () => [state, (update: any) => { state = typeof update === "function" ? update(state) : update; }],
+    useState: (initial: unknown) => [typeof initial === "function" ? initial() : initial, () => {}],
     useEffect: (effect: () => () => void) => { cleanup = effect(); },
     useMemo: (make: () => unknown) => make(),
+    useRef: (current: any) => (kept = { current }),
+    useCallback: (run: unknown) => run,
   };
   const plugin = {
     useHosts: () => [{ serverId: "one", status: "online" }, { serverId: "two", status: "online" }, { serverId: "offline", status: "offline" }],
@@ -25,39 +29,39 @@ test("permission subscription tracks snapshots and updates per host and stops af
   };
   const js = ts.transpileModule(readFileSync(join(process.cwd(), "client/pending-permissions.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const moduleExports: { usePermissionRequests?: () => void; usePendingPermissions?: () => void } = {};
-  runInNewContext(js, { exports: moduleExports, require: (name: string) => name === "react" ? react : plugin, AbortController, Map, Set, JSON });
+  runInNewContext(js, { exports: moduleExports, require: (name: string) => name === "react" ? react : name === "./kept-state" ? loadClient("client/kept-state.ts", [], { react }) : plugin, AbortController, Map, Set, JSON });
   moduleExports.usePermissionRequests!();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual([...callbacks.keys()].sort(), ["one", "two"]);
   const one = callbacks.get("one")!;
   const two = callbacks.get("two")!;
   const agent = (id: string, waiting: boolean, requestId = "r1") => ({ id, pendingPermissions: waiting ? [{ id: requestId, kind: "question" }] : [] });
-  const keys = (host: string) => [...state.get(host)!.keys()].sort();
+  const keys = (host: string) => [...kept.current.get(host)!.keys()].sort();
   one.snapshot({ entries: [{ agent: agent("a", true) }, { agent: agent("b", false) }] });
   two.snapshot({ entries: [{ agent: agent("a", true) }] });
   assert.deepEqual(keys("one"), ["a"]);
-  assert.deepEqual(state.get("one")!.get("a"), [{ id: "r1", kind: "question" }]);
+  assert.deepEqual(kept.current.get("one")!.get("a"), [{ id: "r1", kind: "question" }]);
   one.update({ type: "agent_update", payload: { kind: "upsert", agent: agent("b", true) } });
   assert.deepEqual(keys("one"), ["a", "b"]);
   // An upsert with the same requests keeps the state as it was (no re-render).
-  const before = state;
+  const before = kept.current;
   one.update({ type: "agent_update", payload: { kind: "upsert", agent: agent("b", true) } });
-  assert.equal(state, before);
+  assert.equal(kept.current, before);
   // A new request replaces the list.
   one.update({ type: "agent_update", payload: { kind: "upsert", agent: agent("b", true, "r2") } });
-  assert.equal(state.get("one")!.get("b")![0].id, "r2");
+  assert.equal(kept.current.get("one")!.get("b")![0].id, "r2");
   one.update({ type: "agent_update", payload: { kind: "upsert", agent: agent("a", false) } });
   assert.deepEqual(keys("one"), ["b"]);
   assert.deepEqual(keys("two"), ["a"]);
   one.update({ type: "agent_update", payload: { kind: "remove", agentId: "b" } });
-  assert.equal(state.has("one"), false);
+  assert.equal(kept.current.has("one"), false);
   two.error();
-  assert.equal(state.size, 0);
+  assert.equal(kept.current.size, 0);
   cleanup!();
   assert.equal(signals.get("one")!.aborted, true);
   assert.equal(signals.get("two")!.aborted, true);
   one.snapshot({ entries: [{ agent: agent("late", true) }] });
-  assert.equal(state.size, 0);
+  assert.equal(kept.current.size, 0);
 });
 
 test("a subscription returned after unmount is released", async () => {
@@ -69,6 +73,8 @@ test("a subscription returned after unmount is released", async () => {
     useState: () => [new Map(), () => {}],
     useEffect: (effect: () => () => void) => { cleanup = effect(); },
     useMemo: (make: () => unknown) => make(),
+    useRef: (current: unknown) => ({ current }),
+    useCallback: (run: unknown) => run,
   };
   const plugin = {
     useHosts: () => [{ serverId: "one", status: "online" }],
@@ -76,7 +82,7 @@ test("a subscription returned after unmount is released", async () => {
   };
   const js = ts.transpileModule(readFileSync(join(process.cwd(), "client/pending-permissions.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const moduleExports: { usePermissionRequests?: () => void; usePendingPermissions?: () => void } = {};
-  runInNewContext(js, { exports: moduleExports, require: (name: string) => name === "react" ? react : plugin, AbortController, Map, Set, JSON });
+  runInNewContext(js, { exports: moduleExports, require: (name: string) => name === "react" ? react : name === "./kept-state" ? loadClient("client/kept-state.ts", [], { react }) : plugin, AbortController, Map, Set, JSON });
   moduleExports.usePendingPermissions!();
   cleanup!();
   finish({ subscription: { release: async () => { released++; }, subscribe: () => { subscribed = true; } } });

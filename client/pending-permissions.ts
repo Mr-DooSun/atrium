@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
+import { useKeptState } from "./kept-state";
 
 type AgentHandle = ReturnType<ReturnType<typeof getPaseoClient>["agents"]["ref"]>;
 /** One open permission request: a tool to allow, a plan to approve, a question to answer. */
@@ -18,18 +19,17 @@ const NO_REQUESTS: readonly PermissionRequest[] = [];
 export function usePermissionRequests(): PermissionRequests {
   const hosts = useHosts();
   const onlineHosts = JSON.stringify(hosts.filter((host) => host.status === "online").map((host) => host.serverId).sort());
-  const [requests, setRequests] = useState<PermissionRequests>(new Map());
+  const [requests, changeRequests] = useKeptState<PermissionRequests>(() => new Map());
 
   useEffect(() => {
     const lifetime = new AbortController();
-    setRequests(new Map());
+    changeRequests((current) => current.size === 0 ? current : new Map());
     // One function per host: the phone (Hermes) runs a loop's `const` as one variable, so the
     // callbacks below would otherwise publish every host's requests under the last host.
     const watch = (hostId: string) => {
       const publish = (change: (previous: ReadonlyMap<string, readonly PermissionRequest[]>) => ReadonlyMap<string, readonly PermissionRequest[]>) => {
         if (lifetime.signal.aborted) return;
-        setRequests((current) => {
-          if (lifetime.signal.aborted) return current;
+        changeRequests((current) => {
           const previous = current.get(hostId) ?? new Map<string, readonly PermissionRequest[]>();
           const next = change(previous);
           if (next === previous || (next.size === 0 && !current.has(hostId))) return current;
@@ -81,7 +81,7 @@ export function usePermissionRequests(): PermissionRequests {
     for (const hostId of JSON.parse(onlineHosts) as string[]) watch(hostId);
 
     return () => lifetime.abort();
-  }, [onlineHosts]);
+  }, [onlineHosts, changeRequests]);
 
   return requests;
 }
