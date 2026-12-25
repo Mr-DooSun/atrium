@@ -53,9 +53,9 @@ export function setSidebarTeamHost(hostId: string | null) { own.selection = host
 /** Whether this installation's own host runs the teams of `hostId`, a host with no Atrium of its
  * own (see host-registry's managed sources). Screens opened for such a host are allowed here. */
 export function useManagedTeamHost(hostId: string | null | undefined, installationHostId: string): boolean {
-  const revision = useSyncExternalStore(registry.subscribe, registry.read, registry.read);
-  return useMemo(() => !!hostId && hostId !== installationHostId && registry.managedBy(hostId) === installationHostId,
-    [hostId, installationHostId, revision]);
+  // The answer itself is the snapshot: other changes of the registry do not redraw the caller.
+  const read = () => !!hostId && hostId !== installationHostId && registry.managedBy(hostId) === installationHostId;
+  return useSyncExternalStore(registry.subscribe, read, read);
 }
 
 export function useTeamHosts(): readonly (TeamHost & { release?: true })[] {
@@ -75,6 +75,6 @@ export function useTeamHosts(): readonly (TeamHost & { release?: true })[] {
 /** Whether another host's own verified Atrium is live here, so actions for that host can run on
  * it. A host whose teams another host's Atrium runs does not count. */
 export function useReadyTeamRoute(hostId: string | null | undefined): boolean {
-  const revision = useSyncExternalStore(registry.subscribe, registry.read, registry.read);
-  return useMemo(() => !!hostId && registry.readyRoute(hostId) !== null, [hostId, revision]);
+  const read = () => !!hostId && registry.readyRoute(hostId) !== null;
+  return useSyncExternalStore(registry.subscribe, read, read);
 }
