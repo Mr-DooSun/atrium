@@ -10,6 +10,7 @@ import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
 import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectName, setProjectOrder } from "../../shared/project-order";
 import { setProjectGroups } from "../../shared/project-groups";
 import { hideProject, unhideProject } from "../../shared/project-rpc";
+import { keepSame } from "../keep-same";
 import type { SubagentEvent } from "../subagent-rows-logic";
 import { newTeamRequest } from "./open-bus";
 
@@ -191,7 +192,9 @@ export function createHostRegistry(now: () => number = Date.now) {
               result.collection.teams.some(team => team.hostId !== hostId)) return fail();
           clearTimeout(retry);
           answered = true;
-          source.state = { status: "ready", records: result.collection.teams };
+          const kept = keepSame<Source["state"]>(source.state, { status: "ready", records: result.collection.teams });
+          if (kept === source.state) return;
+          source.state = kept;
           notify();
         }, { onClosed: fail });
         void handle.ready.catch(fail);

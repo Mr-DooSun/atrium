@@ -27,6 +27,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 - The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
+- The sidebar no longer redraws every row each time it refreshes branch names or teams and nothing changed. With many sessions open it stutters less.
+- Rows under **Completed** no longer jump back into the tree for a moment when a terminal opens or closes.
 
 ## [0.49.0] - 2026-12-25
 
