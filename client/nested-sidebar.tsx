@@ -1,4 +1,4 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dimensions, PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
@@ -66,6 +66,7 @@ import {
   type SessionDragPayload,
 } from "./panes/drop-bus";
 import { useSessionDragGhost } from "./panes/drag-ghost";
+import { createDragStore, sameTarget, useDragView, type Drag, type DragStore, type DragTarget, type DropMark } from "./sidebar-drag";
 import {
   applyOrder,
   dropIndex,
@@ -156,21 +157,14 @@ const isProjectsGroup = (group: string) => group === PROJECTS || group.startsWit
 const GROUP_PREFIX = "__session-group__\u0000";
 const sessionGroupKey = (id: string) => `${GROUP_PREFIX}${id}`;
 const sessionGroupId = (group: string) => (group.startsWith(GROUP_PREFIX) ? group.slice(GROUP_PREFIX.length) : null);
-interface DragTarget {
-  readonly group: string;
-  readonly key: string;
+/** Where the line goes for an item that would land at `at` among the others. */
+function dropMarkAt({ group, key }: DragTarget, { all, at }: { all: readonly BlockLayout[]; at: number }): DropMark | null {
+  const others = all.filter((b) => b.key !== key);
+  if (others.length === 0) return null;
+  return at < others.length ? { group, key: others[at].key, edge: "top" } : { group, key: others[others.length - 1].key, edge: "bottom" };
 }
 /** The draggable item a row stands for; null for rows that do not move (a new chat row). */
 const DragTargetContext = createContext<DragTarget | null>(null);
-interface Drag extends DragTarget {
-  readonly dy: number;
-  readonly intoGroup?: string;
-}
-/** Where the dragged item would land: on this item's top or bottom edge. */
-interface DropMark extends DragTarget {
-  readonly edge: "top" | "bottom";
-}
-
 
 interface Ctx {
   view: PluginSidebarViewProps;
@@ -214,9 +208,8 @@ interface Ctx {
   moveProject(key: string, delta: -1 | 1): void;
   /** Each project's place among the projects it can move between (its host's section). */
   projectIndex: ReadonlyMap<string, { index: number; last: number }>;
-  /** The item being dragged on desktop and how far it moved; null when none is. */
-  drag: Drag | null;
-  dropMark: DropMark | null;
+  /** The running drag, read through `useDragView` by the items that show it. */
+  drags: DragStore;
   /** `dy`: how far the pointer moved since the press; `pageY`: where it is now on the page. */
   dragMove(target: DragTarget, dy: number, pageY: number, pageX: number): void;
   /** Drops the dragged item where it is, or cancels the drag when `dy` is null. */
@@ -232,8 +225,6 @@ interface Ctx {
   guard<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void;
   /** The group a project's top rows are ordered in. */
   rootGroup(projectKey: string): string;
-  /** The session being dragged toward the panes screen; null when none is. */
-  paneDrag: DragTarget | null;
   showPanes: boolean;
   /** A session row says which session it stands for, so dragging it out can carry it. */
   setPayload(key: string, payload: SessionDragPayload | null): void;
@@ -697,7 +688,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // row moves) and taken before the dragged item starts to move.
   const registry = useRef(new Map<string, Map<string, { item: View | null; head: View | null }>>());
   const measured = useRef<{ group: string; blocks: Map<string, BlockLayout> } | null>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
+  const [drags] = useState(createDragStore);
   const dragEndedAt = useRef(0);
   const register = useCallback(({ group, key }: DragTarget, part: "item" | "head", node: View | null) => {
     let byKey = registry.current.get(group);
@@ -760,6 +751,28 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const { zones, scrollY } = measuredGroups.current;
     return projectGroupDropAt(zones, x, y + scroll.current.y - scrollY);
   };
+  /** The index the dragged item would land at among the others; null when it would stay put. */
+  const landing = useCallback(
+    ({ group, key }: DragTarget, dy: number) => {
+      const all = groupBlocks(group);
+      const at = dropIndex(all, key, dy);
+      if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
+      return { all, at };
+    },
+    [groupBlocks],
+  );
+  const landingRef = useRef(landing);
+  landingRef.current = landing;
+  /** Shows the drag and the line where the item would land if it were dropped now. */
+  const showDrag = useCallback((drag: Drag | null) => {
+    const land = drag && !drag.intoGroup ? landingRef.current(drag, drag.dy) : null;
+    drags.set({ drag, mark: drag && land ? dropMarkAt(drag, land) : null });
+  }, [drags]);
+  // The projects changed under a resting pointer: the line follows without waiting for a move.
+  useLayoutEffect(() => {
+    const { drag } = drags.read();
+    if (drag) showDrag(drag);
+  }, [landing, drags, showDrag]);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopTimer = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
@@ -780,7 +793,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (next === y) return;
     scroll.current.y = next;
     scrollRef.current?.scrollTo({ y: next, animated: false });
-    setDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(a.pageX, a.pageY) });
+    showDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(a.pageX, a.pageY) });
   }, []);
   const pressedRef = useRef<DragTarget | null>(null);
   // Pane drag: a session dragged out of the sidebar toward the panes screen. While it lasts the
@@ -790,7 +803,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (payload) payloads.current.set(key, payload);
     else payloads.current.delete(key);
   }, []);
-  const [paneDrag, setPaneDrag] = useState<DragTarget | null>(null);
   const paneMode = useRef(false);
   const frameBox = useRef({ left: 0, right: 0 });
   const measureFrame = useCallback(() => {
@@ -803,7 +815,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const endPane = useCallback((at: { x: number; y: number } | null) => {
     if (!paneMode.current) return;
     paneMode.current = false;
-    setPaneDrag(null);
+    drags.set({ pane: null });
     dragEndedAt.current = Date.now();
     const payload = panePayload.current;
     panePayload.current = null;
@@ -853,26 +865,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         a.pageY = pageY;
         a.pageX = pageX;
       }
-      setDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(pageX, pageY) });
+      showDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(pageX, pageY) });
     },
     [stopTimer, tick],
-  );
-  /** The index the dragged item would land at among the others; null when it would stay put. */
-  const landing = useCallback(
-    ({ group, key }: DragTarget, dy: number) => {
-      const all = groupBlocks(group);
-      const at = dropIndex(all, key, dy);
-      if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
-      return { all, at };
-    },
-    [groupBlocks],
   );
   const dragEnd = useCallback(
     (target: DragTarget, rawDy: number | null) => {
       stopTimer();
       const a = active.current;
       active.current = null;
-      setDrag(null);
+      showDrag(null);
       dragEndedAt.current = Date.now();
       if (rawDy === null) return;
       if (a && isProjectsGroup(target.group) && !reordering) {
@@ -907,16 +909,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     },
     [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId],
   );
-  const dropMark = useMemo((): DropMark | null => {
-    if (!drag || drag.intoGroup) return null;
-    const land = landing(drag, drag.dy);
-    if (!land) return null;
-    const others = land.all.filter((b) => b.key !== drag.key);
-    if (others.length === 0) return null;
-    return land.at < others.length
-      ? { group: drag.group, key: others[land.at].key, edge: "top" }
-      : { group: drag.group, key: others[others.length - 1].key, edge: "bottom" };
-  }, [drag, landing]);
   const guard = useCallback(
     <A extends unknown[]>(fn: (...args: A) => void) =>
       (...args: A) => {
@@ -983,7 +975,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         dragEnd(target, null);
         paneMode.current = true;
         panePayload.current = payload;
-        setPaneDrag(target);
+        drags.set({ pane: target });
         beginSessionDrag(payload);
       } else if (!toward && paneMode.current) {
         endPane(null);
@@ -1222,15 +1214,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     startReorder: () => setReordering(true),
     moveProject,
     projectIndex,
-    drag,
-    dropMark,
+    drags,
     dragMove,
     dragEnd,
     register,
     pressed,
     guard,
     rootGroup,
-    paneDrag,
     showPanes,
     setPayload,
     solo,
@@ -1743,7 +1733,7 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const empty = unit.blocks.length === 0;
   const open = !empty && !ctx.collapsed.has(unit.key);
   const accent = groupAccent(p, group);
-  const dropping = ctx.drag?.intoGroup === group.id;
+  const dropping = useDragView(ctx.drags, ({ drag }) => drag?.intoGroup === group.id);
   const target = useMemo(() => ({ group: ctx.projectsGroup(unit.key), key: unit.key }), [ctx.projectsGroup, unit.key]);
   const source = useDragSource(target, ctx);
   const keys = useMemo(() => new Set(unit.blocks.map((block) => block.projectKey)), [unit.blocks]);
@@ -2348,9 +2338,8 @@ function DragItem({
 }) {
   const { register } = ctx;
   const ref = useCallback((node: View | null) => register(target, "item", node), [register, target]);
-  const same = (t: DragTarget | null) => t !== null && t.group === target.group && t.key === target.key;
-  const dragged = same(ctx.drag) ? ctx.drag : null;
-  const mark = same(ctx.dropMark) ? ctx.dropMark!.edge : null;
+  const dragged = useDragView(ctx.drags, ({ drag }) => (sameTarget(drag, target) ? drag : null));
+  const mark = useDragView(ctx.drags, ({ mark }) => (sameTarget(mark, target) ? mark!.edge : null));
   return (
     <View
       ref={ref}
@@ -2462,7 +2451,7 @@ function Row({
   const { p } = ctx;
   const target = useContext(DragTargetContext);
   const dragSource = useDragSource(target, ctx);
-  const toPanes = target !== null && ctx.paneDrag?.group === target.group && ctx.paneDrag.key === target.key;
+  const toPanes = useDragView(ctx.drags, ({ pane }) => target !== null && sameTarget(pane, target));
   return (
     <View {...dragSource} style={toPanes ? { opacity: 0.5 } : undefined}>
     <Pressable
