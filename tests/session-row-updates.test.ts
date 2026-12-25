@@ -84,7 +84,9 @@ const context = (pending: boolean) => sidebar({ p: {}, view, agentRefs: new Map(
 const agentRow = () => {
   const node = { kind: "agent", key: ref.key, agentKey: ref.key, children: [] };
   return row("AgentRow", { node, foldNode: node, mergedLeader: false, inRoleGroup: false, depth: 0, open: true, away: null, lane: null, ctx: context(false), fixed: false },
-    { "./below-summary": stubModule({ belowSummary: () => null }), "./team/sidebar-logic": stubModule({ showTeamCheckout: () => false }) });
+    { "./below-summary": stubModule({ belowSummary: () => null }), "./team/sidebar-logic": stubModule({ showTeamCheckout: () => false }),
+      // What runs below the row: nothing, wherever the sidebar reads it from.
+      "./session-facts": stubModule({ useFactsStore: () => ({ read: () => null }), useSessionFacts: (ask: Any) => ask(null), anyActive: () => false, runningAmong: () => 0, urgentAmong: () => "done", workspacesAmong: () => ({ refs: [], worktrees: 0 }) }) });
 };
 
 for (const [name, make] of Object.entries({ "a pane": pane, "a chat row": chatRow, "a sidebar row": agentRow })) {
