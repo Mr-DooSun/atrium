@@ -23,7 +23,7 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
+import { HostAttentionMarks, ProviderMark, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -83,6 +83,7 @@ import {
   type BlockLayout,
 } from "../shared/project-order";
 import { keepSame } from "./keep-same";
+import { anyActive, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
 import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
@@ -1264,6 +1265,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
   return (
+    <SessionFactsProvider ownHost={ownHost}>
     <View
       ref={sidebarRef}
       onLayout={compactNative ? measureFooterClearance : undefined}
@@ -1405,6 +1407,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       p={p}
     />
     </View>
+    </SessionFactsProvider>
   );
 }
 
@@ -1566,7 +1569,11 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
   const key = hostFoldKey(hostId);
   // Reordering moves projects inside their host, so the card stays open while it lasts.
   const open = ctx.reordering || !ctx.collapsed.has(key);
-  const running = useAgents({ where: (a) => a.ref.hostId === hostId && ctx.agentRefs.has(a.ref.key) && !a.background && isAgentTurnActive(a.status) }).length;
+  const running = useSessionFacts((facts) => {
+    let count = 0;
+    for (const agent of facts.agents.values()) if (agent.active && !agent.background && agent.ref.hostId === hostId && ctx.agentRefs.has(agent.ref.key)) count++;
+    return count;
+  });
   const anyProjectOpen = projectKeys.some((projectKey) => !ctx.collapsed.has(projectKey));
   const dot = online ? p.success : host?.status === "connecting" ? p.warning : p.muted;
   const canStart = online;
@@ -1755,7 +1762,10 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const { index, last } = ctx.projectIndex.get(unit.key) ?? { index: 0, last: 0 };
   const count = unit.blocks.reduce((sum, block) => sum + topLevelSessions(block.roots), 0);
   const activeKey = ctx.view.active.workspace?.key ?? null;
-  const active = useWorkspaces({ where: (w) => !open && w.ref.key === activeKey && !!w.project && keys.has(w.project.key) }).length > 0;
+  const active = useSessionFacts((facts) => {
+    const project = !open && activeKey !== null ? facts.workspaces.get(activeKey)?.project : null;
+    return !!project && keys.has(project);
+  });
   return (
     <DragItem target={target} inset={0} paddingBottom={PROJECT.blockGap} ctx={ctx}>
       <View style={{ borderWidth: 1, borderColor: dropping ? accent : `${accent}85`, borderRadius: 10, backgroundColor: `${accent}12` }}>
@@ -2565,27 +2575,20 @@ function useDescendantAgentKeys(node: TreeNode) {
 
 /** How many of these agents are running now (the same "running" the rows' own marks show). */
 function useRunningAmong(keys: ReadonlySet<string>, ctx: Ctx) {
-  return useAgents({
-    where: (a) => keys.has(a.ref.key) && agentBucket(a, ctx.hasPendingPermission(a.ref)) === "running",
-  }).length;
+  return useSessionFacts((facts) => runningAmong(facts, keys, ctx.hasPendingPermission));
 }
 
 function useHasActiveDescendants(keys: ReadonlySet<string>) {
-  return useAgents({ where: (a) => keys.has(a.ref.key) && isAgentTurnActive(a.status) }).length > 0;
+  return useSessionFacts((facts) => anyActive(facts, keys));
 }
 
 /**
  * The most urgent state among the agents a folded row hides, so a collapsed row still says
- * that something below it is running or waiting. One query per urgent state, in a fixed order.
+ * that something below it is running or waiting.
  */
 function useUrgentBelow(node: TreeNode, folded: boolean, ctx: Ctx): Bucket {
   const keys = useMemo(() => (folded ? descendantAgents(node) : new Set<string>()), [node, folded]);
-  const counts = URGENT.map(
-    (level) =>
-      // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
-      useAgents({ where: (a) => keys.has(a.ref.key) && !a.background && agentBucket(a, ctx.hasPendingPermission(a.ref)) === level }).length,
-  );
-  const bucket = URGENT[counts.findIndex((n) => n > 0)] ?? "done";
+  const bucket = useSessionFacts((facts) => urgentAmong(facts, keys, ctx.hasPendingPermission));
   // Subagents run while their parent sits idle, so they count on their own: the row's own (folded
   // away with it) and those of every agent it hides.
   return subagentsRunningUnder(node, folded, ctx.subagentRunning) ? mostUrgent(bucket, "running") : bucket;
@@ -2597,16 +2600,7 @@ function useUrgentInProject(reference: ProjectRef, folded: boolean, ctx: Ctx): B
 }
 
 function useUrgentInProjects(keys: ReadonlySet<string>, folded: boolean, ctx: Ctx): Bucket {
-  const counts = URGENT.map(
-    (level) =>
-      // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
-      useWorkspaces({
-        where: (w) =>
-          folded && !!w.project && keys.has(w.project.key) && !w.background && !w.archivingAt && workspaceBucket(w.indicator) === level
-          && ctx.liveWorkspace(w.ref),
-      }).length,
-  );
-  return URGENT[counts.findIndex((n) => n > 0)] ?? "done";
+  return useSessionFacts((facts) => (folded ? urgentInProjects(facts, keys, ctx.liveWorkspace) : "done"));
 }
 
 function titleStyle(ctx: Ctx, emphasized: boolean) {
@@ -2628,11 +2622,13 @@ function titleStyle(ctx: Ctx, emphasized: boolean) {
 /** The workspaces archiving this row would leave empty, so the archive can take them too. */
 function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
   const keys = useMemo(() => new Set(workspacesEmptiedBy(node, ctx.agentWorkspace)), [node, ctx.agentWorkspace]);
-  const refs = useWorkspaces({ where: useCallback((w: PluginWorkspaceSnapshot) => keys.has(w.ref.key), [keys]) });
-  const worktrees = useWorkspaces({
-    where: useCallback((w: PluginWorkspaceSnapshot) => keys.has(w.ref.key) && w.kind === "worktree", [keys]),
-  }).length;
-  return useMemo(() => ({ refs, worktrees }), [refs, worktrees]);
+  const store = useFactsStore();
+  const present = useSessionFacts((facts) => {
+    const { refs, worktrees } = workspacesAmong(facts, keys);
+    return JSON.stringify([worktrees, ...refs.map((ref) => ref.key)]);
+  });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` spells out what the store says of `keys`.
+  return useMemo(() => workspacesAmong(store.read(), keys), [store, keys, present]);
 }
 
 /** Closing a team needs its host's Atrium; without one a remote action archives an idle session only. */
@@ -2738,7 +2734,6 @@ function WorkspaceRow({
   );
   const showing = inWorkspace || active || (activeAgent !== null && childAgents.has(activeAgent));
   const archive = useArchive(target, ws?.project ?? null, useOpenIfShowing(showing, ctx.view.navigation.openProject), childAgents);
-  const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (rootAgent && node.agentKey ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
     [rootAgent, node.agentKey],
@@ -2775,7 +2770,7 @@ function WorkspaceRow({
     hasAgent: !!rootAgent && !!node.agentKey,
     running: (!node.sharedWorkspace && workspaceBucket(ws.indicator) === "running") || !!root?.activeTurn,
     hasActiveDescendants,
-    ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
+    ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ctx.teamHost,
     hostId: rootAgent?.hostId,
   });
   const modal = target ? (
@@ -2942,7 +2937,6 @@ function AgentRow({
   const viewed = ctx.view.active.agent?.key ?? null;
   const archive = useArchive(target, workspace?.project ?? null,
     useOpenIfShowing(active || (viewed !== null && childAgents.has(viewed)), ctx.view.navigation.openProject), childAgents);
-  const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (reference ? { kind: "session" as const, agentId: reference.id, hostId: reference.hostId } : null),
     [reference],
@@ -2972,7 +2966,7 @@ function AgentRow({
     hasAgent: true,
     running: isAgentTurnActive(agent.status),
     hasActiveDescendants,
-    ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ownHost,
+    ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ctx.teamHost,
     hostId: reference.hostId,
   });
   const worktree = ctx.rowCheckout(node.key);
@@ -3217,9 +3211,7 @@ function ProjectRow({
   const urgent = hasPendingPermission ? "needs_input" : mostUrgent(workspaceUrgency, subagentsRunning ? "running" : null);
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeKey = ctx.view.active.workspace?.key ?? null;
-  const holdsActive = useWorkspaces({
-    where: (w) => !open && activeKey !== null && w.ref.key === activeKey && w.project?.key === reference.key,
-  }).length > 0;
+  const holdsActive = useSessionFacts((facts) => !open && activeKey !== null && facts.workspaces.get(activeKey)?.project === reference.key);
   const { p } = ctx;
   const createTeam = ctx.createTeam(reference.hostId, reference.id);
   if (!name) return null;

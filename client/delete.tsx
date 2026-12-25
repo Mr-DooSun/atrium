@@ -1,6 +1,6 @@
 // Delete a session, or remove a Paseo project (its workspaces and sessions are archived). Both
 // are asked first, say they can't be undone, and keep the dialog open with the reason on failure.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { Pressable } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation, type AgentRef, type ProjectRef } from "@getpaseo/plugin/client";
@@ -13,7 +13,7 @@ import { TITLE_LINE, type Palette } from "./look";
 import { PROJECT_ORDER_KEY } from "./project-order";
 import { refreshSidebarDirectory } from "./sidebar-directory";
 import { sidebarText } from "./sidebar-strings";
-import { useOwnHost } from "./own-host";
+import { OwnHostContext } from "./own-host";
 import { getReadyAtriumRoute } from "./team/host-routes";
 
 export interface DeleteState extends ArchiveState {
@@ -34,7 +34,7 @@ export function useDelete(
 ): DeleteState {
   const removeAgent = useRpc(deleteAgent);
   const removeProject = useRpc(deleteProject);
-  const ownHost = useOwnHost();
+  const ownHost = useContext(OwnHostContext);
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);

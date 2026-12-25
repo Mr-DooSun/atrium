@@ -5,6 +5,7 @@ import type { AgentRef, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client
 import type { ArchiveState, ArchiveTarget } from "../client/archive";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan } from "../shared/team/archive-rpc";
 import { createReact, loadClient, plain } from "./helpers/client-sandbox";
+import { sessionFactsModules } from "./helpers/session-facts";
 
 const hostId = "fixture-host";
 const agent: AgentRef = { kind: "agent", key: "leader", id: "leader", hostId };
@@ -80,12 +81,10 @@ function harness(options: HarnessOptions = {}) {
         return (done: boolean) => { hide.settled ??= done; };
       } },
       "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
-      "./own-host": { useOwnHost: () => options.ownHost === undefined ? hostId : options.ownHost },
+      ...sessionFactsModules(react, { ownHost: options.ownHost === undefined ? hostId : options.ownHost, agents: () => options.agents ?? [], workspaces: () => options.workspaces ?? [] }),
       "./team/host-routes": { getReadyTeamRoute: (id: string) => options.route && id === hostId ? route : null },
       "@getpaseo/plugin/client": {
         useTranslation: () => ({ t: (key: string) => key }),
-        useAgents: ({ where, groupBy }: { where: (a: NonNullable<HarnessOptions["agents"]>[number]) => boolean; groupBy?: unknown }) => groupBy ? [] : (options.agents ?? []).filter(where),
-        useWorkspaces: ({ where }: { where: (w: NonNullable<HarnessOptions["workspaces"]>[number]) => boolean }) => (options.workspaces ?? []).filter(where),
         useRpc: (definition: unknown) => rpc(definition, ""),
         usePaseo: () => ({
           agents: { ref: (ref: AgentRef) => ({ archive: async () => { calls.push(["agent archive", ref.id]); archived.add(ref.id); } }) },
