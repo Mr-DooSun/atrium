@@ -210,7 +210,7 @@ export function statusDots<T>(items: readonly T[], max = 5): { shown: T[]; more:
 // ── Motion: shared by the team map and the team list ────
 
 /** How many looping animations (pulse, flow, running ring) each screen may run at once. */
-export const MOTION_BUDGET = { map: 8, mapFlows: 4, directory: 6, transient: 4 } as const;
+export const MOTION_BUDGET = { map: 8, mapFlows: 4, mapAsks: 4, directory: 6, transient: 4 } as const;
 /** Motion timings in ms. */
 export const MOTION_MS = { spin: 900, pulse: 1600, flow: 1800, flowRest: 600, transition: 200, emphasis: 600, appear: 220 } as const;
 
@@ -318,18 +318,22 @@ export function motionChanges(previous: ReadonlyMap<string, string> | null, curr
   return { appear, flash };
 }
 
-/** The map's looping motion within its budget: flows on running edges first (at most `mapFlows`),
- * then pulses on running cards with what is left. Running role groups count as running edges. */
-export function mapMotion(nodes: readonly { id: string; running: boolean; depth: number; changedAt?: number; card: boolean }[],
-  options: { reduced: boolean; selected?: string | null; keep?: { flows: ReadonlySet<string>; pulses: ReadonlySet<string> } }): { flows: Set<string>; pulses: Set<string> } {
+/** The map's looping motion within its budget: rings around nodes waiting for the user's answer
+ * first (at most `mapAsks`), then flows on running edges (at most `mapFlows`), then pulses on
+ * running cards with what is left. Running role groups count as running edges. */
+export function mapMotion(nodes: readonly { id: string; running: boolean; depth: number; changedAt?: number; card: boolean; asking?: boolean }[],
+  options: { reduced: boolean; selected?: string | null; keep?: { asks?: ReadonlySet<string>; flows: ReadonlySet<string>; pulses: ReadonlySet<string> } }): { asks: Set<string>; flows: Set<string>; pulses: Set<string> } {
   const prefer = options.selected ? new Set([options.selected]) : undefined;
+  const asks = pickAnimated(nodes.filter(node => node.asking).map(({ id, depth }) => ({ id, depth, running: true })), {
+    budget: MOTION_BUDGET.mapAsks, keep: options.keep?.asks, prefer, reduced: options.reduced,
+  });
   const flows = pickAnimated(nodes.filter(node => node.depth > 0), {
-    budget: Math.min(MOTION_BUDGET.mapFlows, MOTION_BUDGET.map), keep: options.keep?.flows, prefer, reduced: options.reduced,
+    budget: Math.min(MOTION_BUDGET.mapFlows, MOTION_BUDGET.map - asks.size), keep: options.keep?.flows, prefer, reduced: options.reduced,
   });
   const pulses = pickAnimated(nodes.filter(node => node.card), {
-    budget: MOTION_BUDGET.map - flows.size, keep: options.keep?.pulses, prefer, reduced: options.reduced,
+    budget: MOTION_BUDGET.map - asks.size - flows.size, keep: options.keep?.pulses, prefer, reduced: options.reduced,
   });
-  return { flows, pulses };
+  return { asks, flows, pulses };
 }
 
 // ── Node graph: the team as map items ────────────────────────────────

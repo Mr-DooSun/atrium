@@ -717,3 +717,18 @@ test("General appears once per host when chats have different project references
   assert.equal(items.length, 2);
   assert.equal(items[0].region, items[1].region);
 });
+
+test("the map view separates the hosts' cards from the map with titles and a line; the list view has neither", () => {
+  const h = setup("en", [], [secondHost()]);
+  h.setRecords([{ ...fixture("alpha", "p1", "active"), leader: { id: "lead", workspaceId: null, agentId: "agent-lead", status: "running", ai, createdAt: now } }]);
+  h.search(" ");
+  const headers = () => findAll(h.screen.tree(), el => typeName(el) === "Text" && el.props.accessibilityRole === "header").map(el => el.props.children);
+  const dividers = () => h.elements("View").filter(el => el.props.testID === "directory-map-divider").length;
+  assert.ok(!headers().includes("directoryMapSection") && !headers().includes("directoryHostsSection"));
+  assert.equal(dividers(), 0);
+  h.elements("DirectoryViewToggle")[0]!.props.onChange("map");
+  assert.equal(h.elements("NodeGraph").length, 1);
+  assert.ok(headers().indexOf("directoryHostsSection") >= 0);
+  assert.equal(headers().at(-1), "directoryMapSection");
+  assert.equal(dividers(), 1);
+});

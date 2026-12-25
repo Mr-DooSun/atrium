@@ -62,7 +62,26 @@ test("mapMotion: at most four flows and eight loops in all; the selected session
   // Kept ones stay while they still run.
   const kept = mapMotion(nodes, { reduced: false, keep: { flows: new Set(["m1"]), pulses: new Set(["m2"]) } });
   assert.ok(kept.flows.has("m1") && kept.pulses.has("m2"));
-  assert.deepEqual(mapMotion(nodes, { reduced: true }), { flows: new Set(), pulses: new Set() });
+  assert.deepEqual(mapMotion(nodes, { reduced: true }), { asks: new Set(), flows: new Set(), pulses: new Set() });
+  // Nodes waiting for an answer come first, and the total stays the same.
+  const asking = nodes.map(node => ({ ...node, asking: ["m4", "m9"].includes(node.id) }));
+  const asked = mapMotion(asking, { reduced: false });
+  assert.deepEqual(asked.asks, new Set(["m4", "m9"]));
+  assert.equal(asked.asks.size + asked.flows.size + asked.pulses.size, MOTION_BUDGET.map);
+  assert.equal(mapMotion(nodes.map(node => ({ ...node, asking: true })), { reduced: false }).asks.size, MOTION_BUDGET.mapAsks);
+  assert.equal(mapMotion(asking, { reduced: true }).asks.size, 0);
+});
+
+test("a node waiting for an answer has an amber ring that breathes; with reduce motion it stands still", () => {
+  const team = record([member("a", "r0", "blocked"), member("b", "r1")]);
+  for (const allowed of [true, false]) {
+    const { mount, NodeGraph } = loadGraph(allowed);
+    const map = mount(NodeGraph, graphProps(team));
+    layoutTo(map.tree(), 1200);
+    const rings = findAll(map.tree(), el => el.props.testID === "team-node-asking");
+    assert.deepEqual(rings.map(el => el.props.style.borderColor), [p.warning]);
+    assert.deepEqual(findAll(map.tree(), el => typeName(el) === "LivePulse").map(el => el.props.animate), [allowed]);
+  }
 });
 
 /** react-native for the node graph: a window, a pan responder that keeps its config, no web. */

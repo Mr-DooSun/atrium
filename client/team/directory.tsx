@@ -517,7 +517,13 @@ function Directory(props: PluginScreenProps) {
       </View>
     </>;
   };
-  const map = filter !== "ended" && dirView === "map" && areaItems.length > 0 && <View testID="team-project-map">
+  /** The title of one part of the map view: the hosts' cards, then the map. */
+  const partTitle = (icon: string, label: string) => <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }}>
+    <Icon name={icon} size={compact ? 16 : 20} color={p.muted} />
+    <Text accessibilityRole="header" style={{ color: p.foreground, flexShrink: 1, ...(compact ? TYPE.heading : TYPE.title) }}>{label}</Text>
+  </View>;
+  const map = filter !== "ended" && dirView === "map" && areaItems.length > 0 && <View testID="team-project-map" style={{ gap: SPACE.lg }}>
+    {partTitle("Network", t("directoryMapSection"))}
     <NodeGraph<ProjectMapItem & { area: string }> items={areaItems} p={p} canvas isSelected={() => false} fallback={null}
       regions={{
         of: item => item.area,
@@ -544,6 +550,59 @@ function Directory(props: PluginScreenProps) {
         if (row && !busy) openRow(row);
       }} />
   </View>;
+  const hostSections = scoped.map(host => {
+    const hostRows = visible.filter(row => row.hostId === host.hostId);
+    const groups = projectGroups.filter(group => group.hostId === host.hostId);
+    const section = (content: ReactNode) => <View key={host.hostId} testID="directory-host-section"
+      style={grouped ? { borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, overflow: "hidden" } : undefined}>
+      {grouped && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, padding: SPACE.md,
+        backgroundColor: p.hover, borderBottomWidth: 1, borderBottomColor: p.guide }}>
+        <Icon name={host.status === "offline" ? "ServerOff" : "Server"} size={18} color={p.muted} />
+        <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.heading }}>{labelOf(host)}</Text>
+        {!!hostRows.length && <Text style={{ ...TYPE.control, color: p.muted }}>{hostRows.length}</Text>}
+      </View>}
+      <View style={{ gap: SPACE.lg, padding: grouped ? compact ? SPACE.sm : SPACE.lg : 0 }}>
+        {"release" in host && host.release && <Note p={p}>{t("hostReleaseBuild")}</Note>}
+        {host.managedBy && <Note p={p}>{t("hostManagedBy", { host: managerLabel(host.managedBy) })}</Note>}
+        {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
+        {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
+        {content}
+      </View>
+    </View>;
+    if (!hostRows.length) return section(<>
+      {host.status === "ready" && <Note p={p}>{t(query.trim() || waitingOnly && filter !== "ended" ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Note>}
+      {query.trim() && !visible.length && host === scoped[0] ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
+    </>);
+    if (filter === "ended" || dirView === "list") return section(groups.map(group =>
+      <View key={group.key} accessibilityRole="list" style={{ gap: SPACE.sm }}>
+        {grouped && <Text style={{ color: p.muted, ...TYPE.control }}>{group.name || t("directoryProjectUnavailable")}</Text>}
+        {group.rows.map(renderRow)}
+      </View>));
+    const teamGroups = groups.filter(group => group.rows.some(row => !row.session));
+    // Only chats, and nothing to say about the host: they are all on the map below.
+    if (!teamGroups.length && host.status === "ready" && !host.managedBy && !("release" in host && host.release)) return null;
+    return section(<>
+      {/* Keep the overview compact. Standalone conversations open directly from the map. */}
+      {teamGroups.map(group => (
+        <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p}>
+          {group.rows.filter(row => !row.session).map(row => {
+            const creation = row.team ? teamCreationStatus(row.team) : null;
+            const activity = row.activity ? TEAM_ACTIVITY[row.activity] : null;
+            const created = row.team?.status === "active";
+            const status = creation?.label ?? (created ? "statusCreated" : activity?.label ?? "statusDraft");
+            const activityLabel = created && row.activity !== "idle" && row.activity !== "reply" && activity ? t(activity.label) : undefined;
+            const tone = created ? p.success : activity ? p[activity.tone] : p.muted;
+            const own = group.items.filter(item => item.team.id === row.id && item.team.kind === (row.auto ? "auto" : "team"));
+            return <TeamDirectoryCard key={row.key} name={row.name} statusLabel={t(status)} tone={tone} icon={created ? "CircleCheck" : undefined}
+              activityLabel={activityLabel} waiting={row.waiting} members={own.filter(item => !item.waiting && !item.historical && !item.subagent).length}
+              providers={<ProviderStack counts={providerCounts(own)} p={p} />}
+              generating={creation?.activity === "generating"} animate={allowed} compact={compact} p={p}
+              disabled={!projectMapped(row) || busy} onPress={() => openRow(row)} />;
+          })}
+        </ProjectPanel>
+      ))}
+    </>);
+  });
   return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: map ? 1600 : 920, width: "100%", alignSelf: "center" }}>
     {subagentFeed}
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
@@ -568,59 +627,12 @@ function Directory(props: PluginScreenProps) {
     </View>
     {error && <Note p={p} error>{t("operationFailed")}</Note>}
     {!hosts.length && <Note p={p} error>{t("hostUnavailable")}</Note>}
-    {scoped.map(host => {
-      const hostRows = visible.filter(row => row.hostId === host.hostId);
-      const groups = projectGroups.filter(group => group.hostId === host.hostId);
-      const section = (content: ReactNode) => <View key={host.hostId} testID="directory-host-section"
-        style={grouped ? { borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, overflow: "hidden" } : undefined}>
-        {grouped && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, padding: SPACE.md,
-          backgroundColor: p.hover, borderBottomWidth: 1, borderBottomColor: p.guide }}>
-          <Icon name={host.status === "offline" ? "ServerOff" : "Server"} size={18} color={p.muted} />
-          <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0, color: p.foreground, ...TYPE.heading }}>{labelOf(host)}</Text>
-          {!!hostRows.length && <Text style={{ ...TYPE.control, color: p.muted }}>{hostRows.length}</Text>}
-        </View>}
-        <View style={{ gap: SPACE.lg, padding: grouped ? compact ? SPACE.sm : SPACE.lg : 0 }}>
-          {"release" in host && host.release && <Note p={p}>{t("hostReleaseBuild")}</Note>}
-          {host.managedBy && <Note p={p}>{t("hostManagedBy", { host: managerLabel(host.managedBy) })}</Note>}
-          {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
-          {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
-          {content}
-        </View>
-      </View>;
-      if (!hostRows.length) return section(<>
-        {host.status === "ready" && <Note p={p}>{t(query.trim() || waitingOnly && filter !== "ended" ? "noTeams" : filter === "ended" ? "directoryEmptyHistory" : "directoryEmptyCurrent")}</Note>}
-        {query.trim() && !visible.length && host === scoped[0] ? <Action p={p} compact quiet label={t("clearSearch")} onPress={() => setQuery("")} /> : null}
-      </>);
-      if (filter === "ended" || dirView === "list") return section(groups.map(group =>
-        <View key={group.key} accessibilityRole="list" style={{ gap: SPACE.sm }}>
-          {grouped && <Text style={{ color: p.muted, ...TYPE.control }}>{group.name || t("directoryProjectUnavailable")}</Text>}
-          {group.rows.map(renderRow)}
-        </View>));
-      const teamGroups = groups.filter(group => group.rows.some(row => !row.session));
-      // Only chats, and nothing to say about the host: they are all on the map below.
-      if (!teamGroups.length && host.status === "ready" && !host.managedBy && !("release" in host && host.release)) return null;
-      return section(<>
-        {/* Keep the overview compact. Standalone conversations open directly from the map. */}
-        {teamGroups.map(group => (
-          <ProjectPanel key={group.key} name={group.name || t("directoryProjectUnavailable")} color={group.color} p={p}>
-            {group.rows.filter(row => !row.session).map(row => {
-              const creation = row.team ? teamCreationStatus(row.team) : null;
-              const activity = row.activity ? TEAM_ACTIVITY[row.activity] : null;
-              const created = row.team?.status === "active";
-              const status = creation?.label ?? (created ? "statusCreated" : activity?.label ?? "statusDraft");
-              const activityLabel = created && row.activity !== "idle" && row.activity !== "reply" && activity ? t(activity.label) : undefined;
-              const tone = created ? p.success : activity ? p[activity.tone] : p.muted;
-              const own = group.items.filter(item => item.team.id === row.id && item.team.kind === (row.auto ? "auto" : "team"));
-              return <TeamDirectoryCard key={row.key} name={row.name} statusLabel={t(status)} tone={tone} icon={created ? "CircleCheck" : undefined}
-                activityLabel={activityLabel} waiting={row.waiting} members={own.filter(item => !item.waiting && !item.historical && !item.subagent).length}
-                providers={<ProviderStack counts={providerCounts(own)} p={p} />}
-                generating={creation?.activity === "generating"} animate={allowed} compact={compact} p={p}
-                disabled={!projectMapped(row) || busy} onPress={() => openRow(row)} />;
-            })}
-          </ProjectPanel>
-        ))}
-      </>);
-    })}
+    {hostSections.some(Boolean) && (map ? <>
+      {grouped && partTitle("Server", t("directoryHostsSection"))}
+      {hostSections}
+      {/* The map is a part of its own, not one more host. */}
+      <View testID="directory-map-divider" style={{ height: 1, marginVertical: SPACE.lg, backgroundColor: p.muted, opacity: 0.5 }} />
+    </> : hostSections)}
     {map}
     <Modal title={t("newTeam")} open={creating} onOpenChange={setCreating}>
       <Modal.Content>
