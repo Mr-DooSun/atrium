@@ -264,17 +264,34 @@ export function registerTeam(pluginServer: PluginServerContext) {
       return { status: done ? "completed" as const : "pending" as const, team: result.team };
     } catch (error) { return failure(error); }
   });
-  async function refreshKnownTeams(context: PluginHandlerContext, hostId: string) {
+  async function reconcileKnownTeams(context: PluginHandlerContext, hostId: string) {
     const { store, operations } = await teamOperationsFor(context, hostId);
-    const collection = await store.list();
-    for (const team of collection.teams) {
+    for (const team of (await store.list()).teams) {
       if (["active", "paused", "starting", "completion-pending", "closing"].includes(team.status) || (team.status === "draft" && team.planner)) {
         // List/reconnect reconciles observations and resumes previously authorized closure.
-        // It never creates a leader or admits queued work.
-        await operations.refreshTeam(team.id, false);
+        // It never creates a leader or admits queued work. One team's failure skips only that team.
+        await operations.refreshTeam(team.id, false).catch(() => {});
       }
     }
-    return store;
+  }
+  const reconciling = new Map<string, { again: PluginHandlerContext | null }>();
+  /** Check the unfinished teams against their sessions without making the caller wait: each check
+   * asks Paseo about every session and waits for that team's lock, which takes seconds on a busy
+   * host. Changes reach the client through the record stream. The sidebar and an open screen ask
+   * together, so there is one run per host, and requests during it share one more run after it. */
+  function reconcileInBackground(context: PluginHandlerContext, hostId: string) {
+    const running = reconciling.get(hostId);
+    if (running) { running.again = context; return; }
+    const run: { again: PluginHandlerContext | null } = { again: context };
+    reconciling.set(hostId, run);
+    void (async () => {
+      while (run.again) {
+        const next = run.again;
+        run.again = null;
+        await reconcileKnownTeams(next, hostId).catch(() => {});
+      }
+      reconciling.delete(hostId);
+    })();
   }
   server.handle(startTeamPlanner, ({ hostId, id, expectedRevision }, context) =>
     perform(hostId, context, operations => operations.startPlanner(id, expectedRevision)));
@@ -336,8 +353,11 @@ export function registerTeam(pluginServer: PluginServerContext) {
     } catch (error) { return failure(error); }
   });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
-    try { return { status: "ready", collection: await (await refreshKnownTeams(context, hostId)).list() }; }
-    catch (error) { return failure(error); }
+    try {
+      const collection = await (await teamStoreFor(context, hostId)).list();
+      reconcileInBackground(context, hostId);
+      return { status: "ready", collection };
+    } catch (error) { return failure(error); }
   });
   server.handle(getTeam, async ({ hostId, id }, context): Promise<TeamGetResult> => {
     try {
@@ -388,10 +408,12 @@ export function registerTeam(pluginServer: PluginServerContext) {
     // Return synchronously: Paseo keeps the subscription open until its signal aborts.
     void (async () => {
       try {
-        const store = await refreshKnownTeams(context, hostId);
+        const store = await teamStoreFor(context, hostId);
         await store.subscribe(collection => {
           if (!signal.aborted) void push({ status: "ready", collection }).catch(() => {});
         }, signal);
+        // After subscribing, so every change the check makes is sent.
+        if (!signal.aborted) reconcileInBackground(context, hostId);
       } catch (error) {
         if (!signal.aborted) void push(failure(error)).catch(() => {});
       }
@@ -462,5 +484,6 @@ export function registerTeam(pluginServer: PluginServerContext) {
     removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;
     remoteContexts.clear();
+    for (const run of reconciling.values()) run.again = null;
   };
 }

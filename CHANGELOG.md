@@ -13,6 +13,11 @@ features or behavior changes go in a minor release (0.2.0).
 - The Agent Teams map is one canvas for every host shown. With several hosts, each host is a box around its projects' areas, with its name and counts. Each host had a canvas of its own.
 - On that map a team's members stand in one column under each other, and teams, projects and hosts stand side by side where there is room, in the arrangement that shows the map largest. The page is wider in the map view and the canvas taller. It still opens showing the whole map; zoom in to read it. The running subagents of an AI app (Claude Code, Codex) show there as nodes under their session, with what they are working on: a round outline with a bot, apart from the square cards of sessions. They were only a count beside the node.
 
+### Fixed
+
+- The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
+- In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
+
 ## [0.49.0] - 2026-12-25
 
 ### Changed

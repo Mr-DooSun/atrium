@@ -113,7 +113,7 @@ test("registered team handlers enforce exact daemon, project, and workspace befo
   }
 });
 
-test("initial list and reconnected subscription reconcile existing sessions without creating a replacement", async () => {
+test("list and subscription answer at once and reconcile existing sessions behind, without creating a replacement", async () => {
   const home = await mkdtemp(join(tmpdir(), "atrium-team-reconnect-"));
   const previous = process.env.PASEO_HOME;
   process.env.PASEO_HOME = home;
@@ -123,6 +123,7 @@ test("initial list and reconnected subscription reconcile existing sessions with
     const dispose = registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set(contract.name, handler); }, addHook() { return () => {}; } } as never);
     let missing = true;
     let reads = 0;
+    let hold: Promise<void> | null = null;
     let launchCalls = 0;
     const reservationId = "lead-1";
     const agentId = plannedAgentId(input.hostId, input.id, reservationId);
@@ -138,7 +139,7 @@ test("initial list and reconnected subscription reconcile existing sessions with
       hosts: { list: async () => ({ self: { serverId: input.hostId } }) },
       projects: { list: async () => ({ projects: [{ projectId: input.projectId }] }) },
       agents: {
-        ref: (id: string) => ({ refresh: async () => { reads++; assert.equal(id, agentId); return missing ? null : { agent, project: null }; } }),
+        ref: (id: string) => ({ refresh: async () => { reads++; assert.equal(id, agentId); await hold; return missing ? null : { agent, project: null }; } }),
         create: async () => { launchCalls++; throw new Error("unexpected launch"); },
       },
       workspaces: { ref: (id: string) => ({
@@ -153,22 +154,41 @@ test("initial list and reconnected subscription reconcile existing sessions with
       status: "creating", createdAt: team.createdAt, ai,
     } }));
     await store.mutate(input.id, null, team => ({ ...team, status: "active", leader: { ...team.leader!, agentId, status: "running" } }));
-    const listed = listTeams.output.parse(await handlers.get(listTeams.name)!({ hostId: input.hostId } as never, context as never));
-    assert.ok(listed.status === "ready");
-    assert.equal(listed.collection.teams[0].leader?.status, "missing");
+    const status = async () => (await store.get(input.id))?.leader?.status;
+    const until = async (check: () => Promise<boolean>, what: string) => {
+      for (let i = 0; i < 400; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 5)); }
+      assert.fail("timed out: " + what);
+    };
+    const list = async () => {
+      const listed = listTeams.output.parse(await handlers.get(listTeams.name)!({ hostId: input.hostId } as never, context as never));
+      assert.ok(listed.status === "ready");
+      return listed.collection.teams[0].leader?.status;
+    };
+    // The session never answers yet, and every list still returns the saved record.
+    let release!: () => void;
+    hold = new Promise(resolve => { release = resolve; });
+    assert.equal(await list(), "running");
+    await until(async () => reads === 1, "the check starts");
+    assert.equal(await list(), "running");
+    assert.equal(await list(), "running");
     assert.equal(reads, 1);
-    assert.equal(launchCalls, 0);
+    release();
+    await until(async () => reads === 2, "requests during a check share one more");
+    await until(async () => await status() === "missing", "the check is saved");
+    hold = null;
     missing = false;
     const controller = new AbortController();
-    const first = new Promise<unknown>(resolve => {
-      handlers.get(teamSnapshots.name)!({ hostId: input.hostId } as never, {
-        ...context, signal: controller.signal, push: async (event: unknown) => resolve(event),
-      } as never);
-    });
-    const snapshot = teamSnapshots.event.parse(await first);
-    assert.ok(snapshot.status === "ready");
-    assert.equal(snapshot.collection.teams[0].leader?.status, "idle");
-    assert.equal(reads, 2);
+    const seen: (string | undefined)[] = [];
+    handlers.get(teamSnapshots.name)!({ hostId: input.hostId } as never, {
+      ...context, signal: controller.signal, push: async (event: unknown) => {
+        const snapshot = teamSnapshots.event.parse(event);
+        assert.ok(snapshot.status === "ready");
+        seen.push(snapshot.collection.teams[0].leader?.status);
+      },
+    } as never);
+    await until(async () => seen.at(-1) === "idle", "the stream reports the change");
+    assert.deepEqual(seen, ["missing", "idle"]);
+    assert.equal(reads, 3);
     assert.equal(launchCalls, 0);
     controller.abort();
     dispose();
