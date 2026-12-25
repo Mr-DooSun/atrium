@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useProjects, useWorkspaces, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { teamMemberFailures, teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
 import { CHAT_DIR_NAME, isChatFolder } from "../../shared/chat/folder";
 import { chatText } from "../chat-strings";
+import { useHoldScreen, useScreenScroll, useScreenState } from "../screen-stack";
 import { teamSessions } from "./management-logic";
 import { autoWorkKey, type AutoAgent } from "./auto-team-logic";
 import { sidebarText } from "../sidebar-strings";
@@ -87,7 +88,7 @@ function Directory(props: PluginScreenProps) {
   };
   const [picker, setPicker] = useState<"filter" | "create" | null>(null);
   const [hostQuery, setHostQuery] = useState("");
-  const [selection, select] = useState(props.params.initialHostId || null);
+  const [selection, select] = useScreenState("host", props.params.initialHostId || null);
   const selected = hosts.find(host => host.hostId === selection && host.status !== "offline");
   // Forget a lost selection even when the host later reconnects. Never write to the sidebar here.
   useEffect(() => { if (selection && !selected) select(null); }, [selection, selected]);
@@ -119,22 +120,25 @@ function Directory(props: PluginScreenProps) {
   const [creating, setCreating] = useState(false);
   const [projectQuery, setProjectQuery] = useState("");
   const visibleProjects = targetProjects.filter(option => distinctName(option).toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
-  const [filter, setFilter] = useState<Filter>("all");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useScreenState<Filter>("filter", "all");
+  const [query, setQuery] = useScreenState("query", "");
   const [searchFocused, setSearchFocused] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [inspection, setInspection] = useState<{ route: TeamRoute; hostId: string; id: string; revision: number; states: Record<string, InspectionRow> } | null>(null);
+  const [inspection, setInspection] = useScreenState<{ route: TeamRoute; hostId: string; id: string; revision: number; states: Record<string, InspectionRow> } | null>("inspection", null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [error, setError] = useState(false);
-  const [routeError, setRouteError] = useState(false);
+  const [error, setError] = useScreenState("error", false);
+  const [routeError, setRouteError] = useScreenState("route-error", false);
   const locked = busy || !ready.length;
-  const [autoId, setAutoId] = useState<string | null>(null);
+  const [autoId, setAutoId] = useScreenState<string | null>("auto-team", null);
   // Temporary folders are read only while the ended teams are on screen.
   const temp = useTempFolders(filter !== "ended" ? [] : ready.flatMap(({ hostId, records }) => {
     const teamIds = records.filter(team => team.hostId === hostId && teamListCategory(team) === "ended").map(team => team.id);
     return teamIds.length ? [{ hostId, teamIds }] : [];
   }), getTeamRoute);
+  useHoldScreen(busy || creating || picker !== null || confirmation !== null || temp.active);
+  const scrollRef = useRef<NativeScrollView>(null);
+  const scroll = useScreenScroll("scroll", y => scrollRef.current?.scrollTo({ y, animated: false }));
   // Core chats remain accessible even when this installation cannot verify the host's Atrium RPCs.
   const online = new Set(scoped.filter(host => host.status !== "offline").map(host => host.hostId));
   // This screen's own feed of the own host's subagents: on a phone the sidebar that holds one is not
@@ -192,11 +196,11 @@ function Directory(props: PluginScreenProps) {
   const matching = rows.filter(row => [row.name, row.project].some(value => value.toLocaleLowerCase().includes(needle)));
   const inCategory = (row: typeof rows[number], category: Filter) => row.ended === (category === "ended");
   // The same blocked sessions and plans awaiting approval as the sidebar item.
-  const [waitingOnly, setWaitingOnly] = useState(false);
+  const [waitingOnly, setWaitingOnly] = useScreenState("waiting-only", false);
   const visible = matching.filter(row => inCategory(row, filter) && (filter === "ended" || !waitingOnly || row.waiting > 0));
   const totals = directoryTotals(matching.filter(row => inCategory(row, "all")));
   const viewSettings = useSettings(teamDirectorySettings);
-  const [chosenView, setChosenView] = useState<DirectoryView | null>(null);
+  const [chosenView, setChosenView] = useScreenState<DirectoryView | null>("view", null);
   const dirView: DirectoryView = chosenView ?? (viewSettings.status === "ready" ? viewSettings.values.view : "map");
   const chooseView = (next: DirectoryView) => {
     setChosenView(next);
@@ -622,7 +626,7 @@ function Directory(props: PluginScreenProps) {
       ))}
     </>);
   });
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: map ? 1600 : 920, width: "100%", alignSelf: "center" }}>
+  return <ScrollView ref={scrollRef} {...scroll} scrollEventThrottle={64} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: map ? 1600 : 920, width: "100%", alignSelf: "center" }}>
     {subagentFeed}
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
