@@ -85,6 +85,7 @@ import {
   type BlockLayout,
 } from "../shared/project-order";
 import { keepSame } from "./keep-same";
+import { useKeptState } from "./kept-state";
 import { anyActive, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
 import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
@@ -329,15 +330,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isGeneralWorkspace(w, chatDir), [chatDir, directory]);
   const workspaceHosts = useWorkspaces({ where: projectWorkspace, groupBy: w => w.hostId });
   const history = useWorktreeHistory(workspaceHosts.map(group => group.key));
-  const [terminals, setTerminals] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const [terminals, changeTerminals] = useKeptState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const onTerminals = useCallback((hostId: string, ids: ReadonlySet<string> | null) => {
-    setTerminals(current => {
+    changeTerminals(current => {
       const next = new Map(current);
       if (ids) next.set(hostId, ids);
       else next.delete(hostId);
       return keepSame<ReadonlyMap<string, ReadonlySet<string>>>(current, next);
     });
-  }, []);
+  }, [changeTerminals]);
   // Archiving a session leaves its workspace active, still named after that session: Paseo
   // archives only the session (from another client, or a team close). Worktrees and local
   // checkouts alike would stay in the tree as empty rows, so both move to Completed once every

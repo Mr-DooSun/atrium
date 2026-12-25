@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSubscription, type PluginClientContext, type PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { keepSame } from "../keep-same";
+import { useKeptState } from "../kept-state";
 import type { TeamPlanning } from "../../shared/team/planning";
 import { teamPlanningSnapshots, type TeamPlanningEvent } from "../../shared/team/planning-rpc";
 import type { TeamRecord } from "../../shared/team/model";
@@ -33,12 +34,12 @@ const teamsOf = (event: Extract<TeamPlanningEvent, { status: "ready" }>) => new 
 /** The feed of the host this surface runs on. It never affects how the team list itself loads. */
 export function usePlanningFeed(hostId: string): PlanningFeed {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<{ hostId: string; attempt: number; failed: boolean; teams: PlanningFeed["teams"] } | null>(null);
+  const [state, changeState] = useKeptState<{ hostId: string; attempt: number; failed: boolean; teams: PlanningFeed["teams"] } | null>(() => null);
   const receive = useCallback((event: TeamPlanningEvent) => {
-    setState(previous => keepSame(previous, event.status === "ready" && event.hostId === hostId
+    changeState(previous => keepSame(previous, event.status === "ready" && event.hostId === hostId
       ? { hostId, attempt, failed: false, teams: teamsOf(event) }
       : { hostId, attempt, failed: true, teams: previous?.hostId === hostId ? previous.teams : NONE }));
-  }, [hostId, attempt]);
+  }, [hostId, attempt, changeState]);
   const stream = useSubscription(teamPlanningSnapshots, { hostId, reconnect: attempt }, receive);
   const known = state?.hostId === hostId ? state : null;
   const unsupported = stream.status === "error" && isPlanningUnsupported(stream.error);
