@@ -23,7 +23,7 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
+import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -121,7 +121,9 @@ import { SubagentRows } from "./subagent-rows";
 import { belowLabel, belowParts, belowSummary, branchText, type BelowSummary, type BranchBelow } from "./below-summary";
 import {
   soloActivityByParent,
+  backgroundCount,
   soloActivityGroups,
+  soloRunning,
   type SoloNode,
   countSubagentsUnder,
   descendantAgents,
@@ -1079,7 +1081,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     ref => !!teamViews.byAgent(ref.hostId, ref.id),
   ), [agentOrder, activityGroups, subagentOf, teamViews]);
   const subagentRunning = useCallback((agentKey: string) =>
-    solo.has(agentKey) || hasRunningSubagents(subagentsOf(agentKey)), [solo, subagentsOf]);
+    soloRunning(solo.get(agentKey)) || hasRunningSubagents(subagentsOf(agentKey)), [solo, subagentsOf]);
   const chatSubagents = useCallback((agent: AgentRef) => subagentOf(agent), [subagentOf]);
 
   // Kept across reloads (web, Electron), like the project and session order.
@@ -2708,6 +2710,7 @@ function WorkspaceRow({
     title: a.title,
     activeTurn: isAgentTurnActive(a.status),
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
+    background: backgroundCount(a),
     teamHint: hasTeamOwnershipHint(a),
   }));
   // A workspace drawn as one row with its only agent and no name of its own reads as that agent.
@@ -2768,11 +2771,11 @@ function WorkspaceRow({
   // Only finished work: nothing in this row or below it is running.
   // Another host's empty worktree is checked on that host when archived (useArchive): only a clean,
   // pushed checkout goes without its own Atrium.
-  const canArchive = !!target && (node.sharedWorkspace || workspaceBucket(ws.indicator) !== "running") && !root?.activeTurn && !hasActiveDescendants;
+  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.activeTurn && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
-    running: (!node.sharedWorkspace && workspaceBucket(ws.indicator) === "running") || !!root?.activeTurn,
+    running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.activeTurn,
     hasActiveDescendants,
     ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
     hostId: rootAgent?.hostId,
@@ -2861,7 +2864,7 @@ function WorkspaceRow({
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {label}
               </Text>
-              <StatusMark bucket={bucket} p={p} />
+              <SessionMarks bucket={bucket} background={root?.background ?? 0} finished={root?.bucket === "attention"} onAgents={!!root && below !== "waiting"} p={p} />
               {/* After the dot, so it lines up with the "···" of rows that have a meta line. */}
               {bare ? actions : null}
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
@@ -2918,6 +2921,7 @@ function AgentRow({
     status: a.status,
     requiresAttention: a.requiresAttention,
     attentionReason: a.attentionReason,
+    backgroundWork: a.backgroundWork,
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -3053,7 +3057,7 @@ function AgentRow({
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {title}
               </Text>
-              <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
+              <SessionMarks bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} background={backgroundCount(agent)} p={p} />
               {/* After the dot, so it lines up with the "···" of rows that have a meta line. */}
               {bare ? actions : null}
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
