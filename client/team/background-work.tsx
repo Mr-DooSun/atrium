@@ -326,6 +326,34 @@ const hasBackgroundWork = (team: TeamRecord, sessions: ReturnType<typeof liveSes
 
 const agentWorkspaceKey = (agentId: string, workspaceId: string) => JSON.stringify([agentId, workspaceId]);
 
+type PaseoClient = ReturnType<typeof getPaseoClient>;
+type CountList = { client: PaseoClient | null; failed: boolean; stop(): void };
+
+function clientOf(key: string): PaseoClient | null {
+  try { return getPaseoClient((JSON.parse(key) as [string, string])[0]); }
+  catch { return null; } // The host is disconnected.
+}
+
+/** One session's background list. A function of its own, not a loop body: the phone runs a loop's
+ * `const`s as one variable, so these callbacks must not close over the loop's binding. */
+function openCountList(key: string, report: (key: string, count?: number) => void): CountList {
+  const [, agentId] = JSON.parse(key) as [string, string];
+  let active = true;
+  let unsubscribe: (() => void) | undefined;
+  const list: CountList = { client: clientOf(key), failed: false, stop() { active = false; unsubscribe?.(); } };
+  const answer = (count?: number) => {
+    if (!active) return;
+    list.failed = count === undefined;
+    report(key, count);
+  };
+  if (!list.client) answer();
+  else try {
+    unsubscribe = list.client.agents.ref(agentId).backgroundWork.subscribe(items => answer(shownBackgroundCount(items)),
+      { onError: () => answer() });
+  } catch { answer(); }
+  return list;
+}
+
 /** Background processes can intentionally outlive an idle turn. */
 /** Shells and monitors per session (keyed by `autoWorkKey`), from the same background list the
  * screens show. Only sessions whose snapshot already counts background work are asked, so most
@@ -334,32 +362,33 @@ export function useShownBackgroundCounts(sessions: readonly Pick<AutoAgent, "hos
   const keys = [...new Set(sessions.map(autoWorkKey))].sort();
   const joined = JSON.stringify(keys);
   const [counts, setCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [lists] = useState(() => new Map<string, CountList>());
   useEffect(() => {
-    const wanted = JSON.parse(joined) as string[];
-    // Keep the last answer of a session still asked while its list reconnects; drop the others.
-    setCounts(previous => [...previous.keys()].every(key => wanted.includes(key))
-      ? previous : new Map([...previous].filter(([key]) => wanted.includes(key))));
-    const stops = wanted.map(key => {
-      const [hostId, agentId] = JSON.parse(key) as [string, string];
-      let active = true;
-      const set = (count?: number) => {
-        if (!active) return;
-        setCounts(previous => {
-          if (previous.get(key) === count) return previous;
-          const next = new Map(previous);
-          if (count === undefined) next.delete(key); else next.set(key, count);
-          return next;
-        });
-      };
-      let unsubscribe: (() => void) | undefined;
-      try {
-        unsubscribe = getPaseoClient(hostId).agents.ref(agentId).backgroundWork.subscribe(items => set(shownBackgroundCount(items)),
-          { onError: () => set(undefined) });
-      } catch { set(undefined); }
-      return () => { active = false; unsubscribe?.(); };
+    const wanted = new Set(JSON.parse(joined) as string[]);
+    const report = (key: string, count?: number) => setCounts(previous => {
+      if (previous.get(key) === count) return previous;
+      const next = new Map(previous);
+      if (count === undefined) next.delete(key); else next.set(key, count);
+      return next;
     });
-    return () => { for (const stop of stops) stop(); };
-  }, [joined]);
+    // Keep the last answer of a session still asked; drop the others.
+    setCounts(previous => [...previous.keys()].every(key => wanted.has(key))
+      ? previous : new Map([...previous].filter(([key]) => wanted.has(key))));
+    // A session that comes or goes opens or closes only its own list.
+    for (const [key, list] of lists) if (!wanted.has(key)) { list.stop(); lists.delete(key); }
+    for (const key of wanted) {
+      const list = lists.get(key);
+      // An open list follows its host's reconnects by itself. Open it again if it failed, or if
+      // its host has a new client (null: disconnected now, so there is nothing newer to use).
+      if (list && !list.failed && [null, list.client].includes(clientOf(key))) continue;
+      list?.stop();
+      lists.set(key, openCountList(key, report));
+    }
+  }, [joined, lists]);
+  useEffect(() => () => {
+    for (const list of lists.values()) list.stop();
+    lists.clear();
+  }, [lists]);
   return counts;
 }
 
