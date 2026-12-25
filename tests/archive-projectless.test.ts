@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readCliSessions } from "../server/cli-sessions";
 import { registerTeam, teamStoreFor } from "../server/team/index";
 import { clearOwnHostId } from "../server/core/host-id";
 import { plannedAgentId } from "../server/team/sessions";
@@ -49,6 +50,8 @@ registerTeam({ handle(contract: { name: string }, handler: never) { handlers.set
 const target = (id: string, host = hostId) => ({ hostId: host, kind: "agent" as const, id });
 const call = (name: string, input: unknown) => handlers.get(name)!(input as never, context as never);
 const preview = async (id: string) => {
+  // A preview may describe from the last list read (archive-preview-sessions.test.ts); keep it current.
+  await readCliSessions().catch(() => {});
   const result = previewTeamArchive.output.parse(await call(previewTeamArchive.name, target(id)));
   assert.ok(result.status === "ready");
   return result.plan;

@@ -34,6 +34,7 @@ import { PopupMenu, usePopup } from "./popup-menu";
 import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
+import { isArchiving, useArchiving } from "./archiving-store";
 import { ArchiveModal, useArchive, useOpenIfShowing, NO_EMPTIED, type ArchiveTarget } from "./archive";
 import { DeleteSessionModal, useDelete } from "./delete";
 import { canDeleteSession, chatFamily } from "./delete-logic";
@@ -181,7 +182,9 @@ export function ChatSection({
   const defaultHost = selectedHostId ?? ownHost;
   const visibleHosts = hosts.filter((host) => selectedHostId === null || host.serverId === selectedHostId);
   const visibleHostIds = new Set(visibleHosts.map((host) => host.serverId));
-  const filteredChats = chats.filter((chat) => visibleHostIds.has(chat.hostId));
+  // Chats the user just archived go at once; the host takes seconds to finish (archiving-store).
+  const archiving = useArchiving();
+  const filteredChats = chats.filter((chat) => visibleHostIds.has(chat.hostId) && !isArchiving(archiving, chat.hostId, chat.id));
   const count = filteredChats.length;
   // Subagents run while their chat sits idle, so they count on their own, as in the tree.
   const folded = mostUrgent(
@@ -629,6 +632,11 @@ function ChatRow({
     ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,
   });
+  const archiveModal = target ? (
+    <ArchiveModal state={archive} title={agent.label} target={target} descendants={0} danger={false} p={p} />
+  ) : null;
+  // Confirmed while still being checked: out of sight, but mounted to ask again if need be.
+  if (archive.queued) return archiveModal;
   return (
     <>
       {/* Long press (compact layouts have no hover) offers the same actions as the hover buttons. */}
@@ -641,9 +649,7 @@ function ChatRow({
         onDelete={canDelete ? del.begin : undefined}
         p={p}
       />
-      {target ? (
-        <ArchiveModal state={archive} title={agent.label} target={target} descendants={0} danger={false} p={p} />
-      ) : null}
+      {archiveModal}
       <DeleteSessionModal
         title={agent.label}
         agent={reference}

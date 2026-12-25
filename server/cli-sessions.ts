@@ -63,14 +63,31 @@ export async function readSession(paseo: Paseo, id: string): Promise<SdkAgent | 
     : agent;
 }
 
+/** The CLI's last list, by daemon home: starting the CLI and reading every session takes seconds. */
+const lastSessions = new Map<string, readonly CliSession[]>();
+
+/** Every session the CLI lists, read now and remembered for `rememberedCliSessions`. */
+export async function readCliSessions(): Promise<readonly CliSession[]> {
+  const home = paseoHomeArgs().join("\u0000");
+  const rows = await paseoCli(cliSessionsSchema, "ls", "--all", "--global");
+  lastSessions.set(home, rows);
+  return rows;
+}
+
+/** The last list read, or null. Good enough to describe an archive, never to run one. */
+export function rememberedCliSessions(): readonly CliSession[] | null {
+  return lastSessions.get(paseoHomeArgs().join("\u0000")) ?? null;
+}
+
 /**
  * The SDK's sessions plus those only the CLI lists. The added ones carry their place (labels,
  * workspace, archived or not) but stay unverified, and so busy, until `verifySessions` reads them.
  * Throws when the CLI list is unavailable: the caller decides whether it can go on without.
+ * `sessions` is a CLI list the caller already has.
  */
-export async function withCliSessions(paseo: Paseo, listed: readonly SdkAgent[]): Promise<SdkAgent[]> {
+export async function withCliSessions(paseo: Paseo, listed: readonly SdkAgent[], sessions?: readonly CliSession[]): Promise<SdkAgent[]> {
   const known = new Set(listed.map((agent) => agent.id));
-  const rows = (await paseoCli(cliSessionsSchema, "ls", "--all", "--global")).filter((row) => !known.has(row.id));
+  const rows = (sessions ?? await readCliSessions()).filter((row) => !known.has(row.id));
   if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error("Paseo repeated a session.");
   const added = await Promise.all(rows.map(async (row) => {
     if (row.labels && row.workspaceId) return unverified(row);

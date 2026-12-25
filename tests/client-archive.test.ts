@@ -47,11 +47,11 @@ async function archive(target: ArchiveTarget, failure?: "agent" | "workspace", w
   return { calls, state, refreshed };
 }
 
-test("archiving a chat workspace opens the project’s new-workspace composer after both archive operations", async () => {
+test("archiving a chat workspace opens the project’s new-workspace composer as the row leaves, then archives both", async () => {
   const { calls, state, refreshed } = await archive(workspaceTarget);
   await state.tree().confirm();
   assert.deepEqual(refreshed, ["host"]);
-  assert.deepEqual(calls, ["archive agent", "archive workspace", ["new workspace", project]]);
+  assert.deepEqual(calls, [["new workspace", project], "archive agent", "archive workspace"]);
   assert.equal(state.tree().confirming, false);
 });
 
@@ -59,21 +59,21 @@ test("a workspace archive failure still opens a fresh composer if the agent was 
   const { calls, state, refreshed } = await archive(workspaceTarget, "workspace");
   await state.tree().confirm();
   assert.deepEqual(refreshed, ["host"]);
-  assert.deepEqual(calls, ["archive agent", "archive workspace", "workspace archive failed", ["new workspace", project]]);
+  assert.deepEqual(calls, [["new workspace", project], "archive agent", "archive workspace", "workspace archive failed"]);
 });
 
 test("a chat with no project archives only its session and leaves through the caller's own way out", async () => {
   const { calls, state } = await archive({ kind: "agent", ref: agent, emptied }, undefined, null);
   await state.tree().confirm();
-  assert.deepEqual(calls, ["archive agent", "leave"]);
+  assert.deepEqual(calls, ["leave", "archive agent"]);
   const failed = await archive({ kind: "agent", ref: agent, emptied }, "agent", null);
   await failed.state.tree().confirm();
-  assert.deepEqual(failed.calls, ["archive agent", "agent archive failed"]);
+  assert.deepEqual(failed.calls, ["leave", "archive agent", "agent archive failed"]);
 });
 
-test("a failed chat archive leaves the current screen in place", async () => {
+test("a failed chat archive reports the failure; the pane had moved on when the row left", async () => {
   const { calls, state, refreshed } = await archive({ kind: "agent", ref: agent, emptied }, "agent");
   await state.tree().confirm();
   assert.deepEqual(refreshed, ["host"]);
-  assert.deepEqual(calls, ["archive agent", "agent archive failed"]);
+  assert.deepEqual(calls, [["new workspace", project], "archive agent", "agent archive failed"]);
 });

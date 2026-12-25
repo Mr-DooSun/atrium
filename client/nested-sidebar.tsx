@@ -547,8 +547,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     // Rows the user just archived go at once; the host takes seconds to finish (archiving-store).
     const leaving = (node: TreeNode) => {
       if (!archiving.size) return false;
-      const agent = agentRefs.get(node.kind === "agent" ? node.key : node.agentKey ?? "");
-      return !!agent && isArchiving(archiving, agent.hostId, agent.id);
+      const ref = node.kind === "agent" ? agentRefs.get(node.key)
+        : node.agentKey ? agentRefs.get(node.agentKey) : workspaceRefs.get(node.key);
+      return !!ref && isArchiving(archiving, ref.hostId, ref.id);
     };
     return (node: TreeNode) => leaving(node) || hidden(node, agentRefs, workspaceRefs);
   }, [teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs, archiving]);
@@ -2812,6 +2813,8 @@ function WorkspaceRow({
   ];
   // Nothing to say under the title: the actions join the title line instead of a line of their own.
   const bare = !(mergedLeader && membership) && !meta.some(Boolean);
+  // Confirmed while still being checked: out of sight, but mounted to ask again if need be.
+  if (archive.queued) return modal;
   return (
     <>
     {modal}
@@ -3001,6 +3004,8 @@ function AgentRow({
       p={p}
     />
   ) : null;
+  // Confirmed while still being checked: out of sight, but mounted to ask again if need be.
+  if (archive.queued) return modal;
   return (
     <>
     {modal}

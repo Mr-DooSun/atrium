@@ -37,6 +37,7 @@ interface HarnessOptions {
 function harness(options: HarnessOptions = {}) {
   const { react, mount } = createReact();
   const calls: unknown[][] = [];
+  const hides: { ids: string[]; settled: boolean | null }[] = [];
   const refreshed: string[] = [];
   const archived = new Set<string>();
   const archivedWorkspaces = new Set<string>(options.swept ?? []);
@@ -73,6 +74,11 @@ function harness(options: HarnessOptions = {}) {
     modules: {
       "../shared/team/archive-rpc": { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint },
       "./team/remote-archive": remote,
+      "./archiving-store": { ARCHIVED_HIDE_MS: 1, ORDINARY_HIDE_MS: 1, hideArchiving: (_host: string, ids: string[]) => {
+        const hide: (typeof hides)[number] = { ids: [...ids], settled: null };
+        hides.push(hide);
+        return (done: boolean) => { hide.settled ??= done; };
+      } },
       "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
       "./own-host": { useOwnHost: () => options.ownHost === undefined ? hostId : options.ownHost },
       "./team/host-routes": { getReadyTeamRoute: (id: string) => options.route && id === hostId ? route : null },
@@ -90,7 +96,7 @@ function harness(options: HarnessOptions = {}) {
     },
   });
   const state = mount((current: ArchiveTarget) => useArchive(current, project, ref => calls.push(["open", ref.id])), options.target ?? target);
-  return { calls, state, refreshed, begin: async () => { await state.tree().begin(); }, confirm: async () => { await state.tree().confirm(); } };
+  return { calls, hides, state, refreshed, begin: async () => { await state.tree().begin(); }, confirm: async () => { await state.tree().confirm(); } };
 }
 const operations = (calls: unknown[][]) => calls.filter(call => ["agent archive", "workspace archive", "success", "open"].includes(String(call[0])));
 
@@ -99,11 +105,12 @@ test("ordinary workspace archive executes the approved preview before existing w
   await h.begin();
   assert.equal(h.state.tree().confirmHidden, false);
   await h.confirm();
+  assert.deepEqual(h.calls[2], ["execute", { hostId, kind: "workspace", id: workspace.id, plan: ordinary }]);
   assert.deepEqual(h.calls.slice(0, 2), [
     ["preview", { hostId, kind: "workspace", id: workspace.id }],
-    ["execute", { hostId, kind: "workspace", id: workspace.id, plan: ordinary }],
+    ["open", project.id],
   ]);
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"]]);
 });
 
 test("team close archives through lifecycle only, including a detached member; dirty and emptied worktrees are retained", async () => {
@@ -111,8 +118,8 @@ test("team close archives through lifecycle only, including a detached member; d
   await h.begin();
   assert.deepEqual(plain(h.state.tree().plan), close);
   await h.confirm();
-  assert.deepEqual(h.calls.slice(0, 2), [["preview", { hostId, kind: "workspace", id: workspace.id }], ["execute", { hostId, kind: "workspace", id: workspace.id, plan: close }]]);
-  assert.deepEqual(operations(h.calls), [["success", "archiveTeamDone"], ["open", project.id]]);
+  assert.deepEqual([h.calls[0], h.calls[2]], [["preview", { hostId, kind: "workspace", id: workspace.id }], ["execute", { hostId, kind: "workspace", id: workspace.id, plan: close }]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["success", "archiveTeamDone"]]);
   assert.equal(h.state.tree().confirming, false);
 });
 
@@ -120,7 +127,7 @@ test("archiving one member requires its actual terminal state, without closing t
   const h = harness({ target: { kind: "agent", ref: { ...agent, id: "detached-member" }, emptied: target.emptied }, plan: member,
     execute: () => ({ status: "completed", team: { status: "active", members: [{ id: "member-session", status: "archived" }], previousLeaders: [], planner: null } }) });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), [["success", "archiveMemberDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["success", "archiveMemberDone"]]);
 });
 
 test("partial closure is not successful and a retry starts with fresh preview rather than ordinary fallback", async () => {
@@ -128,23 +135,24 @@ test("partial closure is not successful and a retry starts with fresh preview ra
   let attempts = 0;
   const h = harness({ preview: () => ({ status: "ready", plan }), execute: () => ++attempts === 1 ? { status: "pending", team: { status: "closing" } } : { status: "completed", team: { status: "closed" } } });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), []);
-  assert.equal(h.state.tree().confirming, true);
-  assert.equal(h.state.tree().error, "archiveTeamPending");
+  assert.deepEqual(operations(h.calls), [["open", project.id]]);
+  assert.deepEqual(h.calls.filter(c => c[0] === "error"), [["error", "archiveTeamPending"]]);
+  assert.deepEqual(h.hides.map(hide => hide.settled), [false]);
+  assert.equal(h.state.tree().confirming, false);
   assert.deepEqual(h.refreshed, [hostId]);
-  assert.equal(h.state.tree().confirmHidden, true);
   plan = { ...close, revision: 12, agentIds: [agent.id] };
   await h.begin(); await h.confirm();
   assert.deepEqual(h.calls.filter(c => c[0] === "execute").map(c => (c[1] as { plan: TeamArchivePlan }).plan.revision), [7, 12]);
-  assert.deepEqual(operations(h.calls), [["success", "archiveTeamDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["open", project.id], ["success", "archiveTeamDone"]]);
 });
 
 test("unverified completion or changed operation kind never enters ordinary archive APIs", async () => {
   for (const result of [{ status: "ordinary" }, { status: "completed", team: { status: "closing" } }, { status: "error", code: "request-conflict" }]) {
     const h = harness({ plan: close, execute: () => result });
     await h.begin(); await h.confirm();
-    assert.deepEqual(operations(h.calls), []);
-    assert.equal(h.state.tree().confirming, true);
+    assert.deepEqual(operations(h.calls), [["open", project.id]]);
+    assert.deepEqual(h.calls.filter(c => c[0] === "error"), [["error", "archiveUnavailable"]]);
+    assert.deepEqual(h.hides.map(hide => hide.settled), [false], "the rows come back");
   }
 });
 
@@ -201,8 +209,7 @@ test("cancel while preview is in flight cannot apply the old plan", async () => 
   const response = new Promise(resolve => { release = resolve; });
   const h = harness({ preview: () => response });
   const pending = h.begin();
-  assert.equal(h.state.tree().previewPending, true);
-  await h.confirm();
+  assert.equal(h.state.tree().confirmHidden, false, "the question does not wait for the check");
   h.state.tree().cancel();
   release({ status: "ready", plan: close });
   await pending;
@@ -216,7 +223,7 @@ test("ordinary archive retains an emptied workspace which is now team-owned", as
   let primary = 0;
   const h = harness({ preview: input => ({ status: "ready", plan: input.id === other.id ? close : ++primary === 1 ? ordinary : { ...ordinary, agentIds: [] } }) });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id]]);
   assert.ok(h.calls.some(call => call[0] === "error" && call[1] === "archiveEmptiedFailed"));
   assert.equal(h.calls.some(call => call[0] === "execute" && (call[1] as {id: string}).id === other.id), false);
 });
@@ -245,7 +252,7 @@ test("remote ordinary workspace needs fresh raw evidence both at preview and con
   const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }], remoteWorkspace: id => ({ id, status: "done" }) });
   await h.begin(); assert.equal(h.state.tree().confirmHidden, false); await h.confirm();
   assert.deepEqual(h.calls.filter(call => call[0] === "remote refresh").map(call => call[1]), [workspace.id, workspace.id, workspace.id, other.id]);
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"]]);
 });
 
 test("a remote emptied workspace which still has a live session or is busy is kept", async () => {
@@ -255,7 +262,7 @@ test("a remote emptied workspace which still has a live session or is busy is ke
   ]) {
     const h = harness({ ownHost: "other-host", ...opts });
     await h.begin(); await h.confirm();
-    assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+    assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id]]);
     assert.ok(h.calls.some(call => call[0] === "error" && call[1] === "archiveEmptiedFailed"));
   }
 });
@@ -268,7 +275,7 @@ test("an idle remote team session can be archived once the dialog has said it is
   assert.equal(h.state.tree().remoteTeam, true);
   assert.equal(h.state.tree().confirmHidden, false);
   await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"]]);
 });
 
 test("a busy remote team session is never archived", async () => {
@@ -294,7 +301,7 @@ test("remote team ownership discovered at confirmation requires consent and pres
   assert.equal(h.state.tree().remoteTeam, true);
   assert.equal(h.state.tree().confirmHidden, false);
   await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id]]);
   assert.deepEqual(h.refreshed, [hostId, hostId]);
 });
 
@@ -323,7 +330,7 @@ test("an existing standalone checkout archives only the workspace after two host
     assert.equal(h.state.tree().confirmHidden, false);
     await h.confirm();
     assert.deepEqual(h.calls.filter(c => c[0] === "remote refresh"), [["remote refresh", workspace.id], ["remote refresh", workspace.id]]);
-    assert.deepEqual(operations(h.calls), [["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+    assert.deepEqual(operations(h.calls), [["open", project.id], ["workspace archive", workspace.id], ["success", "archiveDone"]]);
   }
 });
 
@@ -361,7 +368,7 @@ test("only a verified local root qualifies; archived team sessions make the empt
   await h.begin();
   assert.equal(h.state.tree().remoteTeam, true);
   await h.confirm();
-  assert.deepEqual(operations(h.calls), [["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["workspace archive", workspace.id], ["success", "archiveDone"]]);
 });
 
 test("unknown host and owner RPC failure do not misdirect a standalone row to team management", async () => {
@@ -407,7 +414,7 @@ test("a clean, pushed empty worktree on a host without Atrium archives after two
     assert.equal(h.state.tree().confirmHidden, false);
     await h.confirm();
     assert.deepEqual(h.calls.filter(c => c[0] === "remote refresh"), [["remote refresh", workspace.id], ["remote refresh", workspace.id]]);
-    assert.deepEqual(operations(h.calls), [["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+    assert.deepEqual(operations(h.calls), [["open", project.id], ["workspace archive", workspace.id], ["success", "archiveDone"]]);
   }
 });
 
@@ -458,7 +465,7 @@ test("a new idle session in a local cleanup workspace is kept and the host recon
   const h = harness({ preview: input => ({ status: "ready", plan: input.id === other.id
     ? { ...ordinary, agentIds: ["new"] } : ++primary === 1 ? ordinary : { ...ordinary, agentIds: [] } }) });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id]]);
   assert.ok(h.calls.some(c => c[0] === "error" && c[1] === "archiveEmptiedFailed"));
   assert.deepEqual(h.refreshed, [hostId]);
 });
@@ -482,7 +489,7 @@ test("remote emptied team worktrees remain available to the team", async () => {
     remoteWorkspace: id => id === other.id ? { id, workspaceKind: "worktree", status: "done", metadata: { "atrium.team.workspace": {} } } : { id, status: "done" },
   });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id]]);
   assert.deepEqual(h.refreshed, [hostId]);
 });
 
@@ -501,7 +508,7 @@ test("a replacement occupant after the session archive keeps the primary workspa
   let reads = 0;
   const h = harness({ preview: () => ({ status: "ready", plan: ++reads === 1 ? ordinary : { ...ordinary, agentIds: ["new"] } }) });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id]]);
   assert.ok(h.calls.some(c => c[0] === "error"));
   assert.deepEqual(h.refreshed, [hostId]);
 });
@@ -554,7 +561,7 @@ test("a team on another host closes through that host's ready Atrium, not as a l
   assert.deepEqual(h.calls.filter(call => String(call[0]).includes("preview") || String(call[0]).includes("execute")).map(call => call[0]),
     ["route preview", "route execute"]);
   // The team lifecycle archives its sessions; this sidebar archives nothing itself.
-  assert.deepEqual(operations(h.calls), [["success", "archiveTeamDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["success", "archiveTeamDone"]]);
 });
 
 test("sub-sessions in other workspaces are archived before their parent instead of being detached", async () => {
@@ -566,7 +573,7 @@ test("sub-sessions in other workspaces are archived before their parent instead 
     target: { kind: "agent", ref: agent, emptied: { refs: [], worktrees: 0 } } });
   await h.begin(); await h.confirm();
   // Leaf first, root last; a session that joined after the dialog was confirmed is left alone.
-  assert.deepEqual(operations(h.calls), [["agent archive", "grandchild"], ["agent archive", "child"], ["agent archive", agent.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", "grandchild"], ["agent archive", "child"], ["agent archive", agent.id], ["success", "archiveDone"]]);
 });
 
 test("a workspace the host's Atrium already archived counts as archived, not as a failure", async () => {
@@ -575,7 +582,7 @@ test("a workspace the host's Atrium already archived counts as archived, not as 
     ? { status: "ready", plan: { ...ordinary, agentIds: [], blockedReason: "unavailable" } }
     : { status: "ready", plan: { ...ordinary, agentIds: h.calls.some(call => call[0] === "agent archive") ? [] : [agent.id] } } });
   await h.begin(); await h.confirm();
-  assert.deepEqual(operations(h.calls), [["agent archive", agent.id], ["workspace archive", workspace.id], ["success", "archiveDone"], ["open", project.id]]);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id], ["success", "archiveDone"]]);
   assert.equal(h.calls.some(call => call[0] === "error"), false);
 });
 
@@ -586,4 +593,90 @@ test("a workspace that is still there but cannot be emptied is still reported", 
     : { status: "ready", plan: { ...ordinary, agentIds: h.calls.some(call => call[0] === "agent archive") ? [] : [agent.id] } } });
   await h.begin(); await h.confirm();
   assert.deepEqual(h.calls.filter(call => call[0] === "error"), [["error", "archiveEmptiedFailed"]]);
+});
+
+const deferred = () => { let release!: (response: unknown) => void; return { promise: new Promise(resolve => { release = resolve; }), release }; };
+
+test("confirming during the check closes the dialog and archives once the check agrees", async () => {
+  const check = deferred();
+  let first = true;
+  const h = harness({ preview: () => {
+    if (first) { first = false; return check.promise; }
+    return { status: "ready", plan: { ...ordinary, agentIds: [] } };
+  } });
+  const begun = h.begin();
+  await h.confirm();
+  assert.equal(h.state.tree().confirming, false);
+  assert.equal(h.state.tree().queued, true);
+  assert.deepEqual(operations(h.calls), [], "nothing is archived before the check");
+  // Pressing again or cancelling cannot start a second archive or drop this one.
+  await h.confirm(); h.state.tree().cancel(); await h.state.tree().begin();
+  check.release({ status: "ready", plan: ordinary });
+  await begun;
+  assert.equal(h.state.tree().queued, false);
+  assert.deepEqual(operations(h.calls), [["open", project.id], ["agent archive", agent.id], ["workspace archive", workspace.id], ["workspace archive", other.id], ["success", "archiveDone"]]);
+  assert.deepEqual(h.hides, [{ ids: [agent.id, agent.id, workspace.id, other.id], settled: true }]);
+});
+
+test("a check that finds more than the dialog said brings the dialog back and archives nothing", async () => {
+  for (const plan of [
+    { ...ordinary, agentIds: [agent.id, "unseen"] },
+    { ...ordinary, blockedReason: "busy" as const },
+    close,
+  ]) {
+    const check = deferred();
+    const h = harness({ preview: () => check.promise });
+    const begun = h.begin();
+    await h.confirm();
+    check.release({ status: "ready", plan });
+    await begun;
+    assert.equal(h.state.tree().confirming, true);
+    assert.equal(h.state.tree().queued, false);
+    assert.deepEqual(plain(h.state.tree().plan), plan);
+    assert.deepEqual(operations(h.calls), []);
+    assert.deepEqual(h.hides, []);
+  }
+});
+
+test("an early confirm whose check fails, or whose row changed meanwhile, returns with the reason", async () => {
+  for (const change of [false, true]) {
+    const check = deferred();
+    const h = harness({ preview: () => check.promise });
+    const begun = h.begin();
+    await h.confirm();
+    if (change) h.state.update({ ...target, hasChanges: false } as ArchiveTarget);
+    check.release(change ? { status: "ready", plan: ordinary } : { status: "error", code: "x" });
+    await begun;
+    assert.equal(h.state.tree().confirming, true);
+    assert.equal(h.state.tree().error, "workspaceBarCheckFailed");
+    assert.equal(h.state.tree().confirmHidden, true);
+    assert.deepEqual(operations(h.calls), []);
+  }
+});
+
+test("a session with team ownership still waits for the check", async () => {
+  const check = deferred();
+  const h = harness({ preview: () => check.promise, agents: [{ id: agent.id, hostId, workspaceId: workspace.id, ref: agent, labels: { "atrium.team-id": "team" } }] });
+  const begun = h.begin();
+  assert.equal(h.state.tree().previewPending, true);
+  assert.equal(h.state.tree().confirmHidden, true);
+  await h.confirm();
+  check.release({ status: "ready", plan: close });
+  await begun;
+  assert.deepEqual(operations(h.calls), []);
+  assert.equal(h.state.tree().confirming, true);
+});
+
+test("a remote early confirm whose second check differs comes back instead of vanishing", async () => {
+  let reads = 0;
+  const first = deferred();
+  const h = harness({ ownHost: "other-host", rawAgents: [{ id: agent.id, workspaceId: workspace.id }],
+    remoteWorkspace: id => ++reads === 1 ? first.promise : { id, metadata: { "atrium.team.workspace": {} } } });
+  const begun = h.begin();
+  await h.confirm();
+  first.release({ id: workspace.id });
+  await begun;
+  assert.equal(h.state.tree().confirming, true);
+  assert.equal(h.state.tree().remoteTeam, true);
+  assert.deepEqual(operations(h.calls), []);
 });
