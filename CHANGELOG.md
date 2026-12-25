@@ -10,7 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
-- Each new agent team gets its own temporary folder on the daemon host, and its planner, lead and members start with `TMPDIR`, `TMP` and `TEMP` pointing at it. Temporary files, test homes and repository copies piled up in `/tmp` after teams ended. Atrium deletes the folder once the team is closed or cancelled and every session is archived.
+- Each new agent team gets its own temporary folder on the daemon host, and its planner, lead and members start with `TMPDIR`, `TMP` and `TEMP` (and on macOS `MAC_CHROMIUM_TMPDIR`, which Chrome reads instead) pointing at it. Temporary files, test homes and repository copies piled up in `/tmp` after teams ended. Atrium deletes the folder once the team is closed or cancelled and every session is archived.
 - A folder that is in use, cannot be checked or holds uncommitted or unpushed work is kept. The ended team in **Agent Teams** shows the reason and size with **Clean up again**, and asks once more before deleting commits that have no remote. The team record cannot be deleted while the folder is there.
 - Teams created before this have no folder. Teams on a host without Atrium get none either.
 
