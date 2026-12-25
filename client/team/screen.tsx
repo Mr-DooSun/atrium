@@ -328,7 +328,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
             rootPath={project?.rootPath ?? lastRootPath.current} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
             askFirstDefault={plannerPreferences.status !== "ready" || plannerPreferences.values.askFirst !== false} onAskFirst={setAskFirstToSave} planningStatus={records.planning}
-            disabled={unavailable || cloneBusy || managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
+            disabled={unavailable || cloneBusy || managementBusy} fillable={!hostAway && !cloneBusy && !managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
             onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>
     {cloneSource !== null && <Modal title={t("cloneTeam")} open onOpenChange={(open) => { if (!open && !cloneBusyRef.current) setCloneSource(null); }}>
@@ -344,9 +344,11 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     </Modal>}
   </View>;
 }
-function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
+function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
   record: PlannedTeamRecord | null; draftId: string; scope: Scope; rootPath?: string; workspaces: readonly WorkspaceOption[];
   defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean; inset?: number;
+  /** Whether a new team's form stays editable while `disabled` holds its actions back. */
+  fillable?: boolean;
   /** The page title, scrolled with the content so the screen has one scroll region. */
   header?: ReactNode;
   /** May the planner ask first: this device's last choice, and whether the host can take the setting. */
@@ -463,7 +465,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const locked = disabled || busy;
   const proposal = requestingProposal ? "proposalStarting" : proposalState(record);
   const proposalInProgress = proposal === "proposalStarting" || proposal === "proposalAnalyzing";
-  const editable = configurable && !locked && !proposalInProgress;
+  // A new team's form is only on this device, so it can be filled in while its actions wait for the host.
+  const editable = configurable && !(record === null && fillable ? busy : locked) && !proposalInProgress;
   const questionRound = proposal === "proposalQuestions" ? shownRound(record?.planning) : undefined;
   const plannerAnswers = usePlannerAnswers(questionRound);
   const shownForm = configurable || !record ? form : editTeamForm(record.composition);

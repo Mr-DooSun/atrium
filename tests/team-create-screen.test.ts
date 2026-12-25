@@ -164,7 +164,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
   });
   const props = {
     record, draftId: "stable-draft", scope: { ...scope, ...(options.originAgentId ? { originAgentId: options.originAgentId } : {}) }, rootPath: "/example/root", workspaces: options.noWorkspaces ? [] : [workspace],
-    defaults: null, askFirstDefault: options.askFirst ?? true, planningStatus: options.planningStatus ?? "ready", onAskFirst: (value: boolean) => askFirstSaved.push(value), p: palette, disabled: false, onDirty() {}, onBusy() {},
+    defaults: null, askFirstDefault: options.askFirst ?? true, planningStatus: options.planningStatus ?? "ready", onAskFirst: (value: boolean) => askFirstSaved.push(value), p: palette, disabled: false, fillable: false, onDirty() {}, onBusy() {},
     navigation: options.navigation, onRecord: (team: TeamRecord) => saved.push(team), onRemember: (value: TeamComposition) => remembered.push(value),
   };
   const component = mount(mod.TeamEditor, props);
@@ -225,6 +225,27 @@ test("feature description can create a draft and request a proposal with one act
   assert.equal(h.calls[1].input.expectedRevision, created.revision);
   assert.equal("workspaceId" in h.calls[1].input, false);
   assert.equal(h.saved.at(-1)?.planner?.agentId, "agent-1");
+});
+
+test("a new team's form can be filled in while the team list loads; its actions wait", async () => {
+  const h = setup(null, false, { noWorkspaces: true });
+  h.component.update({ ...h.props, disabled: true, fillable: true });
+  assert.equal(h.field("goal").disabled, false);
+  assert.equal(h.el("TeamAiSelect", () => true)!.disabled, false);
+  h.field("goal").onChange("Implement a search feature");
+  h.el("TeamAiSelect", () => true)!.onChange(ai);
+  assert.equal(h.action("startPlanner").disabled, true);
+  assert.equal(h.action("saveDraft").disabled, true);
+  h.action("startPlanner").onPress();
+  await flush();
+  assert.deepEqual(h.calls, []);
+  h.component.update({ ...h.props, disabled: false, fillable: true });
+  assert.equal(h.field("goal").value, "Implement a search feature");
+  assert.equal(h.action("startPlanner").disabled, false);
+  // A saved draft belongs to the host: it stays locked with its actions.
+  const saved = setup(draft());
+  saved.component.update({ ...saved.props, disabled: true, fillable: true });
+  assert.equal(saved.field("goal").disabled, true);
 });
 
 test("a delayed draft cannot start its planner after the route loses authority", async () => {

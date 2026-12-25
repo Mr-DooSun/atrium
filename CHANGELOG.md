@@ -8,6 +8,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
+- In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
+
 ## [0.49.0] - 2026-12-25
 
 ### Changed
