@@ -291,6 +291,39 @@ export function groupTools(items: readonly ChatItem[], min = 2): DisplayEntry[] 
   return out;
 }
 
+/**
+ * `next` with every entry that shows the same thing as in `previous` replaced by that earlier
+ * object, and `previous` itself when nothing changed. Joined replies and tool groups are built
+ * anew on each update, so without this one streamed chunk would draw every row again.
+ */
+export function reuseEntries(previous: readonly DisplayEntry[], next: readonly DisplayEntry[]): readonly DisplayEntry[] {
+  const known = new Map(previous.map((entry) => [entry.id, entry]));
+  const entries = next.map((entry) => {
+    const old = known.get(entry.id);
+    return old && sameEntry(old, entry) ? old : entry;
+  });
+  return entries.length === previous.length && entries.every((entry, i) => entry === previous[i]) ? previous : entries;
+}
+
+/** Every field is compared, so one added later counts too: nested ones by identity, which can only
+ *  draw a row again needlessly, and a group's calls one by one. */
+function sameEntry(a: DisplayEntry, b: DisplayEntry): boolean {
+  if (a === b) return true;
+  if (a.kind === "toolGroup" && b.kind === "toolGroup") {
+    const { items: before, ...left } = a;
+    const { items: after, ...right } = b;
+    return before.length === after.length && before.every((item, i) => item === after[i]) && sameFields(left, right);
+  }
+  return sameFields(a, b);
+}
+
+function sameFields(a: object, b: object): boolean {
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => key in right && Object.is(left[key], right[key]));
+}
+
 /** The distinct tool names of a group, in first-use order, for its one-line summary. */
 export function groupToolNames(items: readonly ChatItem[], max = 4): { names: string[]; more: number } {
   const seen: string[] = [];
