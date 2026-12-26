@@ -13,6 +13,8 @@ import { ActionMenu, TeamCompactContext, useTeamTouch } from "./menu";
 import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
 import { blankGoalImages, blankTeamForm, buildTeamComposition, goalImagesForRpc, goalImagesSendable, savedGoalImages, creationPhase, displayedTeamName, editTeamForm, isLeaderChosen, needsModeChoice, newRoleAi, newTeamId, proposalState, roleForm, sameComposition, teamNamePatch, teamsInScope, type LastAiSelections, type TeamCreationPhase, type TeamForm } from "./form";
 import { teamAiSettings, teamPlannerSettings } from "./settings";
+import { isBlankUnsent, sameUnsent, unsentKey, unsentTeams, type UnsentContent, type UnsentTeam } from "./unsent";
+import { UnsentTeamsOnDevice } from "./unsent-device";
 import { answerTeamPlanner, type PlannerReply } from "../../shared/team/planning-rpc";
 import { plannerQuestionsOff } from "../../shared/team/planning";
 import { PlannerGoalContext, PlannerQuestionActions, PlannerQuestionCard, PlannerQuestionsSwitch, shownRound, usePlannerAnswers } from "./planner-questions";
@@ -173,8 +175,12 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
   // Opened without a team, the screen's params never learn the draft it creates. Remember it, so a
   // screen rebuilt after a reconnect shows that draft (its planner may still be working) instead
   // of an empty form; only while it is still a draft. A new press has its own request, so it starts empty.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const setSelectedId = (id: string | null) => {
-    select(id);
+    if (mounted.current) select(id);
+    // A closed tab may be open again by now, with new text in it: it does not go to this draft.
+    else if (!scope.request) return;
     if (!scope.teamId) rememberDraft(draftKey, id);
   };
   // Checked once, when the screen opens on a recalled draft; a draft approved here stays selected.
@@ -202,7 +208,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     if (target !== null) scrollRef.current?.scrollTo({ y: target, animated: !reducedMotion });
   };
   const [view, setView] = useScreenState<"management" | "configuration">("tab", props.params.view === "configuration" ? "configuration" : "management");
-  const [draftId] = useScreenState("draft", newTeamId);
+  const [reservedId] = useScreenState("draft", newTeamId);
   const [originAgentId, setOriginAgentId] = useScreenState("origin", scope.teamId ? undefined : scope.originAgentId);
   const selected = teams.find((team) => team.id === selectedId) ?? null;
   const [dirty, setDirty] = useState(false);
@@ -275,13 +281,20 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     if (plannerPreferences.values.askFirst === askFirstToSave) return;
     void plannerPreferences.save({ askFirst: askFirstToSave }, plannerPreferences.revision).then((saved) => setPreferencesFailed(!saved)).catch(() => setPreferencesFailed(true));
   }, [askFirstToSave, plannerPreferences]);
-  const preferencesLoading = preferences.status === "loading" || plannerPreferences.status === "loading";
+  const [unsentReady, setUnsentReady] = useState(unsentTeams.ready);
+  const preferencesLoading = preferences.status === "loading" || plannerPreferences.status === "loading" || !unsentReady;
+  // What a new team's form starts with, decided once: unsent text from this place, or nothing.
+  const [opened] = useScreenState("opened", () => ({ current: null as { draftId: string; unsent: UnsentTeam | null } | null }));
+  const [, redraw] = useState(0);
+  if (!opened.current && !scope.teamId && selectedId === null && !preferencesLoading) opened.current = openUnsent(unsentKey(scope), reservedId, records.status, records.records);
+  const draftId = opened.current?.draftId ?? reservedId;
+  const formLoading = preferencesLoading || (!opened.current && !scope.teamId && selectedId === null);
 
   const inset = props.layout?.compact ? 12 : 24;
   const recordsStale = records.status === "error" || (selectedId !== null && !selected && records.status === "ready") || disconnected;
   // The create and configure screens scroll as one page with their title; only the management
   // view keeps its title and tabs above its own scroll.
-  const editorShown = !(selectedId !== null && selected === null) && !(selected === null && preferencesLoading);
+  const editorShown = !(selectedId !== null && selected === null) && !(selected === null && formLoading);
   const headerInEditor = editorShown && showEditor && !operational;
   const header = <View style={{ gap: 12 }}>
     <View style={{ gap: 8 }}>
@@ -318,6 +331,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     </View>}
   </View>;
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: p.background }}>
+    {unsentTeams.onDevice() && <UnsentTeamsOnDevice onReady={() => { if (!unsentReady) setUnsentReady(true); }} />}
     <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 920, alignSelf: "center" }}>
       {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
@@ -332,9 +346,10 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
       </View>}
       {selectedId !== null && selected === null
         ? <View style={{ padding: inset }}><Note p={p} error={records.status !== "loading"}>{t(records.status === "ready" ? "teamMissing" : records.status === "error" ? "teamsLoadFailed" : "loadingTeams")}</Note></View>
-        : selected === null && preferencesLoading
+        : selected === null && formLoading
           ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
+            unsent={opened.current?.unsent ?? null} onStartOver={() => { opened.current = { draftId: newTeamId(), unsent: null }; redraw(count => count + 1); }}
             rootPath={project?.rootPath ?? lastRootPath.current} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
             askFirstDefault={plannerPreferences.status !== "ready" || plannerPreferences.values.askFirst !== false} onAskFirst={setAskFirstToSave} planningStatus={records.planning}
             disabled={unavailable || cloneBusy || managementBusy} fillable={!hostAway && !cloneBusy && !managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
@@ -353,8 +368,28 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     </Modal>}
   </View>;
 }
-function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
-  record: PlannedTeamRecord | null; draftId: string; scope: Scope; rootPath?: string; workspaces: readonly WorkspaceOption[];
+
+/** The form a new team starts with. Null while it is not known whether an earlier create, whose
+ * answer never came, made its draft: the text of a draft that exists is not offered again. */
+function openUnsent(key: string, reservedId: string, status: "loading" | "ready" | "error", teams: readonly TeamRecord[]): { draftId: string; unsent: UnsentTeam | null } | null {
+  for (let found = unsentTeams.find(key); found; found = unsentTeams.find(key)) {
+    const sent = found.sent;
+    if (!sent) return { draftId: reservedId, unsent: found };
+    if (status === "loading") return null;
+    const made = teams.find(team => team.id === sent.draftId);
+    if (!made) return { draftId: sent.draftId, unsent: found };
+    // Changed after that create: this is new text, for a team of its own.
+    if (made.composition.goal !== found.goal.trim()) return { draftId: reservedId, unsent: unsentTeams.forgetSent(found) };
+    unsentTeams.remove(found.id);
+  }
+  return { draftId: reservedId, unsent: null };
+}
+
+function TeamEditor({ record, draftId, unsent = null, onStartOver, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
+  record: PlannedTeamRecord | null; draftId: string; scope: Scope;
+  /** Unsent text this new team's form starts with, and how to drop it for an empty form. */
+  unsent?: UnsentTeam | null; onStartOver?(): void;
+  rootPath?: string; workspaces: readonly WorkspaceOption[];
   defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean; inset?: number;
   /** Whether a new team's form stays editable while `disabled` holds its actions back. */
   fillable?: boolean;
@@ -365,9 +400,13 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   onDirty(value: boolean): void; onBusy(value: boolean): void; onRecord(team: TeamRecord): void; onRemember(composition: TeamComposition): void;
 }) {
   const { t } = useTranslation(teamText);
-  const [form, setForm] = useState(() => record ? editTeamForm(record.composition) : blankTeamForm(defaults));
+  // Read when the editor opens; it goes on with its own state.
+  const [restored] = useState(() => record ? null : unsent);
+  const [blank] = useState(() => blankTeamForm(defaults));
+  const [form, setForm] = useState<TeamForm>(() => record ? editTeamForm(record.composition) : !restored ? blank
+    : { ...blank, goal: restored.goal, ...teamNamePatch(restored.name), ...(restored.plannerAi ? { plannerAi: restored.plannerAi } : {}) });
   const [baseline, setBaseline] = useState(() => record?.composition ?? null);
-  const initialForm = useRef(JSON.stringify(form));
+  const initialForm = useRef(JSON.stringify(record ? form : blank));
   const workspaceId = record?.workspaceId ?? null;
   const workspaceOption = workspaces.find((ws) => ws.id === workspaceId);
   const workspace = useWorkspace(workspaceOption?.ref ?? "__atrium-team-no-workspace__", (w) => ({ directory: w.directory, id: w.id, hostId: w.ref.hostId, projectId: w.projectId }));
@@ -390,7 +429,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     setOriginPreview({ state: "loading", text: "", original: "", include: false });
     void previewRef.current({ hostId: scope.hostId, projectId: scope.projectId, agentId: originAgentId }).then(result => {
       if (!current) return;
-      if (result.status === "ready") setOriginPreview({ state: "ready", text: result.context, original: result.context, include: false });
+      if (result.status === "ready") setOriginPreview({ state: "ready", text: restored?.origin?.text ?? result.context, original: result.context, include: restored?.origin?.include ?? false });
       else setOriginPreview({ state: "error", text: "", original: "", include: false });
     }).catch(() => {
       if (current) setOriginPreview({ state: "error", text: "", original: "", include: false });
@@ -409,14 +448,14 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const updateComposition = useRpc(updateTeamComposition);
   const answerPlanner = useRpc(answerTeamPlanner);
   const busyRef = useRef(false);
-  // Creating a draft and starting its planner are separate RPCs. Once the editor
-  // loses its route, a delayed create response must not start a session.
-  const plannerRequest = useRef(0);
-  useEffect(() => () => { plannerRequest.current++; }, [disabled, scope.hostId, scope.projectId]);
+  // What was sent is finished even when this editor is gone; only its state is then left alone.
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useScreenState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | "questionsAlreadyAnswered" | "questionsClosed" | null>("editor:error", null);
+  const [error, setError] = useScreenState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | "questionsAlreadyAnswered" | "questionsClosed" | null>("editor:error",
+    restored?.failed || (record && !record.planner && unsentTeams.didStartFail(record.id)) ? "operationFailed" : null);
   // Null until touched here: a saved draft then shows its own choice, a new one this device's last.
-  const [askFirstChoice, setAskFirstChoice] = useState<boolean | null>(null);
+  const [askFirstChoice, setAskFirstChoice] = useState<boolean | null>(restored?.askFirst ?? null);
   // Only a draft whose planner has not started still has a choice to change.
   const askFirstOpen = !!record && record.status === "draft" && !record.planner;
   const savedAskFirst = record ? !plannerQuestionsOff(record.planning) : null;
@@ -426,9 +465,9 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   // created; a host known not to have questions never asks, so there is nothing to turn off.
   const askFirstSettled = askFirst || planningStatus === "ready" || planningStatus === "unsupported";
   const questionsOff = !askFirst && planningStatus === "ready" ? { plannerQuestions: "off" as const } : {};
-  const sentQuestions = useRef<boolean | null>(null);
-  // Goal images live only here until the team is created; the record then keeps file references.
-  const [goalImages, setGoalImages] = useState(blankGoalImages);
+  const sentQuestions = useRef<boolean | null>(restored?.sent?.askFirst ?? null);
+  // Goal images live only in this app until the team is created; the record then keeps file references.
+  const [goalImages, setGoalImages] = useState(() => ({ ...blankGoalImages(), ...(restored ? { images: [...restored.images] } : {}) }));
   const images = record === null ? goalImagesForRpc(goalImages) : undefined;
   const imagesSendable = record !== null || goalImagesSendable(goalImages);
   const [message, setMessage] = useState("");
@@ -458,6 +497,25 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const conflict = dirty && changedRemotely;
   // Everything typed or attached here lives only in this component until it is saved or sent.
   useHoldScreen(dirty || busy || requestingProposal || refinementOpen || message !== "" || confirm !== null);
+
+  // Unsent text outlives this screen. Written only when the user changed something here since the
+  // last time, so an older screen with the same text does not bring back what was sent or cleared.
+  const unsentId = useRef(restored?.id ?? null);
+  const content: UnsentContent = {
+    goal: form.goal, name: form.nameSource === "user" ? form.name : "",
+    plannerAi: JSON.stringify(form.plannerAi) === JSON.stringify(blank.plannerAi) ? null : form.plannerAi,
+    askFirst: askFirstChoice, images: goalImages.images,
+    origin: originAgentId === undefined ? null : originPreview.state !== "ready" ? restored?.origin ?? null
+      : originPreview.include || originPreview.text !== originPreview.original ? { text: originPreview.text, include: originPreview.include } : null,
+  };
+  const keptContent = useRef(content);
+  const created = useRef(false);
+  useEffect(() => {
+    if (record !== null || created.current || sameUnsent(keptContent.current, content)) return;
+    keptContent.current = content;
+    if (!isBlankUnsent(content)) unsentId.current = unsentTeams.keep(unsentId.current, unsentKey(scope), content);
+    else { unsentTeams.remove(unsentId.current); unsentId.current = null; }
+  });
 
   useEffect(() => { onDirty(dirty); return () => { onDirty(false); }; }, [dirty, onDirty]);
   useEffect(() => { onBusy(busy); return () => { onBusy(false); }; }, [busy, onBusy]);
@@ -498,6 +556,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const perform = async (action: () => Promise<TeamOperationResult>, onSaved?: (team: TeamRecord) => void, replayedCreate?: TeamComposition) => {
     if (busyRef.current || disabled) return;
     busyRef.current = true;
+    const fail = (value: NonNullable<typeof error>) => { if (alive.current) setError(value); };
     setBusy(true);
     setError(null);
     try {
@@ -506,23 +565,28 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
         const replay = replayedCreate && result.team.status === "draft" && sameComposition(replayedCreate, result.team.composition);
         if (result.status === "saved" || record !== null || replay) onRecord(result.team);
         if (result.status === "saved" || replay) { onSaved?.(result.team); return; }
-        setError("conflict");
-      } else if (result.status === "not-found") setError("teamMissing");
-      else if (result.status === "error" && result.code === "invalid-attachment") setError("invalidAttachment");
-      else if (result.status === "error" && result.code === "already-answered") setError("questionsAlreadyAnswered");
-      else if (result.status === "error" && result.code === "questions-closed") setError("questionsClosed");
-      else setError("operationFailed");
+        fail("conflict");
+      } else if (result.status === "not-found") fail("teamMissing");
+      else if (result.status === "error" && result.code === "invalid-attachment") fail("invalidAttachment");
+      else if (result.status === "error" && result.code === "already-answered") fail("questionsAlreadyAnswered");
+      else if (result.status === "error" && result.code === "questions-closed") fail("questionsClosed");
+      else fail("operationFailed");
     } catch {
-      setError("operationFailed");
+      fail("operationFailed");
     } finally {
       busyRef.current = false;
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
+  };
+  const setShown = (team: TeamRecord) => {
+    if (!alive.current) return;
+    setBaseline(team.composition);
+    setForm(editTeamForm(team.composition));
   };
 
   /** One reserved ID per screen: a repeated create answers with the draft made first. If the question
    * setting was changed in between, that draft still has the earlier one, so correct it. */
-  const createDraft = async (values: TeamComposition) => {
+  const requestDraft = async (values: TeamComposition) => {
     // Noted before sending: a create whose answer is lost may still have made the draft.
     const changed = sentQuestions.current !== null && sentQuestions.current !== askFirst;
     sentQuestions.current ??= askFirst;
@@ -534,6 +598,31 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     if (corrected.status === "saved") sentQuestions.current = askFirst;
     return corrected;
   };
+  const madeDraft = (result: TeamOperationResult, values: TeamComposition): result is Extract<TeamOperationResult, { team: TeamRecord }> =>
+    (result.status === "saved" || result.status === "conflict") && recordMatches(result.team) && result.team.status === "draft" && sameComposition(result.team.composition, values);
+  /** The text is dropped when its draft is known to exist, and offered again when it may not. */
+  const createDraft = async (values: TeamComposition) => {
+    const id = unsentTeams.send(unsentId.current, unsentKey(scope), content, { draftId, askFirst: sentQuestions.current ?? askFirst });
+    unsentId.current = id;
+    let made = false;
+    try {
+      const result = await requestDraft(values);
+      made = madeDraft(result, values);
+      return result;
+    } finally {
+      if (made) { created.current = true; unsentTeams.remove(id); } else unsentTeams.unsend(id, !alive.current);
+    }
+  };
+  /** One request per press. The host starts a draft's planner once: a second request finds another
+   * revision and gets the draft back, with the planner that is already there. */
+  const requestPlanner = async (team: TeamRecord): Promise<TeamOperationResult> => {
+    let started = false;
+    try {
+      const result = await startPlanner({ hostId: scope.hostId, id: team.id, expectedRevision: team.revision });
+      started = result.status === "saved" || (result.status === "conflict" && !!result.team.planner);
+      return result.status === "conflict" && started ? { ...result, status: "saved" } : result;
+    } finally { unsentTeams.startFailed(team.id, !started); }
+  };
   const saveForm = () => {
     if (!composition || conflict || !draft || proposalInProgress || (record === null && (!plannerAvailable || originLoading || !askFirstSettled))) return;
     const values = composition;
@@ -541,7 +630,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
       () => record === null
         ? createDraft(values)
         : save({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision, composition: values, ...(askFirstChanged ? { plannerQuestions: askFirst ? "on" as const : "off" as const } : {}) }),
-      (team) => { setBaseline(team.composition); setForm(editTeamForm(team.composition)); onRemember(team.composition); },
+      (team) => { setShown(team); onRemember(team.composition); },
       record === null ? values : undefined,
     );
   };
@@ -549,22 +638,20 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     if (record || !composition || !executionPath || originLoading || !plannerAvailable || !askFirstSettled) return;
     const values = composition;
     setRequestingProposal(true);
-    const request = ++plannerRequest.current;
+    // The press asked for a proposal: leaving the screen or a short disconnect does not take it back.
     void perform(async () => {
-      const created = await createDraft(values);
-      if (request !== plannerRequest.current || (created.status !== "saved" && created.status !== "conflict") || !recordMatches(created.team) ||
-          created.team.status !== "draft" || !sameComposition(created.team.composition, values)) return created;
-      onRecord(created.team);
-      setBaseline(created.team.composition);
-      setForm(editTeamForm(created.team.composition));
-      onRemember(created.team.composition);
-      return startPlanner({ hostId: scope.hostId, id: created.team.id, expectedRevision: created.team.revision });
-    }).finally(() => setRequestingProposal(false));
+      const result = await createDraft(values);
+      if (!madeDraft(result, values)) return result;
+      onRecord(result.team);
+      setShown(result.team);
+      onRemember(result.team.composition);
+      return result.team.planner ? { status: "saved", team: result.team } : requestPlanner(result.team);
+    }).finally(() => { if (alive.current) setRequestingProposal(false); });
   };
   const start = () => {
     if (!record || !executionPath || dirty || changedRemotely || !plannerAvailable || !draft) return;
     setRequestingProposal(true);
-    void perform(() => startPlanner({ hostId: scope.hostId, id: record.id, expectedRevision: record.revision })).finally(() => setRequestingProposal(false));
+    void perform(() => requestPlanner(record)).finally(() => { if (alive.current) setRequestingProposal(false); });
   };
   const planner = record?.planner;
   const hasPlanner = Boolean(planner?.agentId);
@@ -735,6 +822,11 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     {showGoalForm && <>
       <View style={{ gap: 8 }}>
         <Note p={p}>{t("creationGoalHint")}</Note>
+        {record === null && restored && <View testID="team-unsent-restored" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE.sm }}>
+          <Note p={p}>{t("unsentRestored")}</Note>
+          <Action label={t("unsentStartOver")} p={p} quiet compact disabled={!editable} onPress={() => { unsentTeams.remove(unsentId.current); onStartOver?.(); }} />
+        </View>}
+        {record === null && restored?.imagesLost && !goalImages.images.length && <Note p={p}>{t("unsentImagesLost")}</Note>}
         {record === null ? <GoalImagePicker p={p} state={goalImages} onUpdate={setGoalImages} disabled={!editable}>
           <Field label={t("goal")} placeholder={t("goalRequired")} requiredMessage={t("goalRequired")} p={p} value={shownForm.goal}
             onChange={(goal) => patch({ goal })} disabled={!editable} multiline large />

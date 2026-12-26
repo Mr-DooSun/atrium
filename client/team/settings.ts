@@ -47,3 +47,14 @@ export const teamDirectorySettings = defineSettings({
     view: z.enum(["map", "list"]).default("map"),
   }),
 });
+
+/** Unsent "create team" text on devices without localStorage. Entries are checked when read
+ * (parseUnsent), so one bad entry does not make the rest unreadable. */
+export const teamUnsentSettings = defineSettings({
+  id: "team-unsent",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    entries: z.array(z.unknown()).default([]),
+  }),
+});
