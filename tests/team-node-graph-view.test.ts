@@ -5,6 +5,7 @@ import { test } from "node:test";
 import * as graphLogic from "../client/team/dashboard-logic.ts";
 import * as mapLogic from "../client/team/team-map-logic.ts";
 import * as mapPack from "../client/team/map-pack.ts";
+import * as mapCamera from "../client/team/map-camera.ts";
 import { mapGroupId, MIN_READABLE_SCALE } from "../client/team/team-map-logic.ts";
 import type { NodeGraphItem } from "../client/team/team-map-view.tsx";
 import type { Palette } from "../client/theme.ts";
@@ -27,19 +28,30 @@ const native = (height: number) => new Proxy({
 
 function load(height = 900, expose: string[] = []) {
   const { react, mount } = createReact({ runEffects: true });
+  // Who follows the camera: these, and only these, redraw when the map moves.
+  const followers = new Set<string>();
+  let drawing = "NodeGraph";
+  const watched = { ...react, useSyncExternalStore: (subscribe: unknown, read: () => unknown) => { followers.add(drawing); return react.useSyncExternalStore(subscribe, read); } };
+  // The real module: without a place below, its state is plain state.
+  const screens = loadClient<any>("client/screen-stack.tsx", ["PlaceContext"], { react, modules: { "react-native": { Platform: { OS: "web" }, View: "View" } } });
   const exports = loadClient<any>("client/team/team-map-view.tsx", expose, {
     react,
     modules: {
       "react-native": native(height),
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, params?: { n: number }) => params ? key + ":" + params.n : key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
-      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./map-pack": mapPack, "./strings": {},
+      "./dashboard-logic": graphLogic, "./team-map-logic": mapLogic, "./map-pack": mapPack, "./map-camera": loadClient("client/team/map-camera.ts", [], { react: watched }), "./strings": {}, "../screen-stack": screens,
       "./map-look": { ProviderGlyph: "ProviderGlyph", MONO: "mono", alpha: (color: string) => color },
       "./activity-indicator": { LiveDot: "LiveDot", LiveEdge: "LiveEdge", LivePulse: "LivePulse", Appear: "Appear",
         useReducedMotion: () => false, useMotionAllowed: () => true },
     },
   });
-  return { mount, ...exports };
+  // The frame and the zoom bar draw themselves (they follow the camera), so they are drawn here too.
+  const draw = (node: any) => { drawing = typeName(node); try { return node.type(node.props); } finally { drawing = "NodeGraph"; } };
+  const drawn = (node: any): any => Array.isArray(node) ? node.map(drawn) : !node || typeof node !== "object" || !("props" in node) ? node
+    : ["MapFrame", "MapZoomBar"].includes(typeName(node)) ? drawn(draw(node))
+      : { ...node, props: { ...node.props, children: drawn(node.props.children) } };
+  return { ...exports, followers, screens, mount: ((component: any, given: any) => { const map = mount(component, given); return { ...map, tree: () => drawn(map.tree()) }; }) as typeof mount };
 }
 const layoutTo = (tree: unknown, width: number) =>
   findAll(tree, el => typeName(el) === "View" && !!el.props.onLayout)[0]!.props.onLayout({ nativeEvent: { layout: { width } } });
@@ -205,4 +217,149 @@ test("a canvas opens every role group, can always zoom, and a group pressed on i
   layoutTo(plainMap.tree(), 1000);
   assert.deepEqual(pills(plainMap.tree()).map(el => el.props.node.id), ["lead", group, "c"]);
   assert.equal(findAll(plainMap.tree(), el => el.props.testID === "team-node-graph-zoom").length, 0);
+});
+
+/** Repeatable random numbers, so a failure names the seed that shows it. */
+function random(seed: number) {
+  let state = seed * 7919 + 13;
+  const next = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  next(); next();
+  return { next, int: (max: number) => Math.floor(next() * max) };
+}
+
+test("moving and zooming the map never draws its nodes or lays them out again, and follows the same camera as before", () => {
+  const { mount, NodeGraph, followers } = load();
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = random(seed), at = `seed ${seed}`, canvas = r.next() < 0.6;
+    const items = team(canvas ? 3 + r.int(10) : 30);
+    const small = canvas ? null : load(300);
+    const map = (small?.mount ?? mount)(small?.NodeGraph ?? NodeGraph, props(items, { canvas }));
+    layoutTo(map.tree(), 626);
+    const config = () => findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!.props.config;
+    const frame = { width: canvas ? 624 : 600, height: findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!.props.style.height as number };
+    const corner = () => { const { tx, ty, scale, width, height } = transform(map.tree()); return { scale, x: tx + (1 - scale) * width / 2, y: ty + (1 - scale) * height / 2, width, height }; };
+    // The camera worked out beside the map, by the same rules, one step at a time.
+    const start = corner(), content = { width: start.width, height: start.height };
+    const limits = canvas ? { min: start.scale * mapLogic.MAP_CANVAS.minShare, max: mapLogic.MAX_MAP_SCALE } : null;
+    const renders = map.renders();
+    let expected = { scale: start.scale, x: start.x, y: start.y };
+    for (let step = 0; step < 12; step++) {
+      if (r.next() < 0.6) {
+        config().onPanResponderGrant();
+        const from = expected;
+        for (let i = 0; i < 3; i++) {
+          const dx = r.int(900) - 450, dy = r.int(500) - 250;
+          config().onPanResponderMove(null, { dx, dy });
+          if (limits) expected = mapLogic.panCamera(from, dx, dy, content, frame, limits.min, limits.max, true);
+        }
+        config().onPanResponderRelease();
+      } else {
+        const zoomIn = r.next() < 0.5, button = buttons(map.tree())[zoomIn ? 1 : 0]!;
+        if (button.props.disabled) continue;
+        button.props.onPress();
+        if (limits) expected = mapLogic.zoomCamera(expected, zoomIn ? 1.25 : 1 / 1.25, { x: frame.width / 2, y: frame.height / 2 }, content, frame, limits.min, limits.max, true);
+      }
+      const now = corner();
+      if (limits) for (const key of ["scale", "x", "y"] as const) assert.ok(Math.abs(now[key] - expected[key]) < 1e-6, `${at} step ${step} ${key}: ${now[key]} is not ${expected[key]}`);
+      if (canvas) {
+        const [x, y] = String(findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!.props.style.backgroundPosition).split(" ").map(parseFloat);
+        assert.ok(Math.abs(x! - now.x) < 1e-6 && Math.abs(y! - now.y) < 1e-6, `${at} step ${step}: the grid moves with the map`);
+      }
+    }
+    assert.equal(map.renders(), renders, at);
+    // New data while it is moved: the map draws, and stays where the user left it.
+    const before = corner();
+    map.update(props(items.map(entry => ({ ...entry, status: "idle", statusLabel: "Idle" })), { canvas }));
+    assert.deepEqual(corner(), before, at);
+    assert.equal(pills(map.tree())[0]!.props.node.item.statusLabel, "Idle");
+    // Another map starts with all of it in view, whatever happened to this one.
+    const other = mount(NodeGraph, props(team(4), { canvas: true }));
+    layoutTo(other.tree(), 626);
+    assert.equal(buttons(other.tree())[2]!.props.disabled, true, at + ": the other map was not moved");
+    buttons(map.tree())[2]!.props.onPress();
+    assert.deepEqual(corner(), start, at + ": Show all");
+  }
+  assert.deepEqual([...followers].sort(), ["MapFrame", "MapZoomBar"]);
+});
+
+test("a map moved to its edge is held to the limits of a frame that shrinks", () => {
+  const { mount, NodeGraph } = load();
+  const map = mount(NodeGraph, props(team(8), { canvas: true }));
+  layoutTo(map.tree(), 1200);
+  const frame = () => findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!;
+  frame().props.config.onPanResponderGrant();
+  frame().props.config.onPanResponderMove(null, { dx: 5000, dy: 0 });
+  const left = () => { const { tx, scale, width } = transform(map.tree()); return tx + (1 - scale) * width / 2; };
+  const wide = left();
+  layoutTo(map.tree(), 400);
+  assert.ok(wide > 398, "it stood beyond the smaller frame");
+  assert.ok(left() < 398, `part of the map stays inside the frame: ${left()}`);
+});
+
+test("a map that was covered comes back where the user left it, and one never moved comes back whole", () => {
+  for (const moved of [true, false]) {
+    const { mount, NodeGraph, screens } = load();
+    // The screen the map is on: its content is taken down while it is covered, and drawn anew after.
+    const place = { kept: new Map<string, unknown>(), down: false };
+    screens.PlaceContext._currentValue = place;
+    const open = () => { const map = mount(NodeGraph, props(team(8), { canvas: true })); layoutTo(map.tree(), 1000); return map; };
+    const first = open(), whole = transform(first.tree());
+    if (moved) {
+      const { config } = findAll(first.tree(), el => el.props.testID === "team-node-graph-frame")[0]!.props;
+      config.onPanResponderGrant(); config.onPanResponderMove(null, { dx: 60, dy: -30 }); config.onPanResponderRelease();
+      buttons(first.tree())[0]!.props.onPress();
+    }
+    const left = transform(first.tree());
+    assert.equal(left.tx !== whole.tx && left.scale !== whole.scale, moved);
+    let again = first;
+    for (let trip = 0; trip < 2; trip++) {
+      place.down = true; again.unmount(); place.down = false;
+      again = open();
+      assert.deepEqual(transform(again.tree()), left, `trip ${trip}`);
+      assert.equal(buttons(again.tree())[2]!.props.disabled, !moved, "Show all is off only while all of it shows");
+    }
+    // It still follows the user after coming back.
+    buttons(again.tree())[0]!.props.onPress();
+    assert.notEqual(transform(again.tree()).scale, left.scale);
+    // Closed for good, or replaced on a screen that is showing: the next map starts whole.
+    again.unmount();
+    assert.deepEqual(transform(open().tree()), whole);
+  }
+});
+
+test("the wheel zooms from where the map stands, at the pointer, without drawing the map", () => {
+  const { mount, NodeGraph } = load();
+  let wheel: ((event: unknown) => void) | null = null;
+  const element = { addEventListener: (_: string, listener: typeof wheel) => { wheel = listener; }, removeEventListener() { wheel = null; }, getBoundingClientRect: () => ({ left: 10, top: 20 }) };
+  const map = mount(NodeGraph, props(team(8), { canvas: true }));
+  layoutTo(map.tree(), 1000);
+  // The sandbox has no page: the frame gets its element, and the effect that listens runs again.
+  findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!.props.ref.current = element;
+  map.update(props(team(8)));
+  map.update(props(team(8), { canvas: true }));
+  const corner = () => { const { tx, ty, scale, width, height } = transform(map.tree()); return { scale, x: tx + (1 - scale) * width / 2, y: ty + (1 - scale) * height / 2 }; };
+  const { config } = findAll(map.tree(), el => el.props.testID === "team-node-graph-frame")[0]!.props;
+  config.onPanResponderGrant();
+  config.onPanResponderMove(null, { dx: 60, dy: -30 });
+  const renders = map.renders(), from = corner(), point = { x: 300, y: 200 };
+  wheel!({ preventDefault() {}, deltaY: -50, ctrlKey: false, clientX: 310, clientY: 220 });
+  const to = corner();
+  assert.ok(Math.abs(to.scale / from.scale - Math.exp(0.1)) < 1e-9);
+  for (const axis of ["x", "y"] as const) assert.ok(Math.abs(to[axis] - (point[axis] - (point[axis] - from[axis]) * Math.exp(0.1))) <= 0.5 + 1e-6, axis + ": what is under the pointer stays there");
+  assert.equal(map.renders(), renders);
+});
+
+test("two maps move apart, and a map that is gone is told nothing", () => {
+  const one = mapCamera.createMapCamera(), two = mapCamera.createMapCamera();
+  let told = 0;
+  const stop = one.subscribe(() => told++);
+  one.set({ scale: 1, x: 5, y: 5 });
+  one.set({ scale: 1, x: 5, y: 5 });
+  assert.equal(told, 1, "the same place again is no news");
+  assert.equal(two.read(), null);
+  one.set(null); one.set(null);
+  assert.equal(told, 2);
+  stop();
+  one.set({ scale: 2, x: 0, y: 0 });
+  assert.equal(told, 2);
 });

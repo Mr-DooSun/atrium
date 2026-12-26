@@ -6,8 +6,9 @@ import { deleteIdSchema } from "../../shared/delete-rpc";
 import { AiSelectionSchema, TeamIdSchema, type AiSelection, type TeamSessionStatus } from "../../shared/team/model";
 import { agentFamily, hasLocalParentHost } from "../../shared/agent-family";
 import { run, failure } from "../core/exec";
-import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
+import { splitTeamLaunchPrompt, withLaunchNote } from "../../shared/team/launch-prompt";
 import { ownHostId } from "../core/host-id";
+import { teamTempNote } from "./temp-folder";
 import { paseoHomeArgs, resolvePaseoCommand } from "../core/paseo-bin";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -352,6 +353,8 @@ interface AdapterDependencies {
   homeArgs: typeof paseoHomeArgs;
   runCommand: typeof run;
   remote: RemoteSessions | null;
+  /** The team's own temporary folder while it may be used. Never for a remote host's team. */
+  tempFolder(teamId: string): Promise<string | null>;
 }
 
 const defaultDependencies: AdapterDependencies = {
@@ -360,6 +363,7 @@ const defaultDependencies: AdapterDependencies = {
   homeArgs: paseoHomeArgs,
   runCommand: run,
   remote: null,
+  tempFolder: async () => null,
 };
 
 /** What an interrupted remote session reads instead of Paseo's stop command. */
@@ -373,9 +377,14 @@ export const REMOTE_STOP_MESSAGE = "[Atrium team] The user paused this team. Sto
 export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides: Partial<AdapterDependencies> = {}) {
   const deps = { ...defaultDependencies, ...overrides };
   /** A deferred launch prompt is sent later as a message; it carries the guide the same way. */
-  function withGuide(text: string, kind: TeamSessionKind): string {
-    if (!deps.remote || !splitTeamLaunchPrompt(text)) return text;
-    return text + "\n\n" + deps.remote.guide(kind);
+  async function withGuide(text: string, target: TeamSessionTarget): Promise<string> {
+    if (!splitTeamLaunchPrompt(text)) return text;
+    return deps.remote ? text + "\n\n" + deps.remote.guide(target.kind) : withTempNote(text, target.teamId);
+  }
+  /** Added when the prompt is sent, so the team record never holds the path. */
+  async function withTempNote(prompt: string, teamId: string): Promise<string> {
+    const folder = await deps.tempFolder(teamId).catch(() => null);
+    return folder ? withLaunchNote(prompt, teamTempNote(folder)) : prompt;
   }
 
   async function guardHost() {
@@ -580,7 +589,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     const { config, resolvedModelId } = await selectConfig(target.ai, workspace.workspaceDirectory!);
     const id = plannedAgentId(hostId, target.teamId, target.sessionId);
     // The first prompt is always the launch prompt (the planner's is unmarked).
-    const prompt = target.prompt === undefined ? undefined : deps.remote ? target.prompt + "\n\n" + deps.remote.guide(target.kind) : target.prompt;
+    const prompt = target.prompt === undefined ? undefined : deps.remote ? target.prompt + "\n\n" + deps.remote.guide(target.kind) : await withTempNote(target.prompt, target.teamId);
     const operationKey = "atrium-team-session-" + hash(hostId, target.teamId, "session", target.sessionId);
     const created = await sdk(() => handle.agents.create({
       agentId: id,
@@ -673,9 +682,10 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     } catch (error) {
       throw error instanceof TeamSdkError ? new TeamSdkError(error.code, true) : error;
     }
+    const text = await withGuide(message, target);
     // Any failure from here on is uncertain: the daemon can report an error after the provider took
     // the message (it answers a retry with agent_request_outcome_unknown), or the reply can be lost.
-    await sdk(() => found.handle.send(withGuide(message, target.kind), {
+    await sdk(() => found.handle.send(text, {
       messageId: options.messageId,
       ...(options.sourceAgentId ? { sourceAgentId: options.sourceAgentId, sourceAgentServerId: hostId } : {}),
       activeTurnBehavior: "steer",

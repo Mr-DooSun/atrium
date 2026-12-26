@@ -7,6 +7,7 @@ import { cloneTeam, createTeam, previewTeamOrigin, saveTeamDraft } from "../../s
 import { approveTeam, sendTeamMessage, startTeamPlanner, teamCommand, refreshTeam, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { MAX_TEAM_ORIGIN_CONTEXT, TeamIdSchema, type TeamComposition, type TeamRecord } from "../../shared/team/model";
 import { palette, type Palette } from "../theme";
+import { useHoldScreen, useScreenScroll, useScreenState } from "../screen-stack";
 import { TeamAiSelect, useTeamProviderCatalog } from "./ai-select";
 import { ActionMenu, TeamCompactContext, useTeamTouch } from "./menu";
 import { isModeUnselected, isTeamAiSelectionAvailable, withTeamDefaultModeFor } from "./ai-selection";
@@ -168,7 +169,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
   }))), [workspaceGroups]);
   const teams = teamsInScope(records.records, scope.hostId, scope.projectId);
   const draftKey = JSON.stringify([scope.hostId, scope.projectId, scope.workspaceId, scope.originAgentId ?? null, ...(scope.request ? [scope.request] : [])]);
-  const [selectedId, select] = useState<string | null>(scope.teamId ?? recalledDraft(draftKey));
+  const [selectedId, select] = useScreenState<string | null>("team", scope.teamId ?? recalledDraft(draftKey));
   // Opened without a team, the screen's params never learn the draft it creates. Remember it, so a
   // screen rebuilt after a reconnect shows that draft (its planner may still be working) instead
   // of an empty form; only while it is still a draft. A new press has its own request, so it starts empty.
@@ -177,14 +178,20 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     if (!scope.teamId) rememberDraft(draftKey, id);
   };
   // Checked once, when the screen opens on a recalled draft; a draft approved here stays selected.
-  const recalledAtOpen = useRef(!scope.teamId && selectedId !== null);
+  const [recalledAtOpen] = useScreenState("recalled", () => ({ current: !scope.teamId && selectedId !== null }));
   useEffect(() => {
     if (!recalledAtOpen.current || records.status !== "ready") return;
     recalledAtOpen.current = false;
     if (teams.find(team => team.id === selectedId)?.status !== "draft") { rememberDraft(draftKey, null); select(null); }
   }, [selectedId, records.status, teams, draftKey]);
   const scrollRef = useRef<NativeScrollView>(null);
-  useEffect(() => { scrollRef.current?.scrollTo({ y: 0, animated: false }); }, [selectedId]);
+  const scrolledTeam = useRef(selectedId);
+  useEffect(() => {
+    if (scrolledTeam.current === selectedId) return;
+    scrolledTeam.current = selectedId;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [selectedId]);
+  const scroll = useScreenScroll("manage:scroll", y => scrollRef.current?.scrollTo({ y, animated: false }));
   // Where the management view starts in the scroll content, and how far the page is scrolled, so a
   // wide details panel can be scrolled into view from a distant map node or a history entry.
   const managementTop = useRef(0);
@@ -194,13 +201,13 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
     const target = detailsPanelScrollTarget(scrollOffset.current, managementTop.current + y, SPACE.lg);
     if (target !== null) scrollRef.current?.scrollTo({ y: target, animated: !reducedMotion });
   };
-  const [view, setView] = useState<"management" | "configuration">(props.params.view === "configuration" ? "configuration" : "management");
-  const [draftId] = useState(newTeamId);
-  const [originAgentId, setOriginAgentId] = useState(scope.teamId ? undefined : scope.originAgentId);
+  const [view, setView] = useScreenState<"management" | "configuration">("tab", props.params.view === "configuration" ? "configuration" : "management");
+  const [draftId] = useScreenState("draft", newTeamId);
+  const [originAgentId, setOriginAgentId] = useScreenState("origin", scope.teamId ? undefined : scope.originAgentId);
   const selected = teams.find((team) => team.id === selectedId) ?? null;
   const [dirty, setDirty] = useState(false);
   const [cloneSource, setCloneSource] = useState<TeamRecord | null>(null);
-  const requestedClone = useRef(false);
+  const [requestedClone] = useScreenState("clone-asked", () => ({ current: false }));
   useEffect(() => { if (props.params.clone === "true" && selected && !requestedClone.current) { requestedClone.current = true; setCloneSource(selected); } }, [selected, props.params.clone]);
   const cloneId = useRef(newTeamId());
   const cloneBusyRef = useRef(false);
@@ -208,7 +215,8 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
   const [cloneError, setCloneError] = useState(false);
   const [editorBusy, setEditorBusy] = useState(false);
   const [managementBusy, setManagementBusy] = useState(false);
-  const [preferencesFailed, setPreferencesFailed] = useState(false);
+  const [preferencesFailed, setPreferencesFailed] = useScreenState("preferences-failed", false);
+  useHoldScreen(cloneBusy || cloneSource !== null);
   const operational = !!selected && selected.status !== "draft";
   const showEditor = !operational || view === "configuration";
   const editingConfiguration = !!selected && canEditTeamConfiguration(selected.status) && dirty;
@@ -259,6 +267,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
 
   // The last choice wins: one made while an earlier one is being saved is saved after it.
   const [askFirstToSave, setAskFirstToSave] = useState<boolean | null>(null);
+  useHoldScreen(askFirstToSave !== null);
   useEffect(() => {
     if (askFirstToSave === null || (plannerPreferences.status === "ready" && plannerPreferences.saving)) return;
     setAskFirstToSave(null);
@@ -313,7 +322,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
       {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
         <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 24, gap: 24 }}
-          scrollEventThrottle={64} onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}>
+          scrollEventThrottle={64} {...scroll} onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; scroll.onScroll(event); }}>
           {editingConfiguration && <Note p={p}>{t("finishConfigurationEditing")}</Note>}
           <View onLayout={event => { managementTop.current = event.nativeEvent.layout.y; }}>
           <TeamManagementView key={selected.id} team={selected} p={p} navigation={navigation} disabled={unavailable || editorBusy || cloneBusy || editingConfiguration}
@@ -405,7 +414,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const plannerRequest = useRef(0);
   useEffect(() => () => { plannerRequest.current++; }, [disabled, scope.hostId, scope.projectId]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | "questionsAlreadyAnswered" | "questionsClosed" | null>(null);
+  const [error, setError] = useScreenState<"conflict" | "operationFailed" | "teamMissing" | "invalidAttachment" | "questionsAlreadyAnswered" | "questionsClosed" | null>("editor:error", null);
   // Null until touched here: a saved draft then shows its own choice, a new one this device's last.
   const [askFirstChoice, setAskFirstChoice] = useState<boolean | null>(null);
   // Only a draft whose planner has not started still has a choice to change.
@@ -423,11 +432,12 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   const images = record === null ? goalImagesForRpc(goalImages) : undefined;
   const imagesSendable = record !== null || goalImagesSendable(goalImages);
   const [message, setMessage] = useState("");
-  const [advanced, setAdvanced] = useState(false);
-  const [manualFallback, setManualFallback] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [advanced, setAdvanced] = useScreenState("editor:advanced", false);
+  const [manualFallback, setManualFallback] = useScreenState("editor:manual", false);
+  const [contextOpen, setContextOpen] = useScreenState("editor:origin", false);
   const [refinementOpen, setRefinementOpen] = useState(false);
   const editorScroll = useRef<NativeScrollView>(null);
+  const scroll = useScreenScroll("editor:scroll", y => editorScroll.current?.scrollTo({ y, animated: false }));
   const revealRefinement = useRef(false);
   // The request form ends the page. Until the user types or scrolls, its end (field and Send) is
   // brought back into view whenever the keyboard takes room from the page.
@@ -446,6 +456,8 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
     (!!originAgentId && originPreview.state === "ready" && (originPreview.include || originPreview.original !== originPreview.text));
   const changedRemotely = baseline !== null && record !== null && !sameComposition(baseline, record.composition);
   const conflict = dirty && changedRemotely;
+  // Everything typed or attached here lives only in this component until it is saved or sent.
+  useHoldScreen(dirty || busy || requestingProposal || refinementOpen || message !== "" || confirm !== null);
 
   useEffect(() => { onDirty(dirty); return () => { onDirty(false); }; }, [dirty, onDirty]);
   useEffect(() => { onBusy(busy); return () => { onBusy(false); }; }, [busy, onBusy]);
@@ -713,7 +725,7 @@ function TeamEditor({ record, draftId, scope, rootPath, workspaces, defaults, p,
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
     <KeyboardScrollView ref={editorScroll} testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
       contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}
-      onScrollBeginDrag={() => { followRefinement.current = false; }}
+      scrollEventThrottle={64} {...scroll} onScrollBeginDrag={() => { followRefinement.current = false; scroll.onScrollBeginDrag(); }}
       onLayout={() => {
         // At once, so the focused field is already in view when KeyboardScrollView checks it.
         if (followRefinement.current && refinementInput.current?.isFocused()) editorScroll.current?.scrollToEnd({ animated: false });

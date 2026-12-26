@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
 const holdUi = process.argv[3] === "--hold-ui";
@@ -276,6 +277,11 @@ try {
     try { cli(d, ["daemon", "stop"], `${d.name}: stop`, true); } catch { cleanupFailed = true; console.error(`FAIL: ${d.name}: isolated daemon stop`); }
   }
   for (const d of daemons) {
+    if (!cleanupFailed) {
+      // The daemons are stopped, and the home still tells its entries from everyone else's.
+      try { await removeTeamTempLeftovers(d.home); }
+      catch { cleanupFailed = true; console.error(`FAIL: ${d.name}: team temporary folders in ~/.atrium/t`); }
+    }
     if (cleanupFailed) { console.error(`Cleanup incomplete; isolated fixture home retained: ${d.home}`); continue; }
     await rm(d.home, { recursive: true, force: true });
   }

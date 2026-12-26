@@ -18,6 +18,7 @@ import { TeamManagementPanel } from "./management-panel";
 import { TeamScreen, TeamWorkspacePanel } from "./screen";
 import { teamText } from "./strings";
 import { avoidKeyboard } from "../keyboard";
+import { stackedScreen } from "../screen-stack";
 import { devLabel } from "../dev-label";
 import { useSidebarAutoSelect } from "../sidebar-auto-select";
 
@@ -80,9 +81,9 @@ export function TeamDirectorySidebarItem({ currentScreen, openScreen, host, them
 }
 
 export function registerTeam(client: PluginClientContext): () => void {
-  const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: avoidKeyboard(TeamDirectoryScreen) });
+  const removeDirectory = client.addScreen({ id: TEAM_DIRECTORY_SCREEN, title: teamText.message("agentTeam"), Component: stackedScreen(avoidKeyboard(TeamDirectoryScreen)) });
   const removeDirectoryItem = client.addSidebarHeaderItem({ id: "agent-team", title: teamText.message(devLabel ? "agentTeamDev" : "agentTeam"), Component: TeamDirectorySidebarItem });
-  const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: teamText.message("agentTeam"), Component: avoidKeyboard(TeamScreen) });
+  const removeScreen = client.addScreen({ id: TEAM_SCREEN, title: teamText.message("agentTeam"), Component: stackedScreen(avoidKeyboard(TeamScreen)) });
   const removeOpen = onOpenTeamScreen(({ hostId, projectId, workspaceId, teamId, view, originAgentId, clone }) => {
     client.openScreen({ screenId: TEAM_SCREEN, params: {
       hostId, projectId,

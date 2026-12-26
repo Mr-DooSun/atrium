@@ -25,6 +25,9 @@ if (wasRealHome) {
   process.once("exit", () => rmSync(isolatedHome, { recursive: true, force: true }));
 }
 
+// Nor may one make team temporary folders in the real home, also when its file is run directly.
+process.env.ATRIUM_TEST = "1";
+
 // No test may run the developer's real CLI. One that needs a CLI points this at its own fake.
 process.env.PASEO_BIN = join(isolatedHome, "no-paseo-cli");
 
