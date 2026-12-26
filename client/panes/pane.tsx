@@ -9,8 +9,9 @@ import { TITLE_LINE, type Palette } from "../look";
 import { SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
+import { useHoldScreen, useScreenScroll, useScreenState } from "../screen-stack";
 import { readableOn } from "./layout";
-import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
+import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, reuseEntries, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type DisplayEntry, type Timelines, type UnavailableReason } from "./timeline";
 import { ChatRow } from "./chat-rows";
 import { PermissionCard } from "./permission-card";
 import type { PermissionRequest } from "../pending-permissions";
@@ -115,9 +116,8 @@ export const Pane = memo(function Pane({
   const info = useAgent(agent, (a) => ({
     title: a.title,
     provider: a.provider,
-    status: a.status,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
+    // Not "backgroundWork": Paseo makes that object anew with every update of a session.
+    bucket: agentBucket(a, waitingPermission),
   }), shallowEqual);
   // Gone from the host's snapshot (archived, or its workspace or project removed), or the server
   // refused a message for that reason: the pane stays readable but takes no input.
@@ -126,6 +126,7 @@ export const Pane = memo(function Pane({
   // The server could not confirm the agent is on its host (host_unknown / host_mismatch): nothing
   // was sent, and the source chat on the agent's own host is the way on.
   const [hostRefused, setHostRefused] = useState(false);
+  const onHostRefused = useCallback(() => setHostRefused(true), []);
   const gone = paneGone({ refused, present: info !== null, missing });
   // The title it had while it was in the snapshot, so an archived pane keeps its name; a pane
   // restored after a reload never saw one and says what state it is in instead.
@@ -220,7 +221,7 @@ export const Pane = memo(function Pane({
             {info ? <PlaceLine agent={agent} p={p} gone={gone !== null} /> : null}
             {link.parent ? <ParentLine parent={link.parent} p={p} /> : null}
           </Pressable>
-          {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
+          {info && !gone ? <StatusMark bucket={info.bucket} p={p} /> : null}
           {showControls && first && onMoveFamily ? (
             <>
               <HeaderButton icon="ChevronLeft" label={t("moveLeft")} p={p} touch={touch} disabled={!link.canMoveLeft} onPress={() => onMoveFamily(agent, -1)} />
@@ -233,10 +234,10 @@ export const Pane = memo(function Pane({
         </View>
         {showHostRefused(hostRefused, gone) ? <HostRefusedBanner onOpen={() => onOpen(agent)} onDismiss={() => setHostRefused(false)} p={p} /> : null}
         {/* Waiting with nothing to answer here (the request hasn't arrived yet): point to Paseo. */}
-        {!card && info && !gone && agentBucket(info, waitingPermission) === "needs_input" ? (
+        {!card && info && !gone && info.bucket === "needs_input" ? (
           <PermissionBanner onOpen={() => onOpen(agent)} p={p} />
         ) : null}
-        <PaneBody agent={agent} p={p} remoteHost={otherHost ?? null} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
+        <PaneBody agent={agent} p={p} remoteHost={otherHost ?? null} gone={gone} onUnavailable={setRefused} onHostRefused={onHostRefused} footer={card} waitingPermission={waitingPermission || requests.length > 0} />
       </View>
       {onResize ? <ResizeHandle agent={agent} width={width} gap={gap} onResize={onResize} label={t("resize")} p={p} /> : null}
     </View>
@@ -452,9 +453,10 @@ function ParentLine({ parent, p }: { parent: AgentRef; p: Palette }) {
 
 /**
  * The live part of a pane: its own timeline subscription (so scrolling only adds or removes this
- * one), its rows (dropped when the pane unmounts), and the composer.
+ * one), its rows (dropped when the pane unmounts), and the composer. Memoised: resizing a pane
+ * changes only the frame around it.
  */
-function PaneBody(props: {
+const PaneBody = memo(function PaneBody(props: {
   agent: AgentRef;
   p: Palette;
   /** Set for another host's agent: read and send through that host's API (remote-chat.ts). */
@@ -471,14 +473,17 @@ function PaneBody(props: {
   // same epoch and is stitched onto them (applyTimelineEvent).
   const [nonce, setNonce] = useState(0);
   // Timelines map of one entry, so the shared pure reducers apply unchanged.
-  const [state, setState] = useState<Timelines>(() => new Map());
+  // Kept while the screen is down if the user paged back: the snapshot on return is stitched on,
+  // as after a retry. The last `TAIL` rows alone come with that snapshot anyway.
+  const agentId = props.agent.id;
+  const [state, setState] = useScreenState<Timelines>(`rows:${props.agent.hostId}:${agentId}`, () => new Map(),
+    (rows) => (rows.get(agentId)?.items.length ?? 0) > TAIL);
   // The live generation. A replaced LiveBody's subscription can still deliver an event already in
   // flight (and its older-page request can still resolve): those must not touch the rows.
   const generation = useRef(0);
   const update = useCallback((gen: number, change: (prev: Timelines) => Timelines) => {
     if (gen === generation.current) setState(change);
   }, []);
-  const agentId = props.agent.id;
   const onRetry = useCallback(() => {
     generation.current += 1;
     // The old error would otherwise stay up (with its retry button) while the new one connects.
@@ -487,7 +492,7 @@ function PaneBody(props: {
   }, [agentId]);
   const body = { ...props, state, update: (change: (prev: Timelines) => Timelines) => update(nonce, change), onRetry };
   return props.remoteHost ? <RemoteLiveBody key={nonce} {...body} remoteHost={props.remoteHost} /> : <OwnLiveBody key={nonce} {...body} />;
-}
+});
 
 type LiveBodyProps = {
   agent: AgentRef;
@@ -585,6 +590,8 @@ function LiveBody({
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
+  const list = useRef<{ scrollToOffset(to: { offset: number; animated: boolean }): void }>(null);
+  const scroll = useScreenScroll(`chat:${agent.hostId}:${agent.id}`, (offset) => list.current?.scrollToOffset({ offset, animated: false }));
   const latest = useRef(timeline);
   latest.current = timeline;
   // A ref, not the state: onEndReached can fire twice before the re-render that would show
@@ -618,7 +625,12 @@ function LiveBody({
   // Streamed replies arrive as one row per chunk; join them for display. Newest first for the
   // inverted list, which starts at the bottom and grows upward.
   // Runs of tool calls fold into one line each (groupTools).
-  const data = useMemo(() => (timeline ? groupTools(displayItems(timeline.items)).reverse() : []), [timeline]);
+  // Rows that did not change keep the object last drawn, so ChatRow (memo) skips them.
+  const drawn = useRef<readonly DisplayEntry[]>([]);
+  const data = useMemo(() => (timeline ? reuseEntries(drawn.current, groupTools(displayItems(timeline.items)).reverse()) : []), [timeline]);
+  // Set once shown, not while rendering: an abandoned render must not count as drawn.
+  useEffect(() => { drawn.current = data; }, [data]);
+  const renderItem = useCallback(({ item }: { item: DisplayEntry }) => <ChatRow owner={agent.id} entry={item} p={p} />, [agent.id, p]);
 
   return (
     <>
@@ -641,10 +653,12 @@ function LiveBody({
         ) : (
           <View style={{ flex: 1, minHeight: 0 }}>
           <FlatList
+            ref={list as never}
+            {...scroll}
             inverted
             data={data}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <ChatRow entry={item} p={p} />}
+            renderItem={renderItem}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}
@@ -779,6 +793,7 @@ function Composer({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const canSend = text.trim().length > 0 && !sending;
+  useHoldScreen(text !== "" || sending);
 
   // Every pane message goes through chat.send (another host's: remoteSend, the same checks): the
   // agent, its workspace and its project are checked before sending, so an archived or orphaned

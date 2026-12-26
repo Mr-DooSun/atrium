@@ -31,7 +31,7 @@ import { ROW, TITLE_LINE, type Palette } from "./look";
 import { openNewChatScreen } from "./new-chat-screen";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PopupMenu, usePopup } from "./popup-menu";
-import { ProviderMark, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
+import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
 import { isArchiving, useArchiving } from "./archiving-store";
@@ -43,7 +43,7 @@ import { openInPanes } from "./panes/drop-bus";
 import { useCollapsed } from "./collapsed-store";
 import type { SubagentSummary } from "../shared/subagents/rpc";
 import { SubagentRows } from "./subagent-rows";
-import { hasRunningSubagents, hasSubagentRows, type SoloNode } from "./subagent-rows-logic";
+import { backgroundCount, hasRunningSubagents, hasSubagentRows, soloRunning, type SoloNode } from "./subagent-rows-logic";
 
 /** General's own host filter, apart from the project tree's; kept for the app's lifetime like that one. */
 let chatHostSelection: string | null = null;
@@ -189,7 +189,7 @@ export function ChatSection({
   // Subagents run while their chat sits idle, so they count on their own, as in the tree.
   const folded = mostUrgent(
     URGENT[urgentCounts.findIndex((n) => n > 0)],
-    !open && filteredChats.some((chat) => solo?.has(chat.key) || hasRunningSubagents(subagents?.(chat))) ? "running" : null,
+    !open && filteredChats.some((chat) => soloRunning(solo?.get(chat.key)) || hasRunningSubagents(subagents?.(chat))) ? "running" : null,
   );
 
   const resetExpansion = () => setExpandedHosts(new Set());
@@ -591,9 +591,10 @@ function ChatRow({
   const agent = useAgent(reference, (a) => ({
     label: a.title ?? t("untitled"),
     provider: a.provider,
-    status: a.status,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
+    // Not "backgroundWork": Paseo makes that object anew with every update of a session.
+    bucket: agentBucket(a),
+    background: backgroundCount(a),
+    activeTurn: isAgentTurnActive(a.status),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -622,12 +623,12 @@ function ChatRow({
   const active = view.active.agent?.key === reference.key;
   // Like a tree row: a chat with subagent lines folds them, and folded it shows their running state.
   const foldable = !!solo?.length || hasSubagentRows(subagents);
-  const bucket = mostUrgent(agentBucket(agent), folded && foldable ? "running" : null);
+  const bucket = mostUrgent(agent.bucket, folded && (soloRunning(solo) || hasRunningSubagents(subagents)) ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
-  const canArchive = !isAgentTurnActive(agent.status);
+  const canArchive = !agent.activeTurn;
   const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: isAgentTurnActive(agent.status),
+    running: agent.activeTurn,
     hasActiveDescendants: activeBelow(reference),
     ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,
@@ -708,10 +709,10 @@ function ChatRow({
         {hovered && !archive.confirming && !del.confirming ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <RowMenuButton onPress={setMenuOpen} p={p} />
-            <StatusMark bucket={bucket} p={p} />
+            <SessionMarks bucket={bucket} background={agent.background} p={p} />
           </View>
         ) : (
-          <StatusMark bucket={bucket} p={p} />
+          <SessionMarks bucket={bucket} background={agent.background} p={p} />
         )}
         {/* Compact layouts have no hover, so a foldable chat keeps a trailing toggle. */}
         {foldable && view.layout.compact ? (

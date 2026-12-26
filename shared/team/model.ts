@@ -168,6 +168,7 @@ const sessionFields = {
   ai: AiSelectionSchema,
   // A launch reservation retains its exact inputs across retries and configuration edits.
   launchTitle: z.string().optional(),
+  /** Storage only: the RPC boundary strips it (server/team/client-records.ts), so clients never see it. */
   launchPrompt: z.string().optional(),
   parentAgentId: scopedIdSchema.nullable().optional(),
   deferLaunchPrompt: z.boolean().optional(),
@@ -296,7 +297,7 @@ export const TeamRecordSchema = z.strictObject({
   origin: TeamOriginSchema.optional(),
   /** Goal images saved as files at team creation. Absent when none were attached. */
   goalImages: z.array(TeamGoalImageRefSchema).max(TEAM_GOAL_IMAGE_MAX_COUNT).optional(),
-  /** Planner questions of a draft. Storage only: the RPC boundary strips it (withoutPlanning). */
+  /** Planner questions of a draft. Storage only: the RPC boundary strips it (server/team/client-records.ts). */
   planning: TeamPlanningSchema.optional(),
   composition: TeamCompositionSchema,
   status: TeamStatusSchema,

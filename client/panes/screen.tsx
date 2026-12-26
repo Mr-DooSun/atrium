@@ -17,6 +17,7 @@ import { panesText } from "../chat-strings";
 import { palette, type Palette } from "../look";
 import { useSidebarDirectory } from "../sidebar-directory";
 import { RADIUS, SPACE, TYPE } from "../tokens";
+import { useHoldScreen, useScreenState } from "../screen-stack";
 import { onOpenInPanes, registerDropZone, useSessionDrag, type Rect, type SessionDragPayload } from "./drop-bus";
 import {
   addFamilyMembers,
@@ -91,7 +92,7 @@ export function PanesScreen(props: PluginScreenProps) {
   const focusedKey = useFocusedKey();
   const focusedKeyRef = useRef(focusedKey);
   focusedKeyRef.current = focusedKey;
-  const [maximizedKey, setMaximizedKey] = useState<string | null>(null);
+  const [maximizedKey, setMaximizedKey] = useScreenState<string | null>("maximized", null);
   const history = useReturnHistory();
   const switchSplit = (layout: PaneLayout) => {
     const before = layoutSnapshot();
@@ -352,20 +353,9 @@ export function PanesScreen(props: PluginScreenProps) {
     setPanes((prev) => moveGroup(arrangeByFamily(prev, parentOf), parentOf, rootOf(agent.key, parentOf), delta));
   }, []);
   const navigation = props.navigation;
-  const onOpen = useCallback(
-    (agent: AgentRef) => {
-      if (!navigation) return;
-      // Paseo 0.17.1+: opening a chat on another host can also switch the sidebar to that host,
-      // or the chat opens under a sidebar still showing this one. Only asked for across hosts:
-      // focusing clears the sidebar's project and label filters, which a same-host open must keep.
-      // The 0.16 SDK types lack both fields, hence the widened type.
-      const nav = navigation as typeof navigation & { supportsFocusHost?: boolean };
-      const focusHost = nav.supportsFocusHost === true && agent.hostId !== ownHost;
-      const input = { agentId: agent.id, serverId: agent.hostId, ...(focusHost ? { focusHost: true } : {}) };
-      navigation.openAgent(input);
-    },
-    [navigation, ownHost],
-  );
+  // Made outside the component: with "parentOf", which changes at other times, each would keep
+  // the render the other was made in, and that one an older one still.
+  const onOpen = useMemo(() => makeOnOpen(navigation, ownHost), [navigation, ownHost]);
 
   // The global listener (index.tsx) adds the pane and opens this screen; here only offer the
   // family, so a queued request is never added twice.
@@ -718,6 +708,21 @@ export function PanesScreen(props: PluginScreenProps) {
   );
 }
 
+/** Opens a pane's chat in Paseo. It holds only what it is given, not a render of the screen. */
+function makeOnOpen(navigation: PluginScreenProps["navigation"], ownHost: string) {
+  return (agent: AgentRef) => {
+    if (!navigation) return;
+    // Paseo 0.17.1+: opening a chat on another host can also switch the sidebar to that host,
+    // or the chat opens under a sidebar still showing this one. Only asked for across hosts:
+    // focusing clears the sidebar's project and label filters, which a same-host open must keep.
+    // The 0.16 SDK types lack both fields, hence the widened type.
+    const nav = navigation as typeof navigation & { supportsFocusHost?: boolean };
+    const focusHost = nav.supportsFocusHost === true && agent.hostId !== ownHost;
+    const input = { agentId: agent.id, serverId: agent.hostId, ...(focusHost ? { focusHost: true } : {}) };
+    navigation.openAgent(input);
+  };
+}
+
 /** The gap a dragged session would open into: a dashed outline with its title. */
 function DropSlot({ left, width, title, p }: { left: number; width: number; title?: string; p: Palette }) {
   const { t } = useTranslation(panesText);
@@ -764,6 +769,7 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
 }) {
   const { t } = useTranslation(panesText);
   const [confirming, setConfirming] = useState(false);
+  useHoldScreen(confirming);
   return (
     <View style={{ height: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, borderBottomWidth: 1, borderBottomColor: p.guide }}>
       {/* No "0 panes": the empty screen below already says so. */}
