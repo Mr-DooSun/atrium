@@ -5,6 +5,7 @@ import { sidebarSubagents } from "../../shared/subagents/rpc";
 import type { TeamRecord } from "../../shared/team/model";
 import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, auditArchive, repairArchive } from "../../shared/team/operations-rpc";
 import { listTeamTempFolders, cleanTeamTempFolder } from "../../shared/team/temp-rpc";
+import { readTeamDiskUsage } from "../../shared/team/disk-rpc";
 import { previewTeamArchive, executeTeamArchive } from "../../shared/team/archive-rpc";
 import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
 import { getProjectOrder, projectOrderChanges, setNodeOrder, setProjectName, setProjectOrder } from "../../shared/project-order";
@@ -35,6 +36,8 @@ export interface TeamRoute {
   remove: Call<typeof deleteTeamRecord>;
   /** Ended teams' temporary folders. Absent on a route an earlier Atrium installation built. */
   temp?: { list: Call<typeof listTeamTempFolders>; clean: Call<typeof cleanTeamTempFolder> };
+  /** Build output of the current teams. Absent on a route an earlier Atrium installation built. */
+  disk?: { read: Call<typeof readTeamDiskUsage> };
   /** Archive and delete run on the Atrium that owns the host, the same checks as its own sidebar. */
   archivePreview: Call<typeof previewTeamArchive>;
   archiveExecute: Call<typeof executeTeamArchive>;
@@ -232,6 +235,7 @@ export function createHostRegistry(now: () => number = Date.now) {
           async list(input) { check(input.hostId); return client.rpc(listTeamTempFolders, input); },
           async clean(input) { check(input.hostId); return client.rpc(cleanTeamTempFolder, input); },
         },
+        disk: { async read(input) { check(input.hostId); return client.rpc(readTeamDiskUsage, input); } },
         async archivePreview(input) { check(input.hostId); return client.rpc(previewTeamArchive, input); },
         async archiveExecute(input) { check(input.hostId); return client.rpc(executeTeamArchive, input); },
         async deleteAgent(input) { own(input.hostId); return client.rpc(deleteAgent, input); },

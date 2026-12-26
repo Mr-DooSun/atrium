@@ -26,6 +26,8 @@ import { teamText } from "./strings";
 import { useTempFolders } from "./use-temp-folders";
 import { TempConfirmDialog, TempFolderSection } from "./temp-folder-view";
 import { blocksRecordDelete, showsTempFolder } from "./temp-folder-logic";
+import { useDiskUsage } from "./use-disk-usage";
+import { DiskUsageSection } from "./disk-usage-view";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { NodeGraph } from "./team-map-view";
@@ -136,6 +138,9 @@ function Directory(props: PluginScreenProps) {
     const teamIds = records.filter(team => team.hostId === hostId && teamListCategory(team) === "ended").map(team => team.id);
     return teamIds.length ? [{ hostId, teamIds }] : [];
   }), getTeamRoute);
+  // Sizes are read only while the current teams are on screen, and only for hosts that have some.
+  const diskOf = useDiskUsage(filter === "ended" ? [] : ready.filter(({ hostId, records }) =>
+    records.some(team => team.hostId === hostId && teamListCategory(team) !== "ended")).map(host => host.hostId), getTeamRoute);
   useHoldScreen(busy || creating || picker !== null || confirmation !== null || temp.active);
   const scrollRef = useRef<NativeScrollView>(null);
   const scroll = useScreenScroll("scroll", y => scrollRef.current?.scrollTo({ y, animated: false }));
@@ -638,6 +643,8 @@ function Directory(props: PluginScreenProps) {
     </View>
     {routeError && <Note p={p} error>{t("scopeUnavailable")}</Note>}
     {(ready.length > 0 || rows.length > 0) && filter !== "ended" && <DirectorySummary totals={totals} p={p} waitingOnly={waitingOnly} onWaitingOnly={setWaitingOnly} />}
+    {filter !== "ended" && ready.map(host => <DiskUsageSection key={host.hostId} hostId={host.hostId} hostLabel={grouped ? labelOf(host) : null} view={diskOf(host.hostId)} p={p}
+      teamName={id => host.records.find(team => team.id === id)?.composition.name ?? ""} />)}
     <View style={{ gap: SPACE.sm }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.sm, borderBottomWidth: 1, borderBottomColor: p.guide }}>
         {tabs}
