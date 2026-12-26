@@ -1,4 +1,4 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Dimensions, PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
@@ -23,7 +23,7 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, URGENT, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
+import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -33,6 +33,7 @@ import { ArchiveAuditModal } from "./archive-audit";
 import { useHostAttentionStates, useWorktreeHistory } from "./host-attention-feed";
 import { summarizeHostAttention, type HostAttention } from "./host-attention";
 import { getSidebarTeamHost, getTeamRoute, setSidebarTeamHost, useTeamHosts } from "./team/host-routes";
+import { useOwnTeams } from "./team/own-teams";
 import { isChatFolder, isGeneralWorkspace } from "../shared/chat/folder";
 import {
   ArchiveModal,
@@ -66,6 +67,7 @@ import {
   type SessionDragPayload,
 } from "./panes/drop-bus";
 import { useSessionDragGhost } from "./panes/drag-ghost";
+import { createDragStore, sameTarget, useDragView, type Drag, type DragStore, type DragTarget, type DropMark } from "./sidebar-drag";
 import {
   applyOrder,
   dropIndex,
@@ -82,11 +84,14 @@ import {
   upgradeOrder,
   type BlockLayout,
 } from "../shared/project-order";
+import { keepSame } from "./keep-same";
+import { useKeptState } from "./kept-state";
+import { anyActive, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
 import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
 import type { TeamRecord } from "../shared/team/model";
-import { applyTeamSidebarSnapshot, indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, resetTeamSidebarHost, waitingRoles, type ProjectTeamRows, type TeamSidebarSnapshot, type TeamViewIndex } from "../shared/team/view";
+import { indexSidebarTeamViews, partitionProjectTeams, projectTeamNodeKeys, projectTeamRowKey, waitingRoles, type ProjectTeamRows, type TeamViewIndex } from "../shared/team/view";
 import { indexProjectTeamCreations, indexWorkspaceClaims, excludedTeamRows, hideTeamWorktreeFolder, showTeamCheckout, projectTeamLeaderRoot, mergedTeamFoldNode, groupTeamRoleRows, teamRoleGroupCounts, teamRoleGroupFolded, type TeamRoleGroup } from "./team/sidebar-logic";
 import { TeamAgentMark, TeamAnnotation, TeamLeaderDetails, useTeamAnnotationParts, useTeamRowPresentation, TeamProjectHeading, TeamRoleGroupHeading, TeamSidebarButton, TeamSidebarFeed, TeamWaitingRows, TeamWorkspaceSummary } from "./team/sidebar";
 import { newTeamRequest, openTeamScreen } from "./team/open-bus";
@@ -157,21 +162,14 @@ const isProjectsGroup = (group: string) => group === PROJECTS || group.startsWit
 const GROUP_PREFIX = "__session-group__\u0000";
 const sessionGroupKey = (id: string) => `${GROUP_PREFIX}${id}`;
 const sessionGroupId = (group: string) => (group.startsWith(GROUP_PREFIX) ? group.slice(GROUP_PREFIX.length) : null);
-interface DragTarget {
-  readonly group: string;
-  readonly key: string;
+/** Where the line goes for an item that would land at `at` among the others. */
+function dropMarkAt({ group, key }: DragTarget, { all, at }: { all: readonly BlockLayout[]; at: number }): DropMark | null {
+  const others = all.filter((b) => b.key !== key);
+  if (others.length === 0) return null;
+  return at < others.length ? { group, key: others[at].key, edge: "top" } : { group, key: others[others.length - 1].key, edge: "bottom" };
 }
 /** The draggable item a row stands for; null for rows that do not move (a new chat row). */
 const DragTargetContext = createContext<DragTarget | null>(null);
-interface Drag extends DragTarget {
-  readonly dy: number;
-  readonly intoGroup?: string;
-}
-/** Where the dragged item would land: on this item's top or bottom edge. */
-interface DropMark extends DragTarget {
-  readonly edge: "top" | "bottom";
-}
-
 
 interface Ctx {
   view: PluginSidebarViewProps;
@@ -215,9 +213,8 @@ interface Ctx {
   moveProject(key: string, delta: -1 | 1): void;
   /** Each project's place among the projects it can move between (its host's section). */
   projectIndex: ReadonlyMap<string, { index: number; last: number }>;
-  /** The item being dragged on desktop and how far it moved; null when none is. */
-  drag: Drag | null;
-  dropMark: DropMark | null;
+  /** The running drag, read through `useDragView` by the items that show it. */
+  drags: DragStore;
   /** `dy`: how far the pointer moved since the press; `pageY`: where it is now on the page. */
   dragMove(target: DragTarget, dy: number, pageY: number, pageX: number): void;
   /** Drops the dragged item where it is, or cancels the drag when `dy` is null. */
@@ -233,8 +230,6 @@ interface Ctx {
   guard<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void;
   /** The group a project's top rows are ordered in. */
   rootGroup(projectKey: string): string;
-  /** The session being dragged toward the panes screen; null when none is. */
-  paneDrag: DragTarget | null;
   showPanes: boolean;
   /** A session row says which session it stands for, so dragging it out can carry it. */
   setPayload(key: string, payload: SessionDragPayload | null): void;
@@ -323,8 +318,6 @@ interface DragRefs {
 }
 
 const noSubagents: SubagentLookup = () => null;
-const makeAmong = (keys: ReadonlySet<string>) => (w: PluginWorkspaceSnapshot) => keys.has(w.ref.key);
-const makeWorktreeAmong = (keys: ReadonlySet<string>) => (w: PluginWorkspaceSnapshot) => keys.has(w.ref.key) && w.kind === "worktree";
 function groupAtPointer(measuredGroups: DragRefs["measuredGroups"], scroll: DragRefs["scroll"], x: number, y: number) {
   const { zones, scrollY } = measuredGroups.current;
   return projectGroupDropAt(zones, x, y + scroll.current.y - scrollY);
@@ -333,8 +326,14 @@ const makeHasPendingPermission = (agentStates: ReturnType<typeof useHostAttentio
   const state = agentStates.get(ref.hostId);
   return state?.status === "ready" && !!state.agents.get(ref.id)?.requests.length;
 };
-const makeSetTeams = (setTeamSnapshot: Dispatch<SetStateAction<TeamSidebarSnapshot>>, teamGeneration: number) => (records: readonly TeamRecord[]) =>
-  setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records));
+const makeOnTerminals = (changeTerminals: (change: (latest: ReadonlyMap<string, ReadonlySet<string>>) => ReadonlyMap<string, ReadonlySet<string>>) => void) => (hostId: string, ids: ReadonlySet<string> | null) => {
+  changeTerminals(current => {
+    const next = new Map(current);
+    if (ids) next.set(hostId, ids);
+    else next.delete(hostId);
+    return keepSame<ReadonlyMap<string, ReadonlySet<string>>>(current, next);
+  });
+};
 const makeLiveAgent = (directory: Directory) => (a: PluginAgentSnapshot) => visibleAgent(a) && directory.hasAgent(a.ref);
 const makeProjectWorkspace = (chatDir: ReturnType<typeof useChatDir>, directory: Directory) => (w: PluginWorkspaceSnapshot) =>
   visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isGeneralWorkspace(w, chatDir);
@@ -475,14 +474,14 @@ const makeLanding = (groupBlocks: (group: string) => BlockLayout[]) => ({ group,
   if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
   return { all, at };
 };
-const makeDragEnd = ({ active, scroll, measuredGroups, dragEndedAt, setDrag, landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId }: Pick<DragRefs, "active" | "scroll" | "measuredGroups"> & Pick<Ctx, "reordering" | "projectRefs"> & {
-  dragEndedAt: MutableRefObject<number>; setDrag: (drag: null) => void; landing: Landing; order: ProjectOrder; saveProjectSiblings: SaveSiblings;
+const makeDragEnd = ({ active, scroll, measuredGroups, dragEndedAt, showDrag, landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId }: Pick<DragRefs, "active" | "scroll" | "measuredGroups"> & Pick<Ctx, "reordering" | "projectRefs"> & {
+  dragEndedAt: MutableRefObject<number>; showDrag: (drag: null) => void; landing: Landing; order: ProjectOrder; saveProjectSiblings: SaveSiblings;
   stopTimer: () => void; projectRoot: ProjectRoots; selectedHostId: string | null;
 }) => (target: DragTarget, rawDy: number | null) => {
   stopTimer();
   const a = active.current;
   active.current = null;
-  setDrag(null);
+  showDrag(null);
   dragEndedAt.current = Date.now();
   if (rawDy === null) return;
   if (a && isProjectsGroup(target.group) && !reordering) {
@@ -569,21 +568,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const teamHosts = useTeamHosts();
   // Own-host team records partition the presentation without changing actual parent links.
   const ownHost = useOwnHost();
-  const [teamSnapshot, setTeamSnapshot] = useState<TeamSidebarSnapshot>(() => ({ hostId: ownHost, generation: 0, records: [] }));
-  // Reset before committing a render for a different host, including A → offline → A.
-  const currentTeamSnapshot = resetTeamSidebarHost(teamSnapshot, ownHost);
-  if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
-  const teamGeneration = currentTeamSnapshot.generation;
-  const setTeams = useMemo(() => makeSetTeams(setTeamSnapshot, teamGeneration), [teamGeneration]);
+  const { records: ownTeams, standby: askOwnTeams, receive: receiveOwnTeams } = useOwnTeams(ownHost, teamHosts);
   // Other hosts' teams come from their own Atrium installation (a ready, verified registry
   // source), so their sessions read the same here as in that host's own sidebar: grouped in their
   // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
   const teamRecords = useMemo(() => {
-    const own = currentTeamSnapshot.hostId;
-    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== own)
+    const remote = teamHosts.filter(host => host.status === "ready" && host.hostId !== ownHost)
       .flatMap(host => host.records.filter(team => team.hostId === host.hostId));
-    return remote.length ? [...currentTeamSnapshot.records, ...remote] : currentTeamSnapshot.records;
-  }, [currentTeamSnapshot, teamHosts]);
+    return remote.length ? [...ownTeams, ...remote] : ownTeams;
+  }, [ownTeams, ownHost, teamHosts]);
   const teamViews = useMemo(() => indexSidebarTeamViews(teamRecords), [teamRecords]);
 
   const liveAgent = useMemo(() => makeLiveAgent(directory), [directory]);
@@ -592,15 +585,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const projectWorkspace = useMemo(() => makeProjectWorkspace(chatDir, directory), [chatDir, directory]);
   const workspaceHosts = useWorkspaces({ where: projectWorkspace, groupBy: w => w.hostId });
   const history = useWorktreeHistory(workspaceHosts.map(group => group.key));
-  const [terminals, setTerminals] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
-  const onTerminals = useCallback((hostId: string, ids: ReadonlySet<string> | null) => {
-    setTerminals(current => {
-      const next = new Map(current);
-      if (ids) next.set(hostId, ids);
-      else next.delete(hostId);
-      return next;
-    });
-  }, []);
+  const [terminals, changeTerminals] = useKeptState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const onTerminals = useMemo(() => makeOnTerminals(changeTerminals), [changeTerminals]);
   // Archiving a session leaves its workspace active, still named after that session: Paseo
   // archives only the session (from another client, or a team close). Worktrees and local
   // checkouts alike would stay in the tree as empty rows, so both move to Completed once every
@@ -845,7 +831,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // row moves) and taken before the dragged item starts to move.
   const registry = useRef(new Map<string, Map<string, { item: View | null; head: View | null }>>());
   const measured = useRef<{ group: string; blocks: Map<string, BlockLayout> } | null>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
+  const [drags] = useState(createDragStore);
   const dragEndedAt = useRef(0);
   const register = useCallback(({ group, key }: DragTarget, part: "item" | "head", node: View | null) => {
     let byKey = registry.current.get(group);
@@ -883,6 +869,20 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const active = useRef<{ target: DragTarget; dy: number; pageY: number; pageX: number; startScroll: number } | null>(null);
   const measuredGroups = useRef<{ zones: ProjectGroupDropZone[]; scrollY: number }>({ zones: [], scrollY: 0 });
   const measureGroupTargets = useMemo(() => makeMeasureGroupTargets({ registry, scroll, measuredGroups, projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf }), [projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf]);
+  /** The index the dragged item would land at among the others; null when it would stay put. */
+  const landing = useMemo(() => makeLanding(groupBlocks), [groupBlocks]);
+  const landingRef = useRef(landing);
+  landingRef.current = landing;
+  /** Shows the drag and the line where the item would land if it were dropped now. */
+  const showDrag = useCallback((drag: Drag | null) => {
+    const land = drag && !drag.intoGroup ? landingRef.current(drag, drag.dy) : null;
+    drags.set({ drag, mark: drag && land ? dropMarkAt(drag, land) : null });
+  }, [drags]);
+  // The projects changed under a resting pointer: the line follows without waiting for a move.
+  useLayoutEffect(() => {
+    const { drag } = drags.read();
+    if (drag) showDrag(drag);
+  }, [landing, drags, showDrag]);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopTimer = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
@@ -903,7 +903,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (next === y) return;
     scroll.current.y = next;
     scrollRef.current?.scrollTo({ y: next, animated: false });
-    setDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(measuredGroups, scroll, a.pageX, a.pageY) });
+    showDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(measuredGroups, scroll, a.pageX, a.pageY) });
   }, []);
   const pressedRef = useRef<DragTarget | null>(null);
   // Pane drag: a session dragged out of the sidebar toward the panes screen. While it lasts the
@@ -913,7 +913,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (payload) payloads.current.set(key, payload);
     else payloads.current.delete(key);
   }, []);
-  const [paneDrag, setPaneDrag] = useState<DragTarget | null>(null);
   const paneMode = useRef(false);
   const frameBox = useRef({ left: 0, right: 0 });
   const measureFrame = useCallback(() => {
@@ -926,7 +925,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const endPane = useCallback((at: { x: number; y: number } | null) => {
     if (!paneMode.current) return;
     paneMode.current = false;
-    setPaneDrag(null);
+    drags.set({ pane: null });
     dragEndedAt.current = Date.now();
     const payload = panePayload.current;
     panePayload.current = null;
@@ -967,23 +966,11 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         a.pageY = pageY;
         a.pageX = pageX;
       }
-      setDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(measuredGroups, scroll, pageX, pageY) });
+      showDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(measuredGroups, scroll, pageX, pageY) });
     },
     [stopTimer, tick],
   );
-  /** The index the dragged item would land at among the others; null when it would stay put. */
-  const landing = useMemo(() => makeLanding(groupBlocks), [groupBlocks]);
-  const dragEnd = useMemo(() => makeDragEnd({ active, scroll, measuredGroups, dragEndedAt, setDrag, landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId }), [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId]);
-  const dropMark = useMemo((): DropMark | null => {
-    if (!drag || drag.intoGroup) return null;
-    const land = landing(drag, drag.dy);
-    if (!land) return null;
-    const others = land.all.filter((b) => b.key !== drag.key);
-    if (others.length === 0) return null;
-    return land.at < others.length
-      ? { group: drag.group, key: others[land.at].key, edge: "top" }
-      : { group: drag.group, key: others[others.length - 1].key, edge: "bottom" };
-  }, [drag, landing]);
+  const dragEnd = useMemo(() => makeDragEnd({ active, scroll, measuredGroups, dragEndedAt, showDrag, landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId }), [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId]);
   const guard = useCallback(
     <A extends unknown[]>(fn: (...args: A) => void) =>
       (...args: A) => {
@@ -1003,8 +990,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const lastX = useRef(0);
   const latestDrag = useRef({ dragMove, dragEnd, endPane });
   latestDrag.current = { dragMove, dragEnd, endPane };
-  /** This gesture pulled a row with no chat (a workspace with no agent yet) toward the panes:
-   *  said so once, and the rest of the gesture is dropped instead of reordering on release. */
+  /** This gesture pulled a row with no chat (a workspace with no agent yet, said so once, or one that
+   *  went away) toward the panes: the rest of the gesture is dropped instead of reordering on release. */
   const noChatDrag = useRef(false);
   /** This gesture began with more sideways than vertical travel. */
   const sideways = useRef(false);
@@ -1020,6 +1007,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const canDragToPanes = showPanes && !isProjectsGroup(target.group);
     const payload = canDragToPanes ? payloads.current.get(target.key) : undefined;
     if (noChatDrag.current) return;
+    if (paneMode.current && !payload) {
+      // The session being pulled is gone (archived elsewhere, say): the drag ends here. Left open, it
+      // would take the next drag's release, whose own drag and scroll timer then never end.
+      noChatDrag.current = true;
+      endPane(null);
+      return;
+    }
     if (!payload && canDragToPanes && isPaneDrag({
       x: lastX.current,
       startX: pressX.current,
@@ -1050,7 +1044,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         dragEnd(target, null);
         paneMode.current = true;
         panePayload.current = payload;
-        setPaneDrag(target);
+        drags.set({ pane: target });
         beginSessionDrag(payload);
       } else if (!toward && paneMode.current) {
         endPane(null);
@@ -1270,15 +1264,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     startReorder: () => setReordering(true),
     moveProject,
     projectIndex,
-    drag,
-    dropMark,
+    drags,
     dragMove,
     dragEnd,
     register,
     pressed,
     guard,
     rootGroup,
-    paneDrag,
     showPanes,
     setPayload,
     solo,
@@ -1313,12 +1305,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const pickedGroup = picking ? groupOfKey(order.groups, picking.key) : null;
 
   return (
+    <SessionFactsProvider ownHost={ownHost}>
     <View
       ref={sidebarRef}
       onLayout={compactNative ? measureFooterClearance : undefined}
       style={{ flex: 1, paddingBottom: compactNative ? footerClearance : 0 }}
     >
-    {ownHost !== null ? <TeamSidebarFeed key={teamGeneration} hostId={ownHost} onChange={setTeams} /> : null}
+    {askOwnTeams && ownHost !== null ? <TeamSidebarFeed key={ownHost} hostId={ownHost} onChange={receiveOwnTeams} /> : null}
     {subagentFeed}
     {/* A panel like the General chats one below: its own surface, a border and a rounded top edge set
         the tree apart from Paseo's own items (plugins, teams) above. The surface is lighter than the
@@ -1454,6 +1447,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       p={p}
     />
     </View>
+    </SessionFactsProvider>
   );
 }
 
@@ -1615,7 +1609,11 @@ function HostCard({ hostId, empty, projectKeys, launcher, attention, only, onOnl
   const key = hostFoldKey(hostId);
   // Reordering moves projects inside their host, so the card stays open while it lasts.
   const open = ctx.reordering || !ctx.collapsed.has(key);
-  const running = useAgents({ where: (a) => a.ref.hostId === hostId && ctx.agentRefs.has(a.ref.key) && !a.background && isAgentTurnActive(a.status) }).length;
+  const running = useSessionFacts((facts) => {
+    let count = 0;
+    for (const agent of facts.agents.values()) if (agent.active && !agent.background && agent.ref.hostId === hostId && ctx.agentRefs.has(agent.ref.key)) count++;
+    return count;
+  });
   const anyProjectOpen = projectKeys.some((projectKey) => !ctx.collapsed.has(projectKey));
   const dot = online ? p.success : host?.status === "connecting" ? p.warning : p.muted;
   const canStart = online;
@@ -1785,7 +1783,7 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const empty = unit.blocks.length === 0;
   const open = !empty && !ctx.collapsed.has(unit.key);
   const accent = groupAccent(p, group);
-  const dropping = ctx.drag?.intoGroup === group.id;
+  const dropping = useDragView(ctx.drags, ({ drag }) => drag?.intoGroup === group.id);
   const target = useMemo(() => ({ group: ctx.projectsGroup(unit.key), key: unit.key }), [ctx.projectsGroup, unit.key]);
   const source = useDragSource(target, ctx);
   const keys = useMemo(() => new Set(unit.blocks.map((block) => block.projectKey)), [unit.blocks]);
@@ -1804,7 +1802,10 @@ function ProjectFolderGroup({ unit, onEdit, ctx }: {
   const { index, last } = ctx.projectIndex.get(unit.key) ?? { index: 0, last: 0 };
   const count = unit.blocks.reduce((sum, block) => sum + topLevelSessions(block.roots), 0);
   const activeKey = ctx.view.active.workspace?.key ?? null;
-  const active = useWorkspaces({ where: (w) => !open && w.ref.key === activeKey && !!w.project && keys.has(w.project.key) }).length > 0;
+  const active = useSessionFacts((facts) => {
+    const project = !open && activeKey !== null ? facts.workspaces.get(activeKey)?.project : null;
+    return !!project && keys.has(project);
+  });
   return (
     <DragItem target={target} inset={0} paddingBottom={PROJECT.blockGap} ctx={ctx}>
       <View style={{ borderWidth: 1, borderColor: dropping ? accent : `${accent}85`, borderRadius: 10, backgroundColor: `${accent}12` }}>
@@ -2387,9 +2388,8 @@ function DragItem({
 }) {
   const { register } = ctx;
   const ref = useCallback((node: View | null) => register(target, "item", node), [register, target]);
-  const same = (t: DragTarget | null) => t !== null && t.group === target.group && t.key === target.key;
-  const dragged = same(ctx.drag) ? ctx.drag : null;
-  const mark = same(ctx.dropMark) ? ctx.dropMark!.edge : null;
+  const dragged = useDragView(ctx.drags, ({ drag }) => (sameTarget(drag, target) ? drag : null));
+  const mark = useDragView(ctx.drags, ({ mark }) => (sameTarget(mark, target) ? mark!.edge : null));
   return (
     <View
       ref={ref}
@@ -2501,7 +2501,7 @@ function Row({
   const { p } = ctx;
   const target = useContext(DragTargetContext);
   const dragSource = useDragSource(target, ctx);
-  const toPanes = target !== null && ctx.paneDrag?.group === target.group && ctx.paneDrag.key === target.key;
+  const toPanes = useDragView(ctx.drags, ({ pane }) => target !== null && sameTarget(pane, target));
   return (
     <View {...dragSource} style={toPanes ? { opacity: 0.5 } : undefined}>
     <Pressable
@@ -2614,27 +2614,20 @@ function useDescendantAgentKeys(node: TreeNode) {
 
 /** How many of these agents are running now (the same "running" the rows' own marks show). */
 function useRunningAmong(keys: ReadonlySet<string>, ctx: Ctx) {
-  return useAgents({
-    where: (a) => keys.has(a.ref.key) && agentBucket(a, ctx.hasPendingPermission(a.ref)) === "running",
-  }).length;
+  return useSessionFacts((facts) => runningAmong(facts, keys, ctx.hasPendingPermission));
 }
 
 function useHasActiveDescendants(keys: ReadonlySet<string>) {
-  return useAgents({ where: (a) => keys.has(a.ref.key) && isAgentTurnActive(a.status) }).length > 0;
+  return useSessionFacts((facts) => anyActive(facts, keys));
 }
 
 /**
  * The most urgent state among the agents a folded row hides, so a collapsed row still says
- * that something below it is running or waiting. One query per urgent state, in a fixed order.
+ * that something below it is running or waiting.
  */
 function useUrgentBelow(node: TreeNode, folded: boolean, ctx: Ctx): Bucket {
   const keys = useMemo(() => (folded ? descendantAgents(node) : new Set<string>()), [node, folded]);
-  const counts = URGENT.map(
-    (level) =>
-      // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
-      useAgents({ where: (a) => keys.has(a.ref.key) && !a.background && agentBucket(a, ctx.hasPendingPermission(a.ref)) === level }).length,
-  );
-  const bucket = URGENT[counts.findIndex((n) => n > 0)] ?? "done";
+  const bucket = useSessionFacts((facts) => urgentAmong(facts, keys, ctx.hasPendingPermission));
   // Subagents run while their parent sits idle, so they count on their own: the row's own (folded
   // away with it) and those of every agent it hides.
   return subagentsRunningUnder(node, folded, ctx.subagentRunning) ? mostUrgent(bucket, "running") : bucket;
@@ -2646,16 +2639,7 @@ function useUrgentInProject(reference: ProjectRef, folded: boolean, ctx: Ctx): B
 }
 
 function useUrgentInProjects(keys: ReadonlySet<string>, folded: boolean, ctx: Ctx): Bucket {
-  const counts = URGENT.map(
-    (level) =>
-      // eslint-disable-next-line react-hooks/rules-of-hooks -- URGENT is a constant list
-      useWorkspaces({
-        where: (w) =>
-          folded && !!w.project && keys.has(w.project.key) && !w.background && !w.archivingAt && workspaceBucket(w.indicator) === level
-          && ctx.liveWorkspace(w.ref),
-      }).length,
-  );
-  return URGENT[counts.findIndex((n) => n > 0)] ?? "done";
+  return useSessionFacts((facts) => (folded ? urgentInProjects(facts, keys, ctx.liveWorkspace) : "done"));
 }
 
 function titleStyle(ctx: Ctx, emphasized: boolean) {
@@ -2677,11 +2661,13 @@ function titleStyle(ctx: Ctx, emphasized: boolean) {
 /** The workspaces archiving this row would leave empty, so the archive can take them too. */
 function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
   const keys = useMemo(() => new Set(workspacesEmptiedBy(node, ctx.agentWorkspace)), [node, ctx.agentWorkspace]);
-  const refs = useWorkspaces({ where: useMemo(() => makeAmong(keys), [keys]) });
-  const worktrees = useWorkspaces({
-    where: useMemo(() => makeWorktreeAmong(keys), [keys]),
-  }).length;
-  return useMemo(() => ({ refs, worktrees }), [refs, worktrees]);
+  const store = useFactsStore();
+  const present = useSessionFacts((facts) => {
+    const { refs, worktrees } = workspacesAmong(facts, keys);
+    return JSON.stringify([worktrees, ...refs.map((ref) => ref.key)]);
+  });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` spells out what the store says of `keys`.
+  return useMemo(() => workspacesAmong(store.read(), keys), [store, keys, present]);
 }
 
 /** Closing a team needs its host's Atrium; without one a remote action archives an idle session only. */
@@ -2788,7 +2774,6 @@ function WorkspaceRow({
   );
   const showing = inWorkspace || active || (activeAgent !== null && childAgents.has(activeAgent));
   const archive = useArchive(target, ws?.project ?? null, useOpenIfShowing(showing, ctx.view.navigation.openProject), childAgents);
-  const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (rootAgent && node.agentKey ? { kind: "session" as const, agentId: rootAgent.id, hostId: rootAgent.hostId } : null),
     [rootAgent, node.agentKey],
@@ -2825,7 +2810,7 @@ function WorkspaceRow({
     hasAgent: !!rootAgent && !!node.agentKey,
     running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.activeTurn,
     hasActiveDescendants,
-    ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ownHost,
+    ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ctx.teamHost,
     hostId: rootAgent?.hostId,
   });
   const modal = target ? (
@@ -2993,7 +2978,6 @@ function AgentRow({
   const viewed = ctx.view.active.agent?.key ?? null;
   const archive = useArchive(target, workspace?.project ?? null,
     useOpenIfShowing(active || (viewed !== null && childAgents.has(viewed)), ctx.view.navigation.openProject), childAgents);
-  const ownHost = useOwnHost();
   const deleteTarget = useMemo(
     () => (reference ? { kind: "session" as const, agentId: reference.id, hostId: reference.hostId } : null),
     [reference],
@@ -3023,7 +3007,7 @@ function AgentRow({
     hasAgent: true,
     running: agent.activeTurn,
     hasActiveDescendants,
-    ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ownHost,
+    ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ctx.teamHost,
     hostId: reference.hostId,
   });
   const worktree = ctx.rowCheckout(node.key);
@@ -3268,9 +3252,7 @@ function ProjectRow({
   const urgent = hasPendingPermission ? "needs_input" : mostUrgent(workspaceUrgency, subagentsRunning ? "running" : null);
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeKey = ctx.view.active.workspace?.key ?? null;
-  const holdsActive = useWorkspaces({
-    where: (w) => !open && activeKey !== null && w.ref.key === activeKey && w.project?.key === reference.key,
-  }).length > 0;
+  const holdsActive = useSessionFacts((facts) => !open && activeKey !== null && facts.workspaces.get(activeKey)?.project === reference.key);
   const { p } = ctx;
   const createTeam = ctx.createTeam(reference.hostId, reference.id);
   if (!name) return null;

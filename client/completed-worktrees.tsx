@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  getPaseoClient, usePaseo, useTerminals, useTranslation, useWorkspace, type PluginSidebarViewProps, type WorkspaceRef,
+  getPaseoClient, useHosts, usePaseo, useTerminals, useTranslation, useWorkspace, type PluginSidebarViewProps, type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { ROW, type Palette } from "./look";
@@ -25,23 +25,34 @@ export class WorkspaceTerminalObserver extends Component<TerminalProps, { failed
 function TerminalList({ hostId, onChange }: TerminalProps) {
   const groups = useTerminals({ hosts: [hostId], groupBy: t => t.workspace.id });
   const key = JSON.stringify(groups.map(group => group.key).sort());
+  const online = useHosts().some(host => host.serverId === hostId && host.status === "online");
+  const known = useRef<ReadonlySet<string> | null>(null);
+  // Only a host that leaves the sidebar has its answer dropped.
+  useEffect(() => () => { known.current = null; onChange(hostId, null); }, [hostId, onChange]);
   useEffect(() => {
     let current = true;
+    const publish = (ids: ReadonlySet<string> | null) => { known.current = ids; onChange(hostId, ids); };
+    // While the host is asked again its last answer stays, so completed rows do not jump back into the
+    // tree. A terminal that just opened counts at once; one that closed counts until the host confirms.
+    const open: string[] = JSON.parse(key);
+    if (known.current && open.some(id => !known.current?.has(id))) publish(new Set([...known.current, ...open]));
+    // Asked again once the host is back: terminals may have changed meanwhile.
+    if (!online) return;
     // The hook initially returns an empty collection even before its first snapshot.
     // Require a successful host read before treating it as proof of absence.
     async function verify() {
       try {
         const { entries } = await getPaseoClient(hostId).terminals.list();
-        const ids = new Set<string>(JSON.parse(key));
+        const ids = new Set<string>(open);
         for (const terminal of entries) ids.add(terminal.workspaceId);
-        if (current) onChange(hostId, ids);
+        if (current) publish(ids);
       } catch {
-        if (current) onChange(hostId, null);
+        if (current) publish(null);
       }
     }
     void verify();
-    return () => { current = false; onChange(hostId, null); };
-  }, [hostId, key, onChange]);
+    return () => { current = false; };
+  }, [hostId, key, online, onChange]);
   return null;
 }
 

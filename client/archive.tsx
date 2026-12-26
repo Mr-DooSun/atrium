@@ -1,16 +1,17 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { usePaseo, useRpc, useAgents, useWorkspaces, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { usePaseo, useRpc, useTranslation, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { TITLE_LINE, type Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 import { teamText } from "./team/strings";
 import { refreshSidebarDirectory } from "./sidebar-directory";
 import { ARCHIVED_HIDE_MS, ORDINARY_HIDE_MS, hideArchiving } from "./archiving-store";
-import { useOwnHost } from "./own-host";
+import { OwnHostContext } from "./own-host";
+import { agentsOnHost, teamOwned, useFactsStore, useSessionFacts } from "./session-facts";
 import { archiveDescendants, checkRemoteArchive, checkRemoteEmptied, checkRemoteEmptyWorktree, remotePlanIds, type RemoteArchivePlan } from "./team/remote-archive";
 import { getReadyTeamRoute } from "./team/host-routes";
-import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
+import { previewTeamArchive, executeTeamArchive, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
   "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
   "historical-session": "archiveBlockedHistorical", ambiguous: "archiveBlockedAmbiguous",
@@ -81,7 +82,7 @@ export function useArchive(
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: tt } = useTranslation(teamText);
-  const ownHost = useOwnHost();
+  const ownHost = useContext(OwnHostContext);
   const preview = useRpc(previewTeamArchive);
   const execute = useRpc(executeTeamArchive);
   // The Atrium on the target's host plans and runs the archive, whichever installation draws the
@@ -92,27 +93,23 @@ export function useArchive(
     const route = getReadyTeamRoute(hostId);
     return route ? { preview: route.archivePreview, execute: route.archiveExecute } : null;
   };
-  const agentEvidence = useAgents({ where: a => !!target && a.hostId === target.ref.hostId && (
-    (target.kind === "agent" && a.id === target.ref.id) ||
-    (target.kind === "workspace" && a.workspaceId === target.ref.id) ||
-    affectedAgentKeys?.has(a.ref.key) === true
-  ) && hasTeamOwnershipHint(a) }).length > 0;
-  const workspaceEvidence = useWorkspaces({ where: w => !!target && w.hostId === target.ref.hostId &&
-    ((target.kind === "workspace" && w.id === target.ref.id) || target.emptied.refs.some(ref => ref.key === w.ref.key)) && hasTeamOwnershipHint(w) }).length > 0;
-  const evidence = agentEvidence || workspaceEvidence;
-  const latestEvidence = useRef(evidence);
-  latestEvidence.current = evidence;
-  // The sessions the row shows under itself, which is what the dialog counts before the check.
-  const shownRefs = useAgents({ where: a => !!target && a.hostId === target.ref.hostId && affectedAgentKeys?.has(a.ref.key) === true });
+  const facts = useFactsStore();
+  const evidence = useSessionFacts(known => teamOwned(known, target, affectedAgentKeys));
+  // Asked again at each step of an archive under way, of the newest facts and for what the row shows now.
+  const latestEvidence = useRef<() => boolean>(() => false);
+  latestEvidence.current = () => teamOwned(facts.read(), target, affectedAgentKeys);
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
   const [previewPending, setPreviewPending] = useState(false);
   const [plan, setPlan] = useState<ArchivePlan | null>(null);
   // Tolerate a plan without the field (an older server during an update).
   const extraIds = plan?.extraAgentIds ?? [];
-  const affectedGroups = useAgents({ where: a => !!target && a.hostId === target.ref.hostId &&
-    ((plan?.agentIds.includes(a.id) || extraIds.includes(a.id)) ?? false), groupBy: a => a.title || a.id });
-  const titleOf = (id: string) => affectedGroups.find(group => group.items?.some(ref => ref.id === id))?.key ?? id;
+  const titles = useSessionFacts(known => {
+    if (!plan || !target) return "[]";
+    const ids = new Set([...plan.agentIds, ...extraIds]);
+    return JSON.stringify([...known.agents.values()].filter(({ ref }) => ref.hostId === target.ref.hostId && ids.has(ref.id)).map(({ ref, title }) => [ref.id, title || ref.id]));
+  });
+  const titleOf = (id: string) => (JSON.parse(titles) as [string, string][]).find(([agent]) => agent === id)?.[1] ?? id;
   const affectedTitles = plan?.agentIds.map(titleOf);
   // Sessions opened under the team's sessions; untitled ones are shown as such, never as raw IDs.
   const extraTitles = extraIds.map(id => { const title = titleOf(id); return title === id ? tt("archiveUntitledSession") : title; });
@@ -202,7 +199,7 @@ export function useArchive(
     if (!queue.current) return false;
     queue.current = false;
     setQueued(false);
-    if (found && key === currentKey.current && !latestEvidence.current && [...found].every(id => saidIds.current.has(id))) return true;
+    if (found && key === currentKey.current && !latestEvidence.current() && [...found].every(id => saidIds.current.has(id))) return true;
     setConfirming(true);
     return false;
   };
@@ -216,7 +213,7 @@ export function useArchive(
   const confirm = async () => {
     if (previewPending) {
       if (!early || !target || queue.current || inFlight.current || previewKey.current !== key || currentKey.current !== key) return;
-      saidIds.current = new Set([...(root ? [root.id] : target.kind === "agent" ? [target.ref.id] : []), ...shownRefs.map(ref => ref.id)]);
+      saidIds.current = new Set([...(root ? [root.id] : target.kind === "agent" ? [target.ref.id] : []), ...agentsOnHost(facts.read(), target.ref.hostId, affectedAgentKeys ?? []).map(({ ref }) => ref.id)]);
       queue.current = true;
       setQueued(true); setConfirming(false);
       return;
@@ -276,8 +273,8 @@ export function useArchive(
           return;
         }
         if (result.status === "pending") { toast.error(tt("archiveTeamPending")); return; }
-        if (result.status !== "ordinary" || plan.kind !== "ordinary" || latestEvidence.current) {
-          toast.error(latestEvidence.current || plan.kind !== "ordinary" ? tt("archiveUnavailable") : unavailable);
+        if (result.status !== "ordinary" || plan.kind !== "ordinary" || latestEvidence.current()) {
+          toast.error(latestEvidence.current() || plan.kind !== "ordinary" ? tt("archiveUnavailable") : unavailable);
           return;
         }
       } else {
@@ -287,7 +284,7 @@ export function useArchive(
           setConfirming(true); setError(remoteError(result)); setRemotePlan(null); setRemoteTeam(false); return;
         }
         // Found to be team-owned only now: show what that means and let the user confirm again.
-        if ((result.kind === "team" || latestEvidence.current) && !remoteTeam) { setConfirming(true); setRemoteTeam(true); return; }
+        if ((result.kind === "team" || latestEvidence.current()) && !remoteTeam) { setConfirming(true); setRemoteTeam(true); return; }
         hide(ordinaryIds(remotePlanIds(result)), ORDINARY_HIDE_MS);
       }
       if (target.kind === "team") return;

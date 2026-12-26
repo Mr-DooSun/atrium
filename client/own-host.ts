@@ -1,5 +1,6 @@
 // Which Paseo host this plugin's own daemon is. RPCs always reach that daemon, whichever host the
 // sidebar shows, so anything that acts on a host's folders or projects has to be on it.
+import { createContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { projectWorktrees } from "../shared/project-rpc";
@@ -43,3 +44,6 @@ export function useOwnHost(): string | null {
   return null;
 }
 
+/** The same answer for the sidebar's rows, asked once by the sidebar: each row asking it again costs
+ * its own query observers. Null outside the sidebar, as while the host is unknown. */
+export const OwnHostContext = createContext<string | null>(null);

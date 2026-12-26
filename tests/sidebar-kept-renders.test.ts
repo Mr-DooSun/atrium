@@ -135,7 +135,10 @@ test("the sidebar lets go of old renders and their team records, whichever of it
   assert.deepEqual(alive.filter(i => i !== 0 && i !== records.length - 1), [], `renders kept of ${records.length}`);
 });
 
-/** Functions a component writes itself and React keeps, whose inputs can change: name and line. */
+/** Plain functions that call what they are given at once and keep none of it in their answer. */
+const READS_NOW = new Set(["sectionByHost", "sidebarProjectRows", "soloActivityByParent"]);
+/** Functions a component writes itself and React keeps, whose inputs can change: name and line. An
+ * effect's clean-up is one too ("(clean-up)"): it holds the render its effect last ran in. */
 function keptFunctions(source: string): Map<string, string[]> {
   const file = ts.createSourceFile("x.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const isFunction = (n: ts.Node): n is ts.ArrowFunction | ts.FunctionExpression => ts.isArrowFunction(n) || ts.isFunctionExpression(n);
@@ -144,9 +147,15 @@ function keptFunctions(source: string): Map<string, string[]> {
     || (ts.isParenthesizedExpression(n) && gives(n.expression, local)) || (ts.isAsExpression(n) && gives(n.expression, local))
     || (ts.isConditionalExpression(n) && (gives(n.whenTrue, local) || gives(n.whenFalse, local)))
     || (ts.isBinaryExpression(n) && (gives(n.left, local) || gives(n.right, local)))
+    // What a call gives may hold a function it was given; a list's own methods only hand back answers.
+    || (ts.isCallExpression(n) && (ts.isPropertyAccessExpression(n.expression) && !/^[A-Z]/.test(n.expression.expression.getText())
+      ? n.arguments.some(arg => isFunction(arg) && made(arg)) || gives(n.expression.expression, local)
+      : !READS_NOW.has(n.expression.getText()) && n.arguments.some(arg => gives(arg, local))))
+    || (ts.isNewExpression(n) && (n.arguments ?? []).some(arg => gives(arg, local)))
+    || (ts.isSpreadElement(n) && gives(n.expression, local))
     || (ts.isArrayLiteralExpression(n) && n.elements.some(e => gives(e, local)))
     || (ts.isObjectLiteralExpression(n) && n.properties.some(prop => ts.isMethodDeclaration(prop) || (ts.isPropertyAssignment(prop) && gives(prop.initializer, local)) || (ts.isShorthandPropertyAssignment(prop) && local.has(prop.name.text)))));
-  const made = (fn: ts.ArrowFunction | ts.FunctionExpression): boolean => {
+  function made(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
     if (!ts.isBlock(fn.body)) return gives(fn.body, new Set());
     const local = new Set<string>();
     let found = false;
@@ -158,16 +167,22 @@ function keptFunctions(source: string): Map<string, string[]> {
     };
     visit(fn.body);
     return found;
-  };
+  }
   const found = new Map<string, string[]>();
   for (const component of file.statements) {
     if (!ts.isFunctionDeclaration(component) || !component.name) continue;
     /** Never replaced after the first render, so they keep that one render and no chain can grow. */
     const constant = new Set<string>();
     const visit = (n: ts.Node): void => {
-      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["useCallback", "useMemo"].includes(n.expression.text)) {
+      // `const [x] = useState(…)` with no setter, and a ref, are the same object for good.
+      if (ts.isVariableDeclaration(n) && n.initializer && ts.isCallExpression(n.initializer)) {
+        const hook = n.initializer.expression.getText();
+        if (hook === "useState" && ts.isArrayBindingPattern(n.name) && n.name.elements.length === 1) constant.add(n.name.elements[0]!.getText());
+        if (hook === "useRef" && ts.isIdentifier(n.name)) constant.add(n.name.text);
+      }
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["useCallback", "useMemo", "useEffect", "useLayoutEffect"].includes(n.expression.text)) {
         const [fn, deps] = n.arguments;
-        const name = ts.isVariableDeclaration(n.parent) && ts.isIdentifier(n.parent.name) ? n.parent.name.text : null;
+        const name = n.expression.text.endsWith("Effect") ? "(clean-up)" : ts.isVariableDeclaration(n.parent) && ts.isIdentifier(n.parent.name) ? n.parent.name.text : null;
         if (fn && isFunction(fn) && (n.expression.text === "useCallback" || made(fn))) {
           if (deps && ts.isArrayLiteralExpression(deps) && deps.elements.every(dep => ts.isIdentifier(dep) && constant.has(dep.text))) { if (name) constant.add(name); }
           else found.set(component.name!.text, [...(found.get(component.name!.text) ?? []), `${name ?? "(unnamed)"}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}`]);
@@ -183,8 +198,12 @@ function keptFunctions(source: string): Map<string, string[]> {
 test("the sidebar's kept functions are made outside its components, so none keeps a render", () => {
   const found = keptFunctions(readFileSync(join(pluginRoot, "client/nested-sidebar.tsx"), "utf8"));
   assert.deepEqual(found.get("NestedSidebar") ?? [], [], "make it with a module-level function: useMemo(() => makeX(inputs), [inputs])");
-  // One alone keeps at most the render it was made in. Two can keep each other's.
-  for (const [component, names] of found) assert.ok(names.length < 2, `${component}: ${names.join(", ")}`);
+  // One alone keeps at most the render it was made in. Two can keep each other's. (A clean-up is no
+  // variable, so no other function holds it.)
+  for (const [component, all] of found) {
+    const names = all.filter(name => !name.startsWith("(clean-up)"));
+    assert.ok(names.length < 2, `${component}: ${names.join(", ")}`);
+  }
 });
 
 test("the check above sees each way to write a kept function", () => {
@@ -197,5 +216,12 @@ test("the check above sees each way to write a kept function", () => {
   assert.deepEqual(check("const f = useMemo(() => ({ open: () => a }), [a]);"), ["f"]);
   assert.deepEqual(check("useThing({ where: useCallback(w => a.has(w), [a]) });"), ["(unnamed)"]);
   assert.deepEqual(check("const f = useCallback(() => 1, []); const g = useCallback(() => f(), [f]);"), [], "never replaced");
-  assert.deepEqual(check("const f = useMemo(() => makeF(a), [a]); const n = useMemo(() => a.map(x => x + 1), [a]);"), []);
+  assert.deepEqual(check("const [s] = useState(createStore); const r = useRef(null); const f = useCallback(() => s.set(r), [s, r]);"), [], "a store or ref made once");
+  assert.deepEqual(check("const [s, setS] = useState(0); const f = useCallback(() => s, [s]);"), ["f"]);
+  assert.deepEqual(check("const f = useMemo(() => lookup(a, x => b.has(x)), [a, b]);"), ["f"], "the answer may hold it");
+  assert.deepEqual(check("const f = useMemo(() => new Map([[a, () => b]]), [a, b]);"), ["f"]);
+  assert.deepEqual(check("const f = useMemo(() => a.map(x => () => x), [a]);"), ["f"]);
+  assert.deepEqual(check("const f = useMemo(() => { if (a) return () => a; return null; }, [a]);"), ["f"]);
+  assert.deepEqual(check("useEffect(() => { a.add(b); return () => a.delete(b); }, [a, b]); useLayoutEffect(() => { a.add(b); }, [a, b]);"), ["(clean-up)"]);
+  assert.deepEqual(check("const f = useMemo(() => makeF(a), [a]); const n = useMemo(() => a.filter(x => x).map(x => x + 1), [a]);"), []);
 });
