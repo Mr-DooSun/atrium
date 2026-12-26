@@ -50,7 +50,7 @@ function mountSection(hasAgent: (ref: Any) => boolean, hasWorkspace: (ref: Any) 
       "./own-host": { useOwnHost: () => "mini" },
       "./collapsed-store": { useCollapsed: () => [new Set<string>(), () => {}] },
       "./sidebar-directory": { useSidebarDirectory: () => ({ hasAgent, hasWorkspace }) },
-      "./marks": { URGENT: ["running"], isAgentTurnActive: () => false, mostUrgent: () => "done", agentBucket: () => "done" },
+      "./marks": { URGENT: ["running"], isAgentBusy: () => false, mostUrgent: () => "done", agentBucket: () => "done" },
       "./look": { ROW: { minHeight: 36, paddingVertical: 4, gap: 2 }, TITLE_LINE: 18 },
     },
   });

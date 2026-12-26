@@ -31,7 +31,7 @@ import { ROW, TITLE_LINE, type Palette } from "./look";
 import { openNewChatScreen } from "./new-chat-screen";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PopupMenu, usePopup } from "./popup-menu";
-import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
+import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, isAgentBusy, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
 import { isArchiving, useArchiving } from "./archiving-store";
@@ -166,12 +166,12 @@ export function ChatSection({
   const workspaceKeys = useMemo(() => new Set(workspaces.map((w) => w.key)), [workspaces]);
   // A chat's sub-sessions go with it wherever they run, a project's workspace included.
   const byParent = useAgents({ where: (a) => !!a.parentAgent, groupBy: (a) => a.parentAgent?.key ?? "" });
-  const activeKeys = useAgents({ where: (a) => isAgentTurnActive(a.status) });
-  const activeBelow = useMemo(() => {
+  const busyKeys = useAgents({ where: isAgentBusy });
+  const busyBelow = useMemo(() => {
     const children = new Map(byParent.map((g) => [String(g.key), g.items.map((ref) => ref.key)]));
-    const active = new Set(activeKeys.map((ref) => ref.key));
-    return (root: AgentRef) => chatFamily(root.key, children, []).descendants.some((key) => active.has(key));
-  }, [byParent, activeKeys]);
+    const busy = new Set(busyKeys.map((ref) => ref.key));
+    return (root: AgentRef) => chatFamily(root.key, children, []).descendants.some((key) => busy.has(key));
+  }, [byParent, busyKeys]);
   // One conversation per root agent; sub-agents it starts open from its own tabs.
   const chats = useAgents({
     where: (a) => workspaceKeys.has(a.workspace.key) && !a.background && !a.parentAgent &&
@@ -494,7 +494,7 @@ export function ChatSection({
                     <ChatRow
                       key={ref.key}
                       reference={ref}
-                      activeBelow={activeBelow}
+                      busyBelow={busyBelow}
                       onLeave={newChat}
                       solo={solo?.get(ref.key)}
                       subagents={subagents?.(ref) ?? null}
@@ -562,7 +562,7 @@ function HostNewChatButton({ label, online, compact, onPress, p }: {
 
 function ChatRow({
   reference,
-  activeBelow,
+  busyBelow,
   onLeave,
   subagents,
   solo,
@@ -574,7 +574,7 @@ function ChatRow({
 }: {
   reference: AgentRef;
   /** Whether a sub-session of the chat is running, in whichever workspace. */
-  activeBelow: (root: AgentRef) => boolean;
+  busyBelow: (root: AgentRef) => boolean;
   /** Opens a new chat on the host, once the open chat is gone and there is no project to return to. */
   onLeave(hostId: string): Promise<void>;
   subagents: SubagentSummary | null;
@@ -594,7 +594,7 @@ function ChatRow({
     // Not "backgroundWork": Paseo makes that object anew with every update of a session.
     bucket: agentBucket(a),
     background: backgroundCount(a),
-    activeTurn: isAgentTurnActive(a.status),
+    busy: isAgentBusy(a),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -625,11 +625,13 @@ function ChatRow({
   const foldable = !!solo?.length || hasSubagentRows(subagents);
   const bucket = mostUrgent(agent.bucket, folded && (soloRunning(solo) || hasRunningSubagents(subagents)) ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
-  const canArchive = !agent.activeTurn;
+  // A chat's sub-sessions are archived and deleted with it.
+  const belowBusy = busyBelow(reference);
+  const canArchive = !agent.busy && !belowBusy;
   const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: agent.activeTurn,
-    hasActiveDescendants: activeBelow(reference),
+    running: agent.busy,
+    hasActiveDescendants: belowBusy,
     ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,
   });

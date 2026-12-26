@@ -23,7 +23,7 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
+import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentBusy, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -86,7 +86,7 @@ import {
 } from "../shared/project-order";
 import { keepSame } from "./keep-same";
 import { useKeptState } from "./kept-state";
-import { anyActive, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
+import { anyBusy, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
 import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
@@ -2617,8 +2617,8 @@ function useRunningAmong(keys: ReadonlySet<string>, ctx: Ctx) {
   return useSessionFacts((facts) => runningAmong(facts, keys, ctx.hasPendingPermission));
 }
 
-function useHasActiveDescendants(keys: ReadonlySet<string>) {
-  return useSessionFacts((facts) => anyActive(facts, keys));
+function useHasBusyDescendants(keys: ReadonlySet<string>) {
+  return useSessionFacts((facts) => anyBusy(facts, keys));
 }
 
 /**
@@ -2728,7 +2728,7 @@ function WorkspaceRow({
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
   const running = useRunningAmong(childAgents, ctx);
-  const hasActiveDescendants = useHasActiveDescendants(childAgents);
+  const hasBusyDescendants = useHasBusyDescendants(childAgents);
   const below = useUrgentBelow(foldNode, !open, ctx);
   // The workspace row represents one root session, not the most recently active unrelated root.
   const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
@@ -2742,7 +2742,7 @@ function WorkspaceRow({
   const root = useAgent(rootAgent ?? node.key, (a) => ({
     provider: a.provider,
     title: a.title,
-    activeTurn: isAgentTurnActive(a.status),
+    busy: isAgentBusy(a),
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
     background: backgroundCount(a),
     teamHint: hasTeamOwnershipHint(a),
@@ -2804,12 +2804,12 @@ function WorkspaceRow({
   // Only finished work: nothing in this row or below it is running.
   // Another host's empty worktree is checked on that host when archived (useArchive): only a clean,
   // pushed checkout goes without its own Atrium.
-  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.activeTurn && !hasActiveDescendants;
+  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.busy && !hasBusyDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
-    running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.activeTurn,
-    hasActiveDescendants,
+    running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.busy,
+    hasActiveDescendants: hasBusyDescendants,
     ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ctx.teamHost,
     hostId: rootAgent?.hostId,
   });
@@ -2954,7 +2954,7 @@ function AgentRow({
     // Not "backgroundWork": Paseo makes that object anew with every update of a session.
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
     background: backgroundCount(a),
-    activeTurn: isAgentTurnActive(a.status),
+    busy: isAgentBusy(a),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -2967,7 +2967,7 @@ function AgentRow({
   const active = ctx.view.active.agent?.key === node.key;
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
-  const hasActiveDescendants = useHasActiveDescendants(childAgents);
+  const hasBusyDescendants = useHasBusyDescendants(childAgents);
   const below = useUrgentBelow(foldNode, !open, ctx);
   const runningBelow = useRunningAmong(useDescendantAgentKeys(foldNode), ctx);
   const emptied = useEmptiedWorkspaces(node, ctx);
@@ -3002,11 +3002,11 @@ function AgentRow({
     subagents: countSubagentsUnder(foldNode, ctx.subagents),
     branches: ctx.branchesBelow(node.key),
   });
-  const canArchive = !agent.activeTurn && !hasActiveDescendants;
+  const canArchive = !agent.busy && !hasBusyDescendants;
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: agent.activeTurn,
-    hasActiveDescendants,
+    running: agent.busy,
+    hasActiveDescendants: hasBusyDescendants,
     ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ctx.teamHost,
     hostId: reference.hostId,
   });

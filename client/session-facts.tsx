@@ -8,7 +8,7 @@ import { useAgents, useWorkspaces, type AgentRef, type WorkspaceRef } from "@get
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import type { Bucket } from "./look";
-import { agentBucket, isAgentTurnActive, URGENT, workspaceBucket } from "./marks";
+import { agentBucket, isAgentBusy, isAgentTurnActive, URGENT, workspaceBucket } from "./marks";
 import { OwnHostContext } from "./own-host";
 
 export interface AgentFact {
@@ -17,7 +17,11 @@ export interface AgentFact {
   title: string | null;
   /** Its own state, before a permission request the host's directory knows of (see `bucketOf`). */
   bucket: Bucket;
+  /** A turn is running. */
   active: boolean;
+  /** A turn or background work is running. */
+  busy: boolean;
+  /** A helper session, not one with background work. */
   background: boolean;
   /** Its labels say a team owns it. */
   team: boolean;
@@ -39,9 +43,9 @@ export interface SessionFacts {
 
 // The hooks hand out refs only; the facts travel in the group keys, so a list changes (and the facts
 // are read again) exactly when one of them does, not on every sign of life of a session.
-type AgentKey = [string, string | null, Bucket, boolean, boolean, boolean];
+type AgentKey = [string, string | null, Bucket, boolean, boolean, boolean, boolean];
 export const agentFactKey = (a: PluginAgentSnapshot): string =>
-  JSON.stringify([a.workspaceId, a.title, agentBucket(a), isAgentTurnActive(a.status), !!a.background, hasTeamOwnershipHint(a)] satisfies AgentKey);
+  JSON.stringify([a.workspaceId, a.title, agentBucket(a), isAgentTurnActive(a.status), isAgentBusy(a), !!a.background, hasTeamOwnershipHint(a)] satisfies AgentKey);
 type WorkspaceKey = [string | null, Bucket, boolean, boolean, boolean];
 export const workspaceFactKey = (w: PluginWorkspaceSnapshot): string =>
   JSON.stringify([w.project?.key ?? null, workspaceBucket(w.indicator), !!w.background || !!w.archivingAt, w.kind === "worktree", hasTeamOwnershipHint(w)] satisfies WorkspaceKey);
@@ -50,8 +54,8 @@ type Groups<Ref> = readonly { key: string; items: readonly Ref[] }[];
 export function sessionFacts(agentGroups: Groups<AgentRef>, workspaceGroups: Groups<WorkspaceRef>): SessionFacts {
   const agents = new Map<string, AgentFact>();
   for (const { key, items } of agentGroups) {
-    const [workspaceId, title, bucket, active, background, team] = JSON.parse(key) as AgentKey;
-    for (const ref of items) agents.set(ref.key, { ref, workspaceId, title, bucket, active, background, team });
+    const [workspaceId, title, bucket, active, busy, background, team] = JSON.parse(key) as AgentKey;
+    for (const ref of items) agents.set(ref.key, { ref, workspaceId, title, bucket, active, busy, background, team });
   }
   const workspaces = new Map<string, WorkspaceFact>();
   for (const { key, items } of workspaceGroups) {
@@ -78,8 +82,9 @@ export function runningAmong(facts: SessionFacts, keys: Iterable<string>, pendin
   return count;
 }
 
-export function anyActive(facts: SessionFacts, keys: Iterable<string>): boolean {
-  for (const key of keys) if (facts.agents.get(key)?.active) return true;
+/** Whether one of them still works, so that nothing above it is offered for archiving or deletion. */
+export function anyBusy(facts: SessionFacts, keys: Iterable<string>): boolean {
+  for (const key of keys) if (facts.agents.get(key)?.busy) return true;
   return false;
 }
 
