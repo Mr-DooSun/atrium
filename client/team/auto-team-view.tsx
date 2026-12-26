@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { roleColors, type Palette } from "../theme";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
+import { useScreenScroll, useScreenState } from "../screen-stack";
 import { useMotionAllowed } from "./activity-indicator";
 import type { AutoSession, AutoTeam } from "./auto-team-logic";
 import { AutoBackgroundWork } from "./background-work";
@@ -24,7 +25,9 @@ type Props = { team: AutoTeam | undefined; p: Palette; navigation: PluginScreenP
 
 export function AutoTeamView({ team, p, navigation, onBack }: Props) {
   const { t } = useTranslation(teamText);
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{
+  const scrollRef = useRef<NativeScrollView>(null);
+  const scroll = useScreenScroll("auto-team:scroll", y => scrollRef.current?.scrollTo({ y, animated: false }));
+  return <ScrollView ref={scrollRef} {...scroll} scrollEventThrottle={64} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{
     width: "100%", maxWidth: 1320, alignSelf: "center", padding: SPACE.lg, gap: SPACE.lg,
   }}>
     <Pressable accessibilityRole="button" accessibilityLabel={t("autoTeamBack")} onPress={onBack}
@@ -40,7 +43,7 @@ export function AutoTeamView({ team, p, navigation, onBack }: Props) {
 function AutoOperations({ team, p, navigation }: Pick<Props, "p" | "navigation"> & { team: AutoTeam }) {
   const { t } = useTranslation(teamText);
   const [width, setWidth] = useState(0);
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useScreenState<string | null>("auto-team:selected", null);
   const wide = width >= DETAILS_PANEL_MIN_SCREEN;
   const colors = roleColors(p);
   const slots = roleColorSlots(team.members.map(member => member.role));

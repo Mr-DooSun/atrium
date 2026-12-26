@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
 const flags = process.argv.slice(3);
@@ -618,6 +619,11 @@ try {
       cleanupFailed = true;
       console.error("FAIL: isolated daemon stop");
     }
+  }
+  if (home && !cleanupFailed) {
+    // Only now: the daemon is stopped, and the home still tells its entries from everyone else's.
+    try { console.log(`PASS: team temporary folders removed (${await removeTeamTempLeftovers(home)})`); }
+    catch { cleanupFailed = true; console.error("FAIL: team temporary folders in ~/.atrium/t"); }
   }
   if (home && !cleanupFailed) {
     await rm(home, { recursive: true, force: true });

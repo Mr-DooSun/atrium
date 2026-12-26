@@ -8,18 +8,34 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Each new agent team gets its own temporary folder on the daemon host, and its planner, lead and members start with `TMPDIR`, `TMP` and `TEMP` (and on macOS `MAC_CHROMIUM_TMPDIR`, which Chrome reads instead) pointing at it. Temporary files, test homes and repository copies piled up in `/tmp` after teams ended. Atrium deletes the folder once the team is closed or cancelled and every session is archived.
+- A folder that is in use, cannot be checked or holds uncommitted or unpushed work is kept. The ended team in **Agent Teams** shows the reason and size with **Clean up again**, and asks once more before deleting commits that have no remote. The team record cannot be deleted while the folder is there.
+- Teams created before this have no folder. Teams on a host without Atrium get none either.
+
 ### Changed
 
+- In the sidebar, a session's own state and its background work are shown apart. A still violet ring with a dot, the turning ring's own shape, appears while the session has background work, and the turning blue ring only while the session itself is at work, so both can show at once. A session with only background work left had the same turning ring as one at work. One that only waits on other agents shows an empty grey ring, and a folded project or section with only background work left shows the violet ring with the dot. Such a session is still not offered for archiving.
+- Select the background line under a session to see each task with its command and how long it has run, oldest first, and stop the ones you do not need. Commands that only wait for something (a polling loop, `tail -f`, a monitor) are marked **Watching**. The line only opened the chat before, and sessions of a team had none.
 - The Agent Teams map is one canvas for every host shown. With several hosts, each host is a box around its projects' areas, with its name and counts. Each host had a canvas of its own.
 - On that map a team's members stand in one column under each other, and teams, projects and hosts stand side by side where there is room, in the arrangement that shows the map largest. The page is wider in the map view and the canvas taller. It still opens showing the whole map; zoom in to read it. The running subagents of an AI app (Claude Code, Codex) show there as nodes under their session, with what they are working on: a round outline with a bot, apart from the square cards of sessions. They were only a count beside the node.
 - The map view of Agent Teams has two titled parts, **Teams by host** and **Agent map**, with a line between them. The map looked like one more host in the list.
 - On team maps, a session waiting for your answer has a thick amber ring that slowly pulses, so it stands out even zoomed out. A closed role group has it when one of its members is waiting. With reduce motion the ring stands still.
+- Dragging and zooming a team map is smoother, most of all with many sessions on it. Only the map's position changes now; its nodes are no longer drawn again at every step.
 - Archiving a session or workspace asks at once, with what the sidebar already knows, instead of showing "Checking affected sessions…" first. The host still checks: confirm before it ends and the archive follows the check, and if the check finds more than the dialog said (another session, one still working, a team) the dialog comes back and nothing is archived. After confirming, the dialog closes and the rows leave the sidebar right away, as with a team; if the archive fails they return with a message. If you were viewing the session, the main pane moves on at that moment too. Closing a team still waits for the check, which lists its sessions.
 - That check is shorter. Atrium remembers the last list of sessions from the Paseo CLI and uses it to describe the archive; it reads a new list when the target is a team or a chat with no project, or the remembered list says it cannot be archived, and always before anything is archived.
 - Teams on a host without Atrium use less of the connection to it. Atrium still checks their sessions every four seconds, but reads a session's last turn again only when it can have finished a new one, and once a minute to be safe.
+- When many sessions of a team change at the same time, Atrium checks the team once for the changes that are waiting, not once per change. Messages and team tool calls wait less behind those checks.
+- Agent team screens get smaller updates. Atrium no longer sends each session's starting instructions, which no screen shows, with every change to a team. With many teams that is over a third less data each time.
+- Atrium reads the saved teams from disk only when the file has changed. It read every team again for each session event and each team tool call, which grew slower with every team kept.
 
 ### Fixed
 
+- Going back and forth between Agent Teams, Panes and other screens no longer slows the app down. Paseo keeps every screen you open, and each one kept updating behind the others, so the app did more work and used more memory with every visit. A covered screen now stops, and comes back as you left it: search, filters, map position, open details and scroll. A screen with unsent text, unsaved changes, an open dialog or a request in progress is left running.
+- On the web and desktop, a message you were typing in a pane is still there after you look at another screen. It was lost. The pane also returns to where you had scrolled, with the older messages you had loaded.
+- The app no longer fills with copies of the team list while teams work, which could take gigabytes and crash it on a host with many teams. Each change now sends only the team that changed. A host with an older Atrium still sends its whole list; the app keeps far fewer copies of it.
+- The sidebar no longer keeps old copies of itself, with the team list of each moment, while sessions and teams change. They added up the longer the app stayed open.
 - The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
 
