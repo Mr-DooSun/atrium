@@ -25,13 +25,13 @@ features or behavior changes go in a minor release (0.2.0).
 - Dragging and zooming a team map is smoother, most of all with many sessions on it. Only the map's position changes now; its nodes are no longer drawn again at every step.
 - Archiving a session or workspace asks at once, with what the sidebar already knows, instead of showing "Checking affected sessions…" first. The host still checks: confirm before it ends and the archive follows the check, and if the check finds more than the dialog said (another session, one still working, a team) the dialog comes back and nothing is archived. After confirming, the dialog closes and the rows leave the sidebar right away, as with a team; if the archive fails they return with a message. If you were viewing the session, the main pane moves on at that moment too. Closing a team still waits for the check, which lists its sessions.
 - That check is shorter. Atrium remembers the last list of sessions from the Paseo CLI and uses it to describe the archive; it reads a new list when the target is a team or a chat with no project, or the remembered list says it cannot be archived, and always before anything is archived.
+- The team list and its sidebar row follow background shells and monitors with fewer requests. When one session starts or ends such work, Atrium asks about that session only, not about every session again.
+- On desktop and web, Atrium uses much less CPU while sessions are running. The turning rings and the moving marks on team maps look the same.
+- The sidebar asks Git less about worktrees and branches. Folders of one repository share the answer to what is the same for all of them; with 30 worktrees that is about a third of the Git runs, every 20 seconds.
+- Teams on a host without Atrium use less of the connection to it. Atrium still checks their sessions every four seconds, but reads a session's last turn again only when it can have finished a new one, and once a minute to be safe.
+- When many sessions of a team change at the same time, Atrium checks the team once for the changes that are waiting, not once per change. Messages and team tool calls wait less behind those checks.
 - Agent team screens get smaller updates. Atrium no longer sends each session's starting instructions, which no screen shows, with every change to a team. With many teams that is over a third less data each time.
 - Atrium reads the saved teams from disk only when the file has changed. It read every team again for each session event and each team tool call, which grew slower with every team kept.
-- When many sessions of a team change at the same time, Atrium checks the team once for the changes that are waiting, not once per change. Messages and team tool calls wait less behind those checks.
-- Teams on a host without Atrium use less of the connection to it. Atrium still checks their sessions every four seconds, but reads a session's last turn again only when it can have finished a new one, and once a minute to be safe.
-- The sidebar asks Git less about worktrees and branches. Folders of one repository share the answer to what is the same for all of them; with 30 worktrees that is about a third of the Git runs, every 20 seconds.
-- On desktop and web, Atrium uses much less CPU while sessions are running. The turning rings and the moving marks on team maps look the same.
-- The team list and its sidebar row follow background shells and monitors with fewer requests. When one session starts or ends such work, Atrium asks about that session only, not about every session again.
 
 ### Fixed
 
@@ -41,13 +41,13 @@ features or behavior changes go in a minor release (0.2.0).
 - The sidebar no longer keeps old copies of itself, with the team list of each moment, while sessions and teams change. They added up the longer the app stayed open.
 - The team list, the sidebar's teams and **Create team** no longer wait while every unfinished team is checked against its sessions. The saved teams show at once and changes follow as each check ends. On a busy host with several unfinished teams that wait could reach 30 seconds and fail.
 - In **Create team** you can write the goal and choose the AI while the team list is still loading. Only the buttons that create the team wait for it.
+- A chat pane stays smooth while a long conversation is being answered. Each new piece of the answer redrew the finished replies and tool lines around it too; now only the line that changed is drawn again. Dragging the line between two panes no longer redraws the chats beside it.
 - The sidebar no longer redraws every row each time it refreshes branch names or teams and nothing changed. With many sessions open it stutters less.
 - While a team works, each change in it redraws the sidebar once. It was drawn twice.
 - With many sessions in the sidebar, opening it and following running sessions takes less work, so the app responds faster.
 - Dragging a project or session in a long sidebar follows the pointer smoothly.
 - If a session is archived elsewhere while you drag it toward the panes, that drag ends. The next drag used to stay on screen after you let go, and the list could keep scrolling by itself.
 - Rows under **Completed** no longer jump back into the tree for a moment when a terminal opens or closes.
-- A chat pane stays smooth while a long conversation is being answered. Each new piece of the answer redrew the finished replies and tool lines around it too; now only the line that changed is drawn again. Dragging the line between two panes no longer redraws the chats beside it.
 - The sidebar no longer offers to archive or delete a session while that session still has background work running. The actions could show for a session under another one, for a **General** chat, and for a session with an unread reply or an open permission request.
 
 ## [0.49.0] - 2026-12-25
