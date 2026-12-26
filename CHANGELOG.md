@@ -26,6 +26,7 @@ features or behavior changes go in a minor release (0.2.0).
 - Archiving a session or workspace asks at once, with what the sidebar already knows, instead of showing "Checking affected sessions…" first. The host still checks: confirm before it ends and the archive follows the check, and if the check finds more than the dialog said (another session, one still working, a team) the dialog comes back and nothing is archived. After confirming, the dialog closes and the rows leave the sidebar right away, as with a team; if the archive fails they return with a message. If you were viewing the session, the main pane moves on at that moment too. Closing a team still waits for the check, which lists its sessions.
 - That check is shorter. Atrium remembers the last list of sessions from the Paseo CLI and uses it to describe the archive; it reads a new list when the target is a team or a chat with no project, or the remembered list says it cannot be archived, and always before anything is archived.
 - Agent team screens get smaller updates. Atrium no longer sends each session's starting instructions, which no screen shows, with every change to a team. With many teams that is over a third less data each time.
+- Atrium reads the saved teams from disk only when the file has changed. It read every team again for each session event and each team tool call, which grew slower with every team kept.
 
 ### Fixed
 
