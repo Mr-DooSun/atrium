@@ -1,6 +1,6 @@
 import { projectOrderKey } from "../shared/project-order";
 import type { WorktreeInfo } from "../shared/project-rpc";
-import { ROW, type Palette } from "./theme";
+import { ROW, isDark, type Palette } from "./theme";
 
 // The colors and row rhythm Atrium Toolbox shares live in theme.ts; they are re-exported here so
 // Atrium's own files keep importing them from look.ts.
@@ -90,9 +90,10 @@ function hash(text: string): number {
   return h >>> 0;
 }
 
-/** Work left behind after a turn: the palette's violet, which no session state uses. */
+/** Work left behind after a turn: magenta, which no session state uses. Violet sat too close to the
+ * running blue at this size. */
 export function backgroundColor(p: Palette): string {
-  return p.worktrees[1] ?? p.muted;
+  return isDark(p.background) ? "#e58bd8" : "#b8359f";
 }
 
 /** The same worktree always gets the same color: a hash of its path picks from the palette. */

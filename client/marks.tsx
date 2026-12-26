@@ -34,21 +34,21 @@ export function StatusRing({ color }: { color: string }) {
   );
 }
 
-/** The running ring's still relatives, in the same circle and line: with its dot while something
- * runs (background work), empty while there is only something to wait for (other agents). The line is
- * as faint as the running ring's track, so it neither outshines that ring nor reads as a radio button. */
-export function StillRing({ color, filled }: { color: string; filled: boolean }) {
+/** Waiting for other agents: the running ring's circle, empty and still. */
+export function EmptyRing({ color }: { color: string }) {
   return (
     <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-      <View style={{ ...RING, position: "absolute", borderColor: color, opacity: filled ? 0.3 : 0.6 }} />
-      {filled ? <View style={{ ...CORE, backgroundColor: color }} /> : null}
+      <View style={{ ...RING, position: "absolute", borderColor: color, opacity: 0.6 }} />
     </View>
   );
 }
 
-/** Background work: the still ring with its dot, in a color no session state uses. */
+const TERMINAL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="1.25" y="1.75" width="11.5" height="10.5" rx="2.5" stroke-width="1.5"/><path d="M4.2 5 6 7 4.2 9M7.6 9h2" stroke-width="1.3"/></svg>';
+
+/** Background work: a terminal in the ring's size and line, but square and in a color of its own. A
+ * still ring with a dot read as the running ring at a glance. */
 export function BackgroundMark({ p }: { p: Palette }) {
-  return <StillRing color={backgroundColor(p)} filled />;
+  return <Icon icon={{ svg: TERMINAL_SVG }} size={14} color={backgroundColor(p)} />;
 }
 
 const STATUS_LABEL = {
@@ -72,7 +72,7 @@ export function StatusMark({ bucket, p, onAgents = false }: {
   if (bucket === "running") mark = <StatusRing color={p.running} />;
   // Still, and not the turning ring: no turn is running, only work left behind.
   else if (bucket === "waiting") mark = onAgents
-    ? <StillRing color={p.muted} filled={false} />
+    ? <EmptyRing color={p.muted} />
     : <BackgroundMark p={p} />;
   else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
   else {
