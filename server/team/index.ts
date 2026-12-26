@@ -460,10 +460,14 @@ export function registerTeam(pluginServer: PluginServerContext) {
       return folder ? { status: "started" as const, folder: { ...folder, state: "cleaning", noRemoteToken: null, interruptedToken: null } } : { status: "not-found" as const };
     } catch (error) { return failure(error); }
   });
-  const disk = createDiskUsage({ notify: ({ free }) => pluginServer.notifications.send({
-    title: "Low disk space", key: "atrium-low-disk",
-    body: `${(free / 1e9).toFixed(1)} GB free where your agent teams work. Open Agent Teams to see which working folders hold the most build output.`,
-  }) });
+  const disk = createDiskUsage({ notify: async ({ free }) => {
+    const { status } = await pluginServer.notifications.send({
+      title: "Low disk space", key: "atrium-low-disk",
+      body: `${(free / 1e9).toFixed(1)} GB free where your agent teams work. Open Agent Teams to see which working folders hold the most build output.`,
+    });
+    // "suppressed" and "rate_limited" raise nothing; "deduplicated" means it went out just before.
+    return status === "sent" || status === "deduplicated";
+  } });
   let diskTimer: ReturnType<typeof setInterval> | null = null;
   /** Free space is watched once a session has run here: only then can a team fill the disk. */
   async function watchDisk(context: Pick<PluginHandlerContext, "paseo">): Promise<void> {

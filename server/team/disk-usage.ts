@@ -63,8 +63,8 @@ const dependencies: Dependencies = {
 type Measured = { directories: TeamDiskFolder["directories"]; at: number; failed: boolean };
 
 export function createDiskUsage(options: {
-  /** Tells the user once that the disk ran low. */
-  notify(disk: { free: number; total: number }): Promise<unknown>;
+  /** Tells the user that the disk ran low, and answers whether the notice went out. */
+  notify(disk: { free: number; total: number }): Promise<boolean>;
   overrides?: Partial<Dependencies>;
 }) {
   const dep = { ...dependencies, ...options.overrides };
@@ -77,6 +77,9 @@ export function createDiskUsage(options: {
 
   async function measure(path: string): Promise<TeamDiskFolder["directories"]> {
     const env = { ...Object.fromEntries(Object.keys(process.env).filter(key => key.startsWith("GIT_")).map(key => [key, undefined])), LC_ALL: "C" };
+    // Inside a larger repository Git would list that whole repository, by paths that start at its root.
+    const root = await dep.runCommand("git", ["-C", path, "rev-parse", "--show-prefix"], { timeoutMs: 30_000, env });
+    if (failure(root) !== null || root.stdout.trim()) throw new Error("not-a-repository-root");
     const status = await dep.runCommand("git", ["-C", path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
       "--ignored=matching", "--untracked-files=all"], { timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024, env });
     if (failure(status) !== null) throw new Error("git-unavailable");
@@ -104,11 +107,11 @@ export function createDiskUsage(options: {
     });
   }
 
-  /** The disk with the least room among those the folders are on. */
+  /** Among the disks the folders are on: a low one first, then the one with the least room. */
   async function disk(paths: readonly string[]): Promise<TeamDiskUsage["disk"]> {
     const read = await Promise.all((paths.length ? paths : [homedir()]).map(path => dep.space(path).catch(() => null)));
-    const least = read.filter(item => item !== null && item.total > 0).sort((a, b) => a!.free - b!.free)[0];
-    return least ? { ...least, low: least.free < lowFreeLimit(least.total) } : null;
+    return read.flatMap(item => item && item.total > 0 ? [{ ...item, low: item.free < lowFreeLimit(item.total) }] : [])
+      .sort((a, b) => Number(b.low) - Number(a.low) || a.free - b.free)[0] ?? null;
   }
 
   return {
@@ -132,7 +135,8 @@ export function createDiskUsage(options: {
       if (!now) return;
       if (now.low && !warned) {
         warned = true;
-        try { await options.notify(now); } catch { warned = false; }
+        // Not shown, for instance because the user is in the app: the next check tries again.
+        warned = await options.notify(now).catch(() => false);
       } else if (now.free >= lowFreeLimit(now.total) * RECOVERED) warned = false;
     },
     /** For tests: when every queued measurement is done. */

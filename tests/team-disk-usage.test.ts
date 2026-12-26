@@ -1,7 +1,7 @@
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -40,7 +40,10 @@ test("a real folder is measured without counting tracked files, links or user da
   execFileSync("git", ["-C", root, "add", "-f", "app/build/keep.txt"]);
   symlinkSync(join(root, "target"), join(root, "build"));
   const before = execFileSync("git", ["-C", root, "status", "--porcelain", "--ignored"], { encoding: "utf8" });
-  const usage = createDiskUsage({ notify: async () => {} });
+  // A tracked file with a new time makes a plain `git status` rewrite the index.
+  utimesSync(join(root, "app/build/keep.txt"), new Date(), new Date(Date.now() - 60_000));
+  const index = readFileSync(join(root, ".git/index"));
+  const usage = createDiskUsage({ notify: async () => true });
   const first = await usage.read([place(root)]);
   assert.equal(first.folders[0].state, "measuring");
   assert.equal(first.folders[0].directories, null);
@@ -51,6 +54,7 @@ test("a real folder is measured without counting tracked files, links or user da
   assert.deepEqual(folder.directories!.map(item => [item.path, item.kind]), [["target", "output"], ["node_modules", "dependencies"]]);
   assert.ok(folder.directories![0].bytes >= 300_000 && folder.directories![0].bytes < 400_000);
   assert.equal(outputBytes(folder), folder.directories![0].bytes);
+  assert.deepEqual(readFileSync(join(root, ".git/index")), index);
   assert.equal(execFileSync("git", ["-C", root, "status", "--porcelain", "--ignored"], { encoding: "utf8" }), before);
 });
 
@@ -59,7 +63,7 @@ test("a folder is measured one at a time, not again within ten minutes, and keep
   for (const root of [a, b]) { writeFileSync(join(root, ".gitignore"), "target\n"); put(join(root, "target/x"), 50_000); }
   let now = 1_000_000, active = 0, most = 0, broken = false;
   const calls: string[] = [];
-  const usage = createDiskUsage({ notify: async () => {}, overrides: { now: () => now, runCommand: async (command, args, options) => {
+  const usage = createDiskUsage({ notify: async () => true, overrides: { now: () => now, runCommand: async (command, args, options) => {
     calls.push(command);
     most = Math.max(most, ++active);
     try { return broken ? { code: null, stdout: "", stderr: "", timedOut: true, spawnError: null, truncated: false } : await run(command, args, options); }
@@ -67,14 +71,14 @@ test("a folder is measured one at a time, not again within ten minutes, and keep
   } } });
   const read = () => usage.read([place(a), place(b)]);
   await read(); await read(); await usage.settled();
-  assert.deepEqual(calls, ["git", "nice", "git", "nice"]);
+  assert.deepEqual(calls, ["git", "git", "nice", "git", "git", "nice"]);
   assert.equal(most, 1);
   now += MEASURE_INTERVAL_MS - 1;
   await read(); await usage.settled();
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 6);
   now += 1; broken = true;
   await read(); await usage.settled();
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 8);
   const { folders } = await read();
   assert.equal(folders[0].state, "failed");
   assert.ok(outputBytes(folders[0])! >= 50_000);
@@ -85,10 +89,10 @@ test("a folder is measured one at a time, not again within ten minutes, and keep
 });
 
 test("a build that removes files while they are added up does not lose the size, and a folder without Git has none", async () => {
-  const answers: Record<string, object> = {
-    git: { code: 0, stdout: "!! target/\0" }, nice: { code: 1, stdout: "2048\t./target\n", stderr: "du: ./target/x: No such file or directory" } };
-  const usage = createDiskUsage({ notify: async () => {}, overrides: { space: async () => ({ free: 1, total: 100 }),
-    runCommand: async command => ({ code: 0, stdout: "", stderr: "", timedOut: false, spawnError: null, truncated: false, ...answers[command] }) } });
+  const answers: Record<string, { code: number; stdout?: string; stderr?: string }> = {
+    git: { code: 0, stdout: "!! target/\0" }, prefix: { code: 0, stdout: "\n" }, nice: { code: 1, stdout: "2048\t./target\n", stderr: "du: ./target/x: No such file or directory" } };
+  const usage = createDiskUsage({ notify: async () => true, overrides: { space: async () => ({ free: 1, total: 100 }),
+    runCommand: async (command, args) => ({ code: 0, stdout: "", stderr: "", timedOut: false, spawnError: null, truncated: false, ...answers[args.includes("--show-prefix") && answers.git.code === 0 ? "prefix" : command] }) } });
   await usage.read([place("/work")]); await usage.settled();
   assert.deepEqual((await usage.read([place("/work")])).folders[0].directories, [{ path: "target", kind: "output", bytes: 2048 * 1024 }]);
   answers.git = { code: 128, stderr: "fatal: not a git repository" };
@@ -97,18 +101,40 @@ test("a build that removes files while they are added up does not lose the size,
   assert.deepEqual([plain.state, plain.directories, plain.measuredAt], ["failed", null, null]);
 });
 
+test("a folder inside a larger repository has no size, not that of another folder", async t => {
+  const root = repository(t);
+  writeFileSync(join(root, ".gitignore"), "target\n");
+  put(join(root, "target/x"), 50_000); put(join(root, "sub/target/x"), 50_000);
+  const usage = createDiskUsage({ notify: async () => true });
+  await usage.read([place(join(root, "sub"))]); await usage.settled();
+  const [folder] = (await usage.read([place(join(root, "sub"))])).folders;
+  assert.deepEqual([folder.state, folder.directories], ["failed", null]);
+});
+
+test("a low disk is not hidden by a smaller one that has room by its own limit", async () => {
+  const sent: number[] = [];
+  const usage = createDiskUsage({ notify: async disk => { sent.push(disk.free / GB); return true; },
+    overrides: { space: async path => path === "/small" ? { free: 5 * GB, total: 16 * GB } : { free: 9 * GB, total: 228 * GB } } });
+  await usage.check(["/small", "/main"]);
+  assert.deepEqual(sent, [9]);
+  assert.deepEqual((await usage.read([place("/small"), place("/main")])).disk, { free: 9 * GB, total: 228 * GB, low: true });
+  usage.stop();
+});
+
 test("low means under 20 GB or a tenth of a smaller disk; the notice comes once until there is room again", async () => {
   assert.equal(lowFreeLimit(245 * GB), 20 * GB);
   assert.equal(lowFreeLimit(100 * GB), 10 * GB);
-  let free = 21 * GB, fail = false;
+  let free = 21 * GB, fail = false, shown = true;
   const sent: number[] = [];
-  const usage = createDiskUsage({ notify: async disk => { if (fail) throw new Error("offline"); sent.push(disk.free / GB); },
+  const usage = createDiskUsage({ notify: async disk => { if (fail) throw new Error("offline"); if (shown) sent.push(disk.free / GB); return shown; },
     overrides: { space: async path => { if (path === "/gone") throw new Error("ENOENT"); return path === "/big" ? { free: 900 * GB, total: 1000 * GB } : { free, total: 245 * GB }; } } });
   const check = async (value: number) => { free = value * GB; await usage.check(["/gone", "/big", "/work"]); };
   await check(21);
   assert.deepEqual(sent, []);
   // A notice that could not be sent is tried again.
   fail = true; await check(19); fail = false;
+  // So is one Paseo did not show because the user was in the app.
+  shown = false; await check(19); shown = true;
   await check(18.9); await check(15); await check(24); await check(19);
   assert.deepEqual(sent, [18.9]);
   await check(25); await check(19.5);
