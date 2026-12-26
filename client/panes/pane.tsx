@@ -9,6 +9,7 @@ import { TITLE_LINE, type Palette } from "../look";
 import { SPACE, TOUCH_TARGET, TYPE } from "../tokens";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive } from "../marks";
 import { ProjectTile } from "../project-tile";
+import { useHoldScreen, useScreenScroll, useScreenState } from "../screen-stack";
 import { readableOn } from "./layout";
 import { applyOlder, applyTimelineEvent, clearTimelineError, displayItems, errorBanner, groupTools, AUTO_RETRY_DELAY_MS, armAutoRetry, autoRetryDue, unavailableReason, type AgentTimeline, type Timelines, type UnavailableReason } from "./timeline";
 import { ChatRow } from "./chat-rows";
@@ -470,14 +471,17 @@ function PaneBody(props: {
   // same epoch and is stitched onto them (applyTimelineEvent).
   const [nonce, setNonce] = useState(0);
   // Timelines map of one entry, so the shared pure reducers apply unchanged.
-  const [state, setState] = useState<Timelines>(() => new Map());
+  // Kept while the screen is down if the user paged back: the snapshot on return is stitched on,
+  // as after a retry. The last `TAIL` rows alone come with that snapshot anyway.
+  const agentId = props.agent.id;
+  const [state, setState] = useScreenState<Timelines>(`rows:${props.agent.hostId}:${agentId}`, () => new Map(),
+    (rows) => (rows.get(agentId)?.items.length ?? 0) > TAIL);
   // The live generation. A replaced LiveBody's subscription can still deliver an event already in
   // flight (and its older-page request can still resolve): those must not touch the rows.
   const generation = useRef(0);
   const update = useCallback((gen: number, change: (prev: Timelines) => Timelines) => {
     if (gen === generation.current) setState(change);
   }, []);
-  const agentId = props.agent.id;
   const onRetry = useCallback(() => {
     generation.current += 1;
     // The old error would otherwise stay up (with its retry button) while the new one connects.
@@ -584,6 +588,8 @@ function LiveBody({
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
+  const list = useRef<{ scrollToOffset(to: { offset: number; animated: boolean }): void }>(null);
+  const scroll = useScreenScroll(`chat:${agent.hostId}:${agent.id}`, (offset) => list.current?.scrollToOffset({ offset, animated: false }));
   const latest = useRef(timeline);
   latest.current = timeline;
   // A ref, not the state: onEndReached can fire twice before the re-render that would show
@@ -640,10 +646,12 @@ function LiveBody({
         ) : (
           <View style={{ flex: 1, minHeight: 0 }}>
           <FlatList
+            ref={list as never}
+            {...scroll}
             inverted
             data={data}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <ChatRow entry={item} p={p} />}
+            renderItem={({ item }) => <ChatRow owner={agent.id} entry={item} p={p} />}
             onEndReached={() => loadOlder()}
             onEndReachedThreshold={0.5}
             initialNumToRender={20}
@@ -778,6 +786,7 @@ function Composer({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const canSend = text.trim().length > 0 && !sending;
+  useHoldScreen(text !== "" || sending);
 
   // Every pane message goes through chat.send (another host's: remoteSend, the same checks): the
   // agent, its workspace and its project are checked before sending, so an archived or orphaned

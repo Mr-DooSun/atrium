@@ -1,4 +1,4 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { Dimensions, PanResponder, Pressable, ScrollView, Text, View, type ViewStyle, type GestureResponderEvent } from "react-native";
 import {
   useAgent,
@@ -133,6 +133,7 @@ import {
   subagentGuideColumns,
   subagentsRunningUnder,
   subagentLookup,
+  type SubagentLookup,
 } from "./subagent-rows-logic";
 
 const ROOT = "__root__";
@@ -291,6 +292,258 @@ const visibleWorkspace = (w: PluginWorkspaceSnapshot) => !w.background && !w.arc
 // session is still there and Paseo's own sidebar keeps it. Archived agents never reach here.
 const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 
+// ── Functions that outlive a render ────────────────────────────────────
+//
+// All functions written in one component share one set of that render's variables. A callback React
+// keeps (useCallback, or a function made in useMemo) therefore keeps everything the render had, the
+// team records too. Two such callbacks made in different renders keep each other's render, that one
+// keeps an older one, and so on: hundreds of old renders stayed in memory until the app ran out of
+// it. So these functions are made here, outside the component, and hold only what they are given.
+// tests/sidebar-kept-renders.test.ts fails when one is written inside a component again.
+
+type Block = { readonly projectKey: string; readonly roots: readonly TreeNode[] };
+type Directory = ReturnType<typeof useSidebarDirectory>;
+type Hosts = ReturnType<typeof useHosts>;
+type TeamHosts = ReturnType<typeof useTeamHosts>;
+type ProjectOrder = ReturnType<typeof useProjectOrder>;
+type AgentRefs = Ctx["agentRefs"];
+type ProjectRefs = Ctx["projectRefs"];
+type ProjectRoots = ReadonlyMap<string, { orderKey: string; root: string }>;
+type RowCheckouts = ReadonlyMap<string, { key: string; info: Extract<WorktreeInfo, { kind: "git" }> }>;
+type UnitMap = ReadonlyMap<string, ProjectUnit<Block>>;
+type Units = { projectGroupOf: Ctx["projectGroupOf"]; unitMap: UnitMap; projectUnits: readonly ProjectUnit<Block>[]; unitHost: (key: string) => string | null };
+type SaveSiblings = (key: string, next: readonly string[]) => void;
+type Landing = (target: DragTarget, dy: number) => { all: BlockLayout[]; at: number } | null;
+type Measured = MutableRefObject<{ group: string; blocks: Map<string, BlockLayout> } | null>;
+interface DragRefs {
+  registry: MutableRefObject<Map<string, Map<string, { item: View | null; head: View | null }>>>;
+  scroll: MutableRefObject<{ y: number; top: number; height: number; content: number }>;
+  active: MutableRefObject<{ target: DragTarget; dy: number; pageY: number; pageX: number; startScroll: number } | null>;
+  measuredGroups: MutableRefObject<{ zones: ProjectGroupDropZone[]; scrollY: number }>;
+}
+
+const noSubagents: SubagentLookup = () => null;
+const makeAmong = (keys: ReadonlySet<string>) => (w: PluginWorkspaceSnapshot) => keys.has(w.ref.key);
+const makeWorktreeAmong = (keys: ReadonlySet<string>) => (w: PluginWorkspaceSnapshot) => keys.has(w.ref.key) && w.kind === "worktree";
+function groupAtPointer(measuredGroups: DragRefs["measuredGroups"], scroll: DragRefs["scroll"], x: number, y: number) {
+  const { zones, scrollY } = measuredGroups.current;
+  return projectGroupDropAt(zones, x, y + scroll.current.y - scrollY);
+}
+const makeHasPendingPermission = (agentStates: ReturnType<typeof useHostAttentionStates>) => (ref: AgentRef) => {
+  const state = agentStates.get(ref.hostId);
+  return state?.status === "ready" && !!state.agents.get(ref.id)?.requests.length;
+};
+const makeSetTeams = (setTeamSnapshot: Dispatch<SetStateAction<TeamSidebarSnapshot>>, teamGeneration: number) => (records: readonly TeamRecord[]) =>
+  setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records));
+const makeLiveAgent = (directory: Directory) => (a: PluginAgentSnapshot) => visibleAgent(a) && directory.hasAgent(a.ref);
+const makeProjectWorkspace = (chatDir: ReturnType<typeof useChatDir>, directory: Directory) => (w: PluginWorkspaceSnapshot) =>
+  visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isGeneralWorkspace(w, chatDir);
+const makeInTree = (projectWorkspace: (w: PluginWorkspaceSnapshot) => boolean, completedKeys: ReadonlySet<string>) => (w: PluginWorkspaceSnapshot) => projectWorkspace(w) && !completedKeys.has(w.ref.key);
+const makeRowWorktree = (rowCheckouts: RowCheckouts) => (nodeKey: string) => {
+  const checkout = rowCheckouts.get(nodeKey);
+  return checkout && worktreeBadge(checkout.info) ? checkout.key : null;
+};
+const makeRowCheckout = (rowCheckouts: RowCheckouts) => (nodeKey: string) => rowCheckouts.get(nodeKey)?.info ?? null;
+const makeProjectGroupOf = (projectRefs: ProjectRefs, projectRoot: ProjectRoots, projectGroups: readonly ProjectGroup[]) => (key: string) => {
+  const ref = projectRefs.get(key);
+  const root = projectRoot.get(key)?.root;
+  return ref && root ? findProjectGroup(projectGroups, ref.hostId, root) : undefined;
+};
+const makePickProjectGroup = (projectRefs: ProjectRefs, projectRoot: ProjectRoots, setProjectGroupPick: (pick: ProjectGroupPick) => void) => (key: string) => {
+  const ref = projectRefs.get(key);
+  const root = projectRoot.get(key)?.root;
+  if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root, projectKey: key });
+};
+const makeFolderLabel = (projectGroupOf: Ctx["projectGroupOf"], projectRoot: ProjectRoots) => (key: string) => {
+  if (!projectGroupOf(key)) return undefined;
+  const root = projectRoot.get(key)?.root;
+  return root?.split(/[\\/]/).filter(Boolean).pop() ?? root;
+};
+const makeRootOf = (projectRoot: ProjectRoots) => (key: string) => projectRoot.get(key)?.orderKey ?? key;
+const makeRootGroup = (rootOf: (key: string) => string) => (projectKey: string) => rootsGroup(rootOf(projectKey));
+const makeNodeOrders = (nodes: ProjectOrder["nodes"], rootGroup: Ctx["rootGroup"], projectRoot: ProjectRoots) => (projectKey: string) =>
+  nodesFor(nodes, rootGroup(projectKey), rootsGroup(projectRoot.get(projectKey)?.root ?? projectKey));
+const makeHostLabel = (hosts: Hosts, hostSections: boolean) => (hostId: string) => (hostSections ? sidebarHostName(hosts, hostId) : null);
+const makeHostOf = (hostSections: boolean, projectRefs: ProjectRefs) => (projectKey: string) => (hostSections ? (projectRefs.get(projectKey)?.hostId ?? null) : null);
+const makeOpenTeam = (ownHost: string | null, teamHosts: TeamHosts) => (team: TeamRecord) => {
+  if (ownHost !== null && team.hostId === ownHost) return () => openManagedTeam(team);
+  if (!teamHosts.some(host => host.hostId === team.hostId && host.status === "ready")) return undefined;
+  return () => {
+    // Looked up on press: a route from before a reconnect refuses to open.
+    try { getTeamRoute(team.hostId)?.open(teamScreenParams(team)); } catch { /* the host just went away */ }
+  };
+};
+const makeManagedHost = (ownHost: string | null, teamHosts: TeamHosts) => (hostId: string | null | undefined) => !!hostId &&
+  ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready"));
+const makeAtriumHost = (ownHost: string | null, teamHosts: TeamHosts) => (hostId: string | null | undefined) => !!hostId &&
+  ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready" && !host.managedBy));
+const makeCreateTeam = (ownHost: string | null, managedHost: Ctx["managedHost"]) => (hostId: string, projectId: string, originAgentId?: string) => {
+  if (ownHost !== null && hostId === ownHost) return () => openTeamScreen(hostId, projectId, undefined, undefined, undefined, originAgentId);
+  if (!managedHost(hostId)) return undefined;
+  return () => {
+    try { getTeamRoute(hostId)?.open({ hostId, projectId, request: newTeamRequest(), ...(originAgentId ? { originAgentId } : {}) }); } catch { /* the host just went away */ }
+  };
+};
+const makeTeamsForBlocks = ({ projectRefs, teamViews, agentRefs, workspaceRefs, nodeOrders }: Pick<Ctx, "projectRefs" | "agentRefs" | "workspaceRefs"> & { teamViews: TeamViewIndex; nodeOrders: (projectKey: string) => ReturnType<typeof nodesFor> }) => (blocks: readonly { projectKey: string; roots: readonly TreeNode[] }[]) => {
+  const map = new Map<string, ReturnType<typeof partitionProjectTeams>>();
+  for (const block of blocks) {
+    const ref = projectRefs.get(block.projectKey);
+    if (ref) {
+      const partition = partitionProjectTeams(ref, block.roots, teamViews, agentRefs, workspaceRefs);
+      const orders = nodeOrders(block.projectKey);
+      map.set(block.projectKey, { ...partition,
+        teams: partition.teams.map(group => ({ ...group, roots: orderTree(group.roots, projectTeamRowKey(group.team), orders) })),
+      });
+    }
+  }
+  return map;
+};
+const makeTeamFoldRoots = (agentRefs: AgentRefs, hideTeamRow: Ctx["hideTeamRow"]) => (value: ProjectTeamRows): readonly TreeNode[] => {
+  const roots = value.roots.filter(node => !hideTeamRow(node));
+  const leader = projectTeamLeaderRoot(value, agentRefs, hideTeamRow);
+  return leader ? [mergedTeamFoldNode(leader, roots.filter(node => node !== leader))] : roots;
+};
+const makeFoldRootsFor = ({ projectTeams, teamFoldRoots, agentRefs, hideTeamRow }: Pick<Ctx, "projectTeams" | "agentRefs" | "hideTeamRow"> & { teamFoldRoots: (value: ProjectTeamRows) => readonly TreeNode[] }) => (block: { projectKey: string; roots: readonly TreeNode[] }): readonly TreeNode[] => {
+  const partition = projectTeams.get(block.projectKey);
+  if (!partition) return block.roots;
+  return [
+    ...partition.roots,
+    ...partition.teams.flatMap((value): readonly TreeNode[] => {
+      const roots = teamFoldRoots(value);
+      if (projectTeamLeaderRoot(value, agentRefs, hideTeamRow)) return roots;
+      return [{ kind: "agent", key: projectTeamRowKey(value.team), ownsWorkspace: false, children: roots }];
+    }),
+  ];
+};
+const makeUnitHost = (unitMap: UnitMap, hostSections: boolean, hostOf: (projectKey: string) => string | null) => (key: string) => {
+  const unit = unitMap.get(key);
+  return hostSections && unit?.group ? unit.group.hostId : hostOf(key);
+};
+const makeSiblingKeys = ({ projectGroupOf, unitMap, projectUnits, unitHost }: Units) => (key: string) => {
+  const group = projectGroupOf(key);
+  if (group) return unitMap.get(projectGroupKey(group.id))?.blocks.map((block) => block.projectKey) ?? [];
+  return projectUnits.filter((unit) => unit.blocks.length > 0 && unitHost(unit.key) === unitHost(key)).map((unit) => unit.key);
+};
+const makeSaveProjectSiblings = ({ projectGroupOf, rootOf, order, baseOrder, unitHost, unitMap }: Omit<Units, "projectUnits"> & { rootOf: (key: string) => string; order: ProjectOrder; baseOrder: readonly string[] }) => (key: string, next: readonly string[]) => {
+  const group = projectGroupOf(key);
+  if (group) {
+    order.save(reorderGroupMembers(baseOrder, next.map(rootOf)));
+    return;
+  }
+  const host = unitHost(key);
+  const roots = next.flatMap((unitKey) => unitMap.get(unitKey)?.blocks.map((block) => rootOf(block.projectKey)) ?? []);
+  order.save(reorderProjectUnits(baseOrder, roots, host));
+};
+const makeMoveProject = (siblingKeys: (key: string) => readonly string[], saveProjectSiblings: SaveSiblings) => (key: string, delta: -1 | 1) => {
+  const siblings = siblingKeys(key);
+  saveProjectSiblings(key, move(siblings, [], key, delta));
+};
+const makeProjectsGroupOf = (projectGroupOf: Ctx["projectGroupOf"], unitHost: Units["unitHost"]) => (key: string) => {
+  const group = projectGroupOf(key);
+  return group ? `${PROJECTS}\u0000members:${group.id}` : projectsGroup(unitHost(key));
+};
+const makeGroupBlocks = (measured: Measured, unitMap: UnitMap) => (group: string) =>
+  measured.current?.group === group
+    ? [...measured.current.blocks.values()].filter((b) => b.height > 0 && unitMap.get(b.key)?.blocks.length !== 0).sort((x, y) => x.y - y.y)
+    : [];
+const makeMeasureGroupTargets = ({ registry, scroll, measuredGroups, projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf }: Pick<DragRefs, "registry" | "scroll" | "measuredGroups"> & Pick<Ctx, "projectRefs" | "reordering" | "projectGroupOf"> & { projectUnits: Units["projectUnits"]; projectsGroupOf: Ctx["projectsGroup"] }) => (target: DragTarget) => {
+  const measurement = { zones: [] as ProjectGroupDropZone[], scrollY: scroll.current.y };
+  measuredGroups.current = measurement;
+  const project = projectRefs.get(target.key);
+  if (!project || reordering || !isProjectsGroup(target.group)) return;
+  const current = projectGroupOf(target.key);
+  // forEach for the same reason as measureGroup: the answer comes after the loop.
+  projectUnits.forEach(unit => {
+    const group = unit.group;
+    if (!group || group.hostId !== project.hostId || group.id === current?.id || group.members.length >= 1000) return;
+    const header = registry.current.get(projectsGroupOf(unit.key))?.get(unit.key)?.head;
+    header?.measureInWindow((x, y, width, height) => {
+      if (width > 0 && height > 0) measurement.zones.push({ id: group.id, x, y, width, height });
+    });
+  });
+};
+const makePressed = ({ pressedRef, compactRef, measureGroup, measureGroupTargets }: { pressedRef: MutableRefObject<DragTarget | null>; compactRef: MutableRefObject<boolean>; measureGroup: (group: string) => void; measureGroupTargets: (target: DragTarget) => void }) => (target: DragTarget) => {
+  pressedRef.current = target;
+  if (!compactRef.current) {
+    measureGroup(target.group);
+    measureGroupTargets(target);
+  }
+};
+const makeLanding = (groupBlocks: (group: string) => BlockLayout[]) => ({ group, key }: DragTarget, dy: number) => {
+  const all = groupBlocks(group);
+  const at = dropIndex(all, key, dy);
+  if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
+  return { all, at };
+};
+const makeDragEnd = ({ active, scroll, measuredGroups, dragEndedAt, setDrag, landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId }: Pick<DragRefs, "active" | "scroll" | "measuredGroups"> & Pick<Ctx, "reordering" | "projectRefs"> & {
+  dragEndedAt: MutableRefObject<number>; setDrag: (drag: null) => void; landing: Landing; order: ProjectOrder; saveProjectSiblings: SaveSiblings;
+  stopTimer: () => void; projectRoot: ProjectRoots; selectedHostId: string | null;
+}) => (target: DragTarget, rawDy: number | null) => {
+  stopTimer();
+  const a = active.current;
+  active.current = null;
+  setDrag(null);
+  dragEndedAt.current = Date.now();
+  if (rawDy === null) return;
+  if (a && isProjectsGroup(target.group) && !reordering) {
+    const destination = groupAtPointer(measuredGroups, scroll, a.pageX, a.pageY);
+    const ref = projectRefs.get(target.key);
+    const root = projectRoot.get(target.key)?.root;
+    if (destination && ref && root) {
+      order.saveProjectGroups((groups) => moveProjectToGroup(groups, destination, ref.hostId, root));
+      return;
+    }
+  }
+  const dy = a ? rawDy + scroll.current.y - a.startScroll : rawDy;
+  const land = landing(target, dy);
+  if (!land) return;
+  const shown = land.all.map((b) => b.key);
+  const id = sessionGroupId(target.group);
+  if (isProjectsGroup(target.group)) {
+    // Within the dragged project's host section; other hosts' places are left as they are.
+    saveProjectSiblings(target.key, placeAt(shown, [], target.key, land.at));
+  } else if (id !== null) {
+    const next = placeAt(shown, [], target.key, land.at);
+    // Refill the visible slots, keeping the other hosts' members in their saved positions.
+    order.saveGroups(selectedHostId === null
+      ? orderMembers(order.groups, id, next)
+      : order.groups.map((group) => group.id === id
+        ? { ...group, members: reorderGroupMembers(group.members, next) }
+        : group));
+  } else {
+    // Only the children shown now: archived sessions do not come back, so they need no place.
+    order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
+  }
+};
+const makeSubagentsOf = (subagentOf: SubagentLookup, agentRefs: AgentRefs) => (agentKey: string) => subagentOf(agentRefs.get(agentKey));
+const makeSubagentRunning = (solo: Ctx["solo"], subagentsOf: Ctx["subagents"]) => (agentKey: string) =>
+  soloRunning(solo.get(agentKey)) || hasRunningSubagents(subagentsOf(agentKey));
+const makeHasSubagents = ({ solo, subagentsOf, agentRefs, teamViews, teamWaitingHeaders }: Pick<Ctx, "solo" | "agentRefs"> & { subagentsOf: Ctx["subagents"]; teamViews: TeamViewIndex; teamWaitingHeaders: ReadonlySet<string> }) => (node: TreeNode) => {
+  if (teamWaitingHeaders.has(node.key)) return true;
+  const agentKey = nodeAgentKey(node);
+  if (agentKey === null) return false;
+  const reference = agentRefs.get(agentKey);
+  const membership = reference && teamViews.byAgent(reference.hostId, reference.id);
+  return solo.has(agentKey) || hasSubagentRows(subagentsOf(agentKey)) || (membership?.kind === "leader" && waitingRoles(membership.team).length > 0);
+};
+const makeToggle = ({ parentRowSet, shown, remember, toggleCollapsed }: { parentRowSet: ReadonlySet<string>; shown: ReadonlySet<string>; remember: boolean; toggleCollapsed: (key: string) => void }) => (key: string) =>
+  parentRowSet.has(key) ? setRowCollapsed(key, !shown.has(key), { remember }) : toggleCollapsed(key);
+const makeLane = (lanes: ReadonlyMap<string, Lane>) => (nodeKey: string) => lanes.get(nodeKey) ?? null;
+const makeBranchesBelowOf = (summaries: ReadonlyMap<string, readonly BranchBelow[]>) => (nodeKey: string) => summaries.get(nodeKey) ?? null;
+const makeHideTeamRow = ({ teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs, archiving }: Pick<Ctx, "agentRefs" | "workspaceRefs"> & {
+  teamRecords: readonly TeamRecord[]; teamViews: TeamViewIndex; teamClaims: ReturnType<typeof indexWorkspaceClaims>; archiving: ReturnType<typeof useArchiving>;
+}) => {
+  const hidden = excludedTeamRows(teamRecords, teamViews, teamClaims);
+  // Rows the user just archived go at once; the host takes seconds to finish (archiving-store).
+  const leaving = (node: TreeNode) => {
+    if (!archiving.size) return false;
+    const ref = node.kind === "agent" ? agentRefs.get(node.key)
+      : node.agentKey ? agentRefs.get(node.agentKey) : workspaceRefs.get(node.key);
+    return !!ref && isArchiving(archiving, ref.hostId, ref.id);
+  };
+  return (node: TreeNode) => leaving(node) || hidden(node, agentRefs, workspaceRefs);
+};
+
 export function NestedSidebar(view: PluginSidebarViewProps) {
   const { t } = useTranslation(sidebarText);
   const sidebarRef = useRef<View>(null);
@@ -309,10 +562,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const hostChat = useStartChat(view);
   const hosts = useHosts();
   const agentStates = useHostAttentionStates(hosts.filter(host => host.status === "online").map(host => host.serverId));
-  const hasPendingPermission = useCallback((ref: AgentRef) => {
-    const state = agentStates.get(ref.hostId);
-    return state?.status === "ready" && !!state.agents.get(ref.id)?.requests.length;
-  }, [agentStates]);
+  const hasPendingPermission = useMemo(() => makeHasPendingPermission(agentStates), [agentStates]);
   // Paseo's rows can outlive a session archived on another host or client; each online host's own
   // directory, once complete, has the last word on which of its sessions and workspaces exist.
   const directory = useSidebarDirectory();
@@ -324,8 +574,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const currentTeamSnapshot = resetTeamSidebarHost(teamSnapshot, ownHost);
   if (currentTeamSnapshot !== teamSnapshot) setTeamSnapshot(currentTeamSnapshot);
   const teamGeneration = currentTeamSnapshot.generation;
-  const setTeams = useCallback((records: readonly TeamRecord[]) =>
-    setTeamSnapshot(snapshot => applyTeamSidebarSnapshot(snapshot, teamGeneration, records)), [teamGeneration]);
+  const setTeams = useMemo(() => makeSetTeams(setTeamSnapshot, teamGeneration), [teamGeneration]);
   // Other hosts' teams come from their own Atrium installation (a ready, verified registry
   // source), so their sessions read the same here as in that host's own sidebar: grouped in their
   // team, and dedicated or ended team workspaces not shown as stray rows. Each record keeps its host.
@@ -337,11 +586,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   }, [currentTeamSnapshot, teamHosts]);
   const teamViews = useMemo(() => indexSidebarTeamViews(teamRecords), [teamRecords]);
 
-  const liveAgent = useCallback((a: PluginAgentSnapshot) => visibleAgent(a) && directory.hasAgent(a.ref), [directory]);
+  const liveAgent = useMemo(() => makeLiveAgent(directory), [directory]);
   const byWorkspace = useAgents({ where: liveAgent, groupBy: (a) => a.workspace.key });
   const occupied = useMemo(() => new Set(byWorkspace.map(group => group.key)), [byWorkspace]);
-  const projectWorkspace = useCallback((w: PluginWorkspaceSnapshot) =>
-    visibleWorkspace(w) && directory.hasWorkspace(w.ref) && !isGeneralWorkspace(w, chatDir), [chatDir, directory]);
+  const projectWorkspace = useMemo(() => makeProjectWorkspace(chatDir, directory), [chatDir, directory]);
   const workspaceHosts = useWorkspaces({ where: projectWorkspace, groupBy: w => w.hostId });
   const history = useWorktreeHistory(workspaceHosts.map(group => group.key));
   const [terminals, setTerminals] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
@@ -369,8 +617,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     orderBy: ["createdAt", "desc"], groupBy: w => w.project?.key ?? ROOT,
   });
   const completedKeys = useMemo(() => new Set(completed.flatMap(group => group.items.map(r => r.key))), [completed]);
-  const inTree = useCallback((w: PluginWorkspaceSnapshot) => projectWorkspace(w) && !completedKeys.has(w.ref.key),
-    [projectWorkspace, completedKeys]);
+  const inTree = useMemo(() => makeInTree(projectWorkspace, completedKeys), [projectWorkspace, completedKeys]);
   // Agents only reach the tree through their workspace, so filtering workspaces is enough.
   // Ordered lists, then the same entities grouped by each relation the tree needs.
   const workspaceOrder = useWorkspaces({ where: inTree, orderBy: ["createdAt", "desc"] });
@@ -436,11 +683,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     for (const block of tree) block.roots.forEach(useSessionCheckout);
     return map;
   }, [agentsByCwd, workspacesByDir, worktrees, tree]);
-  const rowWorktree = useCallback((nodeKey: string) => {
-    const checkout = rowCheckouts.get(nodeKey);
-    return checkout && worktreeBadge(checkout.info) ? checkout.key : null;
-  }, [rowCheckouts]);
-  const rowCheckout = useCallback((nodeKey: string) => rowCheckouts.get(nodeKey)?.info ?? null, [rowCheckouts]);
+  const rowWorktree = useMemo(() => makeRowWorktree(rowCheckouts), [rowCheckouts]);
+  const rowCheckout = useMemo(() => makeRowCheckout(rowCheckouts), [rowCheckouts]);
   const projectRefs = useMemo(() => new Map(projects.map((r) => [r.key, r])), [projects]);
   // The saved order names projects by host and root folder, which outlive the project's id; the
   // same folder on two hosts is two projects with places of their own.
@@ -456,34 +700,18 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const [projectGroupPick, setProjectGroupPick] = useState<ProjectGroupPick | null>(null);
   const [projectSettingsReturn, setProjectSettingsReturn] = useState<string | null>(null);
   const consumeProjectSettingsReturn = useCallback(() => setProjectSettingsReturn(null), []);
-  const projectGroupOf = useCallback((key: string) => {
-    const ref = projectRefs.get(key);
-    const root = projectRoot.get(key)?.root;
-    return ref && root ? findProjectGroup(order.projectGroups, ref.hostId, root) : undefined;
-  }, [projectRefs, projectRoot, order.projectGroups]);
-  const pickProjectGroup = useCallback((key: string) => {
-    const ref = projectRefs.get(key);
-    const root = projectRoot.get(key)?.root;
-    if (ref && root) setProjectGroupPick({ hostId: ref.hostId, root, projectKey: key });
-  }, [projectRefs, projectRoot]);
-  const folderLabel = useCallback((key: string) => {
-    if (!projectGroupOf(key)) return undefined;
-    const root = projectRoot.get(key)?.root;
-    return root?.split(/[\\/]/).filter(Boolean).pop() ?? root;
-  }, [projectGroupOf, projectRoot]);
-  const rootOf = useCallback((key: string) => projectRoot.get(key)?.orderKey ?? key, [projectRoot]);
+  const projectGroupOf = useMemo(() => makeProjectGroupOf(projectRefs, projectRoot, order.projectGroups), [projectRefs, projectRoot, order.projectGroups]);
+  const pickProjectGroup = useMemo(() => makePickProjectGroup(projectRefs, projectRoot, setProjectGroupPick), [projectRefs, projectRoot]);
+  const folderLabel = useMemo(() => makeFolderLabel(projectGroupOf, projectRoot), [projectGroupOf, projectRoot]);
+  const rootOf = useMemo(() => makeRootOf(projectRoot), [projectRoot]);
   // An order saved before hosts were told apart names root folders: each such entry stands for
   // that folder's projects on every host until the order is saved again.
   const savedOrder = useMemo(
     () => upgradeOrder(order.saved, [...projectRoot.values()].map((v) => ({ key: v.orderKey, root: v.root }))),
     [order.saved, projectRoot],
   );
-  const rootGroup = useCallback((projectKey: string) => rootsGroup(rootOf(projectKey)), [rootOf]);
-  const nodeOrders = useCallback(
-    (projectKey: string) =>
-      nodesFor(order.nodes, rootGroup(projectKey), rootsGroup(projectRoot.get(projectKey)?.root ?? projectKey)),
-    [order.nodes, rootGroup, projectRoot],
-  );
+  const rootGroup = useMemo(() => makeRootGroup(rootOf), [rootOf]);
+  const nodeOrders = useMemo(() => makeNodeOrders(order.nodes, rootGroup, projectRoot), [order.nodes, rootGroup, projectRoot]);
 
   // With one host every project is on it, so it goes unsaid. With more, the list is split into a
   // section per host, in the app's host order, so every session sits under its host's name.
@@ -501,14 +729,8 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     setSidebarTeamHost(selectedHostId);
     if (hostSelection !== selectedHostId) setHostSelection(selectedHostId);
   }, [hostSelection, selectedHostId]);
-  const hostLabel = useCallback(
-    (hostId: string) => (hostSections ? sidebarHostName(hosts, hostId) : null),
-    [hosts, hostSections],
-  );
-  const hostOf = useCallback(
-    (projectKey: string) => (hostSections ? (projectRefs.get(projectKey)?.hostId ?? null) : null),
-    [hostSections, projectRefs],
-  );
+  const hostLabel = useMemo(() => makeHostLabel(hosts, hostSections), [hosts, hostSections]);
+  const hostOf = useMemo(() => makeHostOf(hostSections, projectRefs), [hostSections, projectRefs]);
 
   // Projects with sessions in tree order (most recent work first), then empty ones by name.
   const allBlocks = useMemo(() => {
@@ -544,52 +766,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const projectTeamCreations = useMemo(() => indexProjectTeamCreations(teamRecords), [teamRecords]);
 
   const archiving = useArchiving();
-  const hideTeamRow = useMemo(() => {
-    const hidden = excludedTeamRows(teamRecords, teamViews, teamClaims);
-    // Rows the user just archived go at once; the host takes seconds to finish (archiving-store).
-    const leaving = (node: TreeNode) => {
-      if (!archiving.size) return false;
-      const ref = node.kind === "agent" ? agentRefs.get(node.key)
-        : node.agentKey ? agentRefs.get(node.agentKey) : workspaceRefs.get(node.key);
-      return !!ref && isArchiving(archiving, ref.hostId, ref.id);
-    };
-    return (node: TreeNode) => leaving(node) || hidden(node, agentRefs, workspaceRefs);
-  }, [teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs, archiving]);
-  const openTeam = useCallback((team: TeamRecord) => {
-    if (ownHost !== null && team.hostId === ownHost) return () => openManagedTeam(team);
-    if (!teamHosts.some(host => host.hostId === team.hostId && host.status === "ready")) return undefined;
-    return () => {
-      // Looked up on press: a route from before a reconnect refuses to open.
-      try { getTeamRoute(team.hostId)?.open(teamScreenParams(team)); } catch { /* the host just went away */ }
-    };
-  }, [ownHost, teamHosts]);
+  const hideTeamRow = useMemo(() => makeHideTeamRow({ teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs, archiving }),
+    [teamRecords, teamViews, teamClaims, agentRefs, workspaceRefs, archiving]);
+  const openTeam = useMemo(() => makeOpenTeam(ownHost, teamHosts), [ownHost, teamHosts]);
   // Team, archive and delete actions on another host run on that host's own verified Atrium.
-  const managedHost = useCallback((hostId: string | null | undefined) => !!hostId &&
-    ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready")), [ownHost, teamHosts]);
-  const atriumHost = useCallback((hostId: string | null | undefined) => !!hostId &&
-    ((ownHost !== null && hostId === ownHost) || teamHosts.some(host => host.hostId === hostId && host.status === "ready" && !host.managedBy)), [ownHost, teamHosts]);
-  const createTeam = useCallback((hostId: string, projectId: string, originAgentId?: string) => {
-    if (ownHost !== null && hostId === ownHost) return () => openTeamScreen(hostId, projectId, undefined, undefined, undefined, originAgentId);
-    if (!managedHost(hostId)) return undefined;
-    return () => {
-      try { getTeamRoute(hostId)?.open({ hostId, projectId, request: newTeamRequest(), ...(originAgentId ? { originAgentId } : {}) }); } catch { /* the host just went away */ }
-    };
-  }, [ownHost, managedHost]);
+  const managedHost = useMemo(() => makeManagedHost(ownHost, teamHosts), [ownHost, teamHosts]);
+  const atriumHost = useMemo(() => makeAtriumHost(ownHost, teamHosts), [ownHost, teamHosts]);
+  const createTeam = useMemo(() => makeCreateTeam(ownHost, managedHost), [ownHost, managedHost]);
 
-  const teamsForBlocks = useCallback((blocks: readonly { projectKey: string; roots: readonly TreeNode[] }[]) => {
-    const map = new Map<string, ReturnType<typeof partitionProjectTeams>>();
-    for (const block of blocks) {
-      const ref = projectRefs.get(block.projectKey);
-      if (ref) {
-        const partition = partitionProjectTeams(ref, block.roots, teamViews, agentRefs, workspaceRefs);
-        const orders = nodeOrders(block.projectKey);
-        map.set(block.projectKey, { ...partition,
-          teams: partition.teams.map(group => ({ ...group, roots: orderTree(group.roots, projectTeamRowKey(group.team), orders) })),
-        });
-      }
-    }
-    return map;
-  }, [projectRefs, teamViews, agentRefs, workspaceRefs, nodeOrders]);
+  const teamsForBlocks = useMemo(() => makeTeamsForBlocks({ projectRefs, teamViews, agentRefs, workspaceRefs, nodeOrders }), [projectRefs, teamViews, agentRefs, workspaceRefs, nodeOrders]);
   // Older session groups are kept intact in storage, but cannot move live team roots or their
   // descendants out of the project. A legacy shared workspace's other roots stay ordinary.
   const effectiveGroups = useMemo(() => {
@@ -608,33 +793,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const projectTeams = useMemo(() => teamsForBlocks(treeBlocks), [treeBlocks, teamsForBlocks]);
   // A merged team's presentation tree includes independent roots beneath its leader.
   // Only fold/reveal and visual lanes use these copies; session operations use real nodes.
-  const teamFoldRoots = useCallback((value: ProjectTeamRows): readonly TreeNode[] => {
-    const roots = value.roots.filter(node => !hideTeamRow(node));
-    const leader = projectTeamLeaderRoot(value, agentRefs, hideTeamRow);
-    return leader ? [mergedTeamFoldNode(leader, roots.filter(node => node !== leader))] : roots;
-  }, [agentRefs, hideTeamRow]);
-  const foldRootsFor = useCallback((block: { projectKey: string; roots: readonly TreeNode[] }): readonly TreeNode[] => {
-    const partition = projectTeams.get(block.projectKey);
-    if (!partition) return block.roots;
-    return [
-      ...partition.roots,
-      ...partition.teams.flatMap((value): readonly TreeNode[] => {
-        const roots = teamFoldRoots(value);
-        if (projectTeamLeaderRoot(value, agentRefs, hideTeamRow)) return roots;
-        return [{ kind: "agent", key: projectTeamRowKey(value.team), ownsWorkspace: false, children: roots }];
-      }),
-    ];
-  }, [projectTeams, teamFoldRoots, agentRefs, hideTeamRow]);
+  const teamFoldRoots = useMemo(() => makeTeamFoldRoots(agentRefs, hideTeamRow), [agentRefs, hideTeamRow]);
+  const foldRootsFor = useMemo(() => makeFoldRootsFor({ projectTeams, teamFoldRoots, agentRefs, hideTeamRow }), [projectTeams, teamFoldRoots, agentRefs, hideTeamRow]);
   const projectUnits = useMemo(() => {
     const knownHosts = new Set(hosts.map((host) => host.serverId));
     const units = groupProjectBlocks(treeBlocks, projectGroupOf, order.projectGroups.filter((group) => knownHosts.has(group.hostId)));
     return hostSections ? sectionByHost(units, (unit) => unit.group?.hostId ?? hostOf(unit.key), hosts.map((host) => host.serverId)) : units;
   }, [treeBlocks, projectGroupOf, order.projectGroups, hosts, hostSections, hostOf]);
   const unitMap = useMemo(() => new Map(projectUnits.map((unit) => [unit.key, unit])), [projectUnits]);
-  const unitHost = useCallback((key: string) => {
-    const unit = unitMap.get(key);
-    return hostSections && unit?.group ? unit.group.hostId : hostOf(key);
-  }, [unitMap, hostSections, hostOf]);
+  const unitHost = useMemo(() => makeUnitHost(unitMap, hostSections, hostOf), [unitMap, hostSections, hostOf]);
   const projectRows = useMemo(
     () => sidebarProjectRows(projectUnits, (unit) => unitHost(unit.key), hosts.map((host) => host.serverId), selectedHostId),
     [projectUnits, unitHost, hosts, selectedHostId],
@@ -660,11 +827,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const [reordering, setReordering] = useState(false);
   // Top-level groups and ungrouped folders move among the host's visible units. Member folders
   // move only among their own group's children; the flat saved order remains backward compatible.
-  const siblingKeys = useCallback((key: string) => {
-    const group = projectGroupOf(key);
-    if (group) return unitMap.get(projectGroupKey(group.id))?.blocks.map((block) => block.projectKey) ?? [];
-    return projectUnits.filter((unit) => unit.blocks.length > 0 && unitHost(unit.key) === unitHost(key)).map((unit) => unit.key);
-  }, [projectGroupOf, unitMap, projectUnits, unitHost]);
+  const siblingKeys = useMemo(() => makeSiblingKeys({ projectGroupOf, unitMap, projectUnits, unitHost }), [projectGroupOf, unitMap, projectUnits, unitHost]);
   const projectIndex = useMemo(() => {
     const map = new Map<string, { index: number; last: number }>();
     for (const key of [...projectUnits.map((unit) => unit.key), ...blocks.map((block) => block.projectKey)]) {
@@ -673,24 +836,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     }
     return map;
   }, [projectUnits, blocks, siblingKeys]);
-  const saveProjectSiblings = useCallback((key: string, next: readonly string[]) => {
-    const group = projectGroupOf(key);
-    if (group) {
-      order.save(reorderGroupMembers(baseOrder, next.map(rootOf)));
-      return;
-    }
-    const host = unitHost(key);
-    const roots = next.flatMap((unitKey) => unitMap.get(unitKey)?.blocks.map((block) => rootOf(block.projectKey)) ?? []);
-    order.save(reorderProjectUnits(baseOrder, roots, host));
-  }, [projectGroupOf, rootOf, order, baseOrder, unitHost, unitMap]);
-  const moveProject = useCallback((key: string, delta: -1 | 1) => {
-    const siblings = siblingKeys(key);
-    saveProjectSiblings(key, move(siblings, [], key, delta));
-  }, [siblingKeys, saveProjectSiblings]);
-  const projectsGroupOf = useCallback((key: string) => {
-    const group = projectGroupOf(key);
-    return group ? `${PROJECTS}\u0000members:${group.id}` : projectsGroup(unitHost(key));
-  }, [projectGroupOf, unitHost]);
+  const saveProjectSiblings = useMemo(() => makeSaveProjectSiblings({ projectGroupOf, rootOf, order, baseOrder, unitHost, unitMap }), [projectGroupOf, rootOf, order, baseOrder, unitHost, unitMap]);
+  const moveProject = useMemo(() => makeMoveProject(siblingKeys, saveProjectSiblings), [siblingKeys, saveProjectSiblings]);
+  const projectsGroupOf = useMemo(() => makeProjectsGroupOf(projectGroupOf, unitHost), [projectGroupOf, unitHost]);
 
   // Desktop drag. The pressed item's siblings are measured when the press begins, on the page, so
   // the measures are fresh (react-native-web reports layout only when a size changes, not when a
@@ -723,13 +871,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       });
     });
   }, []);
-  const groupBlocks = useCallback(
-    (group: string) =>
-      measured.current?.group === group
-        ? [...measured.current.blocks.values()].filter((b) => b.height > 0 && unitMap.get(b.key)?.blocks.length !== 0).sort((x, y) => x.y - y.y)
-        : [],
-    [unitMap],
-  );
+  const groupBlocks = useMemo(() => makeGroupBlocks(measured, unitMap), [unitMap]);
 
   // Auto-scroll: while the pointer rests near the top or bottom edge of the list, the list scrolls,
   // so an item can be dragged past a project or session too long to fit on screen. The dragged
@@ -740,26 +882,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const scroll = useRef({ y: 0, top: 0, height: 0, content: 0 });
   const active = useRef<{ target: DragTarget; dy: number; pageY: number; pageX: number; startScroll: number } | null>(null);
   const measuredGroups = useRef<{ zones: ProjectGroupDropZone[]; scrollY: number }>({ zones: [], scrollY: 0 });
-  const measureGroupTargets = useCallback((target: DragTarget) => {
-    const measurement = { zones: [] as ProjectGroupDropZone[], scrollY: scroll.current.y };
-    measuredGroups.current = measurement;
-    const project = projectRefs.get(target.key);
-    if (!project || reordering || !isProjectsGroup(target.group)) return;
-    const current = projectGroupOf(target.key);
-    // forEach for the same reason as measureGroup: the answer comes after the loop.
-    projectUnits.forEach(unit => {
-      const group = unit.group;
-      if (!group || group.hostId !== project.hostId || group.id === current?.id || group.members.length >= 1000) return;
-      const header = registry.current.get(projectsGroupOf(unit.key))?.get(unit.key)?.head;
-      header?.measureInWindow((x, y, width, height) => {
-        if (width > 0 && height > 0) measurement.zones.push({ id: group.id, x, y, width, height });
-      });
-    });
-  }, [projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf]);
-  const groupAtPointer = (x: number, y: number) => {
-    const { zones, scrollY } = measuredGroups.current;
-    return projectGroupDropAt(zones, x, y + scroll.current.y - scrollY);
-  };
+  const measureGroupTargets = useMemo(() => makeMeasureGroupTargets({ registry, scroll, measuredGroups, projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf }), [projectRefs, reordering, projectGroupOf, projectUnits, projectsGroupOf]);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopTimer = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
@@ -780,7 +903,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     if (next === y) return;
     scroll.current.y = next;
     scrollRef.current?.scrollTo({ y: next, animated: false });
-    setDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(a.pageX, a.pageY) });
+    setDrag({ ...a.target, dy: offset(a), intoGroup: groupAtPointer(measuredGroups, scroll, a.pageX, a.pageY) });
   }, []);
   const pressedRef = useRef<DragTarget | null>(null);
   // Pane drag: a session dragged out of the sidebar toward the panes screen. While it lasts the
@@ -827,16 +950,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   );
   const compactRef = useRef(view.layout.compact);
   compactRef.current = view.layout.compact;
-  const pressed = useCallback(
-    (target: DragTarget) => {
-      pressedRef.current = target;
-      if (!compactRef.current) {
-        measureGroup(target.group);
-        measureGroupTargets(target);
-      }
-    },
-    [measureGroup, measureGroupTargets],
-  );
+  const pressed = useMemo(() => makePressed({ pressedRef, compactRef, measureGroup, measureGroupTargets }), [measureGroup, measureGroupTargets]);
   const dragMove = useCallback(
     (target: DragTarget, dy: number, pageY: number, pageX: number) => {
       const a = active.current;
@@ -853,60 +967,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         a.pageY = pageY;
         a.pageX = pageX;
       }
-      setDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(pageX, pageY) });
+      setDrag({ ...target, dy: offset(active.current!), intoGroup: groupAtPointer(measuredGroups, scroll, pageX, pageY) });
     },
     [stopTimer, tick],
   );
   /** The index the dragged item would land at among the others; null when it would stay put. */
-  const landing = useCallback(
-    ({ group, key }: DragTarget, dy: number) => {
-      const all = groupBlocks(group);
-      const at = dropIndex(all, key, dy);
-      if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
-      return { all, at };
-    },
-    [groupBlocks],
-  );
-  const dragEnd = useCallback(
-    (target: DragTarget, rawDy: number | null) => {
-      stopTimer();
-      const a = active.current;
-      active.current = null;
-      setDrag(null);
-      dragEndedAt.current = Date.now();
-      if (rawDy === null) return;
-      if (a && isProjectsGroup(target.group) && !reordering) {
-        const destination = groupAtPointer(a.pageX, a.pageY);
-        const ref = projectRefs.get(target.key);
-        const root = projectRoot.get(target.key)?.root;
-        if (destination && ref && root) {
-          order.saveProjectGroups((groups) => moveProjectToGroup(groups, destination, ref.hostId, root));
-          return;
-        }
-      }
-      const dy = a ? rawDy + scroll.current.y - a.startScroll : rawDy;
-      const land = landing(target, dy);
-      if (!land) return;
-      const shown = land.all.map((b) => b.key);
-      const id = sessionGroupId(target.group);
-      if (isProjectsGroup(target.group)) {
-        // Within the dragged project's host section; other hosts' places are left as they are.
-        saveProjectSiblings(target.key, placeAt(shown, [], target.key, land.at));
-      } else if (id !== null) {
-        const next = placeAt(shown, [], target.key, land.at);
-        // Refill the visible slots, keeping the other hosts' members in their saved positions.
-        order.saveGroups(selectedHostId === null
-          ? orderMembers(order.groups, id, next)
-          : order.groups.map((group) => group.id === id
-            ? { ...group, members: reorderGroupMembers(group.members, next) }
-            : group));
-      } else {
-        // Only the children shown now: archived sessions do not come back, so they need no place.
-        order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
-      }
-    },
-    [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId],
-  );
+  const landing = useMemo(() => makeLanding(groupBlocks), [groupBlocks]);
+  const dragEnd = useMemo(() => makeDragEnd({ active, scroll, measuredGroups, dragEndedAt, setDrag, landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId }), [landing, order, saveProjectSiblings, stopTimer, reordering, projectRefs, projectRoot, selectedHostId]);
   const dropMark = useMemo((): DropMark | null => {
     if (!drag || drag.intoGroup) return null;
     const land = landing(drag, drag.dy);
@@ -1068,21 +1135,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const subagentHostIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   const remoteSubagents = useRemoteSubagents(subagentHostIds, ownHost ?? "");
   const subagentOf = useMemo(
-    () => (showSubagents ? subagentLookup(subagentMap, ownHost, remoteSubagents) : () => null),
+    () => (showSubagents ? subagentLookup(subagentMap, ownHost, remoteSubagents) : noSubagents),
     [showSubagents, subagentMap, ownHost, remoteSubagents],
   );
-  const subagentsOf = useCallback(
-    (agentKey: string) => subagentOf(agentRefs.get(agentKey)),
-    [subagentOf, agentRefs],
-  );
+  const subagentsOf = useMemo(() => makeSubagentsOf(subagentOf, agentRefs), [subagentOf, agentRefs]);
   const activityGroups = useAgents({ where: liveAgent, groupBy: a => soloActivityGroups(a, isAgentTurnActive(a.status)) });
   const solo = useMemo(() => soloActivityByParent(
     agentOrder, activityGroups, subagentOf,
     ref => !!teamViews.byAgent(ref.hostId, ref.id),
   ), [agentOrder, activityGroups, subagentOf, teamViews]);
-  const subagentRunning = useCallback((agentKey: string) =>
-    soloRunning(solo.get(agentKey)) || hasRunningSubagents(subagentsOf(agentKey)), [solo, subagentsOf]);
-  const chatSubagents = useCallback((agent: AgentRef) => subagentOf(agent), [subagentOf]);
+  const subagentRunning = useMemo(() => makeSubagentRunning(solo, subagentsOf), [solo, subagentsOf]);
 
   // Kept across reloads (web, Electron), like the project and session order.
   const [collapsed, toggleCollapsed] = useCollapsed();
@@ -1093,17 +1155,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const teamWaitingHeaders = useMemo(() => new Set(
     teamRecords.filter(team => teamViews.inProject(team.hostId, team.projectId).some(visible => visible.id === team.id) && !team.leader?.agentId && waitingRoles(team).length > 0).map(projectTeamRowKey),
   ), [teamRecords, teamViews]);
-  const hasSubagents = useCallback(
-    (node: TreeNode) => {
-      if (teamWaitingHeaders.has(node.key)) return true;
-      const agentKey = nodeAgentKey(node);
-      if (agentKey === null) return false;
-      const reference = agentRefs.get(agentKey);
-      const membership = reference && teamViews.byAgent(reference.hostId, reference.id);
-      return solo.has(agentKey) || hasSubagentRows(subagentsOf(agentKey)) || (membership?.kind === "leader" && waitingRoles(membership.team).length > 0);
-    },
-    [solo, subagentsOf, agentRefs, teamViews, teamWaitingHeaders],
-  );
+  const hasSubagents = useMemo(() => makeHasSubagents({ solo, subagentsOf, agentRefs, teamViews, teamWaitingHeaders }), [solo, subagentsOf, agentRefs, teamViews, teamWaitingHeaders]);
   // Active-session reveal and saved folds use the full tree across host selections.
   const allRoots = useMemo(
     () => [...treeBlocks.flatMap(foldRootsFor), ...groupLists.flatMap((g) => g.nodes.map((n) => n.node))],
@@ -1120,11 +1172,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // Tree rows remember an explicit open too, so the default fold leaves them alone. Projects,
   // groups and General keep the plain toggle.
   // With the setting off an open is not remembered, so turning it on later still folds the row.
-  const toggle = useCallback(
-    (key: string) =>
-      parentRowSet.has(key) ? setRowCollapsed(key, !shown.has(key), { remember }) : toggleCollapsed(key),
-    [parentRowSet, shown, remember, toggleCollapsed],
-  );
+  const toggle = useMemo(() => makeToggle({ parentRowSet, shown, remember, toggleCollapsed }), [parentRowSet, shown, remember, toggleCollapsed]);
   // Collapse all / Expand all and its label cover what is visible: rows inside a folded project or
   // group are left as they are.
   const openRoots = useMemo(
@@ -1178,7 +1226,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     }
     return all;
   }, [treeBlocks, groupLists, shown, rowWorktree, projectTeams, teamFoldRoots, agentRefs, hideTeamRow]);
-  const lane = useCallback((nodeKey: string) => lanes.get(nodeKey) ?? null, [lanes]);
+  const lane = useMemo(() => makeLane(lanes), [lanes]);
   const summaries = useMemo(() => {
     const byKey = new Map<string, { label: string; worktreePath: string | null }>();
     for (const { key, info } of rowCheckouts.values()) {
@@ -1194,7 +1242,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     }
     return all;
   }, [treeBlocks, groupLists, rowCheckouts]);
-  const branchesBelowOf = useCallback((nodeKey: string) => summaries.get(nodeKey) ?? null, [summaries]);
+  const branchesBelowOf = useMemo(() => makeBranchesBelowOf(summaries), [summaries]);
 
   const p = useMemo(() => palette(view.theme.colors), [view.theme]);
   useSessionDragGhost(p, insideSidebar);
@@ -1385,7 +1433,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     </ScrollView>
     </View>
     </View>
-    <ChatSection view={view} p={p} chatDir={chatDir} launcher={hostChat} subagents={chatSubagents} solo={solo} showPanes={showPanes} />
+    <ChatSection view={view} p={p} chatDir={chatDir} launcher={hostChat} subagents={subagentOf} solo={solo} showPanes={showPanes} />
     {projectGroupPick ? <ProjectGroupDialog pick={projectGroupPick} groups={order.projectGroups}
       folders={[...projectRoot.entries()].filter(([key]) => projectRefs.get(key)?.hostId === projectGroupPick.hostId).map(([, value]) => value.root)}
       onClose={() => setProjectGroupPick(null)}
@@ -2629,9 +2677,9 @@ function titleStyle(ctx: Ctx, emphasized: boolean) {
 /** The workspaces archiving this row would leave empty, so the archive can take them too. */
 function useEmptiedWorkspaces(node: TreeNode, ctx: Ctx): EmptiedWorkspaces {
   const keys = useMemo(() => new Set(workspacesEmptiedBy(node, ctx.agentWorkspace)), [node, ctx.agentWorkspace]);
-  const refs = useWorkspaces({ where: useCallback((w: PluginWorkspaceSnapshot) => keys.has(w.ref.key), [keys]) });
+  const refs = useWorkspaces({ where: useMemo(() => makeAmong(keys), [keys]) });
   const worktrees = useWorkspaces({
-    where: useCallback((w: PluginWorkspaceSnapshot) => keys.has(w.ref.key) && w.kind === "worktree", [keys]),
+    where: useMemo(() => makeWorktreeAmong(keys), [keys]),
   }).length;
   return useMemo(() => ({ refs, worktrees }), [refs, worktrees]);
 }
