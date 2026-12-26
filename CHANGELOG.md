@@ -10,8 +10,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
-- The Agent Teams list shows the free disk space and how much build output the working folders of the current teams hold, per host. Open it for the size of each folder; those with 5 GB or more are marked, and installed packages are listed but not counted. When less than 20 GB (or a tenth of a smaller disk) is free, the list says so and one notification is sent, until there is room again. It only shows sizes and deletes nothing.
-- Teams on a host without Atrium show no sizes.
+- The Agent Teams list shows the free disk space and how much build output the working folders of the current teams hold, per host. Open it for the size of each folder; those with 5 GB or more are marked, and installed packages are listed but not counted. When less than 20 GB (or a tenth of a smaller disk) is free, the list says so and one notification is sent, until there is room again. It only shows sizes and deletes nothing. Teams on a host without Atrium show none.
 
 ## [0.51.0] - 2026-12-26
 

@@ -18,6 +18,9 @@ import * as autoLogic from "../client/team/auto-team-logic";
 import * as directoryLogic from "../client/team/directory-logic";
 import * as tempRpc from "../shared/team/temp-rpc";
 import * as tempLogic from "../client/team/temp-folder-logic";
+import * as diskRpc from "../shared/team/disk-rpc";
+import * as diskLogic from "../client/team/disk-usage-logic";
+import * as keepSame from "../client/keep-same";
 import * as sidebarSettingsLogic from "../shared/sidebar/settings-logic";
 import * as subagentRowsLogic from "../client/subagent-rows-logic";
 
@@ -70,8 +73,10 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
     },
     refresh() {},
   });
-  const routes = new Map(getHosts().map(host => [host.hostId, makeRoute(host.hostId) as ReturnType<typeof makeRoute> & { temp?: unknown }]));
+  const routes = new Map(getHosts().map(host => [host.hostId, makeRoute(host.hostId) as ReturnType<typeof makeRoute> & { temp?: unknown; disk?: unknown }]));
   const tempHook = loadClient("client/team/use-temp-folders.ts", [], { react, modules: { "../../shared/team/temp-rpc": tempRpc, "./temp-folder-logic": tempLogic } });
+  const diskHook = loadClient("client/team/use-disk-usage.ts", [], { react, modules: { "../../shared/team/disk-rpc": diskRpc, "./disk-usage-logic": diskLogic, "../keep-same": keepSame },
+    globals: { setTimeout: () => 1, clearTimeout: () => {} } });
   const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
     react, modules: {
       "@getpaseo/plugin/client": {
@@ -95,7 +100,7 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
         const snapshots = agents.filter(agent => hostIds.includes(agent.hostId)).map(agent => autoLogic.autoAgentSnapshot(agent)).filter(agent => agent !== null);
         return { agents: snapshots, teams: autoLogic.detectAutoTeams(snapshots, new Map(), hostId), subagents: () => null };
       } },
-      "./use-temp-folders": tempHook, "./temp-folder-logic": tempLogic,
+      "./use-temp-folders": tempHook, "./temp-folder-logic": tempLogic, "./use-disk-usage": diskHook,
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status,
       "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
       "./open-bus": openBus, "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
@@ -756,4 +761,25 @@ test("the map view separates the hosts' cards from the map with titles and a lin
   assert.ok(headers().indexOf("directoryHostsSection") >= 0);
   assert.equal(headers().at(-1), "directoryMapSection");
   assert.equal(dividers(), 1);
+});
+
+test("build output is read for hosts with current teams only, and not while the ended teams are shown", async () => {
+  const h = setup();
+  const reads: unknown[] = [];
+  const usage = { disk: { free: 1, total: 100, low: true }, folders: [{ path: "/two", branch: "main", teamIds: ["beta"], state: "ready", directories: [], measuredAt: null }] };
+  h.routes.get("host")!.disk = { read: async (input: unknown) => { reads.push(plain(input)); return { status: "ready", usage }; } };
+  h.search("beta");
+  await flush(); await flush();
+  const section = () => h.elements("DiskUsageSection")[0]?.props;
+  assert.deepEqual(reads, [{ hostId: "host" }]);
+  assert.deepEqual(plain(section().view.usage), usage);
+  assert.equal(section().hostLabel, null);
+  assert.equal(section().teamName("beta"), "beta");
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
+  assert.equal(section(), undefined);
+  h.setRecords([fixture("ended", "p2", "closed")]);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryCurrent ("))!.props.onPress();
+  await flush();
+  assert.equal(section().view, null);
+  assert.equal(reads.length, 1);
 });

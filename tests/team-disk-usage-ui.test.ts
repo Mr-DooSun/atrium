@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createReact, loadClient, plain } from "./helpers/client-sandbox";
+import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox";
 import * as rpc from "../shared/team/disk-rpc";
 import * as logic from "../client/team/disk-usage-logic";
+import * as tempLogic from "../client/team/temp-folder-logic";
 import * as keep from "../client/keep-same";
 import type { TeamDiskUsage } from "../shared/team/disk-rpc";
 import type { useDiskUsage } from "../client/team/use-disk-usage";
@@ -71,4 +72,27 @@ test("closing the screen, another host's team and an older Atrium stop the readi
     assert.equal(other.view()?.status, status);
     assert.equal(other.timers.size, 0);
   }
+});
+
+test("the section says how much is left and used, marks a large folder, and opens to each folder's sizes", () => {
+  const large: TeamDiskUsage = { disk: { free: 8.7e9, total: 245e9, low: true }, folders: [
+    { path: "/work/a", branch: "feat/a", teamIds: ["one"], state: "ready", directories: [{ path: "target", kind: "output", bytes: 6e9 }, { path: "node_modules", kind: "dependencies", bytes: 2e9 }], measuredAt: "2026-12-26T00:00:00.000Z" },
+    { path: "/work/b", branch: null, teamIds: ["gone"], state: "failed", directories: null, measuredAt: null }] };
+  const { react } = createReact();
+  const show = (value: TeamDiskUsage | null, open: boolean) => loadClient<typeof import("../client/team/disk-usage-view")>("client/team/disk-usage-view.tsx", [], {
+    react, modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ locale: "en", t: (key: string, vars?: object) => vars ? key + JSON.stringify(vars) : key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" }, "../screen-stack": { useScreenState: () => [open, () => {}] },
+      "./controls": { Note: "Note" }, "./disk-usage-logic": logic, "./temp-folder-logic": tempLogic,
+    },
+  }).DiskUsageSection({ hostId: "host", hostLabel: "Laptop", view: { status: "ready", usage: value }, teamName: id => id === "one" ? "First team" : "", p: {} as never });
+  const closed = textOf(show(large, false));
+  assert.match(closed, /diskTitle · Laptop.*diskFree\{"free":"8.7 GB","total":"245 GB"\} · diskOutput\{"size":"6 GB"\} · diskLarge\{"n":1\}.*diskLow/);
+  assert.doesNotMatch(closed, /target/);
+  const tree = show(large, true);
+  assert.match(textOf(tree), /First team · feat\/a.*6 GB.*target 6 GB, node_modules 2 GB \(diskDependencies\).*\/work\/b.*diskUnknown.*diskHint/);
+  // It only shows: the one thing to press opens and closes it.
+  assert.equal(findAll(tree, el => typeName(el) === "Pressable").length, 1);
+  assert.equal(show({ disk: null, folders: [] }, true), null);
+  assert.equal(show(null, true), null);
 });
