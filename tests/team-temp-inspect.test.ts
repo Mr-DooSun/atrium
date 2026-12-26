@@ -471,8 +471,9 @@ describe("processes", { skip: process.platform === "win32" }, () => {
     const base = realpathSync(mkdtempSync("/tmp/atl-"));
     t.after(() => rmSync(base, { recursive: true, force: true }));
     const folder = join(base, "f"), moved = folder + ".del", outside = join(base, "outside"), link = join(base, "link");
-    // The name every Chromium app uses; Chrome leaves its file behind when it is ended.
-    const name = "SingletonSocket", other = `linked-${process.pid}.sock`;
+    // Every Chromium app uses one name, "SingletonSocket", and leaves its file behind when it is
+    // ended. This run's own name here: another run of this test at the same time would count as well.
+    const name = `SingletonSocket-${process.pid}`, other = `linked-${process.pid}.sock`;
     for (const path of [join(folder, "chrome"), outside]) mkdirSync(path, { recursive: true });
     symlinkSync(folder, link);
     const listen = (path: string) => started(t, "/", `require("net").createServer().listen(${JSON.stringify(path)})`);

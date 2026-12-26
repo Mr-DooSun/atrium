@@ -6,7 +6,7 @@
 // Usage: node scripts/archive-two-host-smoke.mjs <git-ref> [--hold-ui]
 // --hold-ui keeps both daemons (synthetic data only) for up to 15 minutes after the checks and
 // prints host A's built-in web UI address, for checking Check archive state in a browser.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { pluginSource } from "./lib/plugin-source.mjs";
 import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
@@ -91,9 +92,12 @@ async function makeDaemon(name) {
   daemons.push(d);
   return d;
 }
-function cli(d, args, label, daemonCommand = false) {
+/** Not spawnSync: that stops this process too, and the open connections to both daemons drop meanwhile. */
+async function cli(d, args, label, daemonCommand = false) {
   if (!d.home || d.port === 6767 || !d.host.startsWith("127.0.0.1:")) throw new Error("Invalid isolated target");
-  run(paseo, [...args, ...(daemonCommand ? ["--home", d.home] : ["--host", d.host])], label, d.env);
+  const child = spawn(paseo, [...args, ...(daemonCommand ? ["--home", d.home] : ["--host", d.host])], { env: d.env, stdio: "ignore", timeout: 180_000 });
+  const code = await new Promise((accept, reject) => child.once("error", reject).once("exit", accept));
+  if (code !== 0) throw new SmokeFailure(label);
 }
 async function connect(d) {
   const url = `ws://${d.host}/ws`;
@@ -169,13 +173,12 @@ try {
   const a = await makeDaemon("a");
   const b = await makeDaemon("b");
   step = "start two isolated daemons";
-  for (const d of [a, b]) { d.started = true; cli(d, ["daemon", "start"], `${d.name}: ${step}`, true); await connect(d); }
+  for (const d of [a, b]) { d.started = true; await cli(d, ["daemon", "start"], `${d.name}: ${step}`, true); await connect(d); }
   requireFact(a.hostId !== b.hostId, "Daemons share a host identity");
   step = "install the supplied ref on both hosts";
   for (const d of [a, b]) {
-    const bare = join(d.home, "atrium.git");
-    run("git", ["clone", "-q", "--bare", "--branch", ref, sourceRoot, bare], "local bare clone", d.env);
-    cli(d, ["plugin", "install", `git:file://${bare}`, "--ref", ref, "--id", pluginId], `${d.name}: ${step}`);
+    const source = await pluginSource(sourceRoot, ref, d.home, (args, label) => run("git", args, label, d.env));
+    await cli(d, ["plugin", "install", ...source, "--id", pluginId], `${d.name}: ${step}`);
     await waitFor(`${d.name}: Atrium ready`, async () => {
       const plugin = (await d.client.listPlugins()).find(entry => entry.id === pluginId);
       if (plugin?.status === "failed") throw new SmokeFailure(`${d.name}: Atrium failed to load`);
@@ -183,7 +186,7 @@ try {
     }, plugin => plugin?.status === "running", 180_000);
   }
   step = "add host B to host A";
-  cli(a, ["host", "add", b.host, "--label", "test-host-b"], step);
+  await cli(a, ["host", "add", b.host, "--label", "test-host-b"], step);
   await waitFor("A lists B", () => a.client.listHosts(), hosts => JSON.stringify(hosts).includes(b.hostId), 30_000);
   console.log("PASS: two isolated hosts run Atrium; A lists B");
 
@@ -274,7 +277,7 @@ try {
     if (!d.started) continue;
     try { if (!success) await archiveAllFixtures(d); } catch { /* best effort */ }
     await Promise.allSettled([d.sdk?.close(), d.client?.close()]);
-    try { cli(d, ["daemon", "stop"], `${d.name}: stop`, true); } catch { cleanupFailed = true; console.error(`FAIL: ${d.name}: isolated daemon stop`); }
+    try { await cli(d, ["daemon", "stop"], `${d.name}: stop`, true); } catch { cleanupFailed = true; console.error(`FAIL: ${d.name}: isolated daemon stop`); }
   }
   for (const d of daemons) {
     if (!cleanupFailed) {

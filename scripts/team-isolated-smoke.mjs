@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { pluginSource } from "./lib/plugin-source.mjs";
 import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
@@ -355,9 +356,8 @@ try {
     cli(["plugin", "install", source], step);
     console.log("PASS: isolated folder-source Atrium Dev installed (atrium-dev)");
   } else {
-    const bare = join(home, "atrium.git");
-    run("git", ["clone", "--bare", "--branch", ref, sourceRoot, bare], "local bare clone", env);
-    cli(["plugin", "install", `git:file://${bare}`, "--ref", ref, "--id", pluginId], step);
+    const source = await pluginSource(sourceRoot, ref, home, (args, label) => run("git", args, label, env));
+    cli(["plugin", "install", ...source, "--id", pluginId], step);
   }
   const installed = await waitFor("Atrium plugin did not become ready", async () => {
     const plugin = (await client.listPlugins()).find(entry => entry.id === pluginId);
