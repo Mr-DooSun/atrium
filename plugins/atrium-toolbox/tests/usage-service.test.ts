@@ -106,6 +106,29 @@ test("concurrent reads for the same account are coalesced; different accounts ar
   assert.equal(b, c);
 });
 
+test("a slow transcript scan does not block a quota report or start another scan", async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let scans = 0;
+  const svc = createUsageService({
+    now: () => T0,
+    platform: "darwin",
+    localReplyTimeoutMs: 5,
+    localFiles: { ...emptyFiles, readdir: async () => { scans++; await blocked; return []; } },
+    readKeychain: async () => JSON.stringify({ claudeAiOauth: { accessToken: TOKEN } }),
+    fetch: async () => ({ status: 200, ok: true, json: async () => ({ five_hour: { utilization: 10 } }) }),
+  });
+  try {
+    const first = await svc.read(acct("/a"));
+    assert.equal(first.rateLimits.windows[0]?.utilization, 10);
+    assert.equal(first.local.state, "unavailable");
+    assert.equal((await svc.read(acct("/a"))).local.state, "unavailable");
+    assert.equal(scans, 1);
+  } finally {
+    release();
+  }
+});
+
 test("a failed read does not wedge the account", async () => {
   const bad = createUsageService({ now: () => T0, platform: "darwin", localFiles: { ...emptyFiles, readdir: async () => { throw new Error("x"); } } as never,
     readKeychain: async () => null });

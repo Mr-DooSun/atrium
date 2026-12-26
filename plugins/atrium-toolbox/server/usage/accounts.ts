@@ -1,8 +1,8 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { AccountIdentity } from "../../shared/usage/types";
 import type { ResolvedProfile } from "../core/profiles";
 import { asRecord, nonemptyString, parseJson } from "./json";
@@ -43,6 +43,7 @@ export interface AccountDetectionOptions {
   env?: NodeJS.ProcessEnv;
   readFile?: (file: string) => Promise<string>;
   realpath?: (directory: string) => Promise<string>;
+  isDirectory?: (directory: string) => Promise<boolean>;
   /** Canonical homes already covered by a built-in usage source. */
   excludeConfigHomes?: ReadonlySet<string>;
 }
@@ -78,6 +79,32 @@ function usesExternalAuthentication(env: NodeJS.ProcessEnv): boolean {
     env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.CLAUDE_CODE_OAUTH_TOKEN ||
     gateways.some((flag) => /^(1|true|yes|on)$/i.test(flag ?? "")),
   );
+}
+
+export function usesNamedUsageHome({ profile, runtime }: ResolvedProfile, env: NodeJS.ProcessEnv): boolean {
+  const { id, kind, enabled } = profile;
+  if (kind !== "claude" && kind !== "codex") return false;
+  if (enabled === false || !id.startsWith(`${kind}-`) || !/^[a-z][a-z0-9-]*$/.test(id)) return false;
+  if (runtime.configHome || basename(runtime.command) !== kind || runtime.args.length) return false;
+
+  const effective = { ...env, ...runtime.env };
+  if (kind === "claude") {
+    return !effective.CLAUDE_CONFIG_DIR && effective.CLAUDE_SECURESTORAGE_CONFIG_DIR === undefined &&
+      !usesExternalAuthentication(effective);
+  }
+  return !effective.CODEX_HOME && !effective.OPENAI_BASE_URL && !effective.CODEX_API_KEY &&
+    !effective.CODEX_ACCESS_TOKEN && !effective.OPENAI_API_KEY;
+}
+
+/** For usage only, associate a configured profile with its existing `~/.<provider-id>` directory. */
+export async function namedUsageHome(
+  profile: ResolvedProfile,
+  options: AccountDetectionOptions = {},
+): Promise<string | undefined> {
+  if (!usesNamedUsageHome(profile, options.env ?? process.env)) return;
+  const directory = join(options.home ?? homedir(), `.${profile.profile.id}`);
+  const isDirectory = options.isDirectory ?? (async (path: string) => (await stat(path)).isDirectory());
+  if (await isDirectory(directory).catch(() => false)) return directory;
 }
 
 export async function detectClaudeAccounts(
