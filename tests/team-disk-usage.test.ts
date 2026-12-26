@@ -92,7 +92,7 @@ test("a build that removes files while they are added up does not lose the size,
   const answers: Record<string, { code: number; stdout?: string; stderr?: string }> = {
     git: { code: 0, stdout: "!! target/\0" }, prefix: { code: 0, stdout: "\n" }, nice: { code: 1, stdout: "2048\t./target\n", stderr: "du: ./target/x: No such file or directory" } };
   const usage = createDiskUsage({ notify: async () => true, overrides: { space: async () => ({ free: 1, total: 100 }),
-    runCommand: async (command, args) => ({ code: 0, stdout: "", stderr: "", timedOut: false, spawnError: null, truncated: false, ...answers[args.includes("--show-prefix") && answers.git.code === 0 ? "prefix" : command] }) } });
+    runCommand: async (command, args) => ({ stdout: "", stderr: "", timedOut: false, spawnError: null, truncated: false, ...answers[args.includes("--show-prefix") && answers.git.code === 0 ? "prefix" : command] }) } });
   await usage.read([place("/work")]); await usage.settled();
   assert.deepEqual((await usage.read([place("/work")])).folders[0].directories, [{ path: "target", kind: "output", bytes: 2048 * 1024 }]);
   answers.git = { code: 128, stderr: "fatal: not a git repository" };
