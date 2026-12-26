@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { useProjects, useWorkspaces, useSettings, useTranslation, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { teamMemberFailures, teamClosedAt, teamListCategory, teamDisplayState } from "../../shared/team/view";
 import { type TeamRecord } from "../../shared/team/model";
 import { CHAT_DIR_NAME, isChatFolder } from "../../shared/chat/folder";
 import { chatText } from "../chat-strings";
+import { useHoldScreen, useScreenScroll, useScreenState } from "../screen-stack";
 import { teamSessions } from "./management-logic";
 import { autoWorkKey, type AutoAgent } from "./auto-team-logic";
 import { sidebarText } from "../sidebar-strings";
@@ -22,6 +23,9 @@ import { getTeamRoute, useTeamHosts, type TeamHost, type TeamRoute } from "./hos
 import { newTeamRequest } from "./open-bus";
 import { TEAM_DISPLAY_STATUS, TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, TEAM_ACTIVITY, plannerAsks, teamActivity, teamCreationStatus } from "./status";
 import { teamText } from "./strings";
+import { useTempFolders } from "./use-temp-folders";
+import { TempConfirmDialog, TempFolderSection } from "./temp-folder-view";
+import { blocksRecordDelete, showsTempFolder } from "./temp-folder-logic";
 import { LiveDot, TeamGeneratingIndicator, useMotionAllowed } from "./activity-indicator";
 import { MOTION_BUDGET, pickAnimated } from "./dashboard-logic";
 import { NodeGraph } from "./team-map-view";
@@ -84,7 +88,7 @@ function Directory(props: PluginScreenProps) {
   };
   const [picker, setPicker] = useState<"filter" | "create" | null>(null);
   const [hostQuery, setHostQuery] = useState("");
-  const [selection, select] = useState(props.params.initialHostId || null);
+  const [selection, select] = useScreenState("host", props.params.initialHostId || null);
   const selected = hosts.find(host => host.hostId === selection && host.status !== "offline");
   // Forget a lost selection even when the host later reconnects. Never write to the sidebar here.
   useEffect(() => { if (selection && !selected) select(null); }, [selection, selected]);
@@ -116,17 +120,25 @@ function Directory(props: PluginScreenProps) {
   const [creating, setCreating] = useState(false);
   const [projectQuery, setProjectQuery] = useState("");
   const visibleProjects = targetProjects.filter(option => distinctName(option).toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
-  const [filter, setFilter] = useState<Filter>("all");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useScreenState<Filter>("filter", "all");
+  const [query, setQuery] = useScreenState("query", "");
   const [searchFocused, setSearchFocused] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [inspection, setInspection] = useState<{ route: TeamRoute; hostId: string; id: string; revision: number; states: Record<string, InspectionRow> } | null>(null);
+  const [inspection, setInspection] = useScreenState<{ route: TeamRoute; hostId: string; id: string; revision: number; states: Record<string, InspectionRow> } | null>("inspection", null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [error, setError] = useState(false);
-  const [routeError, setRouteError] = useState(false);
+  const [error, setError] = useScreenState("error", false);
+  const [routeError, setRouteError] = useScreenState("route-error", false);
   const locked = busy || !ready.length;
-  const [autoId, setAutoId] = useState<string | null>(null);
+  const [autoId, setAutoId] = useScreenState<string | null>("auto-team", null);
+  // Temporary folders are read only while the ended teams are on screen.
+  const temp = useTempFolders(filter !== "ended" ? [] : ready.flatMap(({ hostId, records }) => {
+    const teamIds = records.filter(team => team.hostId === hostId && teamListCategory(team) === "ended").map(team => team.id);
+    return teamIds.length ? [{ hostId, teamIds }] : [];
+  }), getTeamRoute);
+  useHoldScreen(busy || creating || picker !== null || confirmation !== null || temp.active);
+  const scrollRef = useRef<NativeScrollView>(null);
+  const scroll = useScreenScroll("scroll", y => scrollRef.current?.scrollTo({ y, animated: false }));
   // Core chats remain accessible even when this installation cannot verify the host's Atrium RPCs.
   const online = new Set(scoped.filter(host => host.status !== "offline").map(host => host.hostId));
   // This screen's own feed of the own host's subagents: on a phone the sidebar that holds one is not
@@ -184,11 +196,11 @@ function Directory(props: PluginScreenProps) {
   const matching = rows.filter(row => [row.name, row.project].some(value => value.toLocaleLowerCase().includes(needle)));
   const inCategory = (row: typeof rows[number], category: Filter) => row.ended === (category === "ended");
   // The same blocked sessions and plans awaiting approval as the sidebar item.
-  const [waitingOnly, setWaitingOnly] = useState(false);
+  const [waitingOnly, setWaitingOnly] = useScreenState("waiting-only", false);
   const visible = matching.filter(row => inCategory(row, filter) && (filter === "ended" || !waitingOnly || row.waiting > 0));
   const totals = directoryTotals(matching.filter(row => inCategory(row, "all")));
   const viewSettings = useSettings(teamDirectorySettings);
-  const [chosenView, setChosenView] = useState<DirectoryView | null>(null);
+  const [chosenView, setChosenView] = useScreenState<DirectoryView | null>("view", null);
   const dirView: DirectoryView = chosenView ?? (viewSettings.status === "ready" ? viewSettings.values.view : "map");
   const chooseView = (next: DirectoryView) => {
     setChosenView(next);
@@ -234,8 +246,11 @@ function Directory(props: PluginScreenProps) {
       && inspectedTree?.state === confirmedTree.state && canClean(confirmation.team, inspectedTree)))
     && confirmedHost?.records.some(team => team.hostId === confirmation.team.hostId && team.projectId === confirmation.team.projectId
       && team.id === confirmation.team.id && team.revision === confirmation.team.revision && teamListCategory(team) === "ended");
+  // The server refuses to delete a record while the team's temporary folder is still there.
+  const folderStays = !!confirmation && !confirmation.worktree &&
+    blocksRecordDelete(temp.host(confirmation.team.hostId)?.folders.get(confirmation.team.id));
   const confirmAction = () => {
-    if (!confirmation || !confirmValid) return;
+    if (!confirmation || !confirmValid || folderStays) return;
     const { team, worktree, route } = confirmation;
     const { hostId } = team;
     if (getTeamRoute(hostId) !== route) return setRouteError(true);
@@ -321,6 +336,8 @@ function Directory(props: PluginScreenProps) {
       const primary = team && workspaceInfo.find(workspace => workspace.hostId === hostId && workspace.id === team.workspaceId && workspace.projectId === team.projectId);
       const canOpen = team ? !!route && !!projectOf(hostId, team.projectId) : !row.session || !!props.navigation;
       const state = team ? teamDisplayState(team) : "idle";
+      const folder = team && ended ? temp.host(hostId)?.folders.get(id) : undefined;
+      const tempRun = team ? temp.run(hostId, id) : null;
       const failures = row.team ? teamMemberFailures(row.team) : row.failures;
       const warning = failures ? t("memberFailures", { n: failures }) : null;
       const statusKey = activity && (!team || activity === "working" || activity === "reply")
@@ -424,6 +441,8 @@ function Directory(props: PluginScreenProps) {
             </View>;
           })}
         </View>}
+        {showsTempFolder(folder, tempRun !== null) && <TempFolderSection folder={folder} run={tempRun} disabled={locked} p={p}
+          onClean={() => temp.clean(hostId, id)} onResume={() => temp.askResume(hostId, id)} />}
       </View>;
   };
   const statusKeys = { loading: "loadingTeams", offline: "hostOffline", "not-installed": "hostNotInstalled",
@@ -553,6 +572,7 @@ function Directory(props: PluginScreenProps) {
   const hostSections = scoped.map(host => {
     const hostRows = visible.filter(row => row.hostId === host.hostId);
     const groups = projectGroups.filter(group => group.hostId === host.hostId);
+    const tempStatus = temp.host(host.hostId)?.status;
     const section = (content: ReactNode) => <View key={host.hostId} testID="directory-host-section"
       style={grouped ? { borderRadius: RADIUS.lg, borderWidth: 1, borderColor: p.guide, overflow: "hidden" } : undefined}>
       {grouped && <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, padding: SPACE.md,
@@ -566,6 +586,9 @@ function Directory(props: PluginScreenProps) {
         {host.managedBy && <Note p={p}>{t("hostManagedBy", { host: managerLabel(host.managedBy) })}</Note>}
         {host.status !== "ready" && <Note p={p} error={host.status === "error"}>{t(statusKeys[host.status])}</Note>}
         {host.status === "error" && <Action p={p} compact label={t("refreshTeams")} onPress={() => getTeamRoute(host.hostId)?.refresh()} disabled={busy} />}
+        {tempStatus === "remote" && <Note p={p}>{t("tempRemote")}</Note>}
+        {tempStatus === "error" && <><Note p={p} error>{t("tempLoadFailed")}</Note>
+          <Action p={p} compact label={t("tempReload")} onPress={() => temp.retry(host.hostId)} /></>}
         {content}
       </View>
     </View>;
@@ -603,7 +626,7 @@ function Directory(props: PluginScreenProps) {
       ))}
     </>);
   });
-  return <ScrollView style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: map ? 1600 : 920, width: "100%", alignSelf: "center" }}>
+  return <ScrollView ref={scrollRef} {...scroll} scrollEventThrottle={64} style={{ flex: 1, backgroundColor: p.background }} contentContainerStyle={{ padding: compact ? SPACE.lg : SPACE.xxl, gap: SPACE.xl, maxWidth: map ? 1600 : 920, width: "100%", alignSelf: "center" }}>
     {subagentFeed}
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: SPACE.lg }}>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: SPACE.xs, minWidth: 0 }}>
@@ -668,12 +691,16 @@ function Directory(props: PluginScreenProps) {
         {confirmation?.worktree && <Note p={p}>{[confirmation.worktree.branch, confirmation.worktree.path].filter(Boolean).join(" · ") || t("inspectionUnknown")}</Note>}
         <Note p={p}>{t(confirmation?.worktree?.state === "deleted" ? "directoryReconcileHint" : confirmation?.worktree?.state === "unmerged" ? "directoryCleanUnmergedHint" : confirmation?.worktree ? "directoryCleanHint" : "directoryDeleteHint")}</Note>
         {!confirmValid && <Note p={p} error>{t("conflict")}</Note>}
+        {folderStays && <Note p={p} error>{t("tempBlocksDelete")}</Note>}
         {error && <Note p={p} error>{t("operationFailed")}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
           <Action p={p} label={t("cancel")} disabled={busy} onPress={() => setConfirmation(null)} />
-          <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid} onPress={confirmAction} />
+          <Action p={p} danger label={t(confirmLabel)} disabled={locked || !confirmValid || folderStays} onPress={confirmAction} />
         </View>
       </Modal.Content>
     </Modal>
+    <TempConfirmDialog dialog={temp.dialog} valid={temp.dialogValid} disabled={locked} p={p}
+      teamName={rows.find(row => row.team && row.hostId === temp.dialog?.hostId && row.id === temp.dialog.teamId)?.name ?? ""}
+      onCancel={temp.closeDialog} onConfirm={temp.confirm} />
   </ScrollView>;
 }

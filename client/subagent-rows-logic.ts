@@ -189,6 +189,11 @@ export function subagentsRunningUnder(
 
 export type SoloNode = { kind: "soloChildren" | "soloSubagents" | "soloBackground"; count: number };
 
+/** Whether something with a turn of its own runs here. Background work alone is waiting, not running. */
+export function soloRunning(nodes: readonly SoloNode[] | undefined): boolean {
+  return (nodes ?? []).some((node) => node.kind !== "soloBackground");
+}
+
 const CHILD_GROUP = "children:";
 const WORK_GROUP = "work:";
 
@@ -226,14 +231,15 @@ export function soloActivityByParent(
   }
   const result = new Map<string, SoloNode[]>();
   for (const agent of agents) {
-    if (isTeamAgent?.(agent)) continue;
+    // A team draws its own members and their subagents; its background work has no other row here.
+    const team = !!isTeamAgent?.(agent);
     const summary = summaryOf(agent);
     const nodes: SoloNode[] = [];
     const sessions = children.get(agent.key) ?? 0;
     const running = runningSubagentCount(summary);
     const background = work.get(agent.key) ?? 0;
-    if (sessions > 0) nodes.push({ kind: "soloChildren", count: sessions });
-    if (running > 0) nodes.push({ kind: "soloSubagents", count: running });
+    if (!team && sessions > 0) nodes.push({ kind: "soloChildren", count: sessions });
+    if (!team && running > 0) nodes.push({ kind: "soloSubagents", count: running });
     if (background > 0) nodes.push({ kind: "soloBackground", count: background });
     if (nodes.length) result.set(agent.key, nodes);
   }

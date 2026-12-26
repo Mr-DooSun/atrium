@@ -63,7 +63,9 @@ async function callMcp(servers, name, args) {
   return result.result.structuredContent;
 }
 
-async function prompt(text, servers) {
+async function prompt(sent, servers) {
+  // Atrium adds its note about the team's temporary folder after the request (teamTempNote).
+  const text = sent.replace(/\n\nTemporary files: this team's own temporary folder is [^\n]*$/, "");
   // Only fixed, harmless requests are accepted. Never interpret arbitrary prompt content.
   const isRevision = text === "fixture revise" || (text.startsWith("The user requests changes to the team draft for review (not execution).") &&
     text.endsWith("\n\nUser request:\n\nfixture revise"));

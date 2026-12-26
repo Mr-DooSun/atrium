@@ -36,6 +36,17 @@ export function summarizeBackgroundCommand(command: string): string {
   return chars.length <= 72 ? chars.join("") : chars.slice(0, 72).join("") + "…";
 }
 
+/** Whether it only waits for something to happen: a monitor, or a shell that polls or follows. A
+ * guess from its command and description, so it is a hint beside the command and never stops anything. */
+export function isWatchLoop(item: PaseoBackgroundItem): boolean {
+  if (item.kind === "monitor") return true;
+  // Agents name such work themselves ("Watch CI on main"), also when a script hides the loop.
+  if (/^\s*(?:watch|wait|poll|monitor)(?:ing)?\b/i.test(item.description ?? "")) return true;
+  const command = item.command ?? "";
+  return /\b(?:while|until)\b[\s\S]*\bsleep\b/.test(command) || /\btail\b[^\n;|&]*\s(?:-\w*[fF]\b|--follow)/.test(command)
+    || /\bgh\s+(?:run\s+watch|pr\s+checks\b[^\n;|&]*--watch|event\s+listen)\b/.test(command);
+}
+
 function startTime(item: PaseoBackgroundItem): number {
   const time = Date.parse(item.startedAt ?? "");
   return Number.isFinite(time) ? time : Infinity;

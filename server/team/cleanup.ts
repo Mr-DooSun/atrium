@@ -752,22 +752,29 @@ export async function cleanMergedWorktrees(options: TeamClosureOptions): Promise
   return team;
 }
 
+/** Every session the record names is archived or gone, on the daemon as well as in the record. The
+ * planned IDs also find one whose creation answer was lost. Throws when the daemon cannot say. */
+export async function recordedSessionsSettled(options: Pick<TeamClosureOptions, "adapter" | "paseo">, team: TeamRecord, agents?: readonly Agent[]): Promise<boolean> {
+  if (!terminalTeam(team) || !sessions(team).every(entry => terminalSession(entry.session))) return false;
+  const listed = agents ?? await allAgents(options.paseo);
+  for (const entry of sessions(team)) {
+    const id = plannedAgentId(team.hostId, team.id, entry.session.id);
+    if (entry.session.agentId !== null && entry.session.agentId !== id) return false;
+    const agent = listed.find(agent => agent.id === id);
+    if (!agent) continue;
+    const target = sessionTarget(team, entry);
+    if (!target || !agent.archivedAt || agent.activeTurn || ["running", "initializing"].includes(agent.status) ||
+        (await options.adapter.reconcileSession(target))?.status !== "archived") return false;
+  }
+  return true;
+}
+
 // This check must be read-only. The store removes goal images under its write lock
 // after this check passes and the replacement collection has been staged.
 export async function canDeleteRecordedTeam(options: TeamClosureOptions, team: TeamRecord): Promise<boolean> {
-  if (!terminalTeam(team) || !sessions(team).every(entry => terminalSession(entry.session))) return false;
   try {
-    const agents = await allAgents(options.paseo);
-    for (const entry of sessions(team)) {
-      const id = plannedAgentId(team.hostId, team.id, entry.session.id);
-      if (entry.session.agentId !== null && entry.session.agentId !== id) return false;
-      const agent = agents.find(agent => agent.id === id);
-      if (!agent) continue;
-      const target = sessionTarget(team, entry);
-      if (!target || !agent.archivedAt || agent.activeTurn || ["running", "initializing"].includes(agent.status) ||
-          (await options.adapter.reconcileSession(target))?.status !== "archived") return false;
-    }
-    return (await inspectRecordedWorktrees(options, team)).every(item => item.state === "deleted" || item.state === "not-applicable");
+    return await recordedSessionsSettled(options, team) &&
+      (await inspectRecordedWorktrees(options, team)).every(item => item.state === "deleted" || item.state === "not-applicable");
   } catch { return false; }
 }
 

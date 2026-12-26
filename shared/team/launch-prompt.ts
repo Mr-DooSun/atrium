@@ -9,6 +9,12 @@ export function formatTeamLaunchPrompt(common: readonly string[], assignment: re
   return OPEN + common.join("\n\n") + CLOSE + assignment.join("\n\n");
 }
 
+/** Adds a paragraph to the common part of a marked prompt; after the text of an unmarked one. */
+export function withLaunchNote(text: string, note: string): string {
+  const end = splitTeamLaunchPrompt(text) ? text.indexOf(CLOSE, OPEN.length) : -1;
+  return end < 0 ? text + "\n\n" + note : text.slice(0, end) + "\n\n" + note + text.slice(end);
+}
+
 /** Do not guess at unmarked historical records or match the words of an instruction. */
 export function splitTeamLaunchPrompt(text: string): { common: string; assignment: string } | null {
   if (!text.startsWith(OPEN)) return null;

@@ -9,7 +9,7 @@ export { ROW, isDark, palette, type Palette } from "./theme";
 // Geometry taken from Paseo's own sidebar (packages/app, sidebar-workspace-list,
 // sidebar-workspace-row-content) so the plugin view reads as the same sidebar.
 
-export type Bucket = "needs_input" | "failed" | "running" | "attention" | "done";
+export type Bucket = "needs_input" | "failed" | "running" | "waiting" | "attention" | "done";
 
 /** Title line box; the status slot shares it so marks centre on the first line. */
 export const TITLE_LINE = 20;
@@ -88,6 +88,11 @@ function hash(text: string): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return h >>> 0;
+}
+
+/** Work left behind after a turn: the palette's violet, which no session state uses. */
+export function backgroundColor(p: Palette): string {
+  return p.worktrees[1] ?? p.muted;
 }
 
 /** The same worktree always gets the same color: a hash of its path picks from the palette. */
