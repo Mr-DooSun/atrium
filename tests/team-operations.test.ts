@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createTeamOperations, findTeamActor, type TeamActor } from "../server/team/operations.ts";
+import { createTeamOperations, findTeamActor, serializeTeamOperation, type TeamActor } from "../server/team/operations.ts";
 import {
   createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
   type TeamSessionObservation, type TeamSessionCreate, type TeamSessionTarget,
@@ -60,6 +60,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   let failArchive = false;
   const failReconcile = new Set<string>();
   const detachedSessions = new Set<string>();
+  let beforeReconcile: ((sessionId: string) => Promise<void> | void) | null = null;
   const completedMessages = new Map<string, string>();
   let failSend = false;
   let delaySendObservation = false;
@@ -92,6 +93,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
       return observation;
     },
     async reconcileSession(target: TeamSessionTarget, forArchive = false) {
+      await beforeReconcile?.(target.sessionId);
       if (failReconcile.has(target.sessionId)) throw new TeamSdkError("ownership-mismatch");
       // Paseo detaches a member from an archived lead in another workspace; only archive reads accept it.
       if (detachedSessions.has(target.sessionId) && !forArchive) throw new TeamSdkError("ownership-mismatch");
@@ -126,7 +128,8 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
       return observation;
     },
   } as ReturnType<typeof createTeamSessionAdapter>;
-  const operations = createTeamOperations({ hostId, store, adapter,
+  /** The same team through another connection to its host. */
+  const connect = (connection: Partial<typeof adapter> = {}) => createTeamOperations({ hostId, store, adapter: { ...adapter, ...connection },
     ...(finalizeClosure ? { finalizeClosure: (id: string) => finalizeClosure(id, store) } : {}),
     async readProviderCatalog() {
       return options.catalog ?? projectProviderCatalog([{
@@ -138,6 +141,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     confirmCompletedMessage: async (target, turnId, messageId) => completedMessages.get(JSON.stringify([target.sessionId, turnId])) === messageId,
     newId: () => "reservation-" + ++ids,
   });
+  const operations = connect();
   function actor(team: TeamRecord, kind: "planner" | "leader" | "member", memberId?: string): TeamActor {
     const session = kind === "planner" ? team.planner! : kind === "leader" ? team.leader! : team.members.find(m => m.id === memberId)!;
     return { teamId: team.id, sessionId: session.id, kind, agentId: plannedAgentId(hostId, team.id, session.id) };
@@ -145,7 +149,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   const read = async () => (await store.get(teamId))!;
   const start = async () => saved(await operations.approve(teamId, (await read()).revision));
   const idle = (id: string) => agents.set(id, { ...agents.get(id)!, status: "idle" });
-  return { store, file: join(folder, "teams.json"), operations, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
+  return { store, file: join(folder, "teams.json"), operations, connect, read, start, actor, agents, idle, launched, dispatched, archived, stopped, worktreeRequests,
     workspaceCreates: () => workspaceCreates,
     failWorkspace: (value: boolean) => { failWorkspace = value; },
     failCreate: (value: boolean) => { failCreate = value; },
@@ -156,6 +160,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
     failSend: (value: boolean) => { failSend = value; },
     failReconcile: (id: string) => failReconcile.add(id),
     detach: (id: string) => detachedSessions.add(id),
+    beforeReconcile: (run: typeof beforeReconcile) => { beforeReconcile = run; },
     delaySendObservation: (value: boolean) => { delaySendObservation = value; },
     completedMessage: (sessionId: string, turnId: string, messageId: string) => completedMessages.set(JSON.stringify([sessionId, turnId]), messageId),
   };
@@ -981,4 +986,151 @@ test("legacy drafts without a recorded source keep their lead as the user's, eve
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: { ...ai, providerId: "other" } }), "user");
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "planner" }), "planner");
   assert.equal(leaderAiSource({ plannerAi: ai, leaderAi: ai, leaderAiSource: "inherited" }), "inherited");
+});
+
+// --- Joined refreshes ---------------------------------------------------------------------------
+
+/** A started team whose lead and two members each took a message in a turn that already ended: only
+ * the finished turn's ID can settle them. `reads` lists the sessions asked about since then. */
+async function withFastTurns(t: TestContext) {
+  const f = await fixture(t);
+  const leader = f.actor(await f.start(), "leader");
+  const request = { roleId: role.id, task: "Implement", placement: { kind: "team" as const } };
+  saved(await f.operations.requestMember(leader, { ...request, requestId: "first" }));
+  saved(await f.operations.requestMember(leader, { ...request, requestId: "second" }));
+  const ids = [leader.sessionId, "first", "second"];
+  for (const id of ids) f.idle(id);
+  saved(await f.operations.refreshTeam(teamId));
+  f.delaySendObservation(true);
+  for (const id of ids) {
+    saved(await f.operations.send(teamId, id, "Continue", "message-" + id));
+    f.completedMessage(id, "turn-" + id, "message-" + id);
+  }
+  const reads: string[] = [];
+  f.beforeReconcile(id => { reads.push(id); });
+  const pending = (team: TeamRecord) => [team.leader!, ...team.members].filter(session => session.pendingMessage).map(session => session.id);
+  assert.deepEqual(pending(await f.read()), ids);
+  return { ...f, ids, reads, pending, turn: (id: string) => ({ sessionId: id, turnId: "turn-" + id }) };
+}
+
+/** Holds the team's queue until released, so that what is asked meanwhile waits. */
+function holdQueue() {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return { release, done: serializeTeamOperation(hostId, teamId, () => held) };
+}
+
+test("refreshes that wait together run once and settle every turn they reported", async t => {
+  const f = await withFastTurns(t);
+  const queue = holdQueue();
+  const asked = [...f.ids.map(id => f.operations.refreshTeam(teamId, true, f.turn(id))), ...Array.from({ length: 5 }, () => f.operations.refreshTeam(teamId))];
+  queue.release();
+  const teams = (await Promise.all(asked)).map(saved);
+  assert.deepEqual(f.reads, f.ids, "every session was read once for eight requests");
+  for (const team of teams) assert.deepEqual(f.pending(team), []);
+});
+
+test("two turns of one session both count, whichever took the message", async t => {
+  const f = await withFastTurns(t);
+  const queue = holdQueue();
+  const asked = ["turn-first", "later-turn"].map(turnId => f.operations.refreshTeam(teamId, true, { sessionId: "first", turnId }));
+  queue.release();
+  for (const result of await Promise.all(asked)) assert.ok(!f.pending(saved(result)).includes("first"));
+});
+
+test("an event during a refresh gets a refresh of its own", async t => {
+  const f = await withFastTurns(t);
+  let late: ReturnType<typeof f.operations.refreshTeam> | undefined;
+  f.beforeReconcile(id => {
+    f.reads.push(id);
+    // The lead has been read already; its turn is reported only now.
+    if (id === "first") late ??= f.operations.refreshTeam(teamId, true, f.turn(f.ids[0]));
+  });
+  const team = saved(await f.operations.refreshTeam(teamId));
+  assert.ok(f.pending(team).includes(f.ids[0]));
+  assert.ok(!f.pending(saved(await late!)).includes(f.ids[0]));
+  assert.deepEqual(f.reads, [...f.ids, ...f.ids]);
+});
+
+test("a refresh never joins one that waits before another operation or admits differently", async t => {
+  const f = await withFastTurns(t);
+  const order: string[] = [];
+  const queue = holdQueue();
+  const log = <T,>(name: string, result: Promise<T>) => result.then(value => { order.push(name); return value; });
+  const asked = [
+    log("refresh 1", f.operations.refreshTeam(teamId)),
+    log("message", f.operations.send(teamId, "first", "Second message", "message-second")),
+    log("refresh 2", f.operations.refreshTeam(teamId, true, f.turn("first"))),
+    log("refresh 3", f.operations.refreshTeam(teamId)),
+    log("reconnect", f.operations.refreshTeam(teamId, false)),
+    log("task", f.operations.addTask(f.actor(await f.read(), "leader"), { title: "Task" })),
+    log("refresh 4", f.operations.refreshTeam(teamId)),
+  ];
+  queue.release();
+  const [before, message, after, joined, , task, last] = await Promise.all(asked);
+  assert.deepEqual(order, ["refresh 1", "message", "refresh 2", "refresh 3", "reconnect", "task", "refresh 4"]);
+  // The message found the earlier one still pending: refresh 2's turn did not get ahead of it.
+  assert.ok(f.pending(saved(before)).includes("first"));
+  assert.notEqual(message.status, "saved");
+  assert.ok(!f.pending(saved(after)).includes("first"));
+  assert.equal(joined, after);
+  // What a refresh returns includes every operation asked for before it.
+  assert.equal(saved(last).tasks.length, saved(task).tasks.length);
+  assert.equal(saved(after).tasks.length, saved(last).tasks.length - 1);
+});
+
+test("a joined refresh that fails is repeated per turn, and an applied turn is not applied twice", async t => {
+  const f = await withFastTurns(t);
+  const saves: number[] = [];
+  const watching = new AbortController();
+  await f.store.subscribe(collection => { saves.push(collection.teams[0].revision); }, watching.signal);
+  const start = saves[0];
+  let failures = 1;
+  f.beforeReconcile(id => {
+    f.reads.push(id);
+    if (id === "second" && failures-- > 0) throw new TeamSdkError("sdk-failed");
+  });
+  const queue = holdQueue();
+  const asked = [...f.ids.map(id => f.operations.refreshTeam(teamId, true, f.turn(id))), f.operations.refreshTeam(teamId)];
+  queue.release();
+  const teams = (await Promise.all(asked)).map(saved);
+  watching.abort();
+  // The failed run settled the lead and "first"; the runs after it repeat both turns and settle "second".
+  assert.deepEqual(f.pending(teams[0]), ["second"]);
+  assert.deepEqual(f.pending(teams[3]), []);
+  assert.deepEqual(saves, [start, start + 1, start + 2, start + 3], "one save per settled session, none for a repeated turn");
+  assert.equal(f.reads.length, 5 * f.ids.length);
+});
+
+test("every caller of a joined refresh gets the error of its own attempt", async t => {
+  const f = await withFastTurns(t);
+  f.failReconcile("second");
+  const queue = holdQueue();
+  const asked = [f.operations.refreshTeam(teamId, true, f.turn("first")), f.operations.refreshTeam(teamId), f.operations.refreshTeam(teamId)];
+  queue.release();
+  for (const result of await Promise.all(asked)) assert.deepEqual(result, { status: "error", code: "ownership-mismatch" });
+  assert.deepEqual(f.pending(await f.read()), [f.ids[0], "second"], "the turn reported for the readable session still counts");
+  assert.equal(f.reads.length, 3 * 3, "one joined run, one for the turn, one for the two plain requests");
+});
+
+test("a request through a new connection is not refreshed through the lost one it joined", async t => {
+  const f = await withFastTurns(t);
+  const lost = f.connect({ async reconcileSession() { f.reads.push("lost"); throw new TeamSdkError("sdk-failed"); } });
+  let queue = holdQueue();
+  let asked = [lost.refreshTeam(teamId, true, f.turn("first")), f.operations.refreshTeam(teamId, true, f.turn("second"))];
+  queue.release();
+  // One run through the latest connection settles both turns, the one the lost connection reported too.
+  for (const result of await Promise.all(asked)) assert.deepEqual(f.pending(saved(result)), [f.ids[0]]);
+  assert.deepEqual(f.reads, f.ids);
+
+  // The other way round the joined run fails, and then each turn is tried through its own connection.
+  f.reads.length = 0;
+  queue = holdQueue();
+  asked = [f.operations.refreshTeam(teamId, true, f.turn(f.ids[0])), f.operations.refreshTeam(teamId), lost.refreshTeam(teamId, true, f.turn("first"))];
+  queue.release();
+  const [reported, plain, failed] = await Promise.all(asked);
+  assert.deepEqual(f.pending(saved(reported)), []);
+  assert.deepEqual(f.pending(saved(plain)), []);
+  assert.deepEqual(failed, { status: "error", code: "sdk-failed" });
+  assert.deepEqual(f.reads, ["lost", ...f.ids, "lost", ...f.ids]);
 });
