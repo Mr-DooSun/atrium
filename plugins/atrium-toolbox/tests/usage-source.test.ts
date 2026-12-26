@@ -13,7 +13,7 @@ const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url")
 const jwt = (claims: unknown) => `${b64({ alg: "none" })}.${b64(claims)}.SIG-SECRET`;
 
 function prof(id: string, kind: string, configHome?: string, env?: Record<string, string>, label = id) {
-  return { profile: { id, label, kind }, runtime: { configHome, env } } as never;
+  return { profile: { id, label, kind }, runtime: { command: kind, args: [], configHome, env } } as never;
 }
 const KEY_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const creds = (over: Record<string, unknown> = {}) =>
@@ -28,6 +28,8 @@ interface Opts {
   credential?: string | null | Error;
   resp?: Resp;
   realpath?: (d: string) => Promise<string>;
+  directories?: string[];
+  initialProfiles?: unknown[];
 }
 function build(o: Opts = {}) {
   const urls: string[] = [];
@@ -61,8 +63,10 @@ function build(o: Opts = {}) {
     localFiles: fsApi as never,
     codexFiles: fsApi as never,
     loadProfiles: async () => (o.profiles ?? []) as never,
+    initialProfiles: o.initialProfiles as never,
     detection: {
       home, cwd: "/work", env: o.env ?? {}, realpath: o.realpath ?? (async (d: string) => d),
+      isDirectory: async (directory: string) => o.directories?.includes(directory) ?? false,
       readFile: async (f: string) => {
         if (!(f in fileMap)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
         const v = fileMap[f];
@@ -84,6 +88,51 @@ test("createUsageSources registers claude-profiles and codex-profiles", () => {
   const { sources } = build();
   assert.deepEqual(sources.map((s) => [s.id, s.label]), [["claude-profiles", "Claude profiles"], ["codex-profiles", "Codex profiles"]]);
   for (const s of sources) assert.ok(s.icon && s.input);
+});
+
+test("existing native profile homes get named usage cards without any account-switching plugin", async () => {
+  const profiles = [
+    prof("claude", "claude"), prof("codex", "codex"),
+    prof("claude-pb1", "claude", undefined, undefined, "Claude PB1"),
+    prof("codex-work", "codex"),
+    prof("claude-missing", "claude"),
+    prof("claude-pinned", "claude", "/tmp/custom-home"),
+    prof("claude-proxy", "claude", undefined, { ANTHROPIC_BASE_URL: "https://proxy.example" }),
+    prof("codex-proxy", "codex", undefined, { OPENAI_BASE_URL: "https://proxy.example" }),
+  ];
+  const { claude, codex, sources } = build({
+    profiles, initialProfiles: profiles,
+    directories: [`${home}/.claude-pb1`, `${home}/.codex-work`, `${home}/.claude-pinned`,
+      `${home}/.claude-proxy`, `${home}/.codex-proxy`],
+  });
+  const namedClaude = sources.find((source) => source.label === "claude-pb1")!;
+  const namedCodex = sources.find((source) => source.label === "codex-work")!;
+  const [entry] = await namedClaude.discover(global);
+  assert.deepEqual(entry.input, { provider: "claude", configHome: `${home}/.claude-pb1` });
+  assert.equal(entry.label, "Claude PB1");
+  assert.equal((await namedClaude.fetch(entry.input)).status, "available");
+  assert.equal((await namedClaude.fetch({ provider: "claude", configHome: "/tmp/custom-home" })).status, "error");
+  assert.deepEqual((await namedCodex.discover(global)).map((item) => item.input),
+    [{ provider: "codex", configHome: `${home}/.codex-work` }]);
+  assert.deepEqual((await claude.discover(global)).map((item) => item.input),
+    [{ provider: "claude", configHome: "/tmp/custom-home" }]);
+  assert.deepEqual(await codex.discover(global), []);
+  assert.deepEqual(await sources.find((source) => source.label === "claude-missing")!.discover(global), []);
+  assert.ok(!sources.some((source) => ["claude-proxy", "codex-proxy"].includes(source.label)));
+});
+
+test("the configured route owns a shared quota when a named directory also has it", async () => {
+  const inferred = prof("claude-pb1", "claude");
+  const explicit = prof("claude-work", "claude", "/tmp/work");
+  const identity = { oauthAccount: { accountUuid: "same-account", organizationUuid: "same-org" } };
+  const { claude, sources } = build({
+    profiles: [inferred, explicit], initialProfiles: [inferred, explicit],
+    directories: [`${home}/.claude-pb1`],
+    files: { [`${home}/.claude-pb1/.claude.json`]: identity, "/tmp/work/.claude.json": identity },
+  });
+  assert.deepEqual((await claude.discover(global)).map((entry) => entry.input),
+    [{ provider: "claude", configHome: "/tmp/work" }]);
+  assert.deepEqual(await sources.find((source) => source.label === "claude-pb1")!.discover(global), []);
 });
 
 test("claude global discovery returns only non-default accounts", async () => {

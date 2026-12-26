@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -11,7 +12,10 @@ import { antigravityAdapter } from "../adapters/antigravity";
 import { claudeAdapter } from "../adapters/claude";
 import { codexAdapter } from "../adapters/codex";
 import { resolveConfiguredProfiles, type ResolvedProfile } from "../core/profiles";
-import { absoluteHome, detectClaudeAccounts, detectCodexAccounts, type AccountDetectionOptions } from "./accounts";
+import {
+  absoluteHome, detectClaudeAccounts, detectCodexAccounts, namedUsageHome, usesNamedUsageHome,
+  type AccountDetectionOptions,
+} from "./accounts";
 import { usageWarningLevel } from "./rate-limits";
 import { createUsageService, type UsageServiceOptions } from "./service";
 
@@ -54,6 +58,7 @@ export const usageSourceInput = z.object({
 export interface UsageSourceOptions extends UsageServiceOptions {
   detection?: AccountDetectionOptions;
   loadProfiles?: () => Promise<ResolvedProfile[]>;
+  initialProfiles?: readonly ResolvedProfile[];
 }
 
 function compactTotal(totals: TokenTotals, provider: AccountUsage["provider"]): string {
@@ -149,14 +154,22 @@ export function toUsageReport(account: AccountUsage): UsageReport & { observedAt
   };
 }
 
-async function readConfiguredProfiles(home: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ResolvedProfile[]> {
-  const paseoHome = absoluteHome(env.PASEO_HOME || join(home, ".paseo"), home, cwd);
+async function readConfiguredProfiles(configPath: string): Promise<ResolvedProfile[]> {
   try {
-    const config: unknown = JSON.parse(await readFile(join(paseoHome, "config.json"), "utf8"));
+    const config: unknown = JSON.parse(await readFile(configPath, "utf8"));
     return resolveConfiguredProfiles(config, adapters);
   } catch (error) {
     if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return [];
     throw new Error("Check the provider configuration in Paseo, then refresh usage.");
+  }
+}
+
+function initialConfiguredProfiles(configPath: string): ResolvedProfile[] {
+  try {
+    return resolveConfiguredProfiles(JSON.parse(readFileSync(configPath, "utf8")), adapters);
+  } catch {
+    // Grouped sources still discover using the live config and report any read failure there.
+    return [];
   }
 }
 
@@ -166,17 +179,35 @@ export function createUsageSources(options: UsageSourceOptions = {}): UsageSourc
   const env = options.detection?.env ?? process.env;
   const resolveHome = options.detection?.realpath ?? realpath;
   const canonical = (path: string) => resolveHome(path).catch(() => path);
-  const loadProfiles = options.loadProfiles ?? (() => readConfiguredProfiles(home, cwd, env));
-  const usage = createUsageService(options);
+  const paseoHome = absoluteHome(env.PASEO_HOME || join(home, ".paseo"), home, cwd);
+  const configPath = join(paseoHome, "config.json");
+  const loadProfiles = options.loadProfiles ?? (() => readConfiguredProfiles(configPath));
+  const initialProfiles = options.initialProfiles ?? (options.loadProfiles ? [] : initialConfiguredProfiles(configPath));
+  const namedProfiles = initialProfiles.filter((profile) => usesNamedUsageHome(profile, env));
+  // Large transcript trees must not delay quota past Paseo's report deadline.
+  const usage = createUsageService({ localReplyTimeoutMs: 1_000, ...options });
 
-  return providers.map(({ id: provider, label }) => {
-    async function detect() {
+  return providers.flatMap(({ id: provider, label }) => {
+    const namedIds = new Set(namedProfiles.filter(({ profile }) => profile.kind === provider).map(({ profile }) => profile.id));
+
+    async function detectAccountsForProvider() {
       const excludeConfigHomes = await builtinUsageHomes(provider, options.detection);
       const detection = { ...options.detection, excludeConfigHomes };
-      const profiles = await loadProfiles();
+      const inferredIds = new Set<string>();
+      const profiles = await Promise.all((await loadProfiles()).filter(({ profile }) => profile.kind === provider)
+        .map(async (entry) => {
+          const configHome = await namedUsageHome(entry, detection);
+          if (!configHome) return entry;
+          inferredIds.add(entry.profile.id);
+          return { ...entry, runtime: { ...entry.runtime, configHome } };
+        }));
+      profiles.sort((a, b) => Number(inferredIds.has(a.profile.id)) - Number(inferredIds.has(b.profile.id)));
       const detectAccounts = provider === "claude" ? detectClaudeAccounts : detectCodexAccounts;
       const accounts = await detectAccounts(profiles, detection);
-      if (!accounts.length) return accounts;
+      if (!accounts.length) {
+        usage.retainAccounts(provider, []);
+        return [];
+      }
       // Default routes may not occur in the configured profiles. Read their local identity
       // too, so copying a login to another home does not add a second quota card.
       const envKey = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
@@ -199,42 +230,57 @@ export function createUsageSources(options: UsageSourceOptions = {}): UsageSourc
         if (existing) existing.profileIds.push(...account.profileIds);
         else unique.set(key, account);
       }
-      return [...unique.values()];
+      const distinct = [...unique.values()];
+      usage.retainAccounts(provider, distinct);
+      return distinct.map((account) => ({
+        account,
+        // Keep the existing report ID when an explicitly configured profile covers the same quota.
+        namedId: account.profileIds.every((id) => inferredIds.has(id))
+          ? account.profileIds.find((id) => namedIds.has(id))
+          : undefined,
+      }));
     }
 
-    return {
-      id: usageSourceId(provider),
-      // Native cards use this fixed source label as their title and default sort key.
-      // A suffix places additional profiles after the provider's default source; user order wins.
-      label: `${label} profiles`,
-      icon: `server/usage/${provider}.svg`,
-      input: usageSourceInput,
-      async discover(scope) {
-        if (scope.kind !== "global") return [];
-        const accounts = await detect();
-        usage.retainAccounts(provider, accounts);
-        return Promise.all(accounts.map(async (account) => ({
-          key: hashAccountKey(JSON.stringify(account.quotaIdentity
-            ? [provider, "account", account.quotaIdentity] : [provider, await canonical(account.configHome)])),
-          label: usageAccountLabel(provider, account, accounts),
-          harness: usageAccountLabel(provider, account, accounts),
-          input: { provider, configHome: account.configHome },
-        })));
-      },
-      async fetch(value) {
-        const input = usageSourceInput.safeParse(value);
-        if (!input.success || input.data.provider !== provider) {
-          return { status: "error", error: "Refresh the usage panel and choose this profile again." };
-        }
-        try {
-          // Resolve the configured route again; the locator cannot select arbitrary credential files.
-          const account = (await detect()).find((entry) => entry.configHome === input.data.configHome);
-          if (!account) return { status: "error", error: "This profile was removed. Refresh the usage panel." };
-          return toUsageReport(await usage.read(account));
-        } catch {
-          return { status: "error", error: "Check this profile's configuration and CLI login, then refresh." };
-        }
-      },
-    };
+    let pending: ReturnType<typeof detectAccountsForProvider> | undefined;
+    async function detect(namedId?: string) {
+      pending ??= detectAccountsForProvider().finally(() => { pending = undefined; });
+      return (await pending).filter((entry) => entry.namedId === namedId).map((entry) => entry.account);
+    }
+
+    function registration(profileId?: string): UsageSourceRegistration {
+      return {
+        id: profileId ? `${usageSourceId(provider)}.${profileId}` : usageSourceId(provider),
+        // Paseo uses the source label as the card title.
+        label: profileId ?? `${label} profiles`,
+        icon: `server/usage/${provider}.svg`,
+        input: usageSourceInput,
+        async discover(scope) {
+          if (scope.kind !== "global") return [];
+          const accounts = await detect(profileId);
+          return Promise.all(accounts.map(async (account) => ({
+            key: hashAccountKey(JSON.stringify(account.quotaIdentity
+              ? [provider, "account", account.quotaIdentity] : [provider, await canonical(account.configHome)])),
+            label: usageAccountLabel(provider, account, accounts),
+            harness: usageAccountLabel(provider, account, accounts),
+            input: { provider, configHome: account.configHome },
+          })));
+        },
+        async fetch(value) {
+          const input = usageSourceInput.safeParse(value);
+          if (!input.success || input.data.provider !== provider) {
+            return { status: "error", error: "Refresh the usage panel and choose this profile again." };
+          }
+          try {
+            // Resolve the configured route again; the locator cannot select arbitrary credential files.
+            const account = (await detect(profileId)).find((entry) => entry.configHome === input.data.configHome);
+            if (!account) return { status: "error", error: "This profile was removed. Refresh the usage panel." };
+            return toUsageReport(await usage.read(account));
+          } catch {
+            return { status: "error", error: "Check this profile's configuration and CLI login, then refresh." };
+          }
+        },
+      };
+    }
+    return [registration(), ...[...namedIds].map(registration)];
   });
 }

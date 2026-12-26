@@ -27,6 +27,8 @@ See [OVERVIEW.md](OVERVIEW.md) for the full description.
 - The agent CLIs you want to manage (`claude`, `codex`, `agy`) installed on the daemon host. A missing CLI shows as not installed.
 - For usage cards: a Claude or Codex account configured as a Paseo provider (for example a custom provider that extends `claude` with its own `CLAUDE_CONFIG_DIR`) and logged in.
 
+Usage also recognizes existing CLI directories that match a configured provider ID, such as `~/.claude-pb1` for `claude-pb1` or `~/.codex-work` for `codex-work`. This applies to standard CLI commands when no login directory or external endpoint is configured. Toolbox reads the CLI login and usage directly. To show a newly configured provider ID as its own card title, reload Atrium Toolbox.
+
 ## Install
 
 From the Paseo plugin registry:
