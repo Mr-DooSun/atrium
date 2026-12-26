@@ -68,6 +68,7 @@ let fakeBin: string;
 let logFile: string;
 let sleepFile: string;
 let failFile: string;
+let staleFile: string;
 
 interface GitCall {
   args: string;
@@ -94,9 +95,11 @@ before(() => {
   logFile = join(root, "git-calls.log");
   sleepFile = join(root, "git-sleep");
   failFile = join(root, "git-fail");
+  staleFile = join(root, "git-stale-list");
   // ATRIUM_* names survive the module's GIT_* scrubbing. The sleep file holds a pattern: calls whose
   // arguments contain it hang until the module's timeout kills them. While the fail file exists,
   // every call answers "not a git repository" without starting the real Git (cheap bulk lookups).
+  // The stale file is what the next `worktree list` prints, slowly, instead of asking Git.
   writeFileSync(
     join(fakeBin, "git"),
     [
@@ -106,6 +109,9 @@ before(() => {
       'if [ -f "$ATRIUM_FAKE_SLEEP" ]; then',
       '  case "$*" in *"$(cat "$ATRIUM_FAKE_SLEEP")"*) sleep 30 ;; esac',
       "fi",
+      'case "$*" in *"worktree list"*)',
+      '  if mv "$ATRIUM_FAKE_STALE" "$ATRIUM_FAKE_STALE.used" 2>/dev/null; then sleep 1; cat "$ATRIUM_FAKE_STALE.used"; exit 0; fi ;;',
+      "esac",
       'exec "$ATRIUM_REAL_GIT" "$@"',
       "",
     ].join("\n"),
@@ -115,6 +121,7 @@ before(() => {
   process.env.ATRIUM_FAKE_LOG = logFile;
   process.env.ATRIUM_FAKE_SLEEP = sleepFile;
   process.env.ATRIUM_FAKE_FAIL = failFile;
+  process.env.ATRIUM_FAKE_STALE = staleFile;
   process.env.ATRIUM_REAL_GIT = realGit;
   // The module's Git calls use the user's config otherwise; keep them hermetic.
   process.env.GIT_CONFIG_NOSYSTEM = "1";
@@ -133,6 +140,7 @@ beforeEach(() => {
   resetCalls();
   rmSync(sleepFile, { force: true });
   rmSync(failFile, { force: true });
+  rmSync(staleFile, { force: true });
 });
 
 describe("defaultBranch", () => {
@@ -481,6 +489,70 @@ describe("aliases share one lookup", () => {
     assert.deepEqual(output.worktrees["__proto__"], { kind: "none" });
     assert.deepEqual(output.worktrees.constructor, { kind: "none" });
     assert.equal(calls().filter((c) => c.args.includes("rev-parse --show-toplevel")).length, 1);
+  });
+});
+
+describe("folders of one repository share its lookup", () => {
+  const count = (text: string) => calls().filter((c) => c.args.includes(text)).length;
+  const waitFor = async (text: string, times: number) => {
+    for (const deadline = Date.now() + 10_000; count(text) < times;) {
+      assert.ok(Date.now() < deadline, `${text} never ran ${times} times`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  function repoWithWorktrees(name: string, branch: string): string[] {
+    const main = join(root, name);
+    initRepo(main, branch);
+    mkdirSync(join(main, "nested"));
+    git(main, "worktree", "add", "-q", "-b", "one", join(root, `${name}-one`));
+    git(main, "worktree", "add", "-q", "--detach", join(root, `${name}-detached`));
+    return [main, join(main, "nested"), join(root, `${name}-one`), join(root, `${name}-detached`)];
+  }
+
+  test("asked together, two repositories answer as each folder does alone, with fewer Git runs", async () => {
+    const folders = [...repoWithWorktrees("shared-a", "main"), ...repoWithWorktrees("shared-b", "master")];
+    const alone: WorktreeInfo[] = [];
+    for (const folder of folders) alone.push(await getWorktreeInfo(folder));
+    assert.equal(calls().length, folders.length * 4);
+    assert.deepEqual(alone.map((info) => asGit(info).branch), ["main", "main", "one", null, "master", "master", "one", null]);
+    assert.deepEqual(alone.map((info) => asGit(info).defaultBranch), [...Array(4).fill("main"), ...Array(4).fill("master")]);
+    clearWorktreeCache();
+    resetCalls();
+    assert.deepEqual(await Promise.all(folders.map(getWorktreeInfo)), alone);
+    assert.equal(count("rev-parse"), folders.length);
+    assert.ok(count("worktree list") < folders.length, `${count("worktree list")} listings`);
+  });
+
+  test("a finished lookup is not reused: a branch switched since then shows for the next folder", async () => {
+    const [main, , one] = repoWithWorktrees("switching", "main");
+    await getWorktreeInfo(main);
+    git(one, "switch", "-q", "-c", "two");
+    assert.equal(asGit(await getWorktreeInfo(one)).branch, "two");
+  });
+
+  test("a worktree added after the running lookup listed them is looked up again", async () => {
+    const main = join(root, "late-repo");
+    initRepo(main);
+    const late = join(root, "late-worktree");
+    const before = git(main, "worktree", "list", "--porcelain", "-z");
+    git(main, "worktree", "add", "-q", "-b", "late", late);
+    writeFileSync(staleFile, before);
+    const first = getWorktreeInfo(main);
+    await waitFor("worktree list", 1);
+    assert.equal(asGit(await getWorktreeInfo(late)).branch, "late");
+    assert.equal(asGit(await first).branch, "main");
+    assert.equal(count("worktree list"), 2);
+  });
+
+  test("a running lookup that fails does not take the other folders with it", async () => {
+    const [main, , one] = repoWithWorktrees("failing", "main");
+    writeFileSync(sleepFile, "worktree list");
+    const first = getWorktreeInfo(main);
+    await waitFor("worktree list", 1);
+    rmSync(sleepFile);
+    const second = getWorktreeInfo(one);
+    assert.deepEqual(await first, { kind: "none" });
+    assert.equal(asGit(await second).branch, "one");
   });
 });
 
