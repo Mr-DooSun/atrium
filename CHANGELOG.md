@@ -48,6 +48,7 @@ features or behavior changes go in a minor release (0.2.0).
 - If a session is archived elsewhere while you drag it toward the panes, that drag ends. The next drag used to stay on screen after you let go, and the list could keep scrolling by itself.
 - Rows under **Completed** no longer jump back into the tree for a moment when a terminal opens or closes.
 - A chat pane stays smooth while a long conversation is being answered. Each new piece of the answer redrew the finished replies and tool lines around it too; now only the line that changed is drawn again. Dragging the line between two panes no longer redraws the chats beside it.
+- The sidebar no longer offers to archive or delete a session while it, or a session under it, still has background work running. The actions could show for a session under another one, for a **General** chat, and for a session with an unread reply or an open permission request.
 
 ## [0.49.0] - 2026-12-25
 
