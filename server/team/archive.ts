@@ -1,6 +1,7 @@
 import type { TeamRecord } from "../../shared/team/model";
 import { hasTeamOwnershipHint, type TeamArchivePlan, type TeamArchiveTarget } from "../../shared/team/archive-rpc";
 import { agentFamily } from "../../shared/agent-family";
+import { hasRunningBackgroundWork } from "../../shared/background-work";
 import { allAgents, allWorkspaces } from "./cleanup";
 import { sessionEntries } from "./operations";
 import { plannedAgentId, plannedTeamWorkspaceId, plannedWorktreeWorkspaceId } from "./sessions";
@@ -59,7 +60,8 @@ export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly 
     // A legacy shared binding can have queued/no visible sessions; do not archive it under the team.
     if (target.kind === "workspace" && hostTeams.some(t => !terminal(t) && (t.workspaceId === target.id || sessionEntries(t).some(e => e.session.workspaceId === target.id))))
       return plain("shared-workspace", all.map(a => a.id));
-    return plain(all.some(busy) || target.kind === "workspace" && !!workspace && (workspace.archivingAt || ["running", "needs_input"].includes(workspace.status)) ? "busy" : null, all.map(a => a.id));
+    // Archiving ends what the sessions left running. Closing a team is not held back by it.
+    return plain(all.some(a => busy(a) || hasRunningBackgroundWork(a)) || target.kind === "workspace" && !!workspace && (workspace.archivingAt || ["running", "needs_input"].includes(workspace.status)) ? "busy" : null, all.map(a => a.id));
   }
   const selected = kind === "member" && entry ? [entry] : records.filter(r => r.team.id === team!.id);
   const ids = new Set(selected.map(r => r.agentId));

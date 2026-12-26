@@ -1,7 +1,7 @@
-import type { AccountUsage, RateLimits } from "../../shared/usage/types";
+import type { AccountUsage, LocalUsage, RateLimits } from "../../shared/usage/types";
 import type { DetectedAccount, DetectedCodexAccount } from "./accounts";
 import { createCodexUsageReader } from "./codex-usage";
-import { createLocalUsageReader, type LocalUsageFiles } from "./local-usage";
+import { aggregateLocalUsage, createLocalUsageReader, type LocalUsageFiles } from "./local-usage";
 import { fetchClaudeRateLimits, type RateLimitOptions, usageWarningLevel } from "./rate-limits";
 
 const RATE_LIMIT_TTL_MS = 60_000;
@@ -11,6 +11,7 @@ export interface UsageServiceOptions extends RateLimitOptions {
   localFiles?: LocalUsageFiles;
   codexFiles?: LocalUsageFiles;
   rateLimitTtlMs?: number;
+  localReplyTimeoutMs?: number;
 }
 
 function rateCacheKey(account: DetectedAccount): string {
@@ -26,6 +27,28 @@ export function createUsageService(options: UsageServiceOptions = {}) {
   const codexReader = createCodexUsageReader(options.codexFiles ?? options.localFiles);
   const rateCache = new Map<string, { fetchedAt: number; rateLimits: RateLimits; retryAt?: number }>();
   const inFlight = new Map<string, Promise<AccountUsage>>();
+  const scanning = new Map<string, Promise<LocalUsage>>();
+
+  async function claudeLocal(home: string, at: number, reset?: string | null): Promise<LocalUsage> {
+    const budget = options.localReplyTimeoutMs;
+    if (budget === undefined) return localReader.read(home, at, reset);
+    let scan = scanning.get(home);
+    if (!scan) {
+      scan = localReader.read(home, at, reset).finally(() => scanning.delete(home));
+      scanning.set(home, scan);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        scan,
+        new Promise<LocalUsage>((resolve) => {
+          timer = setTimeout(() => resolve(aggregateLocalUsage([], at, reset, "unavailable")), budget);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async function loadClaude(account: DetectedAccount, key: string, at: number): Promise<AccountUsage> {
     const cached = rateCache.get(key);
@@ -43,7 +66,7 @@ export function createUsageService(options: UsageServiceOptions = {}) {
       rateCache.set(key, { fetchedAt, rateLimits, retryAt });
     }
     const reset = rateLimits.windows.find((window) => window.kind === "five_hour")?.resetsAt;
-    const local = await localReader.read(account.configHome, at, reset);
+    const local = await claudeLocal(account.configHome, at, reset);
     return {
       provider: "claude",
       profileIds: account.profileIds,

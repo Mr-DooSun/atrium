@@ -382,6 +382,18 @@ describe("agent.delete", () => {
     assert.equal(r.ok === false && r.code, "agent-running");
     assert.deepEqual(destructive(), []);
   });
+  test("background work on the session or a descendant is refused; finished work is not", async () => {
+    for (const backgroundWork of [{ count: 1 }, { count: 2, runningCount: 1 }]) {
+      for (const agents of [[{ id: "p", status: "idle", backgroundWork }], [{ id: "p", status: "idle" }, { id: "c", status: "idle", parentAgentId: "p", backgroundWork }]]) {
+        seed(agents);
+        const r = await handleAgentDelete({ agentId: "p", hostId: "host-1" }, ctx());
+        assert.equal(r.ok === false && r.code, "agent-running");
+        assert.deepEqual(destructive(), []);
+      }
+    }
+    seed([{ id: "p", status: "idle", backgroundWork: { count: 0 } }, { id: "c", status: "idle", parentAgentId: "p", backgroundWork: { count: 1, runningCount: 0 } }]);
+    assert.deepEqual(await handleAgentDelete({ agentId: "p", hostId: "host-1" }, ctx()), { ok: true, deleted: ["c", "p"], keptWorkspaces: 0 });
+  });
   test("running descendant refused; nothing deleted", async () => {
     seed([{ id: "p", status: "idle" }, { id: "c", status: "running", parentAgentId: "p" }]);
     const r = await handleAgentDelete({ agentId: "p", hostId: "host-1" }, ctx());
@@ -604,6 +616,12 @@ describe("project.delete", () => {
   });
   test("running agent in project workspace refused", async () => {
     seed({ agents: [{ id: "a", status: "running", workspaceId: "w1" }] });
+    const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
+    assert.equal(r.ok === false && r.code, "agent-running");
+    assert.deepEqual(destructive(), []);
+  });
+  test("background work in a project workspace refused", async () => {
+    seed({ agents: [{ id: "a", status: "idle", workspaceId: "w1", backgroundWork: { count: 1 } }] });
     const r = await handleProjectDelete({ projectId: "proj", hostId: "host-1" }, ctx());
     assert.equal(r.ok === false && r.code, "agent-running");
     assert.deepEqual(destructive(), []);

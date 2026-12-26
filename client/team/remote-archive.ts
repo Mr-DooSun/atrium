@@ -1,4 +1,5 @@
 import { agentFamily } from "../../shared/agent-family";
+import { hasRunningBackgroundWork } from "../../shared/background-work";
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import { hasTeamOwnershipHint, type TeamArchiveTarget } from "../../shared/team/archive-rpc";
 
@@ -8,7 +9,7 @@ import { hasTeamOwnershipHint, type TeamArchiveTarget } from "../../shared/team/
  * - "team": team-owned but idle. Used only when that host's own Atrium is not reachable here (with
  *   it, useArchive plans through it and can close the team); plain archive is still safe because
  *   that host's team server records a session archived from outside as archived. The dialog says so.
- * - "busy": something is running or waiting for permission; never archived from here.
+ * - "busy": something is running, in the background too, or waiting for permission; never archived from here.
  * - "unavailable": missing data, failed or looping reads; never permission.
  */
 export type RemoteArchivePlan = { kind: "ordinary" | "team"; family: string };
@@ -42,7 +43,7 @@ async function listAllAgents(client: RemoteClient): Promise<RemoteAgent[] | null
 }
 
 const busyAgent = (agent: RemoteAgent) => !agent.archivedAt && (agent.status === "running" || agent.status === "initializing" ||
-  !!agent.activeTurn || !!agent.pendingPermissions?.length || agent.attentionReason === "permission");
+  !!agent.activeTurn || !!agent.pendingPermissions?.length || agent.attentionReason === "permission" || hasRunningBackgroundWork(agent));
 
 /** An empty local project root must still be one on the second read. */
 export async function checkRemoteArchive(target: TeamArchiveTarget, emptyLocal: boolean, rootId?: string): Promise<RemoteArchiveCheck> {

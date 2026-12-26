@@ -1,4 +1,5 @@
 import { agentFamily } from "../shared/agent-family";
+import { hasRunningBackgroundWork } from "../shared/background-work";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { createTeamStore, teamStorePath } from "./team/store";
 import { plannedAgentId, plannedTeamWorkspaceId, plannedWorktreeWorkspaceId } from "./team/sessions";
@@ -28,6 +29,7 @@ export type DeleteAgentRecord = {
   pendingPermissions?: readonly unknown[];
   activeTurn?: unknown;
   attentionReason?: string | null;
+  backgroundWork?: { count?: number; runningCount?: number } | null;
 };
 
 class DeleteRefusal extends Error {
@@ -60,7 +62,7 @@ export function isDeleteIdle(status: string): boolean {
 function checkAgents(agents: readonly DeleteAgentRecord[]): void {
   for (const agent of agents) {
     if (!deleteIdSchema.safeParse(agent.id).success) refuse("cli-failed", "Paseo returned an invalid session ID.");
-    if (!isDeleteIdle(agent.status) || agent.activeTurn || agent.pendingPermissions?.length || agent.attentionReason === "permission") refuse("agent-running", "A session is not idle.");
+    if (!isDeleteIdle(agent.status) || agent.activeTurn || agent.pendingPermissions?.length || agent.attentionReason === "permission" || hasRunningBackgroundWork(agent)) refuse("agent-running", "A session is not idle.");
   }
 }
 
