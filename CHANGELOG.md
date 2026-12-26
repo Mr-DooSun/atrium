@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- The lead and members of an agent team are told to delete build output while the team works: before they report, and when it has grown large. Until now it was only removed with the worktree after the team ended, so a long-running team could fill the disk. They delete only what they built themselves, can build again and no longer need, never while something uses it, and keep dependencies they need again soon. They follow a project's own cleanup rules within these limits. The lead also checks the worktrees of members whose work is merged. This goes to sessions started from now on, on hosts without Atrium too.
+
 ## [0.50.1] - 2026-12-26
 
 ### Fixed

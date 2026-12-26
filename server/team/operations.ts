@@ -209,6 +209,9 @@ const plannerPrompt = (team: TeamRecord) => [
 ].join("\n\n");
 const taskLedgerPrompt = "Use team_tasks to read the task ledger. It is the source of truth for work and decisions, including after context compaction. Record assigned work with team_task_add and include its task ID in the assignment, including the task text for team_request_member. Assign it to the recipient's team session ID as soon as that ID is in the roster. Use team_task_update as soon as a status changes or a decision is made, and record deliverables as artifacts.";
 
+/** The same words for the lead and every member. It names no tool: teams work in any language. */
+const buildOutputPrompt = "Build output: before you report your work, and whenever build output has grown large while you work, delete build output that you created yourself in the folder you work in or the team's temporary folder, if it can be regenerated and is no longer needed. Leave what was there before you started and what another session in the same folder still needs. Keep installed and compiled dependencies that will be needed again soon, so that the next build does not start from scratch, and keep any output the user or the team is to receive. Never delete while a build, test or server, yours or anyone else's, is using it. Never touch source files, files tracked by version control, uncommitted work, user data such as .env, other working folders or caches shared between projects. Follow the project's own cleanup rules if it has any, but never beyond these limits. When unsure, keep it and say so in your report.";
+
 /** What the user answered while the team was designed; there only until the draft starts. */
 const answeredContext = (team: TeamRecord): string[] => {
   const rounds = team.planning?.rounds?.filter(round => round.resolution?.kind === "answered") ?? [];
@@ -222,6 +225,8 @@ const leaderPrompt = (team: TeamRecord) => formatTeamLaunchPrompt([
   taskLedgerPrompt,
   "When assigning or receiving work, check the ledger for an existing entry before adding a task with its done criteria. Every task must be done or dropped with a reason before reporting completion.",
   "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report. If the user asks for more work after the report, coordinate it with the team tools as before (the team becomes active again) and report completion again when it is done.",
+  buildOutputPrompt,
+  "Once a member's work is merged, check, without changing anything there, that no unneeded build output was left in its worktree; dependencies kept on purpose are fine. If some was, ask that member while its session is still open. Never wake or restart a closed member only to clean: leave its worktree as it is and name it in your report.",
 ], ["Goal: " + team.composition.goal + goalImageContext(team), ...answeredContext(team), "Leader instructions: " + team.composition.leaderInstructions]);
 /** Who a member reports to. The lead is named by role, not session ID: a lead replacement would
  * leave an ID written into the prompt stale, while team_roster always shows the current lead. */
@@ -244,6 +249,7 @@ const memberPrompt = (team: TeamRecord, task: string, role: TeamRole, parentMemb
   taskLedgerPrompt,
   "When you receive an assignment, find its task in team_tasks and use the existing ID. If there is no entry for that work, add one assigned to your own team session ID. If the requester created the task and has yet to assign it, ask them to set its assignee.",
   "Before returning results, stop temporary background commands you started for this task if they are no longer needed; keep user-approved services running and report any intentionally retained service to the lead.",
+  buildOutputPrompt,
   memberSubworkNote(role),
   // A helper of its own role does not hold a single role; the member that requested it does.
   ...(roleStaffing(role) !== "single" ? [] : isRoleHelper(team, { roleId: role.id, parentMemberId })
