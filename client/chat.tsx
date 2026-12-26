@@ -31,7 +31,7 @@ import { ROW, TITLE_LINE, type Palette } from "./look";
 import { openNewChatScreen } from "./new-chat-screen";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PopupMenu, usePopup } from "./popup-menu";
-import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
+import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, isAgentBusy, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
 import { isArchiving, useArchiving } from "./archiving-store";
@@ -594,7 +594,7 @@ function ChatRow({
     // Not "backgroundWork": Paseo makes that object anew with every update of a session.
     bucket: agentBucket(a),
     background: backgroundCount(a),
-    activeTurn: isAgentTurnActive(a.status),
+    busy: isAgentBusy(a),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -625,10 +625,10 @@ function ChatRow({
   const foldable = !!solo?.length || hasSubagentRows(subagents);
   const bucket = mostUrgent(agent.bucket, folded && (soloRunning(solo) || hasRunningSubagents(subagents)) ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
-  const canArchive = !agent.activeTurn;
+  const canArchive = !agent.busy;
   const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: agent.activeTurn,
+    running: agent.busy,
     hasActiveDescendants: activeBelow(reference),
     ownHost: routed ? reference.hostId : ownHost,
     hostId: reference.hostId,

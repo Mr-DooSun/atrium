@@ -23,7 +23,7 @@ import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from 
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
+import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentBusy, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -2742,7 +2742,7 @@ function WorkspaceRow({
   const root = useAgent(rootAgent ?? node.key, (a) => ({
     provider: a.provider,
     title: a.title,
-    activeTurn: isAgentTurnActive(a.status),
+    busy: isAgentBusy(a),
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
     background: backgroundCount(a),
     teamHint: hasTeamOwnershipHint(a),
@@ -2804,11 +2804,11 @@ function WorkspaceRow({
   // Only finished work: nothing in this row or below it is running.
   // Another host's empty worktree is checked on that host when archived (useArchive): only a clean,
   // pushed checkout goes without its own Atrium.
-  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.activeTurn && !hasActiveDescendants;
+  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.busy && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
-    running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.activeTurn,
+    running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.busy,
     hasActiveDescendants,
     ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ctx.teamHost,
     hostId: rootAgent?.hostId,
@@ -2954,7 +2954,7 @@ function AgentRow({
     // Not "backgroundWork": Paseo makes that object anew with every update of a session.
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
     background: backgroundCount(a),
-    activeTurn: isAgentTurnActive(a.status),
+    busy: isAgentBusy(a),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -3002,10 +3002,10 @@ function AgentRow({
     subagents: countSubagentsUnder(foldNode, ctx.subagents),
     branches: ctx.branchesBelow(node.key),
   });
-  const canArchive = !agent.activeTurn && !hasActiveDescendants;
+  const canArchive = !agent.busy && !hasActiveDescendants;
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: agent.activeTurn,
+    running: agent.busy,
     hasActiveDescendants,
     ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ctx.teamHost,
     hostId: reference.hostId,

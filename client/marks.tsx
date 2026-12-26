@@ -173,6 +173,12 @@ export function isBusyBucket(bucket: Bucket): boolean {
   return bucket === "running" || bucket === "waiting";
 }
 
+/** The same for one session, asked of the session itself: its bucket names a permission request or
+ * an unread finish before the background work that is still left. */
+export function isAgentBusy(a: Pick<PluginAgentSnapshot, "status" | "backgroundWork">): boolean {
+  return isAgentTurnActive(a.status) || backgroundCount(a) > 0;
+}
+
 /** The provider's own mark, as on Paseo's agent tabs; a generic bot for unknown providers. */
 export function ProviderMark({ provider, p }: { provider: string; p: Palette }) {
   const mark = providerMark(provider);
