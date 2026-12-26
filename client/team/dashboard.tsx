@@ -14,6 +14,7 @@ import { LiveDot, LivePulse, useMotionAllowed } from "./activity-indicator";
 import { teamMapSettings } from "./settings";
 import type { SubagentSummary } from "../../shared/subagents/rpc";
 import { RADIUS, SPACE, TOUCH_TARGET, TYPE } from "../tokens";
+import { useScreenState } from "../screen-stack";
 import type { TeamSessionEntry } from "./management-logic";
 import { TEAM_SESSION_STATUS } from "./status";
 import { teamText } from "./strings";
@@ -145,7 +146,7 @@ const BUCKET_STATUS = { failed: "failed", blocked: "blocked", running: "running"
 export function useMapView(liveSessions: number) {
   // Compact or detailed, kept on this device; shown at once, then saved.
   const settings = useSettings(teamMapSettings);
-  const [chosen, setChosen] = useState<MapView | null>(null);
+  const [chosen, setChosen] = useScreenState<MapView | null>("map:view", null);
   const view = resolveMapView(chosen ?? (settings.status === "ready" ? settings.values.view : "auto"), liveSessions);
   const chooseView = (next: MapView) => {
     setChosen(next);

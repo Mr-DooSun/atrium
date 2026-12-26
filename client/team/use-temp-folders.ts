@@ -172,6 +172,8 @@ export function useTempFolders(wanted: readonly { hostId: string; teamIds: reado
       dialog.current = { kind: "resume", hostId, teamId, token: folder.interruptedToken, folder, changed: false, route: host.route };
       bump();
     },
+    /** A deletion was asked for here: its question is open, it runs, or its outcome is on screen. */
+    active: !!shown || [...hosts.current.values()].some(host => host.runs.size > 0),
     dialog: shown as TempDialog | null,
     dialogValid,
     closeDialog() { dialog.current = null; bump(); },

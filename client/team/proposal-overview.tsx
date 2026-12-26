@@ -4,6 +4,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork, type AiSelection, type RoleSubwork, type TeamComposition, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import type { Palette } from "../theme";
+import { useScreenState } from "../screen-stack";
 import { TeamAiSelect, type TeamProviderCatalog } from "./ai-select";
 import { LIMIT_FIELDS, aiAdjustmentFields, type TeamForm, type RoleForm } from "./form";
 import { isModeUnselected, isTeamAiSelectionAvailable } from "./ai-selection";
@@ -273,11 +274,11 @@ export function TeamProposalOverview({ composition, catalog, p, editor, includeG
   composition: TeamComposition; catalog: TeamProviderCatalog; p: Palette; editor?: ProposalEditor; includeGoal?: boolean;
 }) {
   const { t } = useTranslation(teamText);
-  const [goalExpanded, setGoalExpanded] = useState(false);
-  const [limitsExpanded, setLimitsExpanded] = useState(false);
+  const [goalExpanded, setGoalExpanded] = useScreenState("proposal:goal", false);
+  const [limitsExpanded, setLimitsExpanded] = useScreenState("proposal:limits", false);
   const [width, setWidth] = useState(0);
   // Rows added with no name open for editing, as they did before the pane.
-  const [disclosure, setDisclosure] = useState<RoleDisclosure>(() => ({ pane: null,
+  const [disclosure, setDisclosure] = useScreenState<RoleDisclosure>("proposal:roles", () => ({ pane: null,
     inline: editor ? (editor.form ?? composition).roles.filter(role => !role.name.trim()).map(role => role.id) : [] }));
   const rowRefs = useRef(new Map<string, { focus?(): void }>());
   const shown = editor?.form ?? composition;
