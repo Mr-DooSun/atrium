@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { PluginAction } from "../../../shared/toolbox/types.ts";
 import { commandResult, unsupported, type PluginEcosystemAdapter, type ProfileRuntime } from "../../core/adapter.ts";
+import { RecentCache } from "../../core/recent-cache.ts";
 import { argvOf } from "../../core/run-profile.ts";
 import { codexError, publicUrl, runCodex } from "./cli.ts";
 
@@ -75,12 +76,42 @@ function planAction(action: PluginAction, pluginId: string, marketplace: string 
 async function change(profile: ProfileRuntime, args: string[], command: string[], operation: string, cwd?: string | null, secrets: string[] = []) {
   const result = await runCodex(profile, args, { cwd, timeoutMs: 120_000 });
   const error = codexError(result, operation, secrets, profile.env);
-  if (!error) catalogCache.clear();
+  if (!error) {
+    // Requests that started before the change are forgotten too, so nobody joins one from here on.
+    catalogCache.clear();
+    marketplaceRequests.clear();
+  }
   return commandResult(command, error ? "" : `Codex completed ${operation}.`, error, error === null);
 }
 
-const CATALOG_TTL_MS = 5 * 60_000;
-const catalogCache = new Map<string, { at: number; listing: Awaited<ReturnType<typeof listPlugins>> }>();
+type PluginListing = z.infer<typeof pluginList>;
+type MarketplaceListing = z.infer<typeof marketplaceList>;
+
+// One listing is a few MB in memory and there is one per folder, so only the last few folders stay.
+const catalogCache = new RecentCache<Promise<PluginListing>>({ ttlMs: 5 * 60_000, max: 4 });
+// Never kept once answered: the screens have no refresh that would tell a cached list to update.
+const marketplaceRequests = new Map<string, Promise<MarketplaceListing>>();
+
+function availablePlugins(profile: ProfileRuntime, key: string, cwd?: string | null): Promise<PluginListing> {
+  const hit = catalogCache.get(key);
+  if (hit) return hit;
+  const listing = listPlugins(profile, true, cwd);
+  catalogCache.set(key, listing);
+  listing.catch(() => catalogCache.deleteIf(key, listing));
+  return listing;
+}
+
+function listMarketplaces(profile: ProfileRuntime, key: string, cwd?: string | null): Promise<MarketplaceListing> {
+  const running = marketplaceRequests.get(key);
+  if (running) return running;
+  const request = readJson(profile, ["plugin", "marketplace", "list", "--json"], marketplaceList, "marketplace listing", cwd);
+  marketplaceRequests.set(key, request);
+  const done = () => {
+    if (marketplaceRequests.get(key) === request) marketplaceRequests.delete(key);
+  };
+  request.then(done, done);
+  return request;
+}
 
 export const codexPlugins: PluginEcosystemAdapter = {
   async listInstalled(profile, cwd) {
@@ -102,14 +133,10 @@ export const codexPlugins: PluginEcosystemAdapter = {
   async listCatalog(profile, query, cwd?: string | null) {
     const runtime = requireProfile(profile);
     const key = JSON.stringify([runtime.id, runtime.command, runtime.args, runtime.configHome, cwd ?? null]);
-    const hit = catalogCache.get(key);
-    const listingPromise =
-      hit && Date.now() - hit.at < CATALOG_TTL_MS ? Promise.resolve(hit.listing) : listPlugins(runtime, true, cwd);
     const [listing, marketplaceListing] = await Promise.all([
-      listingPromise,
-      readJson(runtime, ["plugin", "marketplace", "list", "--json"], marketplaceList, "marketplace listing", cwd),
+      availablePlugins(runtime, key, cwd),
+      listMarketplaces(runtime, key, cwd),
     ]);
-    catalogCache.set(key, { at: hit?.listing === listing ? hit.at : Date.now(), listing });
     const installed = new Set(listing.installed.map(({ pluginId }) => pluginId));
     const installedVersions = new Map(listing.installed.map((entry) => [entry.pluginId, entry.version ?? null]));
     const entries = new Map([...listing.installed, ...(listing.available ?? [])].map((entry) => [entry.pluginId, entry]));

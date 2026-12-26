@@ -119,3 +119,115 @@ test("every finished turn since the last handled one runs, oldest first; a faile
   assert.deepEqual(sent.slice(1), ["results t2", "results t3"]);
   watcher.stop();
 });
+
+/** One session whose snapshot and turns the test sets; counts timeline reads. */
+function countedSession() {
+  const state = { status: "idle", activeTurn: null as { turnId: string } | null, updatedAt: "2026-12-01T00:00:00.000Z" as string | undefined, failSend: false };
+  const turns: { turnId: string; reply: string }[] = [];
+  const ran: [string, string | null][] = [];
+  let reads = 0;
+  const paseo = { agents: { ref: () => ({
+    refresh: async () => ({ agent: { id: "lead", pendingPermissions: [], archivedAt: null, workspaceId: "w", metadata: {},
+      status: state.status, activeTurn: state.activeTurn, updatedAt: state.updatedAt } }),
+    timeline: { refetch: async (options: { direction: string; cursor?: string }) => {
+      if (options.direction === "tail") reads += 1;
+      const index = options.direction === "tail" ? turns.length - 1 : Number(options.cursor) - 1;
+      const turn = turns[index];
+      return { agentId: "lead", hasOlder: index > 0, startCursor: index > 0 ? String(index) : null,
+        entries: turn ? [{ turnId: turn.turnId, item: { type: "assistant_message", text: turn.reply } }] : [] };
+    } },
+    send: async () => { if (state.failSend) throw new Error("offline"); },
+  }) } };
+  const watcher = createRemoteTeamWatcher({
+    teams: async () => [team("active", ["lead"])],
+    paseo: async () => paseo as never,
+    changed: async (_host, _agent, turnId, reply) => { if (turnId) ran.push([turnId, reply]); return turnId ? "results" : null; },
+  });
+  const poll = async (times = 1) => { for (let i = 0; i < times; i++) await watcher.tick("B"); };
+  return { state, turns, ran, poll, watcher, reads: () => reads };
+}
+
+test("an unchanged session's timeline is read once a minute, not at every poll", async () => {
+  const s = countedSession();
+  s.turns.push({ turnId: "t1", reply: "done" });
+  await s.poll();
+  assert.deepEqual(s.ran, [["t1", "done"]]);
+  assert.equal(s.reads(), 1);
+  await s.poll(14);
+  assert.equal(s.reads(), 1);
+  await s.poll();
+  assert.equal(s.reads(), 2, "the regular full read");
+  assert.equal(s.ran.length, 1);
+});
+
+test("turns that start and end between two polls are handled at the next one", async () => {
+  const s = countedSession();
+  s.turns.push({ turnId: "t1", reply: "" });
+  await s.poll(3);
+  // Status, active turn and permissions look the same as before; only updatedAt tells.
+  s.turns.push({ turnId: "t2", reply: "second" }, { turnId: "t3", reply: "third" });
+  s.state.updatedAt = "2026-12-01T00:00:00.001Z";
+  await s.poll();
+  assert.deepEqual(s.ran.slice(1), [["t2", "second"], ["t3", "third"]]);
+});
+
+test("a running turn is not read again while it writes, and is handled whole when it ends", async () => {
+  const s = countedSession();
+  s.turns.push({ turnId: "t1", reply: "" });
+  await s.poll();
+  // t2 has started but written nothing, and t1 is still the last turn in the timeline.
+  s.state.status = "running";
+  s.state.activeTurn = { turnId: "t2" };
+  s.state.updatedAt = "2026-12-01T00:00:01.000Z";
+  await s.poll();
+  const before = s.reads();
+  s.turns.push({ turnId: "t2", reply: "part" });
+  for (let i = 0; i < 5; i++) {
+    s.state.updatedAt = `2026-12-01T00:00:02.00${i}Z`;
+    await s.poll();
+  }
+  assert.equal(s.reads(), before);
+  s.turns[1].reply = "whole";
+  s.state.status = "idle";
+  s.state.activeTurn = null;
+  await s.poll();
+  assert.deepEqual(s.ran.slice(1), [["t2", "whole"]]);
+});
+
+test("a finished turn is not held back by the next one that has written nothing yet", async () => {
+  const s = countedSession();
+  s.turns.push({ turnId: "t1", reply: "" });
+  await s.poll();
+  s.turns.push({ turnId: "t2", reply: "second" });
+  s.state.status = "running";
+  s.state.activeTurn = { turnId: "t3" };
+  s.state.updatedAt = "2026-12-01T00:00:01.000Z";
+  await s.poll(); // t2 is last in the timeline, so it may be the one still running
+  assert.equal(s.ran.length, 1);
+  s.turns.push({ turnId: "t3", reply: "" });
+  await s.poll();
+  assert.deepEqual(s.ran.slice(1), [["t2", "second"]]);
+});
+
+test("a failed send is retried although the session did not change", async () => {
+  const s = countedSession();
+  s.turns.push({ turnId: "t1", reply: "" });
+  s.state.failSend = true;
+  await s.poll(2);
+  s.state.failSend = false;
+  await s.poll(2);
+  assert.equal(s.ran.length, 3);
+});
+
+test("a host whose updatedAt stands still or is missing loses no turn", async () => {
+  const s = countedSession();
+  s.turns.push({ turnId: "t1", reply: "" });
+  await s.poll();
+  s.turns.push({ turnId: "t2", reply: "late" });
+  await s.poll(15);
+  assert.deepEqual(s.ran.slice(1), [["t2", "late"]]);
+  s.state.updatedAt = undefined;
+  s.turns.push({ turnId: "t3", reply: "now" });
+  await s.poll();
+  assert.deepEqual(s.ran.slice(2), [["t3", "now"]]);
+});

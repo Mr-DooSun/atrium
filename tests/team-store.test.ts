@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createTeamStore, teamStorePath } from "../server/team/store.ts";
-import { DEFAULT_TEAM_LIMITS, type TeamComposition } from "../shared/team/model.ts";
+import { DEFAULT_TEAM_LIMITS, type TeamCollection, type TeamComposition } from "../shared/team/model.ts";
 
 const ai = { providerId: "claude-profile", modelId: "example-model", thinkingOptionId: "high", modeId: null };
 const composition: TeamComposition = {
@@ -131,7 +131,7 @@ test("subscriptions receive a serialized first snapshot and committed writes onl
   const seen: string[][] = [];
   const subscribed = a.subscribe(collection => {
     seen.push(collection.teams.map(team => `${team.id}:${team.revision}`));
-    collection.teams.length = 0; // A subscriber does not mutate the store or another subscriber.
+    assert.throws(() => { collection.teams.length = 0; }, TypeError); // Frozen: no subscriber can change the store or another subscriber.
   }, controller.signal);
   await Promise.all([subscribed, b.create(input)]);
   await b.saveDraft(input.id, 0, { ...composition, name: "Updated" });
@@ -140,6 +140,31 @@ test("subscriptions receive a serialized first snapshot and committed writes onl
   await b.create({ ...input, id: "team-b" });
   assert.deepEqual(seen, [[], ["team-a:0"], ["team-a:1"]]);
   assert.equal((await a.list()).teams.length, 2);
+}));
+
+test("subscribers share one frozen snapshot, which nothing else can reach", async () => inTemp(async file => {
+  const store = createTeamStore(file, "host-a", now);
+  await store.create(input);
+  const controller = new AbortController();
+  const seen: TeamCollection[][] = [[], []];
+  const failures: unknown[] = [];
+  await store.subscribe(collection => {
+    seen[0].push(collection);
+    if (seen[0].length === 1) return;
+    try { collection.teams[0].composition.name = "Changed"; } catch (error) { failures.push(error); throw error; }
+  }, controller.signal);
+  await store.subscribe(collection => { seen[1].push(collection); }, controller.signal);
+  const saved = await store.mutate(input.id, 0, team => ({ ...team, composition: { ...team.composition, name: "Updated" } }));
+  assert.equal(seen[1][1], seen[0][1]);
+  assert.ok(failures[0] instanceof TypeError);
+  assert.equal(seen[1][1].teams[0].composition.name, "Updated");
+  // What the writer gets back stays its own to change: it shares no object with the snapshot.
+  assert.ok(saved.status === "saved");
+  const objects = (value: unknown): object[] => value && typeof value === "object" ? [value, ...Object.values(value).flatMap(objects)] : [];
+  assert.ok(objects(seen[1][1]).every(Object.isFrozen));
+  assert.ok(objects(saved.team).every(value => !Object.isFrozen(value)));
+  assert.equal(seen[1][0], seen[0][0]);
+  controller.abort();
 }));
 
 test("legacy terminal mutation freezes its old updatedAt as closedAt", async () => inTemp(async file => {
