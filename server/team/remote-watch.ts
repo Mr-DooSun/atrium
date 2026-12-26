@@ -58,6 +58,9 @@ export async function turnsSince(paseo: Paseo, agentId: string, since: string | 
   }
 }
 
+/** Read a session's timeline at least this often (in polls), whatever its snapshot says. */
+const FULL_READ_EVERY = 15;
+
 const settled = (agent: AgentSnapshot) => !agent.activeTurn && agent.status !== "running" && agent.status !== "initializing";
 
 export function createRemoteTeamWatcher(deps: RemoteWatchDependencies) {
@@ -67,6 +70,19 @@ export function createRemoteTeamWatcher(deps: RemoteWatchDependencies) {
   const busy = new Set<string>();
   const seen = new Map<string, string>();
   const turns = new Map<string, string>();
+  // Per session, the snapshot whose finished turns are all handled, and the polls that relied on it.
+  const handledAt = new Map<string, { mark: string; polls: number }>();
+
+  /**
+   * What must change in a session's snapshot before its timeline can hold another finished turn.
+   * A settled session: updatedAt, which Paseo moves forward for every turn start and every timeline
+   * event, never to the same value twice (AgentManager.touchUpdatedAt). A running one: the turn it
+   * is on, however much that turn writes. Null when the snapshot does not say.
+   */
+  function markOf(agent: AgentSnapshot, state: string): string | null {
+    if (settled(agent)) return agent.updatedAt ? state + "|at " + agent.updatedAt : null;
+    return agent.activeTurn?.turnId ? state + "|on " + agent.activeTurn.turnId : null;
+  }
 
   async function observe(hostId: string, paseo: Paseo, agentId: string) {
     const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
@@ -75,7 +91,14 @@ export function createRemoteTeamWatcher(deps: RemoteWatchDependencies) {
     const changed = seen.get(agentId) !== state;
     seen.set(agentId, state);
     let handled = false;
-    if (!agent.archivedAt) {
+    // A whole turn can be megabytes, so it is read only when there can be a new one. The regular
+    // full read stays in case the other host's Paseo treats updatedAt differently: a turn is then
+    // handled late (turnsSince pages back to it), not lost.
+    const mark = markOf(agent, state);
+    const before = handledAt.get(agentId);
+    const nothingNew = mark !== null && before?.mark === mark && ++before.polls < FULL_READ_EVERY;
+    if (!agent.archivedAt && !nothingNew) {
+      handledAt.delete(agentId);
       const found = await turnsSince(paseo, agentId, turns.get(agentId));
       // Re-read after the timeline: a turn that started in between is still being written, so
       // the latest turn counts as finished only while the session is still settled.
@@ -93,6 +116,11 @@ export function createRemoteTeamWatcher(deps: RemoteWatchDependencies) {
         turns.set(agentId, turn.turnId);
         handled = true;
       }
+      // Reached only when every finished turn above was handled. For a running session its own turn
+      // must be what was left out; otherwise the last finished one was, and the next poll takes it.
+      const leftOut = found && found.length > finished.length ? found.at(-1)!.turnId : null;
+      const complete = found !== null && (leftOut === null || (!settled(agent) && leftOut === agent.activeTurn?.turnId));
+      if (mark !== null && complete) handledAt.set(agentId, { mark, polls: 0 });
     }
     if (changed && !handled) await deps.changed(hostId, agent, null, null, lifetime.signal);
   }

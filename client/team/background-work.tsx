@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useAgents, useTranslation } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useHoldScreen, useScreenState } from "../screen-stack";
 import { autoWorkKey, type AutoAgent, type AutoTeam } from "./auto-team-logic";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Palette } from "../theme";
@@ -70,11 +71,11 @@ function BackgroundSubscription({ session, attempt, update }: {
   return null;
 }
 
-function BackgroundWorkRow({ item, now, p, selected, locked, onSelect }: {
-  item: BackgroundItem; now: number; p: Palette; selected: boolean; locked: boolean; onSelect?: () => void;
+function BackgroundWorkRow({ rowKey, item, now, p, selected, locked, onSelect }: {
+  rowKey: string; item: BackgroundItem; now: number; p: Palette; selected: boolean; locked: boolean; onSelect?: () => void;
 }) {
   const { t } = useTranslation(teamText);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useScreenState(`background:row:${rowKey}`, false);
   const status = t(workStatus[item.kind]);
   const command = backgroundCommand(item, status);
   const summary = summarizeBackgroundCommand(command);
@@ -114,15 +115,16 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
   const sheet = useTeamTouch();
   const [snapshots, setSnapshots] = useState(() => new Map<string, Snapshot>());
   const [attempts, setAttempts] = useState(() => new Map<string, number>());
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useScreenState("background:open", false);
   const [focused, setFocused] = useState(false);
-  const [filter, setFilter] = useState<BackgroundFilter>("all");
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [filter, setFilter] = useScreenState<BackgroundFilter>("background:filter", "all");
+  const [limit, setLimit] = useScreenState("background:limit", PAGE_SIZE);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [confirmation, setConfirmation] = useState<StopTarget[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ stopped: number; skipped: number } | null>(null);
+  const [result, setResult] = useScreenState<{ stopped: number; skipped: number } | null>("background:result", null);
   const [now, setNow] = useState(Date.now);
+  useHoldScreen(busy || confirmation !== null || selected.size > 0);
   const alive = useRef(false);
   const inFlight = useRef(false);
   const interrupted = useRef(disabled);
@@ -284,7 +286,7 @@ function BackgroundWorkList({ targets, p, disabled }: { targets: BackgroundSessi
             style={{ color: p.foreground, ...TYPE.control, paddingVertical: SPACE.xs, minWidth: 0 }}>{group.title}</Text>
           {group.rows.map(({ key, item }) => {
             const id = stopKey(group.key, key);
-            return <BackgroundWorkRow key={key} item={item} now={now} p={p} selected={selected.has(id)} locked={disabled || busy}
+            return <BackgroundWorkRow key={key} rowKey={id} item={item} now={now} p={p} selected={selected.has(id)} locked={disabled || busy}
               onSelect={!("teamId" in group.scope) ? undefined : () => setSelected(current => {
                 const next = new Set(current);
                 if (next.has(id)) next.delete(id);

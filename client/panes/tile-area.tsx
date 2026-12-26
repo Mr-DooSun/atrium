@@ -85,6 +85,8 @@ export function TileArea(props: TileAreaProps) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const onLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
+    // Covered by another screen on the web. Keep the panes: one may have a half-typed message.
+    if (width <= 0 || height <= 0) return;
     setSize((s) => (s.width === width && s.height === height ? s : { width, height }));
   };
   /** Shares of one split while its divider is dragged; saved on release. */
