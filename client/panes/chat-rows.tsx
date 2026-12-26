@@ -1,7 +1,7 @@
 // How a pane draws its chat rows: messages as bubbles and Markdown, tool calls as one line each
 // (what they ran or touched, and how it went), runs of tool calls as one line that opens, to-do
 // lists as checklists, reasoning folded away until asked for.
-import { memo, useState } from "react";
+import { memo } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
@@ -10,6 +10,7 @@ import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import { panesText } from "../chat-strings";
 import type { Palette } from "../look";
 import { TOUCH_TARGET } from "../tokens";
+import { useScreenState } from "../screen-stack";
 import { demoteHeadings, groupStatus, groupToolNames, rowWording, toolStatusText, type DisplayEntry, type ToolGroup } from "./timeline";
 
 export const MONO = Platform.select({ web: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", ios: "Menlo", default: "monospace" });
@@ -100,9 +101,9 @@ function ToolLine({
 }
 
 /** Several tool calls in a row: one line naming them, opening to list each; the latest shows. */
-function ToolGroupRow({ group, p }: { group: ToolGroup; p: Palette }) {
+function ToolGroupRow({ owner, group, p }: { owner: string; group: ToolGroup; p: Palette }) {
   const { t } = useTranslation(panesText);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useScreenState(`row:${owner}:${group.id}`, false);
   const { names, more } = groupToolNames(group.items);
   const status = groupStatus(group.items);
   const last = group.items[group.items.length - 1];
@@ -163,9 +164,9 @@ function TodoRow({ todos, p }: { todos: NonNullable<ChatItem["todos"]>; p: Palet
 }
 
 /** Reasoning, folded to its first line until opened. */
-function ReasoningRow({ text, p }: { text: string; p: Palette }) {
+function ReasoningRow({ owner, id, text, p }: { owner: string; id: string; text: string; p: Palette }) {
   const { t } = useTranslation(panesText);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useScreenState(`row:${owner}:${id}`, false);
   return (
     <Pressable
       accessibilityRole="button"
@@ -186,15 +187,18 @@ function ReasoningRow({ text, p }: { text: string; p: Palette }) {
 }
 
 export const ChatRow = memo(function ChatRow({
+  owner,
   entry,
   p,
 }: {
+  /** The agent of the chat: row ids are only unique within one. */
+  owner: string;
   entry: DisplayEntry;
   p: Palette;
 }) {
   const { t } = useTranslation(panesText);
-  const [expandedPromptId, setExpandedPromptId] = useState<string | null>(null);
-  if (entry.kind === "toolGroup") return <ToolGroupRow group={entry} p={p} />;
+  const [expandedPromptId, setExpandedPromptId] = useScreenState<string | null>(`row:${owner}:${entry.id}`, null);
+  if (entry.kind === "toolGroup") return <ToolGroupRow owner={owner} group={entry} p={p} />;
   const item = entry;
   const prompt = item.kind === "user" ? splitTeamLaunchPrompt(item.text) : null;
   const expanded = expandedPromptId === item.id;
@@ -258,7 +262,7 @@ export const ChatRow = memo(function ChatRow({
     );
   }
   if (item.kind === "tool") return <View style={{ marginVertical: 2 }}><ToolLine item={item} p={p} /></View>;
-  if (item.kind === "reasoning") return <ReasoningRow text={item.text} p={p} />;
+  if (item.kind === "reasoning") return <ReasoningRow owner={owner} id={item.id} text={item.text} p={p} />;
   if (item.todos && item.todos.length > 0) return <TodoRow todos={item.todos} p={p} />;
   if (item.error) {
     return (

@@ -16,6 +16,8 @@ import * as managementLogic from "../client/team/management-logic";
 import * as chatFolder from "../shared/chat/folder";
 import * as autoLogic from "../client/team/auto-team-logic";
 import * as directoryLogic from "../client/team/directory-logic";
+import * as tempRpc from "../shared/team/temp-rpc";
+import * as tempLogic from "../client/team/temp-folder-logic";
 import * as sidebarSettingsLogic from "../shared/sidebar/settings-logic";
 import * as subagentRowsLogic from "../client/subagent-rows-logic";
 
@@ -68,7 +70,8 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
     },
     refresh() {},
   });
-  const routes = new Map(getHosts().map(host => [host.hostId, makeRoute(host.hostId)]));
+  const routes = new Map(getHosts().map(host => [host.hostId, makeRoute(host.hostId) as ReturnType<typeof makeRoute> & { temp?: unknown }]));
+  const tempHook = loadClient("client/team/use-temp-folders.ts", [], { react, modules: { "../../shared/team/temp-rpc": tempRpc, "./temp-folder-logic": tempLogic } });
   const mod = loadClient<{ Directory(props: unknown): unknown }>("client/team/directory.tsx", ["Directory"], {
     react, modules: {
       "@getpaseo/plugin/client": {
@@ -92,6 +95,7 @@ function setup(locale?: string, agents: any[] = [], extraHosts: TeamHost[] = [],
         const snapshots = agents.filter(agent => hostIds.includes(agent.hostId)).map(agent => autoLogic.autoAgentSnapshot(agent)).filter(agent => agent !== null);
         return { agents: snapshots, teams: autoLogic.detectAutoTeams(snapshots, new Map(), hostId), subagents: () => null };
       } },
+      "./use-temp-folders": tempHook, "./temp-folder-logic": tempLogic,
       "./form": form, "./directory-logic": directoryLogic, "./sidebar-logic": sidebarLogic, "./status": status,
       "../theme": { palette: () => ({}), roleColors: () => ["role-color"] },
       "./open-bus": openBus, "./project-map-logic": projectMapLogic, "./team-map-view": { NodeGraph: "NodeGraph" },
@@ -139,6 +143,27 @@ test("ended record deletion requires confirmation with expected revision", async
   assert.deepEqual(h.calls, [["team.record.delete", { hostId: "host", id: "ended", expectedRevision: 0 }]]);
   assert.deepEqual(h.titles(), []);
 });
+test("an ended team's temporary folder shows under its row and keeps its record from being deleted", async () => {
+  const h = setup();
+  const at = now;
+  let folders = [{ teamId: "ended", state: "held", path: "/t", reasons: [], bytes: 1, sizeAt: at, checkedAt: at, noRemoteToken: null,
+    noRemoteRepositories: { total: 0, items: [] }, interruptedToken: null, lastAttempt: null }];
+  let reads = 0;
+  h.routes.get("host")!.temp = { list: async () => { reads++; return { status: "ready", folders }; }, clean: async () => ({ status: "not-found" }) };
+  // Nothing is read for the current teams.
+  assert.equal(reads, 0);
+  h.elements("Pressable").find(el => el.props.accessibilityLabel?.startsWith("directoryEnded ("))!.props.onPress();
+  await flush();
+  assert.equal(reads, 1);
+  assert.equal(h.elements("TempFolderSection").length, 1);
+  h.item("directoryDelete").onPress();
+  assert.equal(h.action("directoryDelete").at(-1)!.props.disabled, true);
+  assert.ok(h.elements("Note").some(note => note.props.children === "tempBlocksDelete"));
+  h.action("directoryDelete").at(-1)!.props.onPress();
+  await flush();
+  assert.equal(h.calls.length, 0);
+});
+
 test("primary and member inspections with colliding IDs do not authorize the wrong cleanup", async () => {
   const h = setup();
   const ended: TeamRecord = {

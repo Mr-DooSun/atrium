@@ -34,6 +34,7 @@ import type {
 import type { PluginEcosystemAdapter, ProviderAdapter } from "./core/adapter";
 import { resolveProfiles, type ResolvedProfile } from "./core/profiles";
 import { checkedCwd } from "./core/cwd";
+import { RecentCache } from "./core/recent-cache";
 import { claudeAdapter } from "./adapters/claude";
 import { codexAdapter } from "./adapters/codex";
 import { antigravityAdapter } from "./adapters/antigravity";
@@ -104,8 +105,7 @@ function checkedSource(eco: Ecosystem, source: PluginSourceInput): string | null
 }
 
 // Update checks run CLIs; the catalog asks once per page, so keep the answer briefly.
-const UPDATES_TTL_MS = 60_000;
-const updatesCache = new Map<string, { at: number; map: Promise<Map<string, string>> }>();
+const updatesCache = new RecentCache<Promise<Map<string, string>>>({ ttlMs: 60_000, max: 50 });
 
 function updatesFor(
   adapter: PluginEcosystemAdapter,
@@ -116,15 +116,15 @@ function updatesFor(
   if (!adapter.checkUpdates) return Promise.resolve(new Map());
   const key = JSON.stringify([eco, profile?.runtime.id ?? null, cwd]);
   const hit = updatesCache.get(key);
-  if (hit && Date.now() - hit.at < UPDATES_TTL_MS) return hit.map;
+  if (hit) return hit;
   // A failing update check must never hide a list.
   const map = adapter.checkUpdates(profile?.runtime ?? null, cwd).catch(() => new Map<string, string>());
-  updatesCache.set(key, { at: Date.now(), map });
+  updatesCache.set(key, map);
   return map;
 }
 
 function forgetUpdates(eco: Ecosystem) {
-  for (const key of updatesCache.keys()) if (JSON.parse(key)[0] === eco) updatesCache.delete(key);
+  updatesCache.deleteWhere((key) => JSON.parse(key)[0] === eco);
 }
 
 const byName = (a: CatalogPlugin, b: CatalogPlugin) =>
