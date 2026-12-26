@@ -11,7 +11,7 @@ export function assertBuildOutputRule(prompt: string | undefined): string {
     /if it can be regenerated and is no longer needed/,
     /Leave what was there before you started and what another session in the same folder still needs/,
     /Keep installed and compiled dependencies that will be needed again soon/,
-    /any output the user or the team is to receive/,
+    /keep any output the user or the team is to receive/,
     /Never delete while a build, test or server, yours or anyone else's, is using it/,
     /Never touch source files, files tracked by version control, uncommitted work, user data such as \.env, other working folders or caches shared between projects/,
     /Follow the project's own cleanup rules if it has any, but never beyond these limits/,
