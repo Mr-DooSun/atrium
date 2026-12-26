@@ -3,9 +3,9 @@ import { decodeGoalImages } from "./attachments";
 import { calculateTeamArchive } from "./archive";
 import { readCliSessions, readSession, rememberedCliSessions, verifySessions, withCliSessions } from "../cli-sessions";
 import { agentFamily } from "../../shared/agent-family";
-import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
-import { MAX_TEAM_ORIGIN_CONTEXT, type TeamRecord } from "../../shared/team/model";
+import type { PluginHandlerContext, PluginServerContext, PluginSubscriptionContext } from "@getpaseo/plugin/server";
+import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamDraft, teamChanges, teamSnapshots, type TeamGetResult, type TeamListResult, type TeamMutationResult, type TeamRpcErrorCode } from "../../shared/team/rpc";
+import { MAX_TEAM_ORIGIN_CONTEXT, type TeamCollection, type TeamRecord } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
 import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, auditArchive, repairArchive, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
@@ -14,7 +14,8 @@ import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessio
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { registerTeamAgentTools } from "./tools";
-import { planningEvent, withPlanningStripped } from "./planning";
+import { withPlanningStripped } from "./planning";
+import { planningSender, teamChangeSender } from "./feeds";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
 import { completedTurnContainsMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
@@ -507,34 +508,28 @@ export function registerTeam(pluginServer: PluginServerContext) {
       return await store.saveDraft(id, expectedRevision, composition, plannerQuestions);
     } catch (error) { return failure(error); }
   });
-  server.handle(teamSnapshots, ({ hostId }, context) => {
+  /** Tells `send` the host's teams now and after every write, until the subscription ends. */
+  async function follow(context: PluginSubscriptionContext<{ status: "error"; code: TeamRpcErrorCode }>, hostId: string | undefined,
+    send: (collection: TeamCollection) => void, check?: string) {
     const { signal, push } = context;
-    // Return synchronously: Paseo keeps the subscription open until its signal aborts.
-    void (async () => {
-      try {
-        const store = await teamStoreFor(context, hostId);
-        await store.subscribe(collection => {
-          if (!signal.aborted) void push({ status: "ready", collection }).catch(() => {});
-        }, signal);
-        // After subscribing, so every change the check makes is sent.
-        if (!signal.aborted) reconcileInBackground(context, hostId);
-      } catch (error) {
-        if (!signal.aborted) void push(failure(error)).catch(() => {});
-      }
-    })();
+    try {
+      const store = await teamStoreFor(context, hostId);
+      await store.subscribe(collection => { if (!signal.aborted) send(collection); }, signal);
+      // After subscribing, so every change the check makes is sent.
+      if (check !== undefined && !signal.aborted) reconcileInBackground(context, check);
+    } catch (error) {
+      if (!signal.aborted) void push(failure(error)).catch(() => {});
+    }
+  }
+  // These handlers return synchronously: Paseo keeps a subscription open until its signal aborts.
+  server.handle(teamSnapshots, ({ hostId }, context) => {
+    void follow(context, hostId, collection => { void context.push({ status: "ready", collection }).catch(() => {}); }, hostId);
+  });
+  server.handle(teamChanges, ({ hostId }, context) => {
+    void follow(context, hostId, teamChangeSender(context.push), hostId);
   });
   server.handle(teamPlanningSnapshots, ({ hostId }, context) => {
-    const { signal, push } = context;
-    void (async () => {
-      try {
-        const store = await teamStoreFor(context, hostId);
-        await store.subscribe(collection => {
-          if (!signal.aborted) void push(planningEvent(collection)).catch(() => {});
-        }, signal);
-      } catch (error) {
-        if (!signal.aborted) void push(failure(error)).catch(() => {});
-      }
-    })();
+    void follow(context, hostId, planningSender(context.push));
   });
   server.handle(answerTeamPlanner, ({ hostId, id, roundId, reply }, context) =>
     perform(hostId, context, operations => operations.answerPlanner(id, roundId, reply)));

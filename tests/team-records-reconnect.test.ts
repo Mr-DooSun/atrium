@@ -93,3 +93,32 @@ test("snapshots, overlapping refreshes and reconnects reject obsolete list and s
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(view.tree().status, "ready");
 });
+
+test("going to another host and back before it answers still ends the wait, with the same teams as before", () => {
+  const { mount, react } = createReact({ runEffects: true });
+  let receive!: (event: unknown) => void;
+  const list = () => new Promise(() => {});
+  const mod = loadClient<typeof import("../client/team/use-team-records")>("client/team/use-team-records.ts", [], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useRpc: () => list,
+        useSubscription: (_contract: unknown, _input: unknown, callback: typeof receive) => { receive = callback; return { status: "live" }; },
+      },
+      "../../shared/team/rpc": rpc, "./form": form, "./planning-feed": planningFeedStub,
+    },
+  });
+  const answer = (hostId: string) => ({ status: "ready", sequence: 1, collection: { version: 2, hostId, teams: [{ id: "one", hostId, revision: 1, updatedAt: "2026-12-26T00:00:00Z" }] } });
+  const view = mount<string>(mod.useTeamRecords, "a");
+  receive(answer("a"));
+  const { records, status } = view.tree();
+  assert.deepEqual([status, records.length], ["ready", 1]);
+  view.update("b");
+  view.update("a");
+  assert.equal(view.tree().status, "loading");
+  receive(answer("a"));
+  assert.equal(view.tree().status, "ready");
+  assert.equal(view.tree().records, records, "the same teams are not a reason to draw them again");
+  const renders = view.renders();
+  receive(answer("a"));
+  assert.equal(view.renders(), renders);
+});

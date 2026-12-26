@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useSubscription, useTranslation } from "@getpaseo/plugin/client";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { TeamRecord, TeamRole } from "../../shared/team/model";
-import { teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
+import type { TeamListResult } from "../../shared/team/rpc";
+import { useTeamFeed } from "./team-feed";
 import { usePlanningFeed, withPlanning } from "./planning-feed";
 import { teamMemberFailures, teamDisplayState, waitingRoles, type TeamAgentView, type TeamDisplayState } from "../../shared/team/view";
+import { useKeptState } from "../kept-state";
 import { ROW, TITLE_LINE, type Palette } from "../look";
 import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
@@ -21,7 +23,7 @@ export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange
 
 function Stream({ hostId, onChange, retry }: { hostId: string; onChange(teams: readonly TeamRecord[]): void; retry(): void }) {
   const [failed, setFailed] = useState(false);
-  const [teams, setTeams] = useState<readonly TeamRecord[] | null>(null);
+  const [teams, changeTeams] = useKeptState<readonly TeamRecord[] | null>(() => null);
   const planning = usePlanningFeed(hostId);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -29,14 +31,15 @@ function Stream({ hostId, onChange, retry }: { hostId: string; onChange(teams: r
     if (!alive.current) return;
     if (event.status === "ready" && event.collection.hostId === hostId) {
       setFailed(false);
-      setTeams(event.collection.teams);
+      const next = event.collection.teams;
+      changeTeams(() => next);
     } else {
       setFailed(true);
       // Keep the last valid roster until the retry returns an authoritative snapshot.
     }
-  }, [hostId]);
+  }, [hostId, changeTeams]);
   useEffect(() => { if (teams) onChange(withPlanning(teams, planning)); }, [teams, planning.status, planning.teams, onChange]);
-  const live = useSubscription(teamSnapshots, { hostId }, receive);
+  const live = useTeamFeed(hostId, 0, receive);
   const lost = failed || live.status === "error" || live.status === "closed";
   useEffect(() => {
     if (!lost) return;
