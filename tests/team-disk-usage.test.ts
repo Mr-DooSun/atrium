@@ -113,11 +113,15 @@ test("a folder inside a larger repository has no size, not that of another folde
 
 test("a low disk is not hidden by a smaller one that has room by its own limit", async () => {
   const sent: number[] = [];
+  let main = 9;
   const usage = createDiskUsage({ notify: async disk => { sent.push(disk.free / GB); return true; },
-    overrides: { space: async path => path === "/small" ? { free: 5 * GB, total: 16 * GB } : { free: 9 * GB, total: 228 * GB } } });
+    overrides: { space: async path => path === "/small" ? { free: 5 * GB, total: 16 * GB } : { free: main * GB, total: 228 * GB } } });
   await usage.check(["/small", "/main"]);
   assert.deepEqual(sent, [9]);
   assert.deepEqual((await usage.read([place("/small"), place("/main")])).disk, { free: 9 * GB, total: 228 * GB, low: true });
+  // Nor does the small one end the notice while the main disk has not recovered.
+  for (main of [21, 19, 26, 18]) await usage.check(["/small", "/main"]);
+  assert.deepEqual(sent, [9, 18]);
   usage.stop();
 });
 

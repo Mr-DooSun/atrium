@@ -107,11 +107,12 @@ export function createDiskUsage(options: {
     });
   }
 
-  /** Among the disks the folders are on: a low one first, then the one with the least room. */
+  /** Among the disks the folders are on, the one with the least room for its own limit: when it
+   * is not low, or has recovered, so have all the others. */
   async function disk(paths: readonly string[]): Promise<TeamDiskUsage["disk"]> {
     const read = await Promise.all((paths.length ? paths : [homedir()]).map(path => dep.space(path).catch(() => null)));
     return read.flatMap(item => item && item.total > 0 ? [{ ...item, low: item.free < lowFreeLimit(item.total) }] : [])
-      .sort((a, b) => Number(b.low) - Number(a.low) || a.free - b.free)[0] ?? null;
+      .sort((a, b) => a.free / lowFreeLimit(a.total) - b.free / lowFreeLimit(b.total))[0] ?? null;
   }
 
   return {
