@@ -52,6 +52,16 @@ test("member archive targets only one; foreign descendants and active turns bloc
   assert.equal(plan("team", a.id, [a], [agent(leader), agent(member, "shared", {status:"error"})]).blockedReason, null);
 });
 
+test("background work left on a session or one under it blocks ordinary archive, not closing its team", () => {
+  const child = (count: object) => agent("child", "other", {labels: {"paseo.parent-agent-id": "root"}, backgroundWork: count} as Partial<Agent>);
+  assert.equal(plan("agent", "root", [], [agent("root", "shared", {backgroundWork: {count: 1}})]).blockedReason, "busy");
+  assert.equal(plan("workspace", "shared", [], [agent("root", "shared", {backgroundWork: {count: 1}})]).blockedReason, "busy");
+  assert.equal(plan("agent", "root", [], [agent("root"), child({count: 1})]).blockedReason, "busy");
+  assert.equal(plan("agent", "root", [], [agent("root", "shared", {backgroundWork: {count: 0}}), child({count: 1, runningCount: 0})]).blockedReason, null);
+  const a = team("a"), [leader, member] = ids(a);
+  assert.equal(plan("team", a.id, [a], [agent(leader), agent(member, "shared", {backgroundWork: {count: 1}})]).blockedReason, null);
+});
+
 test("dedicated workspace closes team but preserves unrelated session and workspace; owned member workspace also closes", () => {
   const a = team("a", "local", "owned", true);
   a.worktrees.push({id:"member-tree", workspaceId:"member-tree-workspace", path:"/synthetic", branch:"branch", baseRef:"base", status:"created"});

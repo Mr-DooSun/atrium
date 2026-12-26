@@ -1,4 +1,5 @@
 import { agentFamily } from "../shared/agent-family";
+import { hasRunningBackgroundWork } from "../shared/background-work";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentRef, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
@@ -24,7 +25,7 @@ interface HarnessOptions {
   workspaces?: Array<{ id: string; hostId: string; ref: { key: string }; labels?: string[]; metadata?: Record<string, unknown> }>;
   rawWorkspace?: { id: string; metadata?: Record<string, unknown> } | null;
   remoteWorkspace?: (id: string) => unknown | Promise<unknown>;
-  rawAgents?: Array<{ id: string; workspaceId: string; status?: string; activeTurn?: unknown; pendingPermissions?: unknown[]; archivedAt?: string | null; labels?: Record<string, string>; metadata?: Record<string, unknown> }>;
+  rawAgents?: Array<{ id: string; workspaceId: string; status?: string; activeTurn?: unknown; pendingPermissions?: unknown[]; backgroundWork?: { count: number; runningCount?: number }; archivedAt?: string | null; labels?: Record<string, string>; metadata?: Record<string, unknown> }>;
   plan?: TeamArchivePlan;
   preview?: (input: { id: string }) => unknown | Promise<unknown>;
   execute?: (input: { id: string; plan: TeamArchivePlan }) => unknown | Promise<unknown>;
@@ -45,6 +46,7 @@ function harness(options: HarnessOptions = {}) {
   const remote = loadClient<{ checkRemoteArchive: typeof import("../client/team/remote-archive").checkRemoteArchive }>("client/team/remote-archive.ts", [], {
     modules: {
       "../../shared/agent-family": { agentFamily },
+      "../../shared/background-work": { hasRunningBackgroundWork },
       "../../shared/team/archive-rpc": { hasTeamOwnershipHint },
       "@getpaseo/plugin/client": { getPaseoClient: () => ({
         agents: { list: async () => ({ entries: (options.rawAgents ?? []).map(agent => ({ agent: { status: "idle", activeTurn: null, pendingPermissions: [], ...agent, ...(archived.has(agent.id) ? { archivedAt: "2026-12-01" } : {}) } })), pageInfo: { hasMore: false } }),
@@ -283,6 +285,20 @@ test("a busy remote team session is never archived", async () => {
   assert.equal(h.state.tree().error, "archiveBlockedBusy");
   assert.equal(h.state.tree().confirmHidden, true);
   assert.deepEqual(operations(h.calls), []);
+});
+
+test("a remote session with background work left, its own or a sub-session's, is never archived", async () => {
+  const child = { id: "child", workspaceId: other.id, labels: { "paseo.parent-agent-id": agent.id } };
+  const root = { id: agent.id, workspaceId: workspace.id };
+  for (const rawAgents of [[{ ...root, backgroundWork: { count: 1 } }], [root, { ...child, backgroundWork: { count: 1 } }]]) {
+    const h = harness({ ownHost: "other-host", rawAgents, remoteWorkspace: id => ({ id, status: "waiting" }) });
+    await h.begin(); await h.confirm();
+    assert.equal(h.state.tree().error, "archiveBlockedBusy");
+    assert.deepEqual(operations(h.calls), []);
+  }
+  const done = harness({ ownHost: "other-host", rawAgents: [{ ...root, backgroundWork: { count: 1, runningCount: 0 } }], remoteWorkspace: id => ({ id, status: "done" }) });
+  await done.begin();
+  assert.equal(done.state.tree().confirmHidden, false);
 });
 
 test("a whole team on another host is sent to that host's Atrium", async () => {
