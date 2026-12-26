@@ -93,7 +93,7 @@ function mountHeader(hosts: { serverId: string; label: string; status: string }[
       "./own-host": { useOwnHost: () => "mini" },
       "./collapsed-store": { useCollapsed: () => [new Set<string>(open ? [] : ["atrium:general"]), () => {}] },
       "./sidebar-directory": { useSidebarDirectory: () => ({ hasAgent: () => true, hasWorkspace: () => true }) },
-      "./marks": { URGENT: ["running"], isAgentBusy: () => false, mostUrgent: () => "done" },
+      "./marks": { URGENT: ["running"], isAgentTurnActive: () => false, mostUrgent: () => "done" },
       "./look": { ROW: { minHeight: 36, paddingVertical: 4, gap: 2 }, TITLE_LINE: 18 },
     },
   });

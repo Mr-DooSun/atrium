@@ -86,7 +86,7 @@ import {
 } from "../shared/project-order";
 import { keepSame } from "./keep-same";
 import { useKeptState } from "./kept-state";
-import { anyBusy, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
+import { anyActive, runningAmong, SessionFactsProvider, urgentAmong, urgentInProjects, useFactsStore, useSessionFacts, workspacesAmong } from "./session-facts";
 import { sidebarText } from "./sidebar-strings";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { teamText } from "./team/strings";
@@ -2617,8 +2617,8 @@ function useRunningAmong(keys: ReadonlySet<string>, ctx: Ctx) {
   return useSessionFacts((facts) => runningAmong(facts, keys, ctx.hasPendingPermission));
 }
 
-function useHasBusyDescendants(keys: ReadonlySet<string>) {
-  return useSessionFacts((facts) => anyBusy(facts, keys));
+function useHasActiveDescendants(keys: ReadonlySet<string>) {
+  return useSessionFacts((facts) => anyActive(facts, keys));
 }
 
 /**
@@ -2728,7 +2728,7 @@ function WorkspaceRow({
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
   const running = useRunningAmong(childAgents, ctx);
-  const hasBusyDescendants = useHasBusyDescendants(childAgents);
+  const hasActiveDescendants = useHasActiveDescendants(childAgents);
   const below = useUrgentBelow(foldNode, !open, ctx);
   // The workspace row represents one root session, not the most recently active unrelated root.
   const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
@@ -2804,12 +2804,12 @@ function WorkspaceRow({
   // Only finished work: nothing in this row or below it is running.
   // Another host's empty worktree is checked on that host when archived (useArchive): only a clean,
   // pushed checkout goes without its own Atrium.
-  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.busy && !hasBusyDescendants;
+  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.busy && !hasActiveDescendants;
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
     running: (!node.sharedWorkspace && isBusyBucket(workspaceBucket(ws.indicator))) || !!root?.busy,
-    hasActiveDescendants: hasBusyDescendants,
+    hasActiveDescendants,
     ownHost: ctx.atriumHost(rootAgent?.hostId) ? rootAgent?.hostId : ctx.teamHost,
     hostId: rootAgent?.hostId,
   });
@@ -2967,7 +2967,7 @@ function AgentRow({
   const active = ctx.view.active.agent?.key === node.key;
   const { t } = useTranslation(sidebarText);
   const childAgents = useDescendantAgentKeys(node);
-  const hasBusyDescendants = useHasBusyDescendants(childAgents);
+  const hasActiveDescendants = useHasActiveDescendants(childAgents);
   const below = useUrgentBelow(foldNode, !open, ctx);
   const runningBelow = useRunningAmong(useDescendantAgentKeys(foldNode), ctx);
   const emptied = useEmptiedWorkspaces(node, ctx);
@@ -3002,11 +3002,11 @@ function AgentRow({
     subagents: countSubagentsUnder(foldNode, ctx.subagents),
     branches: ctx.branchesBelow(node.key),
   });
-  const canArchive = !agent.busy && !hasBusyDescendants;
+  const canArchive = !agent.busy && !hasActiveDescendants;
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
     running: agent.busy,
-    hasActiveDescendants: hasBusyDescendants,
+    hasActiveDescendants,
     ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ctx.teamHost,
     hostId: reference.hostId,
   });

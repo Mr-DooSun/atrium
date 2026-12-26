@@ -66,7 +66,7 @@ function world(seed: number) {
 /** The questions as each row asked them before: a filter over every session or workspace. */
 const before = {
   running: (w: Any, keys: ReadonlySet<string>) => w.agents.filter((a: Any) => keys.has(a.ref.key) && agentBucket(a, w.pending(a.ref)) === "running").length,
-  busy: (w: Any, keys: ReadonlySet<string>) => w.agents.filter((a: Any) => keys.has(a.ref.key) && (isAgentTurnActive(a.status) || a.backgroundWork?.count > 0)).length > 0,
+  active: (w: Any, keys: ReadonlySet<string>) => w.agents.filter((a: Any) => keys.has(a.ref.key) && isAgentTurnActive(a.status)).length > 0,
   urgent: (w: Any, keys: ReadonlySet<string>) =>
     URGENT[URGENT.map(level => w.agents.filter((a: Any) => keys.has(a.ref.key) && !a.background && agentBucket(a, w.pending(a.ref)) === level).length).findIndex(n => n > 0)] ?? "done",
   projects: (w: Any, keys: ReadonlySet<string>) => URGENT[URGENT.map(level => w.workspaces.filter((s: Any) =>
@@ -82,7 +82,7 @@ const before = {
 const collect = (w: Any) => facts.sessionFacts(createCollectionQuery()(w.agents, { groupBy: facts.agentFactKey } as Any) as Any, createCollectionQuery()(w.workspaces, { groupBy: facts.workspaceFactKey } as Any) as Any);
 
 test("the shared facts give every row the answer its own search gave, over random trees on several hosts", () => {
-  const seen = { running: 0, busy: 0, owned: 0, clean: 0, worktrees: 0, foreign: 0, urgent: new Set<string>(), projects: new Set<string>() };
+  const seen = { running: 0, active: 0, owned: 0, clean: 0, worktrees: 0, foreign: 0, urgent: new Set<string>(), projects: new Set<string>() };
   for (let seed = 1; seed <= 400; seed++) {
     const w = world(seed);
     const known = collect(w);
@@ -92,7 +92,7 @@ test("the shared facts give every row the answer its own search gave, over rando
       const node = w.node(agent);
       const keys = descendantAgents(node);
       assert.equal(facts.runningAmong(known, keys, w.pending), before.running(w, keys), at);
-      assert.equal(facts.anyBusy(known, keys), before.busy(w, keys), at);
+      assert.equal(facts.anyActive(known, keys), before.active(w, keys), at);
       assert.equal(facts.urgentAmong(known, keys, w.pending), before.urgent(w, keys), at);
       const emptiedKeys = new Set(workspacesEmptiedBy(node, w.agentWorkspace));
       const emptied = facts.workspacesAmong(known, emptiedKeys);
@@ -107,7 +107,7 @@ test("the shared facts give every row the answer its own search gave, over rando
         }
         assert.deepEqual([...facts.agentsOnHost(known, target.ref.hostId, elsewhere)].map(a => a.ref.id).sort(), before.shown(w, target, elsewhere), at);
       }
-      seen.running += before.running(w, keys); seen.busy += Number(before.busy(w, keys)); seen.urgent.add(before.urgent(w, keys)); seen.worktrees += emptied.worktrees;
+      seen.running += before.running(w, keys); seen.active += Number(before.active(w, keys)); seen.urgent.add(before.urgent(w, keys)); seen.worktrees += emptied.worktrees;
       seen.foreign += [...elsewhere].filter(key => JSON.parse(key)[1] !== agent.hostId).length;
     }
     for (const keys of [new Set<string>(), ...projects.map(key => new Set([key])), new Set(projects.filter(() => w.r.chance(0.5)))]) {
@@ -121,7 +121,7 @@ test("the shared facts give every row the answer its own search gave, over rando
   // The comparison means something only if every answer came up.
   assert.deepEqual([...seen.urgent].sort(), [...URGENT, "done"].sort());
   assert.deepEqual([...seen.projects].sort(), [...URGENT, "done"].sort());
-  for (const count of [seen.running, seen.busy, seen.owned, seen.clean, seen.worktrees, seen.foreign]) assert.ok(count > 200, JSON.stringify(seen, (_, v) => v instanceof Set ? [...v] : v));
+  for (const count of [seen.running, seen.active, seen.owned, seen.clean, seen.worktrees, seen.foreign]) assert.ok(count > 200, JSON.stringify(seen, (_, v) => v instanceof Set ? [...v] : v));
 });
 
 test("a sign of life changes no fact; each thing a row shows does", () => {
@@ -152,17 +152,17 @@ test("background work alone, started and ended, moves the marks above it and not
   const read = (change: object, indicator: string) => facts.sessionFacts(agents([{ ...agent, ...change }] as Any, { groupBy: facts.agentFactKey } as Any) as Any, workspaces([{ ...workspace, indicator }] as Any, { groupBy: facts.workspaceFactKey } as Any) as Any);
   const store = facts.createFactsStore(read({}, "done"));
   const says = () => [facts.urgentAmong(store.read(), [agent.ref.key], () => false), facts.urgentInProjects(store.read(), new Set([workspace.project.key]), () => true),
-    facts.runningAmong(store.read(), [agent.ref.key], () => false), facts.anyBusy(store.read(), [agent.ref.key])];
+    facts.runningAmong(store.read(), [agent.ref.key], () => false), facts.anyActive(store.read(), [agent.ref.key])];
   assert.deepEqual(says(), ["done", "done", 0, false]);
   store.set(read({ backgroundWork: { count: 1 } }, "waiting"));
-  assert.deepEqual(says(), ["waiting", "waiting", 0, true], "left behind, not at a turn");
+  assert.deepEqual(says(), ["waiting", "waiting", 0, false], "left behind, not at work");
   store.set(read({ backgroundWork: { count: 0 } }, "done"));
   assert.deepEqual(says(), ["done", "done", 0, false]);
   // Its own state still comes first, and the background work shows again once that is over.
   store.set(read({ backgroundWork: { count: 1 }, status: "running" }, "running"));
   assert.deepEqual(says(), ["running", "running", 1, true]);
   store.set(read({ backgroundWork: { count: 1 } }, "waiting"));
-  assert.deepEqual(says(), ["waiting", "waiting", 0, true]);
+  assert.deepEqual(says(), ["waiting", "waiting", 0, false]);
 });
 
 test("the store tells its rows once per change and none after they leave", () => {

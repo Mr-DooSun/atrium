@@ -77,7 +77,7 @@ function row(name: "Pane" | "ChatRow" | "AgentRow", props: Any, setup: Any = {})
 const view = { active: {}, layout: {}, navigation: { openProject() {}, openAgent() {} } };
 const pane = () => row("Pane", { agent: ref, width: 400, gap: 8, p: {}, link: { size: 1, index: 0, parent: null }, otherHost: null, onClose() {}, onOpen() {} },
   { "./pane-state": stubModule({ paneGone: () => null, paneTitle: ({ title }: Any) => title }) });
-const chatRow = () => row("ChatRow", { reference: ref, busyBelow: () => false, subagents: null, folded: false, onToggle() {}, view, p: {} });
+const chatRow = () => row("ChatRow", { reference: ref, activeBelow: () => false, subagents: null, folded: false, onToggle() {}, view, p: {} });
 /** What a row reads of the sidebar; anything not named answers nothing. */
 const sidebar = (values: Any) => new Proxy(values, { get: (target, key) => key in target ? target[key] : Object.assign(() => undefined, { get: () => undefined, has: () => false }) });
 const context = (pending: boolean) => sidebar({ p: {}, view, agentRefs: new Map([[ref.key, ref]]), subagents: () => null, teams: { byAgent: () => undefined }, hasPendingPermission: () => pending, guard: (fn: Any) => fn });
@@ -86,7 +86,7 @@ const agentRow = () => {
   return row("AgentRow", { node, foldNode: node, mergedLeader: false, inRoleGroup: false, depth: 0, open: true, away: null, lane: null, ctx: context(false), fixed: false },
     { "./below-summary": stubModule({ belowSummary: () => null }), "./team/sidebar-logic": stubModule({ showTeamCheckout: () => false }),
       // What runs below the row: nothing, wherever the sidebar reads it from.
-      "./session-facts": stubModule({ useFactsStore: () => ({ read: () => null }), useSessionFacts: (ask: Any) => ask(null), anyBusy: () => false, runningAmong: () => 0, urgentAmong: () => "done", workspacesAmong: () => ({ refs: [], worktrees: 0 }) }) });
+      "./session-facts": stubModule({ useFactsStore: () => ({ read: () => null }), useSessionFacts: (ask: Any) => ask(null), anyActive: () => false, runningAmong: () => 0, urgentAmong: () => "done", workspacesAmong: () => ({ refs: [], worktrees: 0 }) }) });
 };
 
 for (const [name, make] of Object.entries({ "a pane": pane, "a chat row": chatRow, "a sidebar row": agentRow })) {

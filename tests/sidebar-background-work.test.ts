@@ -118,7 +118,7 @@ for (const [name, state] of Object.entries(LEFT)) {
     s.agents[0].backgroundWork = { count: 1 };
     assert.deepEqual(own(), [[true, true], ...Array(3).fill([false, false])], "its own work, which the row below it does not have");
     s.agents[0].backgroundWork = { count: 0 }; s.agents[1].backgroundWork = { count: 2 };
-    assert.deepEqual(own(), Array(4).fill([false, false]), "the work of a session below it");
+    assert.deepEqual(own(), [[false, false], ...Array(3).fill([true, true])], "of the sessions below a row, only a running turn counts");
     s.agents[1].backgroundWork = { count: 0 };
     assert.deepEqual(own(), Array(4).fill([true, true]), "offered again once the work ends");
   });
@@ -160,17 +160,20 @@ function general() {
 }
 
 for (const [name, state] of Object.entries(LEFT)) {
-  test(`General does not offer it either, for the chat's own work or that of a session it opened (${name})`, () => {
+  test(`General does not offer to archive or delete a chat with background work left (${name})`, () => {
     const g = general();
     Object.assign(g.chat, state); Object.assign(g.below, state);
     assert.deepEqual(g.menu(), [true, true]);
-    for (const session of [g.chat, g.below]) {
-      session.backgroundWork = { count: 1 };
-      assert.deepEqual(g.menu(), [false, false], session.id);
-      session.backgroundWork = { count: 0 }; session.status = "running";
-      assert.deepEqual(g.menu(), [false, false], session.id + " in a turn");
-      session.status = "idle";
-      assert.deepEqual(g.menu(), [true, true]);
-    }
+    g.chat.backgroundWork = { count: 1 };
+    assert.deepEqual(g.menu(), [false, false]);
+    g.chat.backgroundWork = { count: 0 }; g.chat.status = "running";
+    assert.deepEqual(g.menu(), [false, false], "in a turn");
+    g.chat.status = "idle";
+    assert.deepEqual(g.menu(), [true, true], "offered again once both end");
+    // A session it opened: its background work does not count, and its turn holds back only the deletion.
+    g.below.backgroundWork = { count: 1 };
+    assert.deepEqual(g.menu(), [true, true]);
+    g.below.status = "running";
+    assert.deepEqual(g.menu(), [true, false]);
   });
 }
