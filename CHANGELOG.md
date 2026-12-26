@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-26
+
 ### Added
 
 - Each new agent team gets its own temporary folder on the daemon host, and its planner, lead and members start with `TMPDIR`, `TMP` and `TEMP` (and on macOS `MAC_CHROMIUM_TMPDIR`, which Chrome reads instead) pointing at it. Temporary files, test homes and repository copies piled up in `/tmp` after teams ended. Atrium deletes the folder once the team is closed or cancelled and every session is archived.
@@ -835,7 +837,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.49.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.50.0...HEAD
+[0.50.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.50.0
 [0.49.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.49.0
 [0.48.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.48.0
 [0.47.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.47.0
