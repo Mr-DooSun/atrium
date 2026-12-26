@@ -265,7 +265,7 @@ test("ambiguous leader create keeps reservation and retries same ID without dupl
 test("the lead, a replacement lead and a member are sent the build output rule; only leads check other worktrees", async t => {
   const f = await fixture(t);
   let team = await f.start();
-  const checksOthers = /Once a member's work is merged, check, without changing anything there, that its worktree was cleaned.*Never wake or restart a closed member only to clean/;
+  const checksOthers = /Once a member's work is merged, check, without changing anything there, that no unneeded build output was left in its worktree.*Never wake or restart a closed member only to clean/;
   assert.match(assertBuildOutputRule(f.launched.at(-1)!.prompt), checksOthers);
   team = saved(await f.operations.requestMember(f.actor(team, "leader"), {
     requestId: "build", roleId: role.id, task: "Build it", placement: { kind: "team" },
