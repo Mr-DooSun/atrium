@@ -78,6 +78,22 @@ export const teamSnapshots = defineSubscription({
   event: TeamListResultSchema,
 });
 
+/** The same feed for a client that follows it: every team once, then only what changed. A host can hold
+ * megabytes of teams, and the app keeps up to 128 received events of a subscription in memory, so
+ * the whole list must not travel with every change. `sequence` grows by one per event; a client that
+ * misses one asks again. An Atrium without this subscription still has `teamSnapshots`, which stays
+ * as it is for older clients. */
+export const teamChanges = defineSubscription({
+  name: "team.changes",
+  input: teamSnapshots.input,
+  event: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("ready"), collection: TeamCollectionSchema, sequence: revision }),
+    z.object({ status: z.literal("changed"), hostId, sequence: revision, teams: z.array(TeamRecordSchema), removed: z.array(TeamIdSchema) }),
+    error,
+  ]),
+});
+export type TeamChangesEvent = z.infer<typeof teamChanges.event>;
+
 /** Explicit session context preview. No context is sent to an agent by this read-only call. */
 export const previewTeamOrigin = defineRpc({
   name: "team.origin.preview",

@@ -16,6 +16,7 @@ import {
   subagentsRunningUnder,
   soloActivityByParent,
   soloShown,
+  soloRunning,
   soloActivityGroups,
   subagentLookup,
   summaryForAgent,
@@ -210,7 +211,7 @@ test("tree lines through subagent lines: continuing ancestors, then the parent's
 
 function loadGeneral(options: { indicators: string[]; collapsed: boolean; running: boolean; work?: boolean }) {
   const { react, mount } = createReact();
-  const URGENT = ["needs_input", "failed", "running", "attention"];
+  const URGENT = ["needs_input", "failed", "running", "waiting", "attention"];
   const chats = [{ hostId: "h", id: "c1", key: "h:c1" }];
   const workspaces = options.indicators.map((indicator, i) => ({
     key: `w${i}`, projectRootPath: "/chat", background: false, archivingAt: null, indicator,
@@ -237,11 +238,12 @@ function loadGeneral(options: { indicators: string[]; collapsed: boolean; runnin
       "./marks": stubModule({
         URGENT,
         mostUrgent: (...buckets: unknown[]) => URGENT.find((level) => buckets.includes(level)) ?? "done",
-        workspaceBucket: (indicator: string) => indicator === "waiting" ? "running" : indicator,
+        workspaceBucket: (indicator: string) => indicator,
       }),
       "./subagent-rows-logic": stubModule({
         hasRunningSubagents: (s: { runningTotal: number } | null) => !!s && s.runningTotal > 0,
         hasSubagentRows: () => false,
+        soloRunning,
       }),
     },
   });
@@ -257,7 +259,7 @@ test("a folded General header shows its chats' most urgent state, subagents incl
   assert.deepEqual(loadGeneral({ indicators: ["running", "failed"], collapsed: true, running: false }), ["failed"]);
   assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: true }), ["running"], "an idle chat whose subagents run");
   assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: false }), [], "nothing urgent: no mark");
-  assert.deepEqual(loadGeneral({ indicators: ["done"], collapsed: true, running: false, work: true }), ["running"]);
+  assert.deepEqual(loadGeneral({ indicators: ["waiting"], collapsed: true, running: false, work: true }), ["waiting"], "background work alone is not running");
   assert.deepEqual(loadGeneral({ indicators: ["failed"], collapsed: true, running: false, work: true }), ["failed"]);
   // Open, the header has no mark of its own (each chat row shows its state).
   assert.deepEqual(
@@ -268,7 +270,7 @@ test("a folded General header shows its chats' most urgent state, subagents incl
 
 test("a folded General header follows General's own host filter, like its count (R3-S1)", () => {
   const { react, mount } = createReact({ runEffects: true });
-  const URGENT = ["needs_input", "failed", "running", "attention"];
+  const URGENT = ["needs_input", "failed", "running", "waiting", "attention"];
   const chats = [{ hostId: "a", id: "ca", key: "a:ca" }, { hostId: "b", id: "cb", key: "b:cb" }];
   const workspaces = [
     { key: "wa", ref: { hostId: "a" }, projectRootPath: "/chat", background: false, archivingAt: null, indicator: "failed" },
@@ -299,6 +301,7 @@ test("a folded General header follows General's own host filter, like its count 
       "./subagent-rows-logic": stubModule({
         hasRunningSubagents: (s: { runningTotal: number } | null) => !!s && s.runningTotal > 0,
         hasSubagentRows: () => false,
+        soloRunning,
       }),
     },
   });
@@ -374,7 +377,8 @@ test("solo activity separates direct children, provider calls and work owned by 
   ]);
   assert.deepEqual(activity.get(child.key), [{ kind: "soloBackground", count: 3 }]);
   const withoutTeam = soloActivityByParent([parent, child], groups, subagentLookup(summaries, "local", () => new Map()), ref => ref.key === parent.key);
-  assert.deepEqual([...withoutTeam.keys()], [child.key]);
+  assert.deepEqual(withoutTeam.get(parent.key), [{ kind: "soloBackground", count: 2 }], "a team session keeps only its background line");
+  assert.deepEqual([...withoutTeam.keys()], [parent.key, child.key]);
 });
 
 test("solo activity keeps remote Paseo data separate from local provider calls with the same id", () => {
@@ -404,9 +408,11 @@ test("idle solo parent tracks count changes on the same ref and loses its last n
   assert.deepEqual(soloActivityGroups({ background: true, parentAgent: parent, backgroundWork: { count: 1 } }, true), []);
 });
 
-test("a background-only activity line opens its parent without a provider call or team", () => {
+test("a background line opens the list of that work, not the chat", () => {
   let opened = 0;
+  const { react, mount } = createReact();
   const { SubagentRows } = loadClient("client/subagent-rows.tsx", [], {
+    react,
     modules: {
       "@getpaseo/plugin/client": {
         useAgent: () => "Parent",
@@ -419,12 +425,20 @@ test("a background-only activity line opens its parent without a provider call o
     },
   });
   const props = { parent: soloRef("local", "p"), summary: null, onOpenParent: () => ++opened };
-  const lines = (solo: unknown[]) => findAll(SubagentRows({ ...props, solo }), el => typeName(el) === "SubagentLine");
-  const [row] = lines([{ kind: "soloBackground", count: 12 }]);
-  assert.equal(row.props.label, "Background tasks 12 · Open Parent");
-  row.props.onPress();
+  const rows = mount(SubagentRows, { ...props, solo: [{ kind: "soloChildren", count: 1 }, { kind: "soloBackground", count: 12 }] });
+  const lines = () => findAll(rows.tree(), el => typeName(el) === "SubagentLine");
+  const modals = () => findAll(rows.tree(), el => typeName(el) === "BackgroundTasksModal");
+  const [children, background] = lines();
+  assert.equal(children.props.label, "Child sessions 1 · Open Parent");
+  assert.equal(background.props.label, "Background tasks 12 · Show and stop");
+  assert.equal(modals().length, 0, "nothing is read until it is opened");
+  background.props.onPress();
+  assert.equal(opened, 0);
+  assert.equal(modals()[0].props.agent.id, "p");
+  children.props.onPress();
   assert.equal(opened, 1);
-  assert.equal(lines([]).length, 0);
+  rows.update({ ...props, solo: [] });
+  assert.equal(lines().length, 0);
 });
 
 test("the directory reads existing summaries only for their source host and drops lost or disabled feeds", () => {
