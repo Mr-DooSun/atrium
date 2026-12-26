@@ -276,3 +276,98 @@ test("the directory asks each candidate's list once and counts only shells and m
   assert.deepEqual(unsubscribed, ["own/solo"]);
   assert.deepEqual(h.tree().props.counts, {});
 });
+
+/** Every background list the directory opens, with its callbacks, and the client each host has now. */
+function countLists() {
+  type List = { id: string; client: number; receive(items: PaseoBackgroundItem[]): void; fail(): void; open: boolean };
+  const opened: List[] = [];
+  const clients = new Map<string, object | null>();
+  const connect = (host: string, client: number | null) => clients.set(host, client === null ? null : {
+    agents: { ref: (agent: string) => ({ backgroundWork: { subscribe: (receive: List["receive"], { onError }: { onError(): void }) => {
+      const list = { id: `${host}/${agent}`, client, receive, fail: onError, open: true };
+      opened.push(list);
+      return () => { assert.ok(list.open, "a list is released once"); list.open = false; };
+    } } }) },
+  });
+  connect("own", 1);
+  const { react, mount } = createReact({ runEffects: true });
+  const { useShownBackgroundCounts } = loadClient("client/team/background-work.tsx", [], { react, modules: {
+    ...baseModules, "@getpaseo/plugin/client": { useTranslation: () => ({ t }), getPaseoClient: (host: string) => {
+      const client = clients.get(host);
+      if (!client) throw new Error("Paseo host is disconnected");
+      return client;
+    } },
+  } });
+  const Probe = ({ ids }: { ids: string[] }) => ({ type: "Probe", props: {
+    counts: Object.fromEntries(useShownBackgroundCounts(ids.map(id => ({ hostId: id.split("/")[0], id: id.split("/")[1] })))) } });
+  const h = mount(Probe, { ids: [] as string[] });
+  return {
+    opened, connect, show: (...ids: string[]) => { h.update({ ids }); }, unmount: h.unmount,
+    open: () => opened.filter(list => list.open).map(list => list.id).sort(),
+    last: (id: string) => opened.filter(list => list.id === id).at(-1)!,
+    counts: () => Object.fromEntries(Object.entries(h.tree().props.counts).map(([key, count]) => [JSON.parse(key).join("/"), count])),
+  };
+}
+
+test("a session that comes or goes opens or closes only its own background list", () => {
+  const f = countLists();
+  const team = Array.from({ length: 20 }, (_, i) => `own/s${i}`);
+  f.show(...team);
+  assert.equal(f.opened.length, 20);
+  for (const id of team) f.last(id).receive([item]);
+  for (let i = 0; i < 25; i++) {
+    f.show(...team, "own/guest");
+    assert.equal(f.counts()["own/s0"], 1);
+    f.show(...team);
+  }
+  assert.equal(f.opened.length, 45);
+  assert.deepEqual(f.open(), [...team].sort());
+  assert.deepEqual(f.counts(), Object.fromEntries(team.map(id => [id, 1])));
+  f.unmount();
+  assert.deepEqual(f.open(), []);
+});
+
+test("each background list answers for its own session, and not after it closed", () => {
+  const f = countLists();
+  f.show("own/a", "own/b");
+  f.last("own/a").receive([item]);
+  f.last("own/b").receive([item, { ...item, id: "two" }]);
+  assert.deepEqual(f.counts(), { "own/a": 1, "own/b": 2 });
+  const old = f.last("own/a");
+  f.show("own/b");
+  old.receive([item]);
+  assert.deepEqual(f.counts(), { "own/b": 2 });
+  f.show("own/a", "own/b");
+  f.last("own/a").receive([item]);
+  old.fail();
+  old.receive([]);
+  assert.deepEqual(f.counts(), { "own/a": 1, "own/b": 2 });
+});
+
+test("a failed background list opens again at the next change, unless it recovered by itself", () => {
+  const f = countLists();
+  f.show("own/a", "own/b");
+  for (const id of ["own/a", "own/b"]) { f.last(id).receive([item]); f.last(id).fail(); }
+  assert.deepEqual(f.counts(), {});
+  f.last("own/b").receive([item]);
+  assert.deepEqual(f.counts(), { "own/b": 1 });
+  f.show("own/a", "own/b", "own/c");
+  assert.deepEqual(f.opened.map(list => list.id), ["own/a", "own/b", "own/a", "own/c"]);
+  assert.deepEqual(f.open(), ["own/a", "own/b", "own/c"]);
+});
+
+test("a host's new client opens its lists again; other hosts and a disconnected host keep theirs", () => {
+  const f = countLists();
+  f.connect("far", 1);
+  f.show("own/a", "far/b");
+  for (const id of ["own/a", "far/b"]) f.last(id).receive([item]);
+  f.connect("far", null);
+  f.show("own/a", "far/b", "far/c");
+  assert.deepEqual(f.counts(), { "own/a": 1, "far/b": 1 });
+  assert.deepEqual(f.open(), ["far/b", "own/a"]);
+  f.connect("far", 2);
+  f.show("own/a", "far/b", "far/c", "own/d");
+  assert.deepEqual(f.open(), ["far/b", "far/c", "own/a", "own/d"]);
+  assert.deepEqual(["far/b", "far/c", "own/a"].map(id => f.last(id).client), [2, 2, 1]);
+  assert.equal(f.opened.filter(list => list.id === "own/a").length, 1);
+});
