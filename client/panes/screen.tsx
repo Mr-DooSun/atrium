@@ -17,6 +17,7 @@ import { panesText } from "../chat-strings";
 import { palette, type Palette } from "../look";
 import { useSidebarDirectory } from "../sidebar-directory";
 import { RADIUS, SPACE, TYPE } from "../tokens";
+import { useHoldScreen, useScreenState } from "../screen-stack";
 import { onOpenInPanes, registerDropZone, useSessionDrag, type Rect, type SessionDragPayload } from "./drop-bus";
 import {
   addFamilyMembers,
@@ -91,7 +92,7 @@ export function PanesScreen(props: PluginScreenProps) {
   const focusedKey = useFocusedKey();
   const focusedKeyRef = useRef(focusedKey);
   focusedKeyRef.current = focusedKey;
-  const [maximizedKey, setMaximizedKey] = useState<string | null>(null);
+  const [maximizedKey, setMaximizedKey] = useScreenState<string | null>("maximized", null);
   const history = useReturnHistory();
   const switchSplit = (layout: PaneLayout) => {
     const before = layoutSnapshot();
@@ -764,6 +765,7 @@ function Toolbar({ count, p, onCloseAll, position, compact, onPrevious, onNext, 
 }) {
   const { t } = useTranslation(panesText);
   const [confirming, setConfirming] = useState(false);
+  useHoldScreen(confirming);
   return (
     <View style={{ height: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, borderBottomWidth: 1, borderBottomColor: p.guide }}>
       {/* No "0 panes": the empty screen below already says so. */}

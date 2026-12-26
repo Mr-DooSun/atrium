@@ -8,6 +8,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { Palette } from "../theme";
 import { RADIUS, SPACE, TYPE } from "../tokens";
+import { useScreenState } from "../screen-stack";
 import { mapMotion, motionChanges, sessionTone, statusDots, MOTION_MS } from "./dashboard-logic";
 import {
   canvasFit, clampCamera, fitMap, groupMapItems, MAP_CANVAS, MAP_REGION, plainFit, regionLayout, mapFocusOrder, mapNodeSubagents, panCamera, revealInCamera, zoomCamera,
@@ -111,9 +112,9 @@ export function NodeGraph<T extends NodeGraphItem>({ items, p, isSelected, onOpe
   const window = useWindowDimensions();
   const [width, setWidth] = useState(0);
   // Groups the user opened (or, on a canvas where all start open, closed).
-  const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
+  const [toggled, setToggled] = useScreenState<ReadonlySet<string>>("map:groups", () => new Set());
   // null: "Show all". Kept only while the map can be zoomed.
-  const [camera, setCamera] = useState<MapCamera | null>(null);
+  const [camera, setCamera] = useScreenState<MapCamera | null>("map:camera", null);
   const groupIds = canvas ? groupMapItems(items).flatMap(node => node.kind === "group" ? [node.id] : []) : [];
   const expanded = canvas ? new Set(groupIds.filter(id => !toggled.has(id))) : toggled;
   const nodes = groupMapItems(items, expanded);
