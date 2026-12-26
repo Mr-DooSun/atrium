@@ -9,6 +9,7 @@ import { pluginRoot } from "./plugin-root.ts";
 import * as tokens from "../../client/tokens.ts";
 import * as keepSame from "../../client/keep-same.ts";
 import * as unsupportedSubscription from "../../client/team/unsupported-subscription.ts";
+import * as sessionGroups from "../../shared/session-groups.ts";
 import * as teamRpc from "../../shared/team/rpc.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -198,6 +199,8 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (/(^|\/)team-feed$/.test(id)) return loadClient("client/team/team-feed.ts", [], { ...options, modules: { "../../shared/team/rpc": teamRpc, ...options.modules } });
     // State a feed keeps while it says the same; a stub would never store anything.
     if (/(^|\/)kept-state$/.test(id)) return loadClient("client/kept-state.ts", [], { react: options.react, root: options.root });
+    // Text kept outside the screen; a stub would hold nothing. A bundle of its own per load.
+    if (/(^|\/)unsent$/.test(id)) return loadClient("client/team/unsent.ts", [], { globals: options.globals, root: options.root, modules: { "../../shared/session-groups": sessionGroups } });
     // The sidebar's own state: which teams are its host's, and what a drag shows.
     if (id === "./team/own-teams" || id === "./sidebar-drag") return loadClient(id.replace(".", "client") + ".ts", [], { react: options.react });
     return stubModule();

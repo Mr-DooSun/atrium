@@ -248,7 +248,7 @@ test("a new team's form can be filled in while the team list loads; its actions 
   assert.equal(saved.field("goal").disabled, true);
 });
 
-test("a delayed draft cannot start its planner after the route loses authority", async () => {
+test("a requested proposal goes on when the screen loses its host connection for a moment", async () => {
   const h = setup(null, true, { noWorkspaces: true });
   h.field("goal").onChange("Implement a search feature");
   h.el("TeamAiSelect", () => true)!.onChange(ai);
@@ -257,7 +257,9 @@ test("a delayed draft cannot start its planner after the route loses authority",
   h.action("startPlanner").onPress();
   h.component.update({ ...h.props, disabled: true });
   await flush();
-  assert.deepEqual(h.calls.map(call => call.name), ["team.create"]);
+  h.component.update({ ...h.props, disabled: false });
+  await flush();
+  assert.deepEqual(h.calls.map(call => call.name), ["team.create", "team.planner.start"]);
 });
 
 test("the planner has a separate start action; only a confirmed start action approves the team", async () => {
@@ -1423,10 +1425,12 @@ function createScreens() {
   let records: TeamRecord[] = [];
   const stored = new Map<string, string>();
   const sessionStorage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } };
+  const kept = new Map<string, string>();
+  const localStorage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
   const load = () => {
     const runtime = createReact({ runEffects: true });
     const mod = loadClient<ScreenModule & { TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
-      react: runtime.react, globals: { sessionStorage },
+      react: runtime.react, globals: { sessionStorage, localStorage },
       modules: {
         "@getpaseo/plugin/client": {
           useTranslation: () => ({ t: (key: string) => key }),
@@ -1467,7 +1471,7 @@ function createScreens() {
         },
       };
     },
-    /** The app or the plugin reloaded: only the browser's session storage is left. */
+    /** The app or the plugin reloaded: only the browser's storage is left. */
     reload() { bundle = load(); },
     records: () => records,
   };

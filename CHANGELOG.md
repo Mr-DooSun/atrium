@@ -10,6 +10,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Text you typed into **Create team** and did not send is still there when you leave and open it again for the same project and host: the goal, team name, planner AI and the question setting. It was lost as soon as you went back. It also survives a reload of the app. A line above the goal says the text came back, with **Clear and start over**. Attached images and your choice about the source conversation are kept until the app reloads. Once the draft is created, **Create team** opens empty as before.
+- **Generate team proposal** goes on when you leave the screen, or the connection drops for a moment, right after pressing it. Only the draft was made and its planner never started. If the draft or the planner fails after you left, the text or the draft shows the error when you open it, and you can try again.
 - Deleting a session or a project, and archiving a session, is refused while one of its sessions still has background work running, such as a shell command. The sidebar only hid the buttons on that session's own row, so a session above it could still be deleted or archived and the work ended with it. This also holds for a host without Atrium. Closing an agent team works as before.
 
 ## [0.50.0] - 2026-12-26
