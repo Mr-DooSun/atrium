@@ -12,12 +12,21 @@ export class TeamStoreError extends Error {
 }
 
 type WriteResult = Exclude<TeamMutationResult, { status: "error" }>;
+/** Snapshots after the first one are frozen and shared by every listener: read, never change. */
 type TeamListener = (collection: TeamCollection) => void;
 type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition; origin?: TeamOrigin; planning?: TeamPlanning };
 type CloneInput = { id: string; sourceId: string; expectedRevision: number; projectId: string; name?: string };
 
 const queues = new Map<string, Promise<unknown>>();
 const listeners = new Map<string, Set<TeamListener>>();
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const entry of Object.values(value)) deepFreeze(entry);
+  }
+  return value;
+}
 
 /** All instances for the same daemon path share their write queue. */
 function serialize<T>(file: string, fn: () => Promise<T>): Promise<T> {
@@ -118,9 +127,13 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
         if (error.code !== "ENOENT") throw new TeamStoreError("storage-unavailable");
       });
     }
-    for (const listener of listeners.get(file) ?? []) {
-      // A subscriber may fail or mutate its snapshot; neither can affect the committed write.
-      try { listener(structuredClone(data.data)); } catch { /* subscriber failure */ }
+    const subscribed = listeners.get(file);
+    if (!subscribed) return;
+    // One snapshot for all. Validation above built it anew, so nothing else holds its objects, and
+    // frozen, a subscriber that tries to change it only fails itself.
+    const snapshot = deepFreeze(data.data);
+    for (const listener of subscribed) {
+      try { listener(snapshot); } catch { /* A subscriber's failure cannot affect the committed write. */ }
     }
   }
 

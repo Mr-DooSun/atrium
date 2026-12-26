@@ -9,7 +9,7 @@ import { z } from "zod";
 import { registerTeam, teamStoreFor } from "../server/team/index.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { createTeamOperations, type TeamActor } from "../server/team/operations.ts";
-import { withoutPlanning } from "../server/team/planning.ts";
+import { recordsForClient } from "../server/team/client-records.ts";
 import { plannedAgentId, TeamSdkError, type createTeamSessionAdapter, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
 import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
 import { createTeamStore } from "../server/team/store.ts";
@@ -290,6 +290,7 @@ test("team_ask_user is offered only while a question may still be asked", async 
 
 // --- The RPC boundary -------------------------------------------------------------------------
 // Older clients parse records strictly: one `planning` field would cost them the host's whole list.
+// A session's `launchPrompt` is only for launch retries here, and close to half of what a record weighs.
 
 type Contract = { name: string; output?: z.ZodType; event?: z.ZodType };
 const contracts = [rpc, operationsRpc, archiveRpc, planningRpc].flatMap(module => Object.values(module))
@@ -305,7 +306,7 @@ function records(value: unknown): Record<string, unknown>[] {
   return ["composition" in value && "revision" in value ? [value as Record<string, unknown>] : [], ...Object.values(value).map(records)].flat();
 }
 
-test("no team RPC or subscription lets `planning` out with a record", async t => {
+test("no team RPC or subscription lets `planning` or a `launchPrompt` out with a record", async t => {
   const home = await mkdtemp(join(tmpdir(), "atrium-planning-rpc-"));
   const previous = process.env.PASEO_HOME;
   process.env.PASEO_HOME = home; clearOwnHostId();
@@ -326,7 +327,7 @@ test("no team RPC or subscription lets `planning` out with a record", async t =>
   const store = await teamStoreFor({ paseo } as never, hostId);
   await store.create({ id: "draft", projectId, workspaceId, composition });
   const plant = await store.mutate("draft", null, team => ({ ...team,
-    planner: { id: "planner", agentId: null, workspaceId, ai, status: "creating", createdAt: team.createdAt },
+    planner: { id: "planner", agentId: null, workspaceId, ai, status: "creating", createdAt: team.createdAt, launchTitle: "Planner", launchPrompt: "Design the team." },
     planning: { rounds: [{ id: "round", askedAt: team.createdAt, questions }] } }));
   assert.ok(plant.status === "saved");
   await store.mutate("draft", null, team => ({ ...team, planner: { ...team.planner!, agentId: plannerAgent, status: "idle" } }));
@@ -375,8 +376,12 @@ test("no team RPC or subscription lets `planning` out with a record", async t =>
     const found = records(output);
     assert.ok(found.length > 0, contract.name + " returned no record: " + JSON.stringify(output));
     for (const record of found) assert.ok(!("planning" in record), contract.name);
+    assert.ok(!JSON.stringify(output).includes("launchPrompt"), contract.name);
     (contract.output ?? contract.event)!.parse(output);
   }
+
+  // The file keeps the prompt: a failed launch is retried with exactly this text.
+  assert.equal((await store.get("draft"))!.planner!.launchPrompt, "Design the team.");
 
   // The questions themselves arrive in their own subscription.
   await store.create({ id: "other", projectId, workspaceId, composition, planning: { questions: "off" } });
@@ -389,9 +394,15 @@ test("no team RPC or subscription lets `planning` out with a record", async t =>
 
 test("the projection touches records only and copies nothing it does not change", () => {
   const record = { composition: {}, revision: 1, planning: { questions: "off" } };
-  assert.deepEqual(withoutPlanning({ list: [record], planning: "kept" }), { list: [{ composition: {}, revision: 1 }], planning: "kept" });
+  assert.deepEqual(recordsForClient({ list: [record], planning: "kept", launchPrompt: "kept" }), { list: [{ composition: {}, revision: 1 }], planning: "kept", launchPrompt: "kept" });
+  const session = { id: "lead", launchTitle: "Lead", launchPrompt: "Lead the team." };
+  const sent = { id: "lead", launchTitle: "Lead" };
+  const stored = { composition: {}, revision: 1, planner: null, leader: session, previousLeaders: [session], members: [session, sent] };
+  assert.deepEqual(recordsForClient(stored), { ...stored, leader: sent, previousLeaders: [sent], members: [sent, sent] });
+  assert.equal(stored.leader, session);
+  assert.equal(session.launchPrompt, "Lead the team.");
   const clean = { teams: [{ composition: {}, revision: 1 }] };
-  assert.equal(withoutPlanning(clean), clean);
+  assert.equal(recordsForClient(clean), clean);
   assert.equal(TeamRecordSchema.safeParse({}).success, false);
 });
 
