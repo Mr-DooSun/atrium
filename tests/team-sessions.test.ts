@@ -6,6 +6,7 @@ import {
   createTeamSessionAdapter, plannedAgentId, plannedTeamWorkspaceId, plannedTeamBranch, plannedTeamWorktreeSlug, plannedWorktreeWorkspaceId, plannedWorktreeSlug, teamSessionStatus, TeamSdkError,
   type TeamSessionCreate, type TeamWorktreeCreate,
 } from "../server/team/sessions";
+import { formatTeamLaunchPrompt, splitTeamLaunchPrompt } from "../shared/team/launch-prompt";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Agent = NonNullable<ReturnType<ReturnType<Paseo["agents"]["ref"]>["current"]>>;
@@ -42,7 +43,7 @@ const ok = (stdout = ""): ExecResult => ({
   code: 0, stdout, stderr: "", timedOut: false, spawnError: null, truncated: false,
 });
 
-function fake(actualHost = hostId) {
+function fake(actualHost = hostId, tempFolder?: () => Promise<string | null>) {
   const agents = new Map<string, Agent>();
   const workspaces = new Map<string, Workspace>([["workspace-A", workspace({})]]);
   const agentCreates: { workspaceId: string; options: AgentOptions }[] = [];
@@ -137,6 +138,7 @@ function fake(actualHost = hostId) {
     getOwnHostId: async () => actualHost,
     resolveCommand: async () => "/test/paseo",
     homeArgs: () => homeArgs,
+    ...(tempFolder ? { tempFolder } : {}),
     runCommand: async (command, args) => {
       commands.push({ command, args });
       if (command === "git" && args[2] === "rev-parse") {
@@ -687,4 +689,25 @@ test("an unselected execution mode is never launched (no provider-default fallba
   await assert.rejects(f.adapter.createSession({ ...leader, ai: { ...leader.ai, modeId: "atrium:choose-mode" } }),
     (error: unknown) => error instanceof TeamSdkError && error.code === "mode-required");
   assert.equal(f.agentCreates.length, 0);
+});
+
+test("a launch names the team's temporary folder only when the prompt is sent, and other messages never do", async () => {
+  let folder: string | null = "/home/user/.atrium/t/0123456789ab";
+  const f = fake(hostId, async () => { if (!folder) throw new Error("disk"); return folder; });
+  await f.adapter.createSession(leader);
+  assert.ok((f.agentCreates[0].options.prompt as string).startsWith(leader.prompt + "\n\n"));
+  assert.ok((f.agentCreates[0].options.prompt as string).includes(folder));
+  assert.equal(JSON.stringify(f.agentCreates[0].options.metadata).includes(folder), false);
+  // A launch prompt held back at creation arrives as a message.
+  await f.adapter.createSession({ ...member, prompt: undefined });
+  assert.equal(f.agentCreates[1].options.prompt, undefined);
+  const launch = formatTeamLaunchPrompt(["Common."], ["Assignment."]);
+  await f.adapter.send(member, launch, { messageId: "launch" });
+  await f.adapter.send(member, "Review the diff", { messageId: "later" });
+  const texts = (f.sends as { text: string }[]).map(item => item.text);
+  assert.ok(texts[0].includes(folder) && splitTeamLaunchPrompt(texts[0])?.assignment === "Assignment.");
+  assert.equal(texts[1], "Review the diff");
+  folder = null;
+  await f.adapter.createSession({ ...leader, teamId: "team-B" });
+  assert.equal(f.agentCreates[2].options.prompt, leader.prompt);
 });

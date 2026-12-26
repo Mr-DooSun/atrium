@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
+import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { goalImageFiles, type DecodedGoalImage } from "./attachments";
 import { canTransitionTeam, cloneTeamDraft, createTeamDraft } from "../../shared/team/lifecycle";
@@ -12,12 +13,35 @@ export class TeamStoreError extends Error {
 }
 
 type WriteResult = Exclude<TeamMutationResult, { status: "error" }>;
+/** Snapshots are frozen and shared, like everything the store reads (see `cached`). */
 type TeamListener = (collection: TeamCollection) => void;
 type DraftInput = { id: string; projectId: string; workspaceId: string | null; composition: TeamComposition; origin?: TeamOrigin; planning?: TeamPlanning };
 type CloneInput = { id: string; sourceId: string; expectedRevision: number; projectId: string; name?: string };
 
 const queues = new Map<string, Promise<unknown>>();
 const listeners = new Map<string, Set<TeamListener>>();
+
+/** Validated records by file, one per host this daemon keeps teams for. Every reader gets these same
+ * objects, frozen: spread or clone a record to change it. Another process (the release and the
+ * development Atrium share a home) may replace a file at any time, so an entry only counts while
+ * the file on disk still is the one it came from. */
+const cached = new Map<string, { identity: string; collection: TeamCollection }>();
+
+/** Every write renames a new file into place. ctime also catches edits in place and lost permissions. */
+const identityOf = (file: BigIntStats) => [file.ino, file.size, file.mtimeNs, file.ctimeNs].join(":");
+
+/** Freezes a collection this module just built, and drops `undefined` fields so that it equals what
+ * the file reads back as. */
+function settle<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined && !Array.isArray(value)) delete (value as Record<string, unknown>)[key];
+      else settle(entry);
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
 
 /** All instances for the same daemon path share their write queue. */
 function serialize<T>(file: string, fn: () => Promise<T>): Promise<T> {
@@ -70,22 +94,38 @@ export function teamStorePath(home: string, hostId: string): string {
 export function createTeamStore(path: string, hostId: string, now: () => string = () => new Date().toISOString()) {
   const file = resolve(path);
   const attachments = goalImageFiles(file);
-  const empty = TeamCollectionSchema.parse({ version: 2, hostId, teams: [] });
+  const empty = settle(TeamCollectionSchema.parse({ version: 2, hostId, teams: [] }));
 
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+  /** The saved records, shared and frozen. */
   async function list(): Promise<TeamCollection> {
-    let text: string;
-    try { text = await readFile(file, "utf8"); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return structuredClone(empty);
+    let text: string, before: BigIntStats;
+    try {
+      before = await stat(file, { bigint: true });
+      const hit = cached.get(file);
+      if (hit?.identity === identityOf(before)) {
+        if (hit.collection.hostId !== hostId) throw new TeamStoreError("storage-corrupt");
+        return hit.collection;
+      }
+      text = await readFile(file, "utf8");
+    } catch (error) {
+      if (error instanceof TeamStoreError) throw error;
+      if (missing(error)) { cached.delete(file); return empty; }
       throw new TeamStoreError("storage-unavailable");
     }
     // A bad schema, version, identity or JSON payload is corruption. Never reset or drop records.
     // (Record-level isolation is deferred: it must be designed together with cleanup ownership.)
+    let collection: TeamCollection;
     try {
-      const stored = TeamCollectionSchema.parse(migrateCollection(JSON.parse(text)));
-      if (stored.hostId !== hostId) throw new Error("foreign-host");
-      return stored;
+      collection = settle(TeamCollectionSchema.parse(migrateCollection(JSON.parse(text))));
+      if (collection.hostId !== hostId) throw new Error("foreign-host");
     } catch { throw new TeamStoreError("storage-corrupt"); }
+    // Reads do not wait for writes. Remember this one only if the file was not replaced meanwhile,
+    // or it would be remembered under the wrong identity or push out what a write just stored.
+    const after = await stat(file, { bigint: true }).catch(() => null);
+    if (after && identityOf(after) === identityOf(before)) cached.set(file, { identity: identityOf(after), collection });
+    return collection;
   }
 
   async function get(id: string): Promise<TeamRecord | null> {
@@ -97,10 +137,11 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
     const data = TeamCollectionSchema.safeParse({ ...collection, teams: collection.teams.map(team => ({ ...team, composition: withoutDefaultStaffing(team.composition) })) });
     if (!data.success || data.data.hostId !== hostId) throw new TeamStoreError("invalid-team");
     const temp = file + "." + randomUUID() + ".tmp";
+    let written: BigIntStats;
     try {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const handle = await open(temp, "wx", 0o600);
-      try { await handle.writeFile(JSON.stringify(data.data), "utf8"); await handle.sync(); }
+      try { await handle.writeFile(JSON.stringify(data.data), "utf8"); await handle.sync(); written = await handle.stat({ bigint: true }); }
       finally { await handle.close(); }
       if (beforeCommit) await beforeCommit();
       await rename(temp, file);
@@ -118,9 +159,17 @@ export function createTeamStore(path: string, hostId: string, now: () => string 
         if (error.code !== "ENOENT") throw new TeamStoreError("storage-unavailable");
       });
     }
+    // One snapshot for the cache and every listener. Validation above built it anew, so nothing else
+    // holds its objects, and frozen, a subscriber that tries to change it only fails itself.
+    const snapshot = settle(data.data);
+    // Another process may have replaced the file right after the rename: remember only our own. The
+    // rename itself changes ctime, so the identity comes from the file in place.
+    const placed = await stat(file, { bigint: true }).catch(() => null);
+    if (placed && placed.ino === written.ino && placed.size === written.size && placed.mtimeNs === written.mtimeNs) {
+      cached.set(file, { identity: identityOf(placed), collection: snapshot });
+    }
     for (const listener of listeners.get(file) ?? []) {
-      // A subscriber may fail or mutate its snapshot; neither can affect the committed write.
-      try { listener(structuredClone(data.data)); } catch { /* subscriber failure */ }
+      try { listener(snapshot); } catch { /* A subscriber's failure cannot affect the committed write. */ }
     }
   }
 

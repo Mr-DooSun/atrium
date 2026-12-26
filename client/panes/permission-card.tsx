@@ -8,6 +8,7 @@ import { Icon, Markdown, TextInput } from "@getpaseo/plugin/client/ui";
 import { panesText } from "../chat-strings";
 import type { Palette } from "../look";
 import { respondToPermission, type PermissionRequest, type PermissionResponse } from "../pending-permissions";
+import { useHoldScreen } from "../screen-stack";
 import { readableOn } from "./layout";
 import { MONO } from "./chat-rows";
 import { demoteHeadings } from "./timeline";
@@ -42,6 +43,7 @@ export function PermissionCard({
   const request = requests[0];
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
+  useHoldScreen(sending || failed);
   if (!request) return null;
   const send = (response: PermissionResponse) => {
     if (sending) return;
@@ -158,6 +160,7 @@ function QuestionForm({
   const [picks, setPicks] = useState<Picks>([]);
   const [typed, setTyped] = useState<Typed>([]);
   const ready = allAnswered(questions, picks, typed);
+  useHoldScreen(picks.length > 0 || typed.length > 0);
   const dismissLabel = useMemo(() => questions.find((q) => q.dismissLabel)?.dismissLabel ?? t("dismiss"), [questions, t]);
   return (
     <>

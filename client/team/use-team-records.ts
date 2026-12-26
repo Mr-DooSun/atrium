@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { listTeams, teamSnapshots, type TeamListResult } from "../../shared/team/rpc";
+import { useRpc } from "@getpaseo/plugin/client";
+import { listTeams, type TeamListResult } from "../../shared/team/rpc";
 import type { TeamRecord } from "../../shared/team/model";
+import { keepSame } from "../keep-same";
+import { useKeptState } from "../kept-state";
 import { mergeTeamRecords } from "./form";
+import { useTeamFeed } from "./team-feed";
 import { usePlanningFeed, withPlanning } from "./planning-feed";
 
 const NO_RECORDS: readonly TeamRecord[] = [];
@@ -21,22 +24,25 @@ export function useTeamRecords(hostId: string) {
   }
   const generation = route.current;
   const mounted = useRef(true);
-  const [state, setState] = useState<RecordState & { generation: typeof generation }>({ hostId, generation, status: "loading", records: [] });
+  const [state, changeState] = useKeptState<RecordState & { generation: typeof generation }>(() => ({ hostId, generation, status: "loading", records: [] }));
   const current = useCallback(() => mounted.current && route.current === generation, [generation]);
   const accept = useCallback((result: TeamListResult | null) => {
     if (!current()) return;
     if (result?.status !== "ready" || result.collection.hostId !== hostId || result.collection.teams.some(team => team.hostId !== hostId)) {
-      setState(previous => ({ hostId, generation, status: "error", records: previous.hostId === hostId ? previous.records : [] }));
+      changeState(previous => ({ hostId, generation, status: "error", records: previous.hostId === hostId ? previous.records : [] }));
       return;
     }
     // Collections are complete snapshots, not deltas. Missing IDs are deleted records.
     // A deleted local ID also stays absent if an in-flight older snapshot arrives.
     const incoming = result.collection.teams.filter(team => !generation.removed.has(team.id));
     const incomingIds = new Set(incoming.map(team => team.id));
-    setState(previous => ({ hostId, generation, status: "ready", records: mergeTeamRecords(
-      previous.records.filter(team => incomingIds.has(team.id)), incoming, hostId,
-    ) }));
-  }, [hostId, generation, current]);
+    changeState(previous => {
+      const records = keepSame(previous.records, mergeTeamRecords(previous.records.filter(team => incomingIds.has(team.id)), incoming, hostId));
+      // A generation is told apart by its object: a new one that says the same still ends its own wait.
+      return records === previous.records && previous.status === "ready" && previous.generation === generation
+        ? previous : { hostId, generation, status: "ready", records };
+    });
+  }, [hostId, generation, current, changeState]);
   const receive = useCallback((result: TeamListResult) => {
     generation.sequence++;
     accept(result);
@@ -49,7 +55,7 @@ export function useTeamRecords(hostId: string) {
     try { result = await list({ hostId }); } catch { result = null; }
     if (request === generation.sequence) accept(result);
   }, [accept, hostId, list, generation, current]);
-  const stream = useSubscription(teamSnapshots, { hostId, reconnect: attempt }, receive);
+  const stream = useTeamFeed(hostId, attempt, receive);
   const status = state.generation === generation ? state.status : "loading";
   const disconnected = stream.status === "closed" || stream.status === "error" || status === "error";
   // A terminal SDK subscription does not automatically reconnect. Retain the last known records
@@ -72,14 +78,14 @@ export function useTeamRecords(hostId: string) {
   const applyRecord = useCallback((team: TeamRecord) => {
     if (!current() || team.hostId !== hostId || generation.removed.has(team.id)) return;
     generation.sequence++;
-    setState(previous => ({ ...previous, records: mergeTeamRecords(previous.records, [team], hostId) }));
-  }, [hostId, generation, current]);
+    changeState(previous => ({ ...previous, records: mergeTeamRecords(previous.records, [team], hostId) }));
+  }, [hostId, generation, current, changeState]);
   const removeRecord = useCallback((id: string) => {
     if (!current()) return;
     generation.sequence++;
     generation.removed.add(id);
-    setState(previous => ({ ...previous, records: previous.records.filter(team => team.id !== id) }));
-  }, [generation, current]);
+    changeState(previous => ({ ...previous, records: previous.records.filter(team => team.id !== id) }));
+  }, [generation, current, changeState]);
   const planning = usePlanningFeed(hostId);
   const own = state.hostId === hostId ? state.records : NO_RECORDS;
   const records = useMemo(() => withPlanning(own, planning), [own, planning.status, planning.teams]);

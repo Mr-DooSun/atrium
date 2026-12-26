@@ -10,6 +10,7 @@ import { addPane } from "./layout";
 import { PanesScreen } from "./screen";
 import { setPanes, setFocusedKey, noteOpen, usePanes, watchOtherWindows } from "./store";
 import { avoidKeyboard } from "../keyboard";
+import { stackedScreen } from "../screen-stack";
 import { devLabel } from "../dev-label";
 import { useSidebarAutoSelect } from "../sidebar-auto-select";
 
@@ -45,7 +46,7 @@ export function registerPanes(client: PluginClientContext): () => void {
       setFocusedKey(ref.key);
       client.openScreen({ screenId: PANES_SCREEN });
     }),
-    client.addScreen({ id: PANES_SCREEN, title: panesText.message("title"), Component: avoidKeyboard(PanesScreen) }),
+    client.addScreen({ id: PANES_SCREEN, title: panesText.message("title"), Component: stackedScreen(avoidKeyboard(PanesScreen)) }),
     // Named like its row ("Panes"), so the Show menu and the sidebar agree.
     client.addSidebarHeaderItem({ id: "panes", title: panesText.message(devLabel ? "titleDev" : "title"), Component: PanesSidebarItem }),
     client.addCommandCenterItem({

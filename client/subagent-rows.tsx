@@ -1,13 +1,16 @@
 // Subagent lines under an agent row: in the project tree and under General chats. They are light
 // rows hanging off their parent, not sessions: no menu, drag, fold or chevron of their own, and no
 // session status ring. A subagent is one-off and takes no messages, so its line carries a
-// "Subagent" tag, and pressing any line opens the parent's own chat, where the subagent's call is.
+// "Subagent" tag, and pressing its line opens the parent's own chat, where the subagent's call is.
+// The background line opens the list of that work instead.
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { SubagentSummary } from "../shared/subagents/rpc";
+import { BackgroundTasksModal } from "./background-tasks";
 import { ROW, type Palette } from "./look";
+import { BackgroundMark } from "./marks";
 import { sidebarText } from "./sidebar-strings";
 import { type SoloNode, moreRunning, soloShown, subagentRowShown, subagentRowText } from "./subagent-rows-logic";
 
@@ -43,7 +46,7 @@ export function SubagentRows({
   p: Palette;
   /** Wraps a press handler (the tree drops the click that ends a drag). */
   guard?: (fn: () => void) => () => void;
-  /** Open the parent in its regular chat. Every line does this: a subagent has no chat of its own. */
+  /** Open the parent in its regular chat: a subagent has no chat of its own. */
   onOpenParent: () => void;
 }) {
   const { t } = useTranslation(sidebarText);
@@ -52,13 +55,21 @@ export function SubagentRows({
   const action = t("subagentOpenParent", { name });
   const more = summary ? moreRunning(summary) : 0;
   const solo = soloShown(allSolo, childRowsBelow);
-  const activity = solo.map(node => t(node.kind, { n: node.count })).join(" · ");
+  const text = (nodes: readonly SoloNode[]) => nodes.map(node => t(node.kind, { n: node.count })).join(" · ");
+  const activity = text(solo.filter(node => node.kind !== "soloBackground"));
+  const background = text(solo.filter(node => node.kind === "soloBackground"));
+  const [tasksOpen, setTasksOpen] = useState(false);
   const line = { placement, p };
   return (
     <View>
       {activity ? (
         <SubagentLine kind="activity" text={activity} label={`${activity} · ${action}`} onPress={open()} {...line} />
       ) : null}
+      {background ? (
+        <SubagentLine kind="background" text={background} label={`${background} · ${t("backgroundOpen")}`}
+          onPress={guard(() => setTasksOpen(true))} {...line} />
+      ) : null}
+      {tasksOpen ? <BackgroundTasksModal agent={parent} name={name} p={p} onClose={() => setTasksOpen(false)} onOpenParent={onOpenParent} /> : null}
       {summary?.running.map((row) => {
         return (
           <SubagentLine
@@ -94,7 +105,7 @@ function SubagentLine({
   placement,
   p,
 }: {
-  kind: "running" | "more" | "activity";
+  kind: "running" | "more" | "activity" | "background";
   /** A running subagent's kind ("Subagent"), drawn as a small tag before the text. */
   tag?: string;
   text: string;
@@ -140,7 +151,7 @@ function SubagentLine({
       ) : null}
       {/* A bot, not a session's status ring: a subagent is no session. Running color while it runs. */}
       <View style={{ width: 16, height: SUBAGENT_ROW.line, alignItems: "center", justifyContent: "center" }}>
-        {kind === "more" ? null : <Icon name="Bot" size={13} color={kind === "running" ? p.running : p.muted} />}
+        {kind === "more" ? null : kind === "background" ? <BackgroundMark p={p} /> : <Icon name="Bot" size={13} color={kind === "running" ? p.running : p.muted} />}
       </View>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, opacity: hovered ? 0.85 : SUBAGENT_ROW.opacity }}>
         {tag ? (

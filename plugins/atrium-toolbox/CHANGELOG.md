@@ -9,6 +9,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Browsing the Codex plugin store from many folders no longer makes the plugin use more and more memory. It keeps the lists of the last four folders and drops them after five minutes; before, every folder's list stayed until a plugin was installed or removed.
+- Opening the Codex store twice at the same moment reads the list once, and a list read while a plugin was being installed no longer comes back afterwards with the old state.
 - With the keyboard open, a long field no longer jumps between its end and its first line, or back to its end while you edit the middle. The page scrolls to a field taller than the space left once each time you focus it.
 
 ## [0.1.3] - 2026-12-15
