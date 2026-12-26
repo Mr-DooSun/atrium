@@ -552,6 +552,12 @@ try {
       requireFact(await stat(path).catch(error => error.code === "ENOENT" ? null : Promise.reject(error)) === null, "Safe cleanup left worktree directory");
     }
     await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: beforeClean.revision }, "conflict");
+    // The record stays while the team's temporary folder is there, and that is cleaned up on its own after closure.
+    await waitFor("Temporary folder was not cleaned up", async () => {
+      const { folders } = await rpc("team.temp.list", {}, "ready");
+      const folder = folders.find(item => item.teamId === afterPrimary.id);
+      return !folder || folder.state === "deleted";
+    }, gone => gone, 180_000);
     await rpc("team.record.delete", { id: afterPrimary.id, expectedRevision: afterPrimary.revision }, "deleted");
     const remaining = (await rpc("team.list", {}, "ready")).collection.teams;
     requireFact(!remaining.some(record => record.id === dirtyClosed.id) &&

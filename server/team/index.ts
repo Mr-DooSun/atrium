@@ -24,7 +24,10 @@ import { createRemoteTeamWatcher } from "./remote-watch";
 import { remoteSessionChanged, remoteTeamGuide } from "./tools";
 import { archiveRecordedSessions, auditArchiveState } from "./archive-audit";
 import { cleanTeamTempFolder, listTeamTempFolders } from "../../shared/team/temp-rpc";
+import { readTeamDiskUsage } from "../../shared/team/disk-rpc";
+import { createDiskUsage, FREE_CHECK_INTERVAL_MS, teamPlaces } from "./disk-usage";
 import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { createTempCleaner, type TempCleaner } from "./temp-cleaner";
 import { createTempFolders, teamTempBase, teamTempEnv, type TempFolders } from "./temp-folder";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
@@ -457,6 +460,39 @@ export function registerTeam(pluginServer: PluginServerContext) {
       return folder ? { status: "started" as const, folder: { ...folder, state: "cleaning", noRemoteToken: null, interruptedToken: null } } : { status: "not-found" as const };
     } catch (error) { return failure(error); }
   });
+  const disk = createDiskUsage({ notify: ({ free }) => pluginServer.notifications.send({
+    title: "Low disk space", key: "atrium-low-disk",
+    body: `${(free / 1e9).toFixed(1)} GB free where your agent teams work. Open Agent Teams to see which working folders hold the most build output.`,
+  }) });
+  let diskTimer: ReturnType<typeof setInterval> | null = null;
+  /** Free space is watched once a session has run here: only then can a team fill the disk. */
+  async function watchDisk(context: Pick<PluginHandlerContext, "paseo">): Promise<void> {
+    if (diskTimer) return;
+    const check = async () => {
+      const hostId = await ownHostId(context.paseo);
+      if (!hostId) return;
+      const { teams } = await storeFor(hostId).list();
+      // A team without a worktree of its own still counts, by the disk that holds the user's home.
+      const places = await teamPlaces(teams, async () => ({ path: homedir(), branch: null }));
+      await disk.check(places.map(place => place.path));
+    };
+    diskTimer = setInterval(() => { void check().catch(() => {}); }, FREE_CHECK_INTERVAL_MS);
+    diskTimer.unref();
+    await check().catch(() => {});
+  }
+  const removeDiskHook = server.addHook("agent.turn.before", async (_event, context) => { void watchDisk(context); });
+  server.handle(readTeamDiskUsage, async ({ hostId }, context) => {
+    try {
+      const host = await resolveTeamHost(context, hostId);
+      if (host.remote) return { status: "remote" as const };
+      const { teams } = await storeFor(host.hostId).list();
+      const places = await teamPlaces(teams, async team => {
+        const workspace = await host.paseo.workspaces.ref(team.workspaceId!).refresh();
+        return workspace?.workspaceDirectory ? { path: workspace.workspaceDirectory, branch: workspace.gitRuntime?.currentBranch ?? null } : null;
+      });
+      return { status: "ready" as const, usage: await disk.read(places) };
+    } catch (error) { return failure(error); }
+  });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
     try {
       const collection = await (await teamStoreFor(context, hostId)).list();
@@ -581,6 +617,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
     await queue.add(agent.workspaceId, context as PluginHandlerContext);
   });
   return () => {
+    removeDiskHook(); disk.stop();
+    if (diskTimer) clearInterval(diskTimer);
     removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;
     remoteContexts.clear();
