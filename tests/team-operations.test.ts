@@ -13,6 +13,7 @@ import {
 import type { DecodedGoalImage } from "../server/team/attachments.ts";
 import { splitTeamLaunchPrompt } from "../shared/team/launch-prompt.ts";
 import { createTeamStore } from "../server/team/store.ts";
+import { assertBuildOutputRule } from "./helpers/build-output.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
 import { projectProviderCatalog, type CatalogProvider } from "../server/team/provider-catalog.ts";
 import { completedTurnContainsMessage } from "../server/team/turn-message.ts";
@@ -259,6 +260,25 @@ test("ambiguous leader create keeps reservation and retries same ID without dupl
   assert.equal(recovered.leader?.id, failed.leader?.id);
   assert.equal(f.agents.size, 1);
   assert.equal(f.launched[0].sessionId, f.launched[1].sessionId);
+});
+
+test("the lead, a replacement lead and a member are sent the build output rule; only leads check other worktrees", async t => {
+  const f = await fixture(t);
+  let team = await f.start();
+  const checksOthers = /Once a member's work is merged, check, without changing anything there, that its worktree was cleaned.*Never wake or restart a closed member only to clean/;
+  assert.match(assertBuildOutputRule(f.launched.at(-1)!.prompt), checksOthers);
+  team = saved(await f.operations.requestMember(f.actor(team, "leader"), {
+    requestId: "build", roleId: role.id, task: "Build it", placement: { kind: "team" },
+  }));
+  assert.equal(f.launched.at(-1)!.kind, "member");
+  assert.doesNotMatch(assertBuildOutputRule(f.launched.at(-1)!.prompt), checksOthers);
+  // A replacement starts without a prompt and gets it as its first message on resume.
+  team = saved(await f.operations.command(teamId, team.revision, "pause"));
+  team = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
+  assert.equal(f.launched.at(-1)!.prompt, undefined);
+  team = saved(await f.operations.command(teamId, team.revision, "resume"));
+  const first = f.dispatched.find(entry => entry.target.sessionId === team.leader!.id)!;
+  assert.match(assertBuildOutputRule(first.message), checksOthers);
 });
 
 test("failed leader initialization preserves planner and retries the same reserved leader", async t => {

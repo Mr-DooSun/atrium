@@ -1,10 +1,17 @@
 import "./helpers/isolated-home.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { clearTeamHosts, remoteCleanupOverrides, resolveTeamHost } from "../server/team/team-host.ts";
 import { createTeamSessionAdapter, REMOTE_STOP_MESSAGE, plannedAgentId, TeamSdkError } from "../server/team/sessions.ts";
-import { TeamStoreError } from "../server/team/store.ts";
+import { createTeamStore, TeamStoreError } from "../server/team/store.ts";
+import { createTeamOperations } from "../server/team/operations.ts";
+import { remoteTeamGuide } from "../server/team/tools.ts";
+import { DEFAULT_TEAM_LIMITS } from "../shared/team/model.ts";
+import { assertBuildOutputRule } from "./helpers/build-output.ts";
 
 const A = "host-a", B = "host-b";
 const ai = { providerId: "claude", modelId: "m1", thinkingOptionId: null, modeId: null };
@@ -81,7 +88,8 @@ function remoteDaemon() {
         refresh: async () => known.get(id) ?? null,
         agents: { create: async (options: Record<string, unknown>) => {
           created.push(options);
-          const snapshot = { id: options.agentId, workspaceId: id, metadata: options.metadata, labels: options.labels, provider: "claude", model: "m1", status: "running" };
+          const snapshot = { id: options.agentId, workspaceId: id, metadata: options.metadata, provider: "claude", model: "m1", status: "running",
+            labels: { ...options.labels as object, ...(options.parent ? { "paseo.parent-agent-id": options.parent } : {}) }, archivedAt: null, activeTurn: null, pendingPermissions: [] };
           snapshots.set(String(options.agentId), snapshot);
           return { id: options.agentId, current: () => snapshot, refresh: async () => ({ agent: snapshot }) };
         } },
@@ -120,6 +128,30 @@ test("a remote team works in the project folder, gets the call guide, and makes 
 
   assert.equal(await code(adapter.createWorktree({ teamId: "team-1", projectId: "p", worktreeId: "w1", sourceWorkspaceId: workspaceId,
     branch: "b", baseRef: "main" } as never)), "workspace-unavailable");
+});
+
+test("the lead and a member on a host without Atrium are sent the build output rule", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "atrium-remote-rule-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const daemon = remoteDaemon();
+  const store = createTeamStore(join(folder, "teams.json"), B);
+  const role = { id: "dev", name: "Developer", instructions: "Build it.", ai, permissions: { canDelegate: false, canCreateWorktree: false } };
+  await store.create({ id: "team-1", projectId: "p", workspaceId: null, composition: {
+    name: "Team", goal: "Build the app.", plannerAi: ai, leaderAi: ai, leaderInstructions: "", limits: { ...DEFAULT_TEAM_LIMITS }, roles: [role] } });
+  const adapter = createTeamSessionAdapter(daemon.paseo as never, B, {
+    getOwnHostId: async () => B,
+    runCommand: async () => { throw new Error("no local Git for another host"); },
+    remote: { guide: kind => remoteTeamGuide(kind, async () => { throw new Error("not called"); }) },
+  });
+  const operations = createTeamOperations({ hostId: B, store, adapter, validateScope: async () => {}, readProviderCatalog: async () => [], inlineGoalImages: true });
+  const started = await operations.approve("team-1", 0);
+  assert.ok(started.status === "saved", JSON.stringify(started));
+  const lead = started.team.leader!;
+  const asked = await operations.requestMember({ teamId: "team-1", sessionId: lead.id, kind: "leader", agentId: lead.agentId! },
+    { requestId: "build", roleId: "dev", task: "Build it", placement: { kind: "team" } });
+  assert.ok(asked.status === "saved", JSON.stringify(asked));
+  assert.equal(daemon.created.length, 2);
+  for (const { prompt } of daemon.created) assertBuildOutputRule(prompt as string);
 });
 
 test("pausing a remote session interrupts its turn with a stop request instead of Paseo's CLI", async () => {

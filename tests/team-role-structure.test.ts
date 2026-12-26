@@ -10,6 +10,7 @@ import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { createTeamOperations, type TeamActor } from "../server/team/operations.ts";
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
 import { createTeamStore } from "../server/team/store.ts";
+import { assertBuildOutputRule } from "./helpers/build-output.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
 import { summarizeTaskLedger } from "../server/team/ledger.ts";
 import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
@@ -548,6 +549,7 @@ test("a delegating member of a single role may request a helper of its own role;
   assert.match(helperPrompt.common, /Report to: lead-dev-1 \(Lead developer\)/);
   assert.match(helperPrompt.common, /You are a helper for part of another member's task in your own role/);
   assert.match(helperPrompt.common, /You do not hold the role/);
+  assertBuildOutputRule(f.launched.find(entry => entry.sessionId === "helper-1")!.prompt);
   assert.doesNotMatch(helperPrompt.common, /Your role keeps one member/);
   // The holder keeps the role: follow-up work from the lead is still routed to it.
   assert.equal(liveSingleRoleMember(team, leadDev.id)?.id, "lead-dev-1");
