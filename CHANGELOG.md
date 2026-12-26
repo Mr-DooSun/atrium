@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a session or a project, and archiving a session, is refused while one of its sessions still has background work running, such as a shell command. The sidebar only hid the buttons on that session's own row, so a session above it could still be deleted or archived and the work ended with it. This also holds for a host without Atrium. Closing an agent team works as before.
+
 ## [0.50.0] - 2026-12-26
 
 ### Added
