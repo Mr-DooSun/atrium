@@ -4,6 +4,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { PANE_GROUPS_MAX, capturePaneGroup, dockPaneGroup, renamePaneGroup, removePaneGroup, restorePaneGroup } from "../../shared/panes/groups";
 import { migratePaneLayout, type PaneLayout } from "../../shared/panes/layout-rpc";
+import { useHoldScreen } from "../screen-stack";
 import { parsePanes } from "./layout";
 import { type TileSide } from "./tiles";
 import { panesText } from "../chat-strings";
@@ -20,6 +21,7 @@ export function GroupsMenu({ p, count, canReturn, canSolo, onSwitch, onSolo, onR
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [docking, setDocking] = useState<string | null>(null);
+  useHoldScreen(open);
   const close = () => { setOpen(false); setEditing(null); setDocking(null); setName(""); };
   const button = (label: string, icon: string, action: () => void, disabled = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action}

@@ -20,6 +20,7 @@ import {
 } from "./ai-selection";
 import { teamText } from "./strings";
 import { devLabel } from "../dev-label";
+import { useHoldScreen } from "../screen-stack";
 
 export interface TeamProviderCatalog {
   state: "loading" | "ready" | "unavailable";
@@ -91,6 +92,8 @@ export function TeamAiSelect({
   const [advancedShown, setAdvancedOpen] = useState(() => isModeUnselected(value));
   const modeUnselected = isModeUnselected(value);
   const advancedOpen = advancedShown || modeUnselected;
+  // One of many on a screen, so held rather than kept by name.
+  useHoldScreen(advancedShown && !modeUnselected);
   // The notice belongs to the exact selection it describes and disappears after any other edit.
   const [lastSwitch, setLastSwitch] = useState<ProviderSwitch & { byModel?: boolean } | null>(null);
   if (catalog.state !== "ready") {

@@ -7,6 +7,9 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { pluginRoot } from "./plugin-root.ts";
 import * as tokens from "../../client/tokens.ts";
+import * as keepSame from "../../client/keep-same.ts";
+import * as unsupportedSubscription from "../../client/team/unsupported-subscription.ts";
+import * as teamRpc from "../../shared/team/rpc.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -183,12 +186,31 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (id === "react") return options.react ?? createReact().react;
     if (id === "react/jsx-runtime") return jsxRuntime;
     if (id === "react-native") return reactNativeStub;
+    // Outside a stacked screen these are plain state (tests/screen-stack.test.ts tests the module).
+    if (/(^|\/)screen-stack$/.test(id)) return screenStackStub(options.react ?? createReact().react);
     // Plain size constants: stubbing them would turn every TYPE.x into a function.
     if (/(^|\/)tokens$/.test(id)) return tokens;
+    // A pure comparison every feed relies on; a stub would store nothing.
+    if (/(^|\/)keep-same$/.test(id)) return keepSame;
+    if (/(^|\/)unsupported-subscription$/.test(id)) return unsupportedSubscription;
+    // The list's own subscription, over the test's `useSubscription`.
+    if (/(^|\/)team-feed$/.test(id)) return loadClient("client/team/team-feed.ts", [], { ...options, modules: { "../../shared/team/rpc": teamRpc, ...options.modules } });
+    // State a feed keeps while it says the same; a stub would never store anything.
+    if (/(^|\/)kept-state$/.test(id)) return loadClient("client/kept-state.ts", [], { react: options.react, root: options.root });
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });
   return exports as T;
+}
+
+function screenStackStub(react: Any) {
+  return {
+    __esModule: true,
+    stackedScreen: <T>(component: T) => component,
+    useScreenState: <T>(_name: string, initial: T | (() => T)) => react.useState(initial),
+    useHoldScreen() {},
+    useScreenScroll: () => ({ onScroll() {}, onScrollBeginDrag() {}, onContentSizeChange() {} }),
+  };
 }
 
 /** Stands in for client/popup-menu: the popup's open state is real; PopupMenu is a plain element
