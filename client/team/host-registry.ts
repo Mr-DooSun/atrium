@@ -4,7 +4,6 @@ import { projectWorktrees } from "../../shared/project-rpc";
 import { sidebarSubagents } from "../../shared/subagents/rpc";
 import type { TeamRecord } from "../../shared/team/model";
 import { inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, auditArchive, repairArchive } from "../../shared/team/operations-rpc";
-import { teamSnapshots } from "../../shared/team/rpc";
 import { listTeamTempFolders, cleanTeamTempFolder } from "../../shared/team/temp-rpc";
 import { previewTeamArchive, executeTeamArchive } from "../../shared/team/archive-rpc";
 import { deleteAgent, deleteProject } from "../../shared/delete-rpc";
@@ -13,6 +12,7 @@ import { setProjectGroups } from "../../shared/project-groups";
 import { hideProject, unhideProject } from "../../shared/project-rpc";
 import type { SubagentEvent } from "../subagent-rows-logic";
 import { newTeamRequest } from "./open-bus";
+import { openTeamFeed } from "./team-feed";
 
 type Call<C extends { input: z.ZodType; output: z.ZodType }> =
   (params: z.input<C["input"]>) => Promise<z.output<C["output"]>>;
@@ -131,7 +131,7 @@ export function createHostRegistry(now: () => number = Date.now) {
 
   function attach(client: PluginClientContext, hostId: string, managedBy?: string) {
     let generation = 0;
-    let stream: PluginSubscriptionHandle | undefined;
+    let stream: ReturnType<typeof openTeamFeed> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let online = false;
     // A managed host counts as not installed until the managing Atrium has answered for it once.
@@ -140,7 +140,7 @@ export function createHostRegistry(now: () => number = Date.now) {
     function reset() {
       generation++;
       clearTimeout(retry);
-      void stream?.release().catch(() => {});
+      void stream?.release();
       stream = undefined;
     }
     /** After host-mismatch: another installation may have this host registered on its daemon. */
@@ -179,11 +179,11 @@ export function createHostRegistry(now: () => number = Date.now) {
       source.state = { status: managedBy !== undefined && !answered
         ? previous === "unavailable" ? "unavailable" : "not-installed" : "loading", records: [] };
       notify();
-      // teamSnapshots starts with a complete, serialized snapshot. One stream replaces a
+      // The feed starts with a complete, serialized snapshot. One stream replaces a
       // racing list + subscribe pair. Reconnect and refresh invalidate old callbacks first.
       retry = setTimeout(fail, 30_000);
       try {
-        const handle = client.subscribe(teamSnapshots, { hostId }, result => {
+        const handle = openTeamFeed(client, hostId, result => {
           if (!active()) return;
           if (managedBy !== undefined && result.status === "error") {
             // Not a host of the managing daemon: still no Atrium for it. Registered but offline there.
@@ -196,10 +196,9 @@ export function createHostRegistry(now: () => number = Date.now) {
           answered = true;
           source.state = { status: "ready", records: result.collection.teams };
           notify();
-        }, { onClosed: fail });
-        void handle.ready.catch(fail);
+        }, fail);
         if (active()) stream = handle;
-        else void handle.release().catch(() => {});
+        else void handle.release();
       } catch { fail(); }
     }
     // A confirmation or creation dialog holding an old route must not unlock after reconnect.

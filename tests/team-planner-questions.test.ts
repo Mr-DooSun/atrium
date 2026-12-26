@@ -349,6 +349,7 @@ test("no team RPC or subscription lets `planning` out with a record", async t =>
     "team.clone": () => ({ hostId, id: "copy", sourceId: "draft", expectedRevision: 0, projectId }),
     "team.draft.save": () => ({ ...stale, composition }),
     "team.snapshots": () => ({ hostId }),
+    "team.changes": () => ({ hostId }),
     "team.planner.start": () => stale,
     "team.approve": () => stale,
     "team.composition.update": () => ({ ...stale, composition }),
