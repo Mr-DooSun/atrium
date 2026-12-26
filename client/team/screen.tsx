@@ -350,6 +350,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
           ? <View style={{ padding: inset }}><Note p={p}>{t("loadingTeams")}</Note></View>
           : <View style={{ display: showEditor ? "flex" : "none", flex: 1, minHeight: 0 }}><TeamEditor key={selected?.id ?? draftId} record={selected} draftId={draftId} scope={{ ...scope, originAgentId }}
             unsent={opened.current?.unsent ?? null} onStartOver={() => { opened.current = { draftId: newTeamId(), unsent: null }; redraw(count => count + 1); }}
+            onEmptied={() => { if (opened.current) opened.current = { ...opened.current, unsent: null }; }}
             rootPath={project?.rootPath ?? lastRootPath.current} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
             askFirstDefault={plannerPreferences.status !== "ready" || plannerPreferences.values.askFirst !== false} onAskFirst={setAskFirstToSave} planningStatus={records.planning}
             disabled={unavailable || cloneBusy || managementBusy} fillable={!hostAway && !cloneBusy && !managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
@@ -385,10 +386,12 @@ function openUnsent(key: string, reservedId: string, status: "loading" | "ready"
   return { draftId: reservedId, unsent: null };
 }
 
-function TeamEditor({ record, draftId, unsent = null, onStartOver, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
+function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
   record: PlannedTeamRecord | null; draftId: string; scope: Scope;
   /** Unsent text this new team's form starts with, and how to drop it for an empty form. */
   unsent?: UnsentTeam | null; onStartOver?(): void;
+  /** The user took everything back: this screen, taken down and shown again, starts empty too. */
+  onEmptied?(): void;
   rootPath?: string; workspaces: readonly WorkspaceOption[];
   defaults: LastAiSelections | null; p: Palette; navigation: PluginScreenProps["navigation"]; disabled: boolean; inset?: number;
   /** Whether a new team's form stays editable while `disabled` holds its actions back. */
@@ -514,7 +517,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, scope, rootPa
     if (record !== null || created.current || sameUnsent(keptContent.current, content)) return;
     keptContent.current = content;
     if (!isBlankUnsent(content)) unsentId.current = unsentTeams.keep(unsentId.current, unsentKey(scope), content);
-    else { unsentTeams.remove(unsentId.current); unsentId.current = null; }
+    else { unsentTeams.remove(unsentId.current); unsentId.current = null; onEmptied?.(); }
   });
 
   useEffect(() => { onDirty(dirty); return () => { onDirty(false); }; }, [dirty, onDirty]);

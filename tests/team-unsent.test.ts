@@ -41,6 +41,25 @@ function withStorage<T>(localStorage: Storage | undefined, run: () => T): T {
 const appWindow = (localStorage: Storage): typeof unsentModule =>
   loadClient("client/team/unsent.ts", [], { globals: { localStorage }, modules: { "../../shared/session-groups": { newGroupId: form.newTeamId } } });
 
+/** The real client/screen-stack.tsx on the given React, its content's place set as its provider would. */
+const screenStack = (react: unknown, place: unknown = null) => {
+  const mod = loadClient<any>("client/screen-stack.tsx", [], { react, modules: { "react-native": { Platform: { OS: "web" }, View: "View" } } });
+  mod.PlaceContext._currentValue = place;
+  return mod;
+};
+/** A stacked screen on `stack`: whether its content is up, and the place that content lives in. */
+function stackedFrame(stack: unknown) {
+  const { react, mount } = createReact({ runEffects: true });
+  const mod = screenStack({ ...react, useSyncExternalStore<T>(subscribe: (listener: () => void) => () => void, read: () => T): T {
+    const [, draw] = react.useState(0);
+    react.useEffect(() => subscribe(() => draw(n => n + 1)), []);
+    return read();
+  } });
+  const view = mount(mod.stackedScreen(() => null, stack), {});
+  const provider = () => findAll(view.tree(), el => el.type === mod.PlaceContext.Provider)[0];
+  return { live: () => !!provider(), place: provider()!.props.value, close: () => view.unmount() };
+}
+
 type Call = { name: string; input: any; answer(value: unknown): void; fail(): void }; // Transport payload inspected below.
 type Params = { hostId?: string; projectId?: string; workspaceId?: string | null; originAgentId?: string; request?: string; teamId?: string };
 
@@ -55,7 +74,7 @@ function createApp(localStorage = memoryStorage()) {
     if (contract.name === "team.origin.preview") { resolve({ status: "ready", context: "Conversation" }); return; }
     calls.push({ name: contract.name, input: plain(input), answer: resolve, fail: () => reject(Error("disconnected")) });
   });
-  const load = (expose: string) => {
+  const load = (expose: string, place?: unknown) => {
     const runtime = createReact({ runEffects: true });
     const mod = loadClient<Record<string, any>>("client/team/screen.tsx", [expose], {
       react: runtime.react, globals: {},
@@ -69,6 +88,7 @@ function createApp(localStorage = memoryStorage()) {
         "../../shared/team/model": { DEFAULT_TEAM_LIMITS, MAX_TEAM_ORIGIN_CONTEXT }, "../theme": { palette: () => ({}) },
         "./ai-selection": aiSelection, "./ai-select": { TeamAiSelect: "TeamAiSelect", useTeamProviderCatalog: () => ({ state: "ready", providers }) },
         "./form": form, "./status": status, "./management-logic": managementLogic, "./unsent": unsent,
+        ...(place ? { "../screen-stack": screenStack(runtime.react, place) } : {}),
         "./use-team-records": { useTeamRecords: () => ({ records, status: recordsStatus, stream: "live", planning: "ready",
           applyRecord: (team: TeamRecord) => { records = [...records.filter(item => item.id !== team.id), team]; } }) },
       },
@@ -81,12 +101,12 @@ function createApp(localStorage = memoryStorage()) {
     records: () => records,
     /** Only what is on the device is left. */
     reload() { unsent = appWindow(localStorage); },
-    open(params: Params = {}) {
+    open(params: Params = {}, place?: unknown) {
       const scope = { hostId: "host-1", projectId: "project-1", workspaceId: null, teamId: null, request: `press-${++presses}`, ...params };
-      const project = load("TeamProjectScreen");
+      const project = load("TeamProjectScreen", place);
       const outer = project.mount(project.mod.TeamProjectScreen, { scope, props: { params: {} }, p: {}, projectRef: {} });
       const editorProps = () => findAll(outer.tree(), el => typeName(el) === "TeamEditor")[0]?.props;
-      const editor = load("TeamEditor");
+      const editor = load("TeamEditor", place);
       const inner = editor.mount(editor.mod.TeamEditor as (props: any) => any, editorProps());
       const el = (name: string, match: (props: Record<string, any>) => boolean = () => true) => findAll(inner.tree(), item => typeName(item) === name && match(item.props))[0]?.props;
       const action = (label: string) => el("Action", props => props.label === label);
@@ -200,6 +220,33 @@ test("nothing is kept or announced when the user changed nothing, or took it all
   assert.equal(app.store().forDevice().length, 0);
   assert.ok(!app.open().notes().includes("unsentRestored"));
 });
+
+for (const [name, kept, takeBack] of [
+  ["text", content("Take me back"), (screen: ReturnType<ReturnType<typeof createApp>["open"]>) => screen.type("")],
+  ["planner AI", content("", { plannerAi: other }), (screen: ReturnType<ReturnType<typeof createApp>["open"]>) => screen.el("TeamAiSelect")!.onChange(ai)],
+] as const) {
+  test(`${name} taken back by hand stays away when its covered screen is shown again`, () => {
+    const app = createApp();
+    app.store().keep(null, unsentKey({ hostId: "host-1", projectId: "project-1", workspaceId: null }), kept);
+    const stack = screenStack(createReact().react).createScreenStack();
+    const frame = stackedFrame(stack);
+    const before = app.open({}, frame.place);
+    assert.ok(before.notes().includes("unsentRestored"));
+    const held = stackedFrame(stack);
+    assert.equal(frame.live(), true, "unsent work keeps a covered screen up");
+    held.close();
+    takeBack(before);
+    const cover = stackedFrame(stack);
+    assert.equal(frame.live(), false, "nothing is left to hold it");
+    before.close();
+    cover.close();
+    assert.equal(frame.live(), true);
+    const after = app.open({}, frame.place);
+    assert.equal(after.goal(), "");
+    assert.deepEqual(plain(after.el("TeamAiSelect")!.value), ai);
+    assert.ok(!after.notes().includes("unsentRestored"));
+  });
+}
 
 for (const way of ["sent", "cleared"] as const) {
   test(`an older screen with the same text does not bring it back once it was ${way}; a real edit there is kept`, async () => {
