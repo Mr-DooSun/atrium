@@ -69,7 +69,13 @@ export function createPlanningRegistry() {
     let removed = false;
     let stream: PluginSubscriptionHandle | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const set = (feed: PlanningFeed) => { source.feed = feed; notify(); };
+    const set = (feed: PlanningFeed, hostId = source.hostId) => {
+      const kept = keepSame(source.feed, feed);
+      if (kept === source.feed && hostId === source.hostId) return;
+      source.feed = kept;
+      source.hostId = hostId;
+      notify();
+    };
     function connect() {
       const attempt = ++generation;
       const active = () => !removed && attempt === generation;
@@ -86,8 +92,7 @@ export function createPlanningRegistry() {
         const handle = client.subscribe(teamPlanningSnapshots, {}, event => {
           if (!active()) return;
           if (event.status !== "ready") return fail();
-          source.hostId = event.hostId;
-          set({ status: "ready", teams: teamsOf(event) });
+          set({ status: "ready", teams: teamsOf(event) }, event.hostId);
         }, { onClosed: ({ error }) => fail(error) });
         void handle.ready.catch(fail);
         if (active()) stream = handle;

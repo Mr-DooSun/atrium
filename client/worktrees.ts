@@ -9,6 +9,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useAgents, useRpc, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { MAX_WORKTREE_CWDS, projectWorktrees, worktreeKey, type WorktreeInfo } from "../shared/project-rpc";
+import { keepSame } from "./keep-same";
 import { OWN_HOST_KEY, OWN_HOST_REFRESH_MS, useOwnHost } from "./own-host";
 import { remoteWorktreeEntries, type WorkspaceFacts } from "./remote-worktrees";
 
@@ -70,6 +71,8 @@ export function useWorktrees(options: { agents?: boolean; enabled?: boolean } = 
     refetchInterval: WORKTREE_REFRESH_MS,
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
+    // React Query keeps equal JSON by itself, but not a Map: without this every refresh redraws the sidebar.
+    structuralSharing: (previous, next) => keepSame(previous, next),
     retry: 1,
   });
   const remote = useRemoteWorktrees(enabled, withAgents, ownHost);

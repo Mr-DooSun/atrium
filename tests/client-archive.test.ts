@@ -4,6 +4,7 @@ import type { AgentRef, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client
 import type { ArchiveState, ArchiveTarget } from "../client/archive.tsx";
 import { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { createReact, loadClient } from "./helpers/client-sandbox.ts";
+import { sessionFactsModules } from "./helpers/session-facts.ts";
 
 const agent: AgentRef = { kind: "agent", key: "agent", id: "agent", hostId: "host" };
 const workspace: WorkspaceRef = { kind: "workspace", key: "workspace", id: "workspace", hostId: "host" };
@@ -22,10 +23,8 @@ async function archive(target: ArchiveTarget, failure?: "agent" | "workspace", w
     modules: {
       "../shared/team/archive-rpc": { previewTeamArchive, executeTeamArchive, hasTeamOwnershipHint },
       "./sidebar-directory": { refreshSidebarDirectory: (id: string) => refreshed.push(id) },
-      "./own-host": { useOwnHost: () => "host" },
+      ...sessionFactsModules(react, { ownHost: "host" }),
       "@getpaseo/plugin/client": {
-        useAgents: () => [],
-        useWorkspaces: () => [],
         useRpc: (contract: {name: string}) => async () => contract.name === "team.archive.preview" ? { status: "ready", plan: { kind: "ordinary", teamId: null, revision: null, sessionId: null, agentIds: calls.includes("archive agent") ? [] : ["agent"], blockedReason: null } } : { status: "ordinary" },
         useTranslation: () => ({ t: (key: string) => key }),
         usePaseo: () => ({

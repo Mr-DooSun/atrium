@@ -96,7 +96,8 @@ export function createReact({ runEffects = false } = {}) {
         effects.set(i, { deps, cleanup: typeof cleanup === "function" ? cleanup : undefined });
       });
     },
-    useLayoutEffect() { index++; },
+    // Layout effects run with the others here: nothing is painted in between.
+    useLayoutEffect(effect?: () => void | (() => void), deps?: readonly unknown[]) { react.useEffect(effect, deps); },
     useSyncExternalStore<T>(_subscribe: unknown, getSnapshot: () => T) { index++; return getSnapshot(); },
     // No provider tree here: a context reads its default, which a test may set on the context object.
     createContext: <T>(value?: T) => ({ Provider: "Provider", _currentValue: value }),
@@ -197,6 +198,8 @@ export function loadClient<T = Record<string, Any>>(file: string, expose: string
     if (/(^|\/)team-feed$/.test(id)) return loadClient("client/team/team-feed.ts", [], { ...options, modules: { "../../shared/team/rpc": teamRpc, ...options.modules } });
     // State a feed keeps while it says the same; a stub would never store anything.
     if (/(^|\/)kept-state$/.test(id)) return loadClient("client/kept-state.ts", [], { react: options.react, root: options.root });
+    // The sidebar's own state: which teams are its host's, and what a drag shows.
+    if (id === "./team/own-teams" || id === "./sidebar-drag") return loadClient(id.replace(".", "client") + ".ts", [], { react: options.react });
     return stubModule();
   };
   runInNewContext(js, { exports, require, console, Intl, URL, setTimeout, clearTimeout, Object, Error, ...options.globals });
