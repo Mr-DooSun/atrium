@@ -116,10 +116,8 @@ export const Pane = memo(function Pane({
   const info = useAgent(agent, (a) => ({
     title: a.title,
     provider: a.provider,
-    status: a.status,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
-    backgroundWork: a.backgroundWork,
+    // Not "backgroundWork": Paseo makes that object anew with every update of a session.
+    bucket: agentBucket(a, waitingPermission),
   }), shallowEqual);
   // Gone from the host's snapshot (archived, or its workspace or project removed), or the server
   // refused a message for that reason: the pane stays readable but takes no input.
@@ -222,7 +220,7 @@ export const Pane = memo(function Pane({
             {info ? <PlaceLine agent={agent} p={p} gone={gone !== null} /> : null}
             {link.parent ? <ParentLine parent={link.parent} p={p} /> : null}
           </Pressable>
-          {info && !gone ? <StatusMark bucket={agentBucket(info, waitingPermission)} p={p} /> : null}
+          {info && !gone ? <StatusMark bucket={info.bucket} p={p} /> : null}
           {showControls && first && onMoveFamily ? (
             <>
               <HeaderButton icon="ChevronLeft" label={t("moveLeft")} p={p} touch={touch} disabled={!link.canMoveLeft} onPress={() => onMoveFamily(agent, -1)} />
@@ -235,7 +233,7 @@ export const Pane = memo(function Pane({
         </View>
         {showHostRefused(hostRefused, gone) ? <HostRefusedBanner onOpen={() => onOpen(agent)} onDismiss={() => setHostRefused(false)} p={p} /> : null}
         {/* Waiting with nothing to answer here (the request hasn't arrived yet): point to Paseo. */}
-        {!card && info && !gone && agentBucket(info, waitingPermission) === "needs_input" ? (
+        {!card && info && !gone && info.bucket === "needs_input" ? (
           <PermissionBanner onOpen={() => onOpen(agent)} p={p} />
         ) : null}
         <PaneBody agent={agent} p={p} remoteHost={otherHost ?? null} gone={gone} onUnavailable={setRefused} onHostRefused={() => setHostRefused(true)} footer={card} waitingPermission={waitingPermission || requests.length > 0} />

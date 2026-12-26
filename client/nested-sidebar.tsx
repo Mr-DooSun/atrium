@@ -2966,10 +2966,10 @@ function AgentRow({
     label: a.title ?? a.provider,
     title: a.title,
     provider: a.provider,
-    status: a.status,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
-    backgroundWork: a.backgroundWork,
+    // Not "backgroundWork": Paseo makes that object anew with every update of a session.
+    bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
+    background: backgroundCount(a),
+    activeTurn: isAgentTurnActive(a.status),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -3018,10 +3018,10 @@ function AgentRow({
     subagents: countSubagentsUnder(foldNode, ctx.subagents),
     branches: ctx.branchesBelow(node.key),
   });
-  const canArchive = !isAgentTurnActive(agent.status) && !hasActiveDescendants;
+  const canArchive = !agent.activeTurn && !hasActiveDescendants;
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
-    running: isAgentTurnActive(agent.status),
+    running: agent.activeTurn,
     hasActiveDescendants,
     ownHost: ctx.atriumHost(reference.hostId) ? reference.hostId : ownHost,
     hostId: reference.hostId,
@@ -3105,7 +3105,7 @@ function AgentRow({
               <Text numberOfLines={1} style={titleStyle(ctx, hovered || active)}>
                 {title}
               </Text>
-              <SessionMarks bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} background={backgroundCount(agent)} p={p} />
+              <SessionMarks bucket={mostUrgent(agent.bucket, below)} background={agent.background} p={p} />
               {/* After the dot, so it lines up with the "···" of rows that have a meta line. */}
               {bare ? actions : null}
               <RowFoldToggle node={foldNode} open={open} ctx={ctx} />
