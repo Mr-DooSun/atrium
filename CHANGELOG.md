@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-26
+
 ### Fixed
 
 - Text you typed into **Create team** and did not send is still there when you leave and open it again for the same project and host: the goal, team name, planner AI and the question setting. It was lost as soon as you went back. It also survives a reload of the app. A line above the goal says the text came back, with **Clear and start over**. Attached images and your choice about the source conversation are kept until the app reloads. Once the draft is created, **Create team** opens empty as before.
@@ -843,7 +845,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.50.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.50.1...HEAD
+[0.50.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.50.1
 [0.50.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.50.0
 [0.49.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.49.0
 [0.48.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.48.0
