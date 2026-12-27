@@ -10,7 +10,7 @@ import { TaskAddInputSchema, TaskUpdateInputSchema } from "./ledger";
 import { plannedAgentId } from "./sessions";
 import { BRIEFING_DESCRIPTION, BRIEFING_TOOL, BriefingInputSchema, briefingNote, readBriefing, wholeBriefing } from "./briefing";
 import { rebriefAfterCompaction, type BriefPlace } from "./compaction";
-import { MAX_TURNS_BETWEEN_MESSAGES, tooManyCalls, turnsSinceMessage } from "./briefing-log";
+import { tooManyCalls, turnsLeft } from "./briefing-log";
 import { extractTeamCalls, formatTeamCallResults, runTeamCalls, shortTeamCallGuide, teamCallGuide } from "./remote-protocol";
 
 type OperationContext = { store: TeamStore; operations: ReturnType<typeof createTeamOperations> };
@@ -418,8 +418,8 @@ export async function remoteSessionChanged(agent: ObservedAgent, paseo: Paseo, r
     return wholeBriefing({ team, sessionId, paseo, tempFolder: null, remoteGuide: shortRemoteGuide(kind, resolveOperations) });
   } }));
   // The calls above ran in any case; what ends is the answering, and with it the next turn.
-  const turns = turnsSinceMessage(agent.id);
-  if (message && turns >= MAX_TURNS_BETWEEN_MESSAGES) return turns > MAX_TURNS_BETWEEN_MESSAGES ? null
+  const left = turnsLeft(agent.id);
+  if (message && left <= 0) return left < 0 ? null
     : message + "\nThis is the last automatic answer until the user or the team writes to you. Finish without team tools and end your turn.";
   return message;
 }

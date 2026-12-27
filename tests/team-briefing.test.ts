@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
 import { BRIEFING_TOOL, briefingNote, fitMessages, openCut, toPages } from "../server/team/briefing.ts";
-import { clearBriefingLog, MAX_BRIEFS_BETWEEN_MESSAGES, MAX_CALLS_BETWEEN_MESSAGES, MAX_IDLE_READINGS, MAX_TURNS_BETWEEN_MESSAGES } from "../server/team/briefing-log.ts";
+import { clearBriefingLog, MAX_BRIEFS_BETWEEN_MESSAGES, MAX_IDLE_BRIEFS, MAX_IDLE_CALLS, MAX_IDLE_READINGS, MAX_IDLE_TURNS, MAX_TURNS_BETWEEN_MESSAGES, noteTurn } from "../server/team/briefing-log.ts";
 import { REBRIEF_MESSAGE_PREFIX } from "../server/team/compaction.ts";
 import { keptAnswers } from "../server/team/launch-answers.ts";
 import { createTeamOperations, followUpPrompt } from "../server/team/operations.ts";
@@ -503,19 +503,50 @@ test("whatever a session writes, automatic messages end when every turn compacts
     const step = remote(f);
     const queue: Item[] = [fromUser("m1", "Go")];
     let turns = 0, briefs = 0, answers = 0;
-    while (queue.length && turns < 200) {
+    while (queue.length && turns < 1_000) {
       const { answer, brief } = await step([queue.shift()!, ...(busy ? [work] : []), compacted], reply(turns++));
+      // A session at work goes on much longer; most of those turns are counted without being played.
+      if (busy && turns === 10) for (; turns < MAX_TURNS_BETWEEN_MESSAGES - 20; turns++) noteTurn(f.agentId("dev"), `skipped-${turns}`, false, true);
       if (answer) { answers++; queue.push(fromUser(CALL_RESULTS_PREFIX + turns, answer)); }
       if (brief) { briefs++; queue.push(fromUser(brief.messageId, brief.message)); }
     }
     const seen = `${name}${busy ? ", working" : ""}: ${turns} turns, ${briefs} briefs, ${answers} answers`;
     assert.equal(queue.length, 0, seen);
-    assert.ok(briefs <= MAX_BRIEFS_BETWEEN_MESSAGES && turns <= MAX_TURNS_BETWEEN_MESSAGES + 5, seen);
-    if (name === "briefing") assert.ok(turns <= MAX_CALLS_BETWEEN_MESSAGES + 2, seen);
+    assert.ok(briefs <= (busy ? MAX_BRIEFS_BETWEEN_MESSAGES : MAX_IDLE_BRIEFS), seen);
+    assert.ok(turns <= (busy ? MAX_TURNS_BETWEEN_MESSAGES + MAX_BRIEFS_BETWEEN_MESSAGES : MAX_IDLE_TURNS + MAX_IDLE_BRIEFS) + 2, seen);
+    if (name === "briefing" && !busy) assert.ok(turns <= MAX_IDLE_CALLS + 2, seen);
     if (name === "silent") assert.equal(briefs, 1, seen);
     // A new message starts the count again.
     const next = await step([fromUser("m2", "Next"), work, compacted], null);
     assert.ok(next.brief, seen);
+  }
+});
+
+test("a local session that works for long without a message is briefed after every compaction", async t => {
+  const f = await fixture(t, longTeam);
+  const notice: Item = fromTeam("n", "helper", "finished", "finished");
+  for (const reads of [false, true]) for (let turn = 1; turn <= 10; turn++) {
+    f.sent.length = 0;
+    const id = `${reads}-${turn}`, at = Date.now() + (reads ? -60_000 : 0) + turn;
+    f.say("dev", [notice, work, compacted], id, at);
+    if (reads) await f.readAll("dev");
+    await f.turnAfter("dev", id);
+    assert.equal(f.sent.length, reads ? 0 : 1, id);
+    await f.change(team => ({ ...team, members: team.members.map(member => ({ ...member, status: "idle", pendingMessage: null })) }));
+  }
+});
+
+test("a session on a host without Atrium that works on without a message keeps getting its answers", async t => {
+  const f = await fixture(t);
+  const step = remote(f);
+  await step([fromUser("m1", "A long task")], null);
+  for (let turn = 1; turn <= 60; turn++) {
+    // Every third turn compacts, and then it asks for its briefing and nothing else.
+    const compacts = turn % 3 === 0;
+    const { answer, brief } = await step([fromUser(CALL_RESULTS_PREFIX + turn, "[Atrium team tool results]"), work, ...(compacts ? [compacted] : [])], block(compacts ? BRIEFING_TOOL : "team_tasks"));
+    assert.ok(answer && !answer.includes("last automatic answer"), `turn ${turn}`);
+    if (compacts) assert.ok(answer.includes("DEV-TASK") && !answer.includes("several times in a row"), `turn ${turn}`);
+    assert.equal(brief, null);
   }
 });
 

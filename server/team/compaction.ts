@@ -91,7 +91,7 @@ export async function completedTurnCompaction(paseo: Paseo, agentId: string, tur
       if (turn.length) {
         const startedByRebrief = turn.some(({ item }) => item.type === "user_message" &&
           [item.messageId, item.clientMessageId].some(id => typeof id === "string" && id.startsWith(REBRIEF_MESSAGE_PREFIX)));
-        noteTurn(agentId, turnId, turn.some(entry => toMessage(entry) !== null));
+        noteTurn(agentId, turnId, turn.some(entry => toMessage(entry) !== null), turn.some(({ item }) => isWork(item)));
         if (startedByRebrief) return null;
         const last = turn.findLastIndex(({ item }) => item.type === "compaction" && item.status === "completed");
         const compaction = turn[last];
@@ -217,8 +217,8 @@ export async function rebriefAfterCompaction(paseo: Paseo, operations: Operation
       (current, id, compaction) => {
         // Read to the end since this compaction, in the same turn: a brief would only repeat it.
         if (id === place.reading || (!place.remote && readAllSince(agentIdOf(id), parseKey(compaction)?.at ?? Infinity))) return null;
-        // Whatever keeps a session compacting, it ends here until somebody writes to it.
-        if (!mayBrief(agentIdOf(id))) return null;
+        // Whatever keeps such a session compacting, it ends here until somebody writes to it.
+        if (place.remote && !mayBrief(agentIdOf(id))) return null;
         const brief = compactionBrief(current, id, place);
         const message = brief && (whole.get(id) ?? brief);
         return message ? { message, messageId: rebriefMessageId(id, compaction) } : null;
