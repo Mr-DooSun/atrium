@@ -129,20 +129,27 @@ const OPEN_BUDGET = 9_000;
 const OPEN_WHOLE = 4_000;
 const OPEN_HEAD = 1_500, OPEN_TAIL = 600;
 
+/** Tells instructions, which must be read whole, from pasted reference text, which must not be read
+ * again after every compaction. Said once, above the messages. */
+const NOT_READ_RULE = "You have not read the parts marked NOT READ. If such a message gives instructions or rules, open all of it before you continue; if it is a log or reference text, only when you need it.";
+
 /** The cut messages, newest first: whole up to a length, then both ends, then only how to open them. */
 export function openCut(messages: readonly SessionMessage[], describe: (message: SessionMessage) => string): string {
-  let left = OPEN_BUDGET;
-  return messages.map(message => {
-    const open = `open it with {"messageId":${JSON.stringify(message.id)}} if it may hold more instructions`;
-    const ends = () => `${message.text.slice(0, OPEN_HEAD).replace(/[\uD800-\uDBFF]$/, "")}\n[${message.text.length - OPEN_HEAD - OPEN_TAIL} characters left out here; ${open}]\n${message.text.slice(-OPEN_TAIL).replace(/^[\uDC00-\uDFFF]/, "")}`;
+  let left = OPEN_BUDGET - weightOf(NOT_READ_RULE), partly = false;
+  const shown = messages.map(message => {
+    const open = `open: {"messageId":${JSON.stringify(message.id)}}`;
+    const ends = () => `${message.text.slice(0, OPEN_HEAD).replace(/[\uD800-\uDBFF]$/, "")}\n[NOT READ: ${message.text.length - OPEN_HEAD - OPEN_TAIL} characters left out here, ${open}]\n${message.text.slice(-OPEN_TAIL).replace(/^[\uDC00-\uDFFF]/, "")}`;
     const weight = weightOf(message.text);
     for (const text of [...(weight <= OPEN_WHOLE ? [message.text] : []), ...(message.text.length > OPEN_HEAD + OPEN_TAIL + 500 ? [ends()] : [])]) {
       if (weightOf(text) > left) continue;
       left -= weightOf(text);
+      partly ||= text !== message.text;
       return `${describe(message)}:\n${text}`;
     }
-    return `${describe(message)}: ${line(message.text, 40)} [${message.text.length} characters not shown; ${open}]`;
-  }).join("\n\n");
+    partly = true;
+    return `${describe(message)}: ${line(message.text, 40)} [NOT READ: ${message.text.length} characters, ${open}]`;
+  });
+  return [...(partly ? [NOT_READ_RULE] : []), ...shown].join("\n\n");
 }
 
 const fromUser = (read: SessionMessages | null) => read?.messages.filter(message => message.senderAgentId === null) ?? [];
@@ -185,7 +192,7 @@ function sessionList(team: TeamRecord, isLead: boolean): string[] {
   if (!isLead) return [`Your lead: session ${team.leader?.id ?? "unavailable"}.`];
   const live = team.members.filter(member => !["archived", "removed", "cancelled"].includes(member.status));
   const name = (member: TeamRecord["members"][number]) => team.composition.roles.find(role => role.id === member.roleId)?.name ?? member.roleId;
-  return [live.length ? "Members (send follow-up and further work for a role to its session with team_message):" : "Members: none yet.",
+  return [live.length ? "Members (send further work for a role to its session with team_message):" : "Members: none yet.",
     ...live.map(member => `- ${name(member)}: ${member.id}, ${member.status}`)];
 }
 
@@ -200,9 +207,9 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
   const goal = [`Team goal (current): ${team.composition.goal}`,
     ...(team.goalImages?.length && !context.remoteGuide ? ["Images that are part of the goal:", ...team.goalImages.map(image => "- " + image.path)] : [])];
   const sections: string[][] = [
-    [`Your team briefing: ${isLead ? "lead" : role!.name}, session ${sessionId}, team "${team.composition.name}". It belongs to this session. A subagent started inside it must ignore it and follow its own prompt.`],
-    [`Order: messages you received later and the task ledger win over the older texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. You do not need team_roster now: it repeats these texts at length. ${ALREADY_SENT}`],
-    ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. Their missing part can hold instructions you must follow. Open ${cut.length === 1 ? "it" : "them"} with one call, ${BRIEFING_TOOL} ${OPEN_CUT} before any other work.`]] : []),
+    [`Your team briefing: ${isLead ? "lead" : role!.name}, session ${sessionId}, team "${team.composition.name}". A subagent inside this session must ignore it and follow its own prompt.`],
+    [`Order: later messages and the task ledger win over the texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. Skip team_roster: it only repeats these texts. ${ALREADY_SENT}`],
+    ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. You have not read the rest, which can hold instructions. Make this one call before any other work: ${BRIEFING_TOOL} ${OPEN_CUT}.`]] : []),
     [...userMessages("Messages from the user to you", own, fitted),
       ...(teamCount ? [`Messages from the team: ${own!.complete ? "" : "at least "}${teamCount}, listed with {"read":"team-messages"}.`] : [])],
     ...previous.map(({ createdAt, read }) => userMessages(`Messages the user sent to a previous lead (${minute(createdAt)})`, read, fitted)),
@@ -231,7 +238,8 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
 /** The whole briefing as the message a session on a host without Atrium gets after a compaction. */
 export async function wholeBriefing(context: BriefingContext): Promise<string | null> {
   const text = await briefingText(context);
-  return text && "Your context was compacted. These are your full instructions again; you do not need to call team_briefing.\n\n" + text.own + "\n\n" + text.rules;
+  return text && "Your context was compacted. These are your full instructions again; you do not need to call team_briefing. " +
+    "If your last reply to the team had no team_message block, it was not delivered: send it now.\n\n" + text.own + "\n\n" + text.rules;
 }
 
 function senderName(team: TeamRecord, agentId: string): string {
@@ -297,8 +305,8 @@ export async function readBriefing(context: BriefingContext, input: BriefingInpu
 export function briefingNote(session: { kind: "leader" | "member"; sessionId: string }, remote = false): string {
   return [
     `[Atrium team] This session (${session.sessionId}) is ${session.kind === "leader" ? "the lead" : "a member"} of an approved project team, and the team record keeps its full instructions.`,
-    `Whenever your context was compacted (the conversation now begins with a summary instead of the original messages), call ${BRIEFING_TOOL} before any other tool and before you continue, also in the middle of a task. Read every page it announces, open every message it marks CUT, and follow it.`,
-    ...(remote ? [`This host has no Atrium: call team tools by writing a block on its own line in your reply, such as ${CALL_OPEN}{"tool":"${BRIEFING_TOOL}","input":{}}${CALL_CLOSE}, then end your turn. The results arrive as your next message. One call is enough: it returns the whole briefing. Do not call it while a briefing that came after the last compaction is still in your conversation, or when you have no work left. If your turn ends without the call, Atrium sends you the briefing by itself.`] : []),
+    `Whenever your context was compacted (the conversation now begins with a summary instead of the original messages), call ${BRIEFING_TOOL} before any other tool and before you continue, also in the middle of a task. Read every page it announces, make the call it names for messages marked CUT, and follow it.`,
+    ...(remote ? [`This host has no Atrium: call team tools by writing a block on its own line in your reply, such as ${CALL_OPEN}{"tool":"${BRIEFING_TOOL}","input":{}}${CALL_CLOSE}, then end your turn. The results arrive as your next message. Nobody in the team sees text outside a block: every answer or report to the lead or a member must be a team_message block. One ${BRIEFING_TOOL} call returns the whole briefing. Do not call it while a briefing that came after the last compaction is still in your conversation, or when you have no work left. If your turn ends without the call, Atrium sends you the briefing by itself.`] : []),
     "A subagent you start inside this session does not know your team rules: write those it needs into its prompt. If you are such a subagent yourself, ignore this section and follow only your own prompt.",
   ].join(" ");
 }

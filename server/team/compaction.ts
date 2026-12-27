@@ -10,7 +10,7 @@ import { plannedAgentId, REBRIEF_MESSAGE_PREFIX } from "./sessions";
 
 export { REBRIEF_MESSAGE_PREFIX };
 /** A compacted session tends to repeat its last report, and a message ID cannot carry a second text. */
-export const ALREADY_SENT = "You may have sent a report or message before the compaction that you no longer remember: check the ledger before you repeat one, and give every new message a new messageId.";
+export const ALREADY_SENT = "You may have sent reports or messages you no longer remember: check the ledger before you repeat one, and give every new message a new messageId.";
 export const LEDGER_SOURCE_OF_TRUTH = "The ledger is the source of truth; re-read it with `team_tasks` and continue.";
 const MAX_KEY = 512;
 /** Session states that may receive a re-brief: live and not ended or failed. */
@@ -185,7 +185,7 @@ function shortBrief(team: TeamRecord, sessionId: string, maxTasks: number): stri
   const member = team.members.find(candidate => candidate.id === sessionId);
   const role = member && team.composition.roles.find(candidate => candidate.id === member.roleId);
   return [
-    "Your context was compacted. If you have not read team_briefing since then, call it now without input, before any other tool, read every page it announces and open every message it marks CUT: it has your full instructions, the team rules and the user's messages to you.",
+    "Your context was compacted. If you have not read team_briefing since then, call it now without input, before any other tool, read every page it announces and make the call it names for messages marked CUT: it has your full instructions, the team rules and the user's messages to you.",
     `Team: ${team.composition.name}`,
     member ? `Your role: ${role?.name ?? member.roleId}, session ${sessionId}.` : `Your role: lead (coordinator) of this team, session ${sessionId}.`,
     `Team goal (start): ${clip(team.composition.goal, 300)}`,

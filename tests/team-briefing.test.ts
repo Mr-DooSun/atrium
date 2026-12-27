@@ -236,6 +236,10 @@ test("opening the cut messages stays bounded: long pastes give both ends, and ev
   for (const id of ["a", "b"]) assert.ok(text.includes(`START-${id} `) && text.includes(` END-${id}`), id);
   for (const id of ["a", "b", "c", "d"]) assert.ok(text.includes(`{"messageId":"${id}"}`), id);
   assert.ok(text.length < 11_000, String(text.length));
+  // What was left out is said to be unread, with the rule that tells instructions from reference text.
+  assert.equal(text.match(/\[NOT READ: \d+ characters/g)!.length, 4);
+  assert.match(text, /^You have not read the parts marked NOT READ\. .*instructions or rules, open all of it before you continue; .*reference text, only when you need it\./);
+  assert.ok(!openCut([rule], () => "user").includes("NOT READ"), "nothing is left out of a whole message");
   assert.ok(openCut(Array.from({ length: 20 }, (_, index) => paste(`p${index}`)), () => "user").length < 16_000);
 });
 
@@ -243,7 +247,7 @@ test("the sessions to write to are listed, so team_roster and its long texts are
   const f = await fixture(t);
   const lead = (await f.readAll(f.lead)).text;
   assert.match(lead, /- Developer: dev, \w+\n- Tester: qa, /);
-  assert.ok(lead.includes("You do not need team_roster now"));
+  assert.ok(lead.includes("Skip team_roster"));
   // The rule the list replaces is left out as a whole; the rules around it stay.
   assert.ok((await f.store.get(teamId))!.leader!.launchPrompt!.includes(followUpPrompt));
   assert.ok(!lead.includes(followUpPrompt.slice(0, 60)));
@@ -363,7 +367,11 @@ test("the note is appended only where it is applied and the tool arrives, the sa
   f.setTemp(null);
   assert.deepEqual((await f.open("dev"))!.appendSystemPrompt, first);
   assert.ok(!(await f.readAll("dev")).text.includes(folderPath));
-  assert.match(briefingNote({ kind: "leader", sessionId: "l" }, true), /<atrium-team-call>\{"tool":"team_briefing","input":\{\}\}<\/atrium-team-call>/);
+  const remoteNote = briefingNote({ kind: "leader", sessionId: "l" }, true);
+  assert.match(remoteNote, /<atrium-team-call>\{"tool":"team_briefing","input":\{\}\}<\/atrium-team-call>/);
+  // Compaction can remove the call guide, so the note itself says that plain text is not delivered.
+  assert.match(remoteNote, /Nobody in the team sees text outside a block: every answer or report .* must be a team_message block/);
+  assert.ok(!first[0].includes("outside a block"));
 });
 
 // How long the message after a compaction is: only a real call proves that the session has the tool.
@@ -432,7 +440,7 @@ test("a brief still follows when a cut message was not opened to its end", async
   // About 7,000 characters in two messages: two pages.
   f.say(f.lead, [fromUser("m1", "긴 지시입니다. ".repeat(430)), fromUser("m2", "긴 지시입니다. ".repeat(430))]);
   await f.readAll(f.lead);
-  assert.match((await compact(f, f.lead, "turn-1", Date.now() - 60_000))!, /open every message it marks CUT/);
+  assert.match((await compact(f, f.lead, "turn-1", Date.now() - 60_000))!, /make the call it names for messages marked CUT/);
   await f.change(team => ({ ...team, leader: { ...team.leader!, status: "idle", pendingMessage: null } }));
   await f.readAll(f.lead);
   let page = 1;
@@ -465,7 +473,7 @@ test("on a host without Atrium one message brings the whole briefing after a com
   const silent = await step([fromUser("m1", "USER-RULE"), work, compacted], "Done.");
   assert.equal(silent.answer, null);
   const text = silent.brief!.message;
-  for (const part of ["GOAL-END", "ROLE-RULES", "DEV-TASK", "USER-RULE", "Team rules (current):", "- team_tasks: ", "you do not need to call team_briefing"]) assert.ok(text.includes(part), part);
+  for (const part of ["GOAL-END", "ROLE-RULES", "DEV-TASK", "USER-RULE", "Team rules (current):", "- team_tasks: ", "you do not need to call team_briefing", "had no team_message block, it was not delivered: send it now"]) assert.ok(text.includes(part), part);
   assert.ok(!text.includes(folderPath) && !text.includes("Page 1 of"));
   // The session asked by itself in the turn that compacted: only the answer goes, in one piece.
   const asked = await step([fromUser("m2", "Go on"), work, compacted], block(BRIEFING_TOOL));
