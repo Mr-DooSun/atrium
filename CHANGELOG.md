@@ -8,6 +8,12 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Members of a new agent team decide by themselves when to split their work. A role the planner proposes, or that you add, may now request team members in their own sessions by default; before, it could only use its AI app's subagents unless this was turned on. The planner is told to lower a role only for a reason, such as an independent check, and to say why. Members are told to do small work themselves, use the app's subagents for small independent parts, and request a team member only for large ones. Creating worktrees is still a separate permission, off by default.
+- Saved drafts and approved teams keep their permissions. When the planner revises a draft, a role already in it keeps its permissions unless you ask to change them.
+- When a member's request is refused or queued by the team limits, the answer says what to do instead. The limits and their defaults are the same.
+
 ## [0.52.0] - 2026-12-26
 
 ### Added
