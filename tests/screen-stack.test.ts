@@ -190,7 +190,7 @@ const INPUTS: Record<string, [count: number, why: string]> = {
   "client/team/directory.tsx": [3, "search: kept (useScreenState); host and project search: held while their dialog is open"],
   "client/team/management-panel.tsx": [1, "message to a session: held while there is text, or while its sheet is open"],
   "client/team/planner-questions.tsx": [1, "answers: kept for the app's life in `typed`"],
-  "client/team/proposal-overview.tsx": [5, "team form: TeamEditor holds while it differs from the saved team (dirty)"],
+  "client/team/proposal-overview.tsx": [7, "team form: TeamEditor holds while it differs from the saved team (dirty)"],
   "client/team/refinement.tsx": [1, "request to the planner: TeamEditor holds while it is open or has text"],
   "client/team/screen.tsx": [7, "goal, name, attached conversation, images: held while dirty (TeamEditor)"],
 };

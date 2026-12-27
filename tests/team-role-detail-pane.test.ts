@@ -40,6 +40,9 @@ test("role details open beside the roster only where the pane and a roster as wi
   assert.equal(roleDetailLayout(0), "inline");
   assert.equal(roleDetailLayout(ROLE_PANE_MIN_OVERVIEW - 1), "inline");
   assert.equal(roleDetailLayout(ROLE_PANE_MIN_OVERVIEW), "pane");
+  // A narrow touch layout gives the role a page of its own; a wide one keeps the pane.
+  assert.equal(roleDetailLayout(ROLE_PANE_MIN_OVERVIEW - 1, true), "page");
+  assert.equal(roleDetailLayout(ROLE_PANE_MIN_OVERVIEW, true), "pane");
 });
 
 test("open roles survive only while on the roster; the lead's key is no role ID", () => {
@@ -77,15 +80,20 @@ test("only a role added since the last roster, with no name yet, opens for editi
   assert.equal(newUnnamedRole(["a"], [{ id: "a", name: "A" }, { id: "b", name: " " }]), "b");
 });
 
+type OverviewModule = typeof import("../client/team/proposal-overview.tsx");
+/** The overview with the state its screen holds for it. */
+const withDetails = (mod: OverviewModule) => (props: Omit<Parameters<OverviewModule["TeamProposalOverview"]>[0], "details">) =>
+  mod.TeamProposalOverview({ ...props, details: mod.useRoleDetails((props.editor?.form ?? props.composition).roles, !!props.editor) });
+
 function overview(editor = false) {
   const { react, mount } = createReact({ runEffects: true });
-  const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], { react, modules });
+  const mod = loadClient<OverviewModule>("client/team/proposal-overview.tsx", [], { react, modules });
   const removed: string[] = [];
   const props = {
     composition, catalog, p: palette,
     ...(editor ? { editor: { form: form.editTeamForm(composition), disabled: false, onPatch() {}, onAddRole() {}, onRemoveRole: (id: string) => removed.push(id), onRolePatch() {} } } : {}),
   };
-  const h = mount(mod.TeamProposalOverview, props);
+  const h = mount(withDetails(mod), props);
   const root = () => findAll(h.tree(), el => el.props.testID === "team-proposal-overview")[0]!;
   const layout = (width: number) => root().props.onLayout({ nativeEvent: { layout: { width } } });
   const rows = () => findAll(h.tree(), el => typeName(el) === "ProposalRole");
@@ -203,8 +211,8 @@ test("a row beside the pane selects instead of expanding, and says so", () => {
 test("Escape closes the pane, but not from an input, a menu or a control that already used it", () => {
   const { react, mount } = createReact({ runEffects: true });
   const web = { Platform: { OS: "web" }, Pressable: "Pressable", Text: "Text", View: "View" };
-  const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], { react, modules: { ...modules, "react-native": web } });
-  const h = mount(mod.TeamProposalOverview, { composition, catalog, p: palette });
+  const mod = loadClient<OverviewModule>("client/team/proposal-overview.tsx", [], { react, modules: { ...modules, "react-native": web } });
+  const h = mount(withDetails(mod), { composition, catalog, p: palette });
   const root = () => findAll(h.tree(), el => el.props.testID === "team-proposal-overview")[0]!;
   root().props.onLayout({ nativeEvent: { layout: { width: 900 } } });
   const rows = () => findAll(h.tree(), el => typeName(el) === "ProposalRole");

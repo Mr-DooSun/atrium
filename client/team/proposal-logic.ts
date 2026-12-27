@@ -117,19 +117,20 @@ export const LEADER_SELECTION = "\u0000leader";
 /** The narrowest overview that keeps the side pane: the pane (400px plus its 1px border), a roster of at least 360px, and the box's two 1px borders. */
 export const ROLE_PANE_MIN_OVERVIEW = 763;
 
-export type RoleDetailLayout = "pane" | "inline";
+export type RoleDetailLayout = "pane" | "page" | "inline";
 
-/** Where a role's details open: beside the roster where both fit, under the row otherwise (and before the first layout). */
-export function roleDetailLayout(width: number): RoleDetailLayout {
-  return width >= ROLE_PANE_MIN_OVERVIEW ? "pane" : "inline";
+/** Where a role's details open: beside the roster where both fit, on a page of their own on a narrow touch
+ * layout, and under the row in a narrow desktop window (and there before the first layout). */
+export function roleDetailLayout(width: number, touch = false): RoleDetailLayout {
+  return width >= ROLE_PANE_MIN_OVERVIEW ? "pane" : touch ? "page" : "inline";
 }
 
-/** Which roles show their details: the one in the pane, and the rows expanded in place (oldest first). Only one of the two is in use at a time. */
+/** Which roles show their details: the one in the pane or on the page, and the rows expanded in place (oldest first). Only one of the two is in use at a time. */
 export interface RoleDisclosure { pane: string | null; inline: readonly string[] }
 
-/** The same roles stay open across a change of layout: the latest row expanded in place moves to the pane, and the pane's role moves under its row. */
+/** The same roles stay open across a change of layout: the latest row expanded in place moves to the pane or page, and the role shown there moves under its row. */
 export function disclosureForLayout(state: RoleDisclosure, layout: RoleDetailLayout): RoleDisclosure {
-  if (layout === "pane") return state.inline.length ? { pane: state.inline[state.inline.length - 1]!, inline: [] } : state;
+  if (layout !== "inline") return state.inline.length ? { pane: state.inline[state.inline.length - 1]!, inline: [] } : state;
   return state.pane === null ? state : { pane: null, inline: [...state.inline.filter(key => key !== state.pane), state.pane] };
 }
 
@@ -141,15 +142,15 @@ export function disclosureForRoster(state: RoleDisclosure, roleIds: readonly str
   return pane === state.pane && inline.length === state.inline.length ? state : { pane, inline };
 }
 
-/** Press on a role: the pane switches to it or closes; a row expands or collapses in place. */
+/** Press on a role: the pane (or page) switches to it or closes; a row expands or collapses in place. */
 export function toggleRoleDisclosure(state: RoleDisclosure, key: string, layout: RoleDetailLayout): RoleDisclosure {
-  if (layout === "pane") return { pane: state.pane === key ? null : key, inline: [] };
+  if (layout !== "inline") return { pane: state.pane === key ? null : key, inline: [] };
   return { pane: null, inline: state.inline.includes(key) ? state.inline.filter(entry => entry !== key) : [...state.inline, key] };
 }
 
 /** Open a role (one just added for editing) without closing it if it is already open. */
 export function openRoleDisclosure(state: RoleDisclosure, key: string, layout: RoleDetailLayout): RoleDisclosure {
-  if (layout === "pane") return { pane: key, inline: [] };
+  if (layout !== "inline") return { pane: key, inline: [] };
   return state.inline.includes(key) ? state : { pane: null, inline: [...state.inline, key] };
 }
 
