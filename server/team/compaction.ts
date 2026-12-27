@@ -166,7 +166,7 @@ function shortBrief(team: TeamRecord, sessionId: string, maxTasks: number): stri
   const member = team.members.find(candidate => candidate.id === sessionId);
   const role = member && team.composition.roles.find(candidate => candidate.id === member.roleId);
   return [
-    "Your context was compacted. If you have not read team_briefing since then, call it now, before any other tool, and read every page it announces: it has your full instructions, the team rules and the user's messages to you.",
+    "Your context was compacted. If you have not read team_briefing since then, call it now, before any other tool, read every page it announces and open every message it marks CUT: it has your full instructions, the team rules and the user's messages to you.",
     `Team: ${team.composition.name}`,
     member ? `Your role: ${role?.name ?? member.roleId}, session ${sessionId}.` : `Your role: lead (coordinator) of this team, session ${sessionId}.`,
     `Team goal (start): ${clip(team.composition.goal, 300)}`,

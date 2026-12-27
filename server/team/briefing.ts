@@ -5,9 +5,9 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import type { TeamRecord } from "../../shared/team/model";
-import { noteBriefingUse, startReading, takePage } from "./briefing-log";
+import { noteBriefingUse, noteMessagesOpened, startReading, takePage } from "./briefing-log";
 import { ANSWERS_HEADING, keptAnswers } from "./launch-answers";
-import { leaderPrompt, memberPrompt } from "./operations";
+import { followUpPrompt, leaderPrompt, memberPrompt } from "./operations";
 import { CALL_CLOSE, CALL_OPEN } from "./remote-protocol";
 import { readSessionMessages, type SessionMessage, type SessionMessages } from "./session-messages";
 import { plannedAgentId } from "./sessions";
@@ -17,11 +17,11 @@ type Paseo = PluginHandlerContext["paseo"];
 export const BRIEFING_TOOL = "team_briefing";
 export const BriefingInputSchema = z.strictObject({
   page: z.number().int().min(1).max(1000).optional(),
-  read: z.enum(["user-messages", "team-messages", "origin"]).optional(),
+  read: z.enum(["cut-messages", "user-messages", "team-messages", "origin"]).optional(),
   messageId: z.string().min(1).max(256).optional(),
 });
 export type BriefingInput = z.infer<typeof BriefingInputSchema>;
-export const BRIEFING_DESCRIPTION = "Read your own team instructions again in full: the user's messages to you, the goal, your instructions and assignment, and the team rules. Call it without input first after your context was compacted, and read every page it announces. read lists all messages from the user or from the team, or (lead) the context the team was created from; messageId gives one message in full.";
+export const BRIEFING_DESCRIPTION = "Read your own team instructions again in full: the user's messages to you, the goal, your instructions and assignment, and the team rules. Call it without input first after your context was compacted, and read every page it announces. read \"cut-messages\" gives every user message the briefing marked CUT in full; \"user-messages\" and \"team-messages\" list all, and messageId gives one in full; \"origin\" (lead) is the context the team was created from.";
 
 /** Codex cuts a tool result at 10,000 tokens and a host without Atrium gets at most 12,000
  * characters of JSON (remote-protocol.ts). Korean takes about one token per character, English a
@@ -61,7 +61,7 @@ export function toPages(text: string, again: Omit<BriefingInput, "page"> = {}): 
 }
 
 /** The rules get their own page when that costs no extra one, so page 1 is only the session's own. */
-function briefingPages({ own, rules }: { own: string; rules: string }): string[] {
+function briefingPages({ own, rules }: Pick<BriefingText, "own" | "rules">): string[] {
   const joined = cutPages(own + "\n\n" + rules);
   const apart = [...cutPages(own), ...cutPages(rules)];
   return numbered(joined.length < apart.length ? joined : apart);
@@ -80,17 +80,50 @@ function line(text: string, max: number): string {
   return flat.length > max ? flat.slice(0, max - 1) + "…" : flat;
 }
 
-const INDEXED = 20;
-/** The newest messages get more room: they are the likeliest to change what counts now. */
-function messageIndex(messages: readonly SessionMessage[]): string[] {
-  return messages.slice(0, INDEXED).map((message, index) => `- ${minute(message.at)} [${message.id}] ${line(message.text, index < 5 ? 160 : 80)}`);
+/** A message in full, or its start with its whole length and the input that opens it. */
+function entry(message: SessionMessage, cut: { at: number; open: string } | null, sender = ""): string {
+  const head = `- ${minute(message.at)}${sender && ` ${sender}`}: `;
+  return cut ? `${head}${line(message.text, cut.at)} [CUT, ${message.text.length} characters, open: ${cut.open}]` : head + message.text.replace(/\n/g, "\n  ");
 }
 
-function userMessages(title: string, read: SessionMessages | null): string[] {
+/** Room for the user's messages in the briefing, in the weight of weightOf. */
+const MESSAGE_BUDGET = 2_400;
+const MAX_LISTED = 20;
+const OPEN_CUT = '{"read":"cut-messages"}';
+
+/**
+ * Which user messages the briefing lists, and which of them whole. Every listed message first gets
+ * room for at least its start, so one long message never hides the short ones; what is left goes to
+ * whole messages, newest first. Messages must come newest first.
+ */
+export function fitMessages(messages: readonly SessionMessage[]): Map<string, { text: string; whole: boolean }> {
+  const fitted = new Map<string, { text: string; whole: boolean }>();
+  let left = MESSAGE_BUDGET;
+  const listed = messages.slice(0, MAX_LISTED).map(message => {
+    const [full, cut] = [entry(message, null), entry(message, { at: 40, open: OPEN_CUT })];
+    // Never longer cut than whole.
+    const small = weightOf(full) <= weightOf(cut) ? full : cut;
+    left -= weightOf(small);
+    return { id: message.id, full, small };
+  });
+  for (const { id, full, small } of listed) {
+    const more = weightOf(full) - weightOf(small);
+    const whole = more <= left;
+    if (whole) left -= more;
+    fitted.set(id, { text: whole ? full : small, whole });
+  }
+  return fitted;
+}
+
+const fromUser = (read: SessionMessages | null) => read?.messages.filter(message => message.senderAgentId === null) ?? [];
+
+function userMessages(title: string, read: SessionMessages | null, fitted: ReturnType<typeof fitMessages>): string[] {
   if (!read) return [`${title}: they could not be read just now; call ${BRIEFING_TOOL} again later.`];
-  const mine = read.messages.filter(message => message.senderAgentId === null);
-  if (!mine.length) return [`${title}: none${read.complete ? "" : " found; the oldest part of the history was not read"}.`];
-  return [`${title}, newest first (${read.complete ? "" : "at least "}${mine.length} in total${mine.length > INDEXED ? `, ${INDEXED} shown` : ""}):`, ...messageIndex(mine)];
+  const all = fromUser(read);
+  if (!all.length) return [`${title}: none${read.complete ? "" : " found; the oldest part of the history was not read"}.`];
+  const shown = all.flatMap(message => fitted.get(message.id)?.text ?? []);
+  return [`${title}, newest first (${read.complete ? "" : "at least "}${all.length} in total):`, ...shown,
+    ...(all.length > shown.length ? [`- ${all.length - shown.length} older ones are not shown: look through them with {"read":"user-messages"}.`] : [])];
 }
 
 export interface BriefingContext {
@@ -103,34 +136,48 @@ export interface BriefingContext {
 }
 
 const launchIds = (agentId: string, sessionId: string) => [agentId, sessionId];
-const ownMessages = ({ team, sessionId, paseo }: BriefingContext) => {
+async function readMessages({ team, sessionId, paseo }: BriefingContext) {
   const agentId = plannedAgentId(team.hostId, team.id, sessionId);
-  return readSessionMessages(paseo, agentId, launchIds(agentId, sessionId));
-};
+  const own = await readSessionMessages(paseo, agentId, launchIds(agentId, sessionId));
+  // A new lead takes over what the user told the previous ones; nothing else of their conversations.
+  const previous = team.leader?.id === sessionId ? await Promise.all([...team.previousLeaders].reverse().flatMap(({ id, agentId, createdAt }) => agentId
+    ? [readSessionMessages(paseo, agentId, launchIds(agentId, id)).then(read => ({ createdAt, read }))] : [])) : [];
+  const users = [own, ...previous.map(({ read }) => read)].flatMap(fromUser);
+  const fitted = fitMessages(users);
+  return { own, previous, users, fitted, cut: users.filter(message => fitted.get(message.id)?.whole === false) };
+}
 
-async function briefingText(context: BriefingContext): Promise<{ own: string; rules: string } | null> {
-  const { team, sessionId, paseo } = context;
+interface BriefingText { own: string; rules: string; cut: SessionMessage[] }
+
+/** The sessions a lead or member writes to, so that nobody needs team_roster, which repeats every
+ * goal, instruction and assignment and is longer than the whole briefing, only for an ID. */
+function sessionList(team: TeamRecord, isLead: boolean): string[] {
+  if (!isLead) return [`Your lead: session ${team.leader?.id ?? "unavailable"}.`];
+  const live = team.members.filter(member => !["archived", "removed", "cancelled"].includes(member.status));
+  const name = (member: TeamRecord["members"][number]) => team.composition.roles.find(role => role.id === member.roleId)?.name ?? member.roleId;
+  return [live.length ? "Members (send follow-up and further work for a role to its session with team_message):" : "Members: none yet.",
+    ...live.map(member => `- ${name(member)}: ${member.id}, ${member.status}`)];
+}
+
+async function briefingText(context: BriefingContext): Promise<BriefingText | null> {
+  const { team, sessionId } = context;
   const isLead = team.leader?.id === sessionId;
   const member = team.members.find(candidate => candidate.id === sessionId);
   const role = member && team.composition.roles.find(candidate => candidate.id === member.roleId);
   if (!isLead && (!member || !role)) return null;
-  const own = await ownMessages(context);
+  const { own, previous, fitted, cut } = await readMessages(context);
   const teamCount = own?.messages.filter(message => message.senderAgentId !== null).length ?? 0;
   const goal = [`Team goal (current): ${team.composition.goal}`,
     ...(team.goalImages?.length && !context.remoteGuide ? ["Images that are part of the goal:", ...team.goalImages.map(image => "- " + image.path)] : [])];
   const sections: string[][] = [
     [`Your team briefing: ${isLead ? "lead" : role!.name}, session ${sessionId}, team "${team.composition.name}". It belongs to this session. A subagent started inside it must ignore it and follow its own prompt.`],
-    ["Order: messages you received later and the task ledger (team_tasks) win over the older texts below."],
-    [...userMessages("Messages from the user to you", own),
-      `Read one in full with ${BRIEFING_TOOL} {"messageId":"…"}, all with {"read":"user-messages"}.${teamCount ? ` Messages from the team: ${own!.complete ? "" : "at least "}${teamCount}, listed with {"read":"team-messages"}.` : ""}`],
+    [`Order: messages you received later and the task ledger win over the older texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. You do not need team_roster now: it repeats these texts at length.`],
+    ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. Their missing part can hold instructions you must follow. Read ${cut.length === 1 ? "it" : "them"} in full with ${BRIEFING_TOOL} ${OPEN_CUT} before any other work.`]] : []),
+    [...userMessages("Messages from the user to you", own, fitted),
+      ...(teamCount ? [`Messages from the team: ${own!.complete ? "" : "at least "}${teamCount}, listed with {"read":"team-messages"}.`] : [])],
+    ...previous.map(({ createdAt, read }) => userMessages(`Messages the user sent to a previous lead (${minute(createdAt)})`, read, fitted)),
   ];
   if (isLead) {
-    // A new lead takes over what the user told the previous ones; nothing else of their conversations.
-    for (const previous of [...team.previousLeaders].reverse()) {
-      if (!previous.agentId) continue;
-      sections.push(userMessages(`Messages the user sent to a previous lead (${minute(previous.createdAt)})`,
-        await readSessionMessages(paseo, previous.agentId, launchIds(previous.agentId, previous.id))));
-    }
     sections.push(goal, [`Leader instructions (current): ${team.composition.leaderInstructions}`]);
     const answers = keptAnswers(team);
     if (answers) sections.push([ANSWERS_HEADING, answers]);
@@ -139,12 +186,14 @@ async function briefingText(context: BriefingContext): Promise<{ own: string; ru
     sections.push([`Role instructions (current): ${role!.instructions}`],
       [`Your first assignment (${minute(member!.createdAt)}; later work came as messages and tasks): ${member!.task}`], goal);
   }
-  if (context.tempFolder) sections.push([`The team's temporary folder: ${context.tempFolder}`]);
+  sections.push(sessionList(team, isLead));
+  if (context.tempFolder) sections.push([`Temporary files belong in ${context.tempFolder}, never directly in /tmp (on macOS: mktemp "$TMPDIR/x.XXXXXX").`]);
   // Built anew, so a rule that changed with an update replaces the one the session started with.
   const prompt = isLead ? leaderPrompt(team) : memberPrompt(team, member!.task, role!, member!.parentMemberId);
   return {
     own: sections.map(lines => lines.join("\n")).join("\n\n"),
-    rules: "Team rules (current):\n" + [splitTeamLaunchPrompt(prompt)?.common ?? "", ...(context.remoteGuide ? [context.remoteGuide] : [])].join("\n\n"),
+    rules: "Team rules (current):\n" + [(splitTeamLaunchPrompt(prompt)?.common ?? "").replace("\n\n" + followUpPrompt, ""), ...(context.remoteGuide ? [context.remoteGuide] : [])].join("\n\n"),
+    cut,
   };
 }
 
@@ -157,26 +206,28 @@ function senderName(team: TeamRecord, agentId: string): string {
 const pick = (pages: string[], page: number) => pages[page - 1] ?? `There is no page ${page}; the last one is ${pages.length}.`;
 
 async function readOther(context: BriefingContext, input: BriefingInput): Promise<string> {
-  const { team, sessionId, paseo } = context;
+  const { team, sessionId } = context;
+  const agentId = plannedAgentId(team.hostId, team.id, sessionId);
   const { page = 1, ...again } = input;
   const isLead = team.leader?.id === sessionId;
   if (input.read === "origin") return isLead && team.origin?.context.trim() ? pick(toPages(team.origin.context, again), page) : "There is no such context for this session.";
-  const own = await ownMessages(context);
-  const previous = isLead ? (await Promise.all(team.previousLeaders.flatMap(session => session.agentId
-    ? [readSessionMessages(paseo, session.agentId, launchIds(session.agentId, session.id))] : [])))
-    .flatMap(read => read?.messages.filter(message => message.senderAgentId === null) ?? []) : [];
+  const { own, users, cut } = await readMessages(context);
+  const inFull = (messages: readonly SessionMessage[]) => {
+    const pages = toPages(messages.map(message => `${minute(message.at)} from ${message.senderAgentId === null ? "the user" : senderName(team, message.senderAgentId)}:\n${message.text}`).join("\n\n"), again);
+    if (page === pages.length) noteMessagesOpened(agentId, messages.map(message => message.id));
+    return pick(pages, page);
+  };
   if (input.messageId !== undefined) {
-    const message = [...own?.messages ?? [], ...previous].find(candidate => candidate.id === input.messageId);
-    return message ? pick(toPages(`${minute(message.at)} from ${message.senderAgentId === null ? "the user" : senderName(team, message.senderAgentId)}:\n${message.text}`, again), page)
-      : "No such message in this session's history.";
+    const message = [...own?.messages ?? [], ...users].find(candidate => candidate.id === input.messageId);
+    return message ? inFull([message]) : "No such message in this session's history.";
   }
   if (!own) return "The messages could not be read just now; try again later.";
-  const fromUser = input.read === "user-messages";
-  const messages = [...own.messages.filter(message => (message.senderAgentId === null) === fromUser), ...(fromUser ? previous : [])]
+  if (input.read === "cut-messages") return cut.length ? inFull(cut) : "No message is cut.";
+  const messages = (input.read === "user-messages" ? [...users] : own.messages.filter(message => message.senderAgentId !== null))
     .sort((a, b) => b.at.localeCompare(a.at));
   if (!messages.length) return "There are none.";
   return pick(toPages([`${own.complete ? "" : "The oldest part of the history was not read. "}Newest first:`,
-    ...messages.map(message => `- ${minute(message.at)} [${message.id}]${message.senderAgentId === null ? "" : ` ${senderName(team, message.senderAgentId)}:`} ${line(message.text, 200)}`)].join("\n"), again), page);
+    ...messages.map(message => entry(message, message.text.length <= 200 ? null : { at: 200, open: JSON.stringify({ messageId: message.id }) }, message.senderAgentId === null ? "" : senderName(team, message.senderAgentId)))].join("\n"), again), page);
 }
 
 /** What one team_briefing call answers. The caller has verified that sessionId is the session asking. */
@@ -195,7 +246,7 @@ export async function readBriefing(context: BriefingContext, input: BriefingInpu
   const text = await briefingText(context);
   if (text === null) throw new Error("no-briefing");
   const pages = briefingPages(text);
-  startReading(agentId, pages, startedAt);
+  startReading(agentId, pages, startedAt, text.cut.map(message => message.id));
   return takePage(agentId, page) ?? pick(pages, page);
 }
 
@@ -203,13 +254,11 @@ export async function readBriefing(context: BriefingContext, input: BriefingInpu
  * Appended to a team session's system prompt, which no compaction touches: it sends the session to
  * team_briefing in the middle of a turn, when no message of ours could arrive in time.
  */
-export function briefingNote(session: { kind: "leader" | "member"; sessionId: string }, place: { tempFolder: string | null } | "remote"): string {
-  const remote = place === "remote";
+export function briefingNote(session: { kind: "leader" | "member"; sessionId: string }, remote = false): string {
   return [
     `[Atrium team] This session (${session.sessionId}) is ${session.kind === "leader" ? "the lead" : "a member"} of an approved project team, and the team record keeps its full instructions.`,
-    `Whenever your context was compacted (the conversation now begins with a summary instead of the original messages), call ${BRIEFING_TOOL} before any other tool and before you continue, also in the middle of a task. Read every page it announces and follow it.`,
+    `Whenever your context was compacted (the conversation now begins with a summary instead of the original messages), call ${BRIEFING_TOOL} before any other tool and before you continue, also in the middle of a task. Read every page it announces, open every message it marks CUT, and follow it.`,
     ...(remote ? [`This host has no Atrium: call team tools by writing a block on its own line in your reply, such as ${CALL_OPEN}{"tool":"${BRIEFING_TOOL}","input":{}}${CALL_CLOSE}, then end your turn. The results arrive as your next message.`] : []),
-    ...(!remote && place.tempFolder ? [`Temporary files belong in ${place.tempFolder}.`] : []),
     "A subagent you start inside this session does not know your team rules: write those it needs into its prompt. If you are such a subagent yourself, ignore this section and follow only your own prompt.",
   ].join(" ");
 }

@@ -10,6 +10,8 @@ interface Reading {
   total: number;
   startedAt: number;
   served: Set<number>;
+  /** User messages the text shows only in part and the session has not opened yet. */
+  unopened: Set<string>;
 }
 
 const readings = new Map<string, Reading | null>();
@@ -20,8 +22,13 @@ export function noteBriefingUse(agentId: string): void {
 }
 export const hasUsedBriefing = (agentId: string): boolean => readings.has(agentId);
 
-export function startReading(agentId: string, pages: string[], startedAt: number): void {
-  readings.set(agentId, { pages, total: pages.length, startedAt, served: new Set() });
+export function startReading(agentId: string, pages: string[], startedAt: number, cutMessages: readonly string[]): void {
+  readings.set(agentId, { pages, total: pages.length, startedAt, served: new Set(), unopened: new Set(cutMessages) });
+}
+
+/** The session got these messages to their end. */
+export function noteMessagesOpened(agentId: string, messageIds: readonly string[]): void {
+  for (const id of messageIds) readings.get(agentId)?.unopened.delete(id);
 }
 
 /** A page of the text being read, or null when there is none to continue. */
@@ -35,10 +42,10 @@ export function takePage(agentId: string, page: number): string | null {
   return text;
 }
 
-/** Whether the session began a reading after `time` and got every page of it. */
+/** Whether the session began a reading after `time`, got every page and opened every cut message. */
 export function readAllSince(agentId: string, time: number): boolean {
   const reading = readings.get(agentId);
-  return !!reading && reading.startedAt > time && reading.served.size === reading.total;
+  return !!reading && reading.startedAt > time && reading.served.size === reading.total && !reading.unopened.size;
 }
 
 /** For tests: as after a restart of the plugin. */

@@ -151,7 +151,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
     getOwnHostId: async () => hostId,
     remote: {
       guide: kind => remoteTeamGuide(kind, () => teamOperationsFor(local, hostId)),
-      systemPrompt: (kind, sessionId) => kind === "planner" ? undefined : briefingNote({ kind, sessionId }, "remote"),
+      systemPrompt: (kind, sessionId) => kind === "planner" ? undefined : briefingNote({ kind, sessionId }, true),
     },
   } : { tempFolder: async teamId => (await openTeamTemp())?.folders.live(hostId, teamId) ?? null });
   if (host.remote && remoteWatcher) {

@@ -323,7 +323,7 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
         // Only a session that can call the tool is told to; an older Paseo names no capabilities.
         const { capabilities } = request;
         const note = actor.kind !== "planner" && capabilities?.appendSystemPrompt === true && capabilities.tools && !capabilities.disabledTools.includes(BRIEFING_TOOL)
-          ? briefingNote({ kind: actor.kind, sessionId: actor.sessionId }, { tempFolder: env?.TMPDIR ?? null }) : null;
+          ? briefingNote({ kind: actor.kind, sessionId: actor.sessionId }) : null;
         return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))],
           ...(note ? { appendSystemPrompt: [...request.appendSystemPrompt ?? [], note] } : {}) };
       } catch {

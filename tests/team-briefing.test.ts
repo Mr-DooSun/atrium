@@ -4,11 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
-import { BRIEFING_TOOL, briefingNote, toPages } from "../server/team/briefing.ts";
+import { BRIEFING_TOOL, briefingNote, fitMessages, toPages } from "../server/team/briefing.ts";
 import { clearBriefingLog } from "../server/team/briefing-log.ts";
 import { REBRIEF_MESSAGE_PREFIX } from "../server/team/compaction.ts";
 import { keptAnswers } from "../server/team/launch-answers.ts";
-import { createTeamOperations } from "../server/team/operations.ts";
+import { createTeamOperations, followUpPrompt } from "../server/team/operations.ts";
 import { formatTeamCallResults } from "../server/team/remote-protocol.ts";
 import { createTeamSessionAdapter, plannedAgentId, STOP_MESSAGE_PREFIX, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
 import { createTeamStore } from "../server/team/store.ts";
@@ -176,7 +176,7 @@ test("a user instruction stays listed behind many team reports, and reads in ful
   const full = "OLD-USER-RULE " + "자세한 지시 ".repeat(60) + "END-OF-RULE";
   f.say(f.lead, [fromUser("m1", full), ...Array.from({ length: 450 }, (_, index) => fromTeam(`c${index}`, f.agentId("dev"), `REPORT ${index}`))]);
   const page = await f.read(f.lead);
-  assert.match(page, /\[m1\] OLD-USER-RULE/);
+  assert.ok(page.includes(full.trim()), "in full on the first page");
   assert.ok(!page.includes("REPORT"));
   assert.match(page, /Messages from the team: 450/);
   assert.ok((await f.read(f.lead, { messageId: "m1" })).includes("END-OF-RULE"));
@@ -184,6 +184,59 @@ test("a user instruction stays listed behind many team reports, and reads in ful
   assert.match(listed, /Developer \(dev\): REPORT 449/);
   assert.match(listed, /call team_briefing with \{"read":"team-messages","page":2\}/);
   assert.match(await f.read("dev", { messageId: "m1" }), /No such message/);
+});
+
+test("a user message too long for the page is marked cut, opens in full, and hides no short one", async t => {
+  const f = await fixture(t);
+  const long = "LONG-RULE " + "긴 지시입니다. ".repeat(500) + "LONG-END";
+  const multi = "첫 줄\n둘째 줄: `코드`\n셋째 줄";
+  f.say(f.lead, [fromUser("m1", "OLDEST short rule"), fromUser("m2", multi), fromUser("m3", long), fromUser("m4", "NEWEST short rule")]);
+  const { text } = await f.readAll(f.lead);
+  assert.ok(text.includes("OLDEST short rule") && text.includes("NEWEST short rule") && !text.includes("LONG-END"));
+  assert.ok(text.includes(multi.replace(/\n/g, "\n  ")), "a whole message keeps its lines");
+  assert.match(text, /IMPORTANT: 1 of the user's messages below is marked CUT\..*before any other work/);
+  assert.ok(text.includes(`[CUT, ${long.length} characters, open: {"read":"cut-messages"}]`));
+  assert.ok(text.indexOf("IMPORTANT:") < text.indexOf("LONG-RULE"));
+  assert.ok((await f.read(f.lead, { messageId: "m3" })).includes("LONG-RULE"));
+  const opened = await f.read(f.lead, { read: "cut-messages" });
+  assert.ok(opened.includes("LONG-END") && !opened.includes("short rule"));
+  assert.match(await f.read("dev", { read: "cut-messages" }), /No message is cut/);
+  const short = await f.readAll("dev");
+  assert.ok(!short.text.includes("IMPORTANT:") && !short.text.includes("CUT"));
+});
+
+test("the user's messages stay within their budget, newest whole first, and unlisted ones are named", async t => {
+  const message = (index: number, length: number) => ({ id: `0b9f2c1e-0000-4000-8000-${String(index).padStart(12, "0")}`, at: new Date(base - index * 60_000).toISOString(), text: "가".repeat(length), senderAgentId: null });
+  for (const length of [5, 60, 160, 400, 1_500, 20_000]) {
+    const fitted = [...fitMessages(Array.from({ length: 60 }, (_, index) => message(index, length))).values()];
+    assert.equal(fitted.length, 20);
+    const weight = fitted.map(({ text }) => [...text].reduce((sum, character) => sum + (character.charCodeAt(0) < 128 ? 0.5 : 1), 0)).reduce((a, b) => a + b);
+    assert.ok(weight <= 2_400, `${length}: ${weight}`);
+    // Among messages of one length the whole ones are the newest.
+    assert.deepEqual(fitted.map(({ whole }) => whole), fitted.map((_, index) => index < fitted.filter(({ whole }) => whole).length));
+    if (length <= 60) assert.ok(fitted.every(({ whole }) => whole));
+    if (length <= 400) assert.ok(fitted[0].whole, String(length));
+  }
+  const f = await fixture(t);
+  f.say(f.lead, Array.from({ length: 30 }, (_, index) => fromUser(`m${index}`, `rule number ${index}.`)));
+  const page = await f.read(f.lead);
+  assert.ok(page.includes("rule number 29.") && page.includes("rule number 10.") && !page.includes("rule number 9."));
+  assert.match(page, /- 10 older ones are not shown: look through them with \{"read":"user-messages"\}/);
+  assert.ok((await f.read(f.lead, { read: "user-messages" })).includes("rule number 0."));
+});
+
+test("the sessions to write to are listed, so team_roster and its long texts are not needed", async t => {
+  const f = await fixture(t);
+  const lead = (await f.readAll(f.lead)).text;
+  assert.match(lead, /- Developer: dev, \w+\n- Tester: qa, /);
+  assert.ok(lead.includes("You do not need team_roster now"));
+  // The rule the list replaces is left out as a whole; the rules around it stay.
+  assert.ok((await f.store.get(teamId))!.leader!.launchPrompt!.includes(followUpPrompt));
+  assert.ok(!lead.includes(followUpPrompt.slice(0, 60)));
+  assert.ok(lead.includes("Delegate in proportion to the work.") && lead.includes("Use team_tasks to read the task ledger."));
+  const member = (await f.readAll("dev")).text;
+  assert.ok(member.includes(`Your lead: session ${f.lead}.`) && member.includes('team_tasks {"assigneeId":"dev"}'));
+  assert.ok(!member.includes("Tester: qa"));
 });
 
 test("launch prompts, notices and Atrium's own messages are not listed as messages", async t => {
@@ -195,7 +248,7 @@ test("launch prompts, notices and Atrium's own messages are not listed as messag
     fromTeam("c1", f.agentId("dev"), "FINISHED-NOTICE", "finished"), fromTeam("c2", f.agentId("dev"), launch), fromUser("m1", "REAL-MESSAGE"),
   ]);
   const page = await f.read(f.lead);
-  assert.match(page, /Messages from the user to you, newest first \(1 in total\):\n- .*\[m1\] REAL-MESSAGE/);
+  assert.match(page, /Messages from the user to you, newest first \(1 in total\):\n- .*Z: REAL-MESSAGE/);
   assert.ok(!page.includes("Messages from the team:"));
   assert.match(await f.read(f.lead, { read: "team-messages" }), /There are none/);
 });
@@ -215,7 +268,7 @@ test("a new lead reads what the user told the previous one, and nothing else of 
   f.agents.set("lead-2", { agentId: f.agentId("lead-2"), workspaceId, status: "idle" });
   f.say("lead-2", [fromUser("n1", "TOLD-THE-NEW-LEAD")]);
   const { text } = await f.readAll("lead-2");
-  assert.match(text, /Messages the user sent to a previous lead \(.*\n- .*\[m1\] TOLD-THE-FIRST-LEAD/);
+  assert.match(text, /Messages the user sent to a previous lead \(.*\n- .*Z: TOLD-THE-FIRST-LEAD/);
   assert.ok(text.includes("TOLD-THE-NEW-LEAD"));
   assert.ok(!text.includes("OLD-LEAD-ANSWER") && !text.includes("OLD-TEAM-REPORT"));
   assert.ok((await f.read("lead-2", { messageId: "m1" })).includes("TOLD-THE-FIRST-LEAD"));
@@ -285,7 +338,7 @@ test("the note is appended only where it is applied and the tool arrives, the sa
   assert.equal(first.length, 1);
   assert.match(first[0], /call team_briefing before any other tool/);
   assert.match(first[0], /If you are such a subagent yourself, ignore this section/);
-  assert.ok(first[0].includes(folderPath) && first[0].length <= 1_000, String(first[0].length));
+  assert.ok(first[0].length <= 900, String(first[0].length));
   for (const reason of ["resume", "refresh", "import"]) assert.deepEqual((await f.open("dev", { reason }))!.appendSystemPrompt, first);
   assert.deepEqual((await f.open("dev", { appendSystemPrompt: ["Other plugin"] }))!.appendSystemPrompt, ["Other plugin", ...first]);
   for (const capabilities of [undefined, { ...f.capable, appendSystemPrompt: false }, { ...f.capable, tools: false }, { ...f.capable, disabledTools: [BRIEFING_TOOL] }]) {
@@ -294,9 +347,9 @@ test("the note is appended only where it is applied and the tool arrives, the sa
     assert.ok(opened.tools.length > 0);
   }
   f.setTemp(null);
-  assert.ok(!(await f.open("dev"))!.appendSystemPrompt![0].includes(folderPath));
+  assert.deepEqual((await f.open("dev"))!.appendSystemPrompt, first);
   assert.ok(!(await f.readAll("dev")).text.includes(folderPath));
-  assert.match(briefingNote({ kind: "leader", sessionId: "l" }, "remote"), /<atrium-team-call>\{"tool":"team_briefing","input":\{\}\}<\/atrium-team-call>/);
+  assert.match(briefingNote({ kind: "leader", sessionId: "l" }, true), /<atrium-team-call>\{"tool":"team_briefing","input":\{\}\}<\/atrium-team-call>/);
 });
 
 // How long the message after a compaction is: only a real call proves that the session has the tool.
@@ -357,6 +410,20 @@ test("no brief follows once every page was read after the compaction; an unfinis
   f.sent.length = 0;
   await f.readAll(f.lead);
   assert.ok(await compact(f, f.lead, "turn-3", Date.now() + 60_000), "read before the compaction");
+});
+
+test("a brief still follows when a cut message was not opened to its end", async t => {
+  const f = await fixture(t);
+  f.say(f.lead, [fromUser("m1", "긴 지시입니다. ".repeat(1_500))]);
+  await f.readAll(f.lead);
+  assert.match((await compact(f, f.lead, "turn-1", Date.now() - 60_000))!, /open every message it marks CUT/);
+  await f.change(team => ({ ...team, leader: { ...team.leader!, status: "idle", pendingMessage: null } }));
+  await f.readAll(f.lead);
+  let page = 1;
+  while ((await f.read(f.lead, { read: "cut-messages", page })).includes("before you continue")) page++;
+  assert.ok(page > 1);
+  f.sent.length = 0;
+  assert.equal(await compact(f, f.lead, "turn-2", Date.now() - 30_000), null);
 });
 
 test("a session on a host without Atrium reads by a tagged call and always gets the full-length brief", async t => {
