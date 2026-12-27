@@ -182,13 +182,15 @@ function shortBrief(team: TeamRecord, sessionId: string, maxTasks: number): stri
  * re-briefs of this team that can be delivered now. Failures are swallowed: a re-brief is
  * best-effort and must never block lifecycle reconciliation.
  */
-export async function rebriefAfterCompaction(paseo: Paseo, operations: Operations, team: TeamRecord, sessionId: string, turnId: string | null, place: BriefPlace = {}): Promise<void> {
+export async function rebriefAfterCompaction(paseo: Paseo, operations: Operations, team: TeamRecord, sessionId: string, turnId: string | null,
+  readPlace: () => Promise<BriefPlace> = async () => ({})): Promise<void> {
   try {
     // Cheap checks first: sessions that would never get a brief cost no timeline read.
     const key = turnId && compactionBrief(team, sessionId)
       ? await completedTurnCompaction(paseo, plannedAgentId(team.hostId, team.id, sessionId), turnId) : null;
     const deferred = [team.leader, ...team.members].some(session => session?.compactionPending);
     if (!key && !deferred) return;
+    const place = await readPlace();
     await operations.rebriefCompactions(team.id, turnId ? { sessionId, turnId } : null, key ? { sessionId, key } : null, isNewerCompaction,
       (current, id, compaction) => {
         // Read to the end since this compaction, in the same turn: a brief would only repeat it.

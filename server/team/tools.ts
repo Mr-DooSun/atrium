@@ -365,10 +365,10 @@ async function verifiedSession(agent: ObservedAgent, store: TeamStore) {
 }
 
 async function sessionChanged(agent: ObservedAgent, paseo: Paseo, { store, operations }: OperationContext, completedTurnId: string | null,
-  place: (team: TeamRecord) => Promise<BriefPlace>) {
+  readPlace: (team: TeamRecord) => Promise<BriefPlace>) {
   const found = await verifiedSession(agent, store);
   if (!found) return;
-  await rebriefAfterCompaction(paseo, operations, found.team, found.session.id, completedTurnId, await place(found.team));
+  await rebriefAfterCompaction(paseo, operations, found.team, found.session.id, completedTurnId, () => readPlace(found.team));
   await operations.refreshTeam(found.team.id, true, completedTurnId ? { sessionId: found.session.id, turnId: completedTurnId } : undefined);
 }
 
