@@ -47,6 +47,25 @@ export function withRoleSubwork(permissions: TeamRolePermissions, level: RoleSub
   return { ...rest, canDelegate: level === "team", ...(level === "solo" ? { appSubagents: false } : {}) };
 }
 
+/** What a new role gets unless a lower level is chosen for a reason: its member decides by itself
+ * whether to work alone, use the app's subagents or request team members. The team limits still
+ * hold, and creating worktrees stays a separate permission. Stored roles are never raised to this. */
+export const NEW_ROLE_PERMISSIONS: Readonly<TeamRolePermissions> = Object.freeze({ canDelegate: true, canCreateWorktree: false });
+
+/** The permissions a planner's proposal gives a role. A new role starts from NEW_ROLE_PERMISSIONS; a
+ * role already in the draft keeps its stored ones, which the user may have picked, unless the
+ * planner names it as a change the user asked for. */
+export function proposedPermissions(sent: Partial<TeamRolePermissions> | undefined, previous: TeamRolePermissions | undefined,
+  changeRequested: boolean): TeamRolePermissions {
+  if (previous && !changeRequested) return previous;
+  const base = previous ?? NEW_ROLE_PERMISSIONS;
+  // appSubagents: false on its own means "alone", which also rules out team members.
+  const canDelegate = sent?.canDelegate ?? (sent?.appSubagents === false ? false : base.canDelegate);
+  const appSubagents = sent?.appSubagents ?? base.appSubagents;
+  return withRoleSubwork({ canDelegate, canCreateWorktree: sent?.canCreateWorktree ?? base.canCreateWorktree },
+    canDelegate ? "team" : appSubagents === false ? "solo" : "app");
+}
+
 /** Keep appSubagents only where it means something: false on a role that may not delegate ("solo").
  * true is the default, and team helpers include the app's own subagents, so files carry the key
  * only for solo roles. */
@@ -75,6 +94,10 @@ export const TeamRoleSchema = z.strictObject({
   staffing: TeamRoleStaffingSchema.optional(),
 });
 export type TeamRole = z.infer<typeof TeamRoleSchema>;
+
+/** A role as the planner sends it: permissions left out are the default (new role) or kept (existing). */
+export const ProposedTeamRoleSchema = TeamRoleSchema.extend({ permissions: TeamRolePermissionsSchema.partial().optional() });
+export type ProposedTeamRole = z.infer<typeof ProposedTeamRoleSchema>;
 
 /** An absent value is pool: roles saved before "single" became the default for new roles, and pool
  * roles (never written). New roles are saved with "single" unless pool is chosen. */

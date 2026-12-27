@@ -1,7 +1,7 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type AgentToolResult,
   type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { AiSelectionSchema, TeamIdSchema, TeamRoleSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, reservationParentReplaced, roleStaffing, type TeamMember, type TeamRecord } from "../../shared/team/model";
+import { AiSelectionSchema, ProposedTeamRoleSchema, TeamIdSchema, isLeaderUnchosen, leaderAiSource, liveSingleRoleMember, reservationParentReplaced, roleStaffing, roleSubwork, type ProposedTeamRole, type TeamMember, type TeamRecord } from "../../shared/team/model";
 import type { TeamOperationResult } from "../../shared/team/operations-rpc";
 import { findTeamActor, operationFailure, type TeamActor, type createTeamOperations } from "./operations";
 import type { TeamStore } from "./store";
@@ -81,6 +81,8 @@ function memberGuidance(team: TeamRecord, member: TeamMember, single: boolean): 
 }
 const CONCURRENT_LIMIT_GUIDANCE = "The approved concurrency limit is reached. Retry with the same messageId after a running member finishes.";
 
+const QUEUED_GUIDANCE = "The approved concurrency limit is reached. This request starts by itself when a running member finishes; do not request it again. Continue with your own part, or end your turn if only this result is left.";
+
 type ActualAi = { providerId: string; modelId: string | null } | null;
 
 /** actualAi is the AI a live session runs on now (the user may switch account or model while it
@@ -102,6 +104,24 @@ function roster(team: TeamRecord, actual: ReadonlyMap<string, ActualAi> = new Ma
     })),
   };
 }
+
+/** Existing roles whose sent permissions were not used: the draft's own (perhaps the user's) stand. */
+function keptPermissions(team: TeamRecord, sent: readonly ProposedTeamRole[]): { keptPermissions?: string[] } {
+  const kept = sent.filter(({ id, permissions }) => {
+    const stored = team.composition.roles.find(role => role.id === id)?.permissions;
+    return permissions && stored && (roleSubwork({ ...stored, ...permissions }) !== roleSubwork(stored)
+      || (permissions.canCreateWorktree ?? stored.canCreateWorktree) !== stored.canCreateWorktree);
+  });
+  return kept.length ? { keptPermissions: kept.map(role => role.id) } : {};
+}
+
+/** What a member can do itself when the user's limits or its role refuse a new team member. */
+const CREATION_GUIDANCE: Record<string, string> = {
+  "delegation-denied": "Your role may not request team members. Do the work within your role's own limits, or tell the session you report to that a part needs its own session.",
+  "worktree-denied": "Your role may not create worktrees. Request the member without a new worktree if it will not edit the same files as another session, or do the part yourself.",
+  "depth-limit": "The user's delegation depth limit is reached, so no member can be requested from here. Retrying will not help: do the part yourself, or tell the session you report to if you cannot finish it.",
+  "total-limit": "The user's limit on the total number of members is reached. Retrying will not help: do the part yourself or give it to an existing member with team_message, and tell the session you report to if you cannot finish it.",
+};
 
 const ASK_GUIDANCE: Record<string, string> = {
   "questions-pending": "Your questions are already shown to the user. If the user answered or told you to go on in this conversation, save the proposal with team_propose now. Otherwise end your turn and wait.",
@@ -147,11 +167,11 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
       readRoster,
       defineAgentTool({
         name: "team_propose",
-        description: "Save proposed roles and coordinator instructions for review. leaderAi is required while team_roster shows leaderAi null (lead not chosen yet): choose a lead suited to the goal. Otherwise supply it only when the user requests a lead change. teamName sets a short team name only while nameSource is \"auto\". Size the roles to the work; there is no fixed role template. A new role without staffing is saved as \"single\" (one member); give \"pool\" only for requests that must be judged independently of one another. A role you send back without staffing keeps its current staffing. Use each group's teamDefaultModeId as the mode for the lead and roles unless the user asks otherwise. A profile-only change keeps model, effort and mode. Use exact provider/model IDs from team_roster. By default mix Claude and GPT when both are available and roles fit; prefer profiles with the largest usable quota headroom and distribute equivalent healthy profiles rather than copying the planner. Set preserveProfileAssignments only for explicit user-requested account profiles. For a single-family proposal, give singleFamilyReason only when explicitly requested by the user or justified by the actual tasks. If mixed-provider-required is returned, select complementary available models or explain the justified exception. Call this on the first proposal and on user-requested revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
-        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(TeamRoleSchema), leaderAi: AiSelectionSchema.optional(), teamName: z.string().trim().min(1).max(80).optional(), singleFamilyReason: z.string().trim().min(1).max(1000).optional(), preserveProfileAssignments: z.boolean().optional() }),
+        description: "Save proposed roles and coordinator instructions for review. leaderAi is required while team_roster shows leaderAi null (lead not chosen yet): choose a lead suited to the goal. Otherwise supply it only when the user requests a lead change. teamName sets a short team name only while nameSource is \"auto\". Size the roles to the work; there is no fixed role template. A new role without staffing is saved as \"single\" (one member); give \"pool\" only for requests that must be judged independently of one another. A role you send back without staffing keeps its current staffing. Leave permissions out for a new role unless there is a reason to lower it: it is saved with canDelegate true and canCreateWorktree false, and its member decides when to use subagents or request team members. A role already in the draft keeps its stored permissions whatever you send, unless you list its ID in permissionChanges; do that only when the user asked to change that role's permissions. keptPermissions in the result names the roles whose sent permissions were not used. Use each group's teamDefaultModeId as the mode for the lead and roles unless the user asks otherwise. A profile-only change keeps model, effort and mode. Use exact provider/model IDs from team_roster. By default mix Claude and GPT when both are available and roles fit; prefer profiles with the largest usable quota headroom and distribute equivalent healthy profiles rather than copying the planner. Set preserveProfileAssignments only for explicit user-requested account profiles. For a single-family proposal, give singleFamilyReason only when explicitly requested by the user or justified by the actual tasks. If mixed-provider-required is returned, select complementary available models or explain the justified exception. Call this on the first proposal and on user-requested revisions. Chat text alone does not save a proposal. This only saves a draft and cannot start team sessions.",
+        input: z.strictObject({ leaderInstructions: z.string(), roles: z.array(ProposedTeamRoleSchema), permissionChanges: z.array(TeamIdSchema).optional(), leaderAi: AiSelectionSchema.optional(), teamName: z.string().trim().min(1).max(80).optional(), singleFamilyReason: z.string().trim().min(1).max(1000).optional(), preserveProfileAssignments: z.boolean().optional() }),
         // Report the server's closest-value corrections so the planner can tell the user about them.
         execute: (input, context) => call(context, (operations, actor) => operations.propose(actor, input), team => ({
-          revision: team.revision, ...(team.composition.aiAdjustments ? { adjusted: team.composition.aiAdjustments } : {}),
+          revision: team.revision, ...keptPermissions(team, input.roles), ...(team.composition.aiAdjustments ? { adjusted: team.composition.aiAdjustments } : {}),
         })),
       }),
       ...(mayAsk ? [defineAgentTool({
@@ -198,10 +218,10 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
         (operations, actor) => operations.requestMember(actor, input),
         team => {
           const member = team.members.find(candidate => candidate.id === input.requestId)!;
-          return { id: member.id, status: member.status };
+          return { id: member.id, status: member.status, ...(member.status === "queued" ? { guidance: QUEUED_GUIDANCE } : {}) };
         },
         async (code, store, actor) => {
-          if (code !== "role-has-member") return {};
+          if (code !== "role-has-member") return CREATION_GUIDANCE[code] ? { guidance: CREATION_GUIDANCE[code] } : {};
           const team = await store.get(actor.teamId);
           const holder = team && liveSingleRoleMember(team, input.roleId);
           return holder ? memberGuidance(team, holder, true) : { guidance: ROLE_HAS_MEMBER_GUIDANCE };
