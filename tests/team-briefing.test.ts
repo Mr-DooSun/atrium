@@ -473,8 +473,11 @@ test("on a host without Atrium one message brings the whole briefing after a com
   const silent = await step([fromUser("m1", "USER-RULE"), work, compacted], "Done.");
   assert.equal(silent.answer, null);
   const text = silent.brief!.message;
-  for (const part of ["GOAL-END", "ROLE-RULES", "DEV-TASK", "USER-RULE", "Team rules (current):", "- team_tasks: ", "you do not need to call team_briefing", "had no team_message block, it was not delivered: send it now"]) assert.ok(text.includes(part), part);
+  for (const part of ["GOAL-END", "ROLE-RULES", "DEV-TASK", "USER-RULE", "Team rules (current):", "- team_tasks: ", "you do not need to call team_briefing", "written one outside a team_message block, which reaches nobody", "check the ledger first; to send it again, use a new messageId and say that it may be a repeat."]) assert.ok(text.includes(part), part);
   assert.ok(!text.includes(folderPath) && !text.includes("Page 1 of"));
+  // The session cannot see its earlier replies, so nothing tells it to send one again at once.
+  assert.ok(!text.includes("send it now"));
+  assert.ok(!(await f.readAll(f.lead)).text.includes("reaches nobody"), "where Atrium runs, no call is written in the reply");
   // The session asked by itself in the turn that compacted: only the answer goes, in one piece.
   const asked = await step([fromUser("m2", "Go on"), work, compacted], block(BRIEFING_TOOL));
   assert.equal(asked.brief, null);

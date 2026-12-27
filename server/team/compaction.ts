@@ -11,6 +11,9 @@ import { plannedAgentId, REBRIEF_MESSAGE_PREFIX } from "./sessions";
 export { REBRIEF_MESSAGE_PREFIX };
 /** A compacted session tends to repeat its last report, and a message ID cannot carry a second text. */
 export const ALREADY_SENT = "You may have sent reports or messages you no longer remember: check the ledger before you repeat one, and give every new message a new messageId.";
+/** On a host without Atrium a report written as plain text is not delivered either. The session cannot
+ * see its earlier replies, so it is told how to send again without harm, not to judge what happened. */
+export const ALREADY_SENT_REMOTE = "You may have sent reports you no longer remember, or written one outside a team_message block, which reaches nobody. If you are not sure one arrived, check the ledger first; to send it again, use a new messageId and say that it may be a repeat.";
 export const LEDGER_SOURCE_OF_TRUTH = "The ledger is the source of truth; re-read it with `team_tasks` and continue.";
 const MAX_KEY = 512;
 /** Session states that may receive a re-brief: live and not ended or failed. */

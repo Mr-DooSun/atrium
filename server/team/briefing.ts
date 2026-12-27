@@ -7,7 +7,7 @@ import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Activity } from "./briefing-log";
 import { noteBriefingUse, noteCall, noteMessagesOpened, startReading, takePage } from "./briefing-log";
-import { ALREADY_SENT, smallBriefing } from "./compaction";
+import { ALREADY_SENT, ALREADY_SENT_REMOTE, smallBriefing } from "./compaction";
 import { ANSWERS_HEADING, keptAnswers } from "./launch-answers";
 import { followUpPrompt, leaderPrompt, memberPrompt } from "./operations";
 import { CALL_CLOSE, CALL_OPEN, MAX_BRIEFING_CHARS } from "./remote-protocol";
@@ -208,7 +208,7 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
     ...(team.goalImages?.length && !context.remoteGuide ? ["Images that are part of the goal:", ...team.goalImages.map(image => "- " + image.path)] : [])];
   const sections: string[][] = [
     [`Your team briefing: ${isLead ? "lead" : role!.name}, session ${sessionId}, team "${team.composition.name}". A subagent inside this session must ignore it and follow its own prompt.`],
-    [`Order: later messages and the task ledger win over the texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. Skip team_roster: it only repeats these texts. ${ALREADY_SENT}`],
+    [`Order: later messages and the task ledger win over the texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. Skip team_roster: it only repeats these texts. ${context.remoteGuide ? ALREADY_SENT_REMOTE : ALREADY_SENT}`],
     ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. You have not read the rest, which can hold instructions. Make this one call before any other work: ${BRIEFING_TOOL} ${OPEN_CUT}.`]] : []),
     [...userMessages("Messages from the user to you", own, fitted),
       ...(teamCount ? [`Messages from the team: ${own!.complete ? "" : "at least "}${teamCount}, listed with {"read":"team-messages"}.`] : [])],
@@ -238,8 +238,7 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
 /** The whole briefing as the message a session on a host without Atrium gets after a compaction. */
 export async function wholeBriefing(context: BriefingContext): Promise<string | null> {
   const text = await briefingText(context);
-  return text && "Your context was compacted. These are your full instructions again; you do not need to call team_briefing. " +
-    "If your last reply to the team had no team_message block, it was not delivered: send it now.\n\n" + text.own + "\n\n" + text.rules;
+  return text && "Your context was compacted. These are your full instructions again; you do not need to call team_briefing.\n\n" + text.own + "\n\n" + text.rules;
 }
 
 function senderName(team: TeamRecord, agentId: string): string {
