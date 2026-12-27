@@ -5,10 +5,12 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import type { TeamRecord } from "../../shared/team/model";
-import { noteBriefingUse, noteMessagesOpened, startReading, takePage } from "./briefing-log";
+import type { Activity } from "./briefing-log";
+import { noteBriefingUse, noteCall, noteMessagesOpened, startReading, takePage } from "./briefing-log";
+import { smallBriefing } from "./compaction";
 import { ANSWERS_HEADING, keptAnswers } from "./launch-answers";
 import { followUpPrompt, leaderPrompt, memberPrompt } from "./operations";
-import { CALL_CLOSE, CALL_OPEN } from "./remote-protocol";
+import { CALL_CLOSE, CALL_OPEN, MAX_BRIEFING_CHARS } from "./remote-protocol";
 import { readSessionMessages, type SessionMessage, type SessionMessages } from "./session-messages";
 import { plannedAgentId } from "./sessions";
 
@@ -29,6 +31,11 @@ export const BRIEFING_DESCRIPTION = "Read your own team instructions again in fu
 const MAX_PAGE_WEIGHT = 6_000;
 const MAX_PAGE_JSON = 11_000;
 const HEADER_ROOM = 200;
+interface PageSize { weight: number; json: number }
+const PAGE: PageSize = { weight: MAX_PAGE_WEIGHT, json: MAX_PAGE_JSON };
+/** On a host without Atrium the text arrives as a message, which nothing cuts, and pages cost turns. */
+const REMOTE_PAGE: PageSize = { weight: MAX_BRIEFING_CHARS, json: MAX_BRIEFING_CHARS - 1_000 };
+const sizeFor = (context: BriefingContext) => context.remoteGuide ? REMOTE_PAGE : PAGE;
 
 function weightOf(text: string): number {
   let weight = 0;
@@ -37,13 +44,13 @@ function weightOf(text: string): number {
 }
 
 /** Cuts at line ends, and inside a line only when that line alone is too long for a page. */
-function cutPages(text: string): string[] {
+function cutPages(text: string, size: PageSize): string[] {
   const pages: string[] = [];
   let page = "", weight = 0, json = 0;
   const flush = () => { if (page.trim()) pages.push(page.trimEnd()); page = ""; weight = 0; json = 0; };
   const add = (part: string) => {
     const partWeight = weightOf(part), partJson = JSON.stringify(part).length;
-    if (weight + partWeight > MAX_PAGE_WEIGHT - HEADER_ROOM || json + partJson > MAX_PAGE_JSON - HEADER_ROOM) flush();
+    if (weight + partWeight > size.weight - HEADER_ROOM || json + partJson > size.json - HEADER_ROOM) flush();
     page += part; weight += partWeight; json += partJson;
   };
   for (const line of text.split(/(?<=\n)/)) {
@@ -56,14 +63,14 @@ function cutPages(text: string): string[] {
 }
 
 /** again: the input that reads this text, without its page. */
-export function toPages(text: string, again: Omit<BriefingInput, "page"> = {}): string[] {
-  return numbered(cutPages(text), again);
+export function toPages(text: string, again: Omit<BriefingInput, "page"> = {}, size = PAGE): string[] {
+  return numbered(cutPages(text, size), again);
 }
 
 /** The rules get their own page when that costs no extra one, so page 1 is only the session's own. */
-function briefingPages({ own, rules }: Pick<BriefingText, "own" | "rules">): string[] {
-  const joined = cutPages(own + "\n\n" + rules);
-  const apart = [...cutPages(own), ...cutPages(rules)];
+function briefingPages({ own, rules }: Pick<BriefingText, "own" | "rules">, size: PageSize): string[] {
+  const joined = cutPages(own + "\n\n" + rules, size);
+  const apart = [...cutPages(own, size), ...cutPages(rules, size)];
   return numbered(joined.length < apart.length ? joined : apart);
 }
 
@@ -88,6 +95,7 @@ function entry(message: SessionMessage, cut: { at: number; open: string } | null
 
 /** Room for the user's messages in the briefing, in the weight of weightOf. */
 const MESSAGE_BUDGET = 2_400;
+const REMOTE_MESSAGE_BUDGET = 6_000;
 const MAX_LISTED = 20;
 const OPEN_CUT = '{"read":"cut-messages"}';
 
@@ -96,9 +104,9 @@ const OPEN_CUT = '{"read":"cut-messages"}';
  * room for at least its start, so one long message never hides the short ones; what is left goes to
  * whole messages, newest first. Messages must come newest first.
  */
-export function fitMessages(messages: readonly SessionMessage[]): Map<string, { text: string; whole: boolean }> {
+export function fitMessages(messages: readonly SessionMessage[], budget = MESSAGE_BUDGET): Map<string, { text: string; whole: boolean }> {
   const fitted = new Map<string, { text: string; whole: boolean }>();
-  let left = MESSAGE_BUDGET;
+  let left = budget;
   const listed = messages.slice(0, MAX_LISTED).map(message => {
     const [full, cut] = [entry(message, null), entry(message, { at: 40, open: OPEN_CUT })];
     // Never longer cut than whole.
@@ -136,18 +144,18 @@ export interface BriefingContext {
 }
 
 const launchIds = (agentId: string, sessionId: string) => [agentId, sessionId];
-async function readMessages({ team, sessionId, paseo }: BriefingContext) {
+async function readMessages({ team, sessionId, paseo, remoteGuide }: BriefingContext) {
   const agentId = plannedAgentId(team.hostId, team.id, sessionId);
   const own = await readSessionMessages(paseo, agentId, launchIds(agentId, sessionId));
   // A new lead takes over what the user told the previous ones; nothing else of their conversations.
   const previous = team.leader?.id === sessionId ? await Promise.all([...team.previousLeaders].reverse().flatMap(({ id, agentId, createdAt }) => agentId
     ? [readSessionMessages(paseo, agentId, launchIds(agentId, id)).then(read => ({ createdAt, read }))] : [])) : [];
   const users = [own, ...previous.map(({ read }) => read)].flatMap(fromUser);
-  const fitted = fitMessages(users);
+  const fitted = fitMessages(users, remoteGuide ? REMOTE_MESSAGE_BUDGET : MESSAGE_BUDGET);
   return { own, previous, users, fitted, cut: users.filter(message => fitted.get(message.id)?.whole === false) };
 }
 
-interface BriefingText { own: string; rules: string; cut: SessionMessage[] }
+interface BriefingText { own: string; rules: string; cut: SessionMessage[]; activity: Activity | null }
 
 /** The sessions a lead or member writes to, so that nobody needs team_roster, which repeats every
  * goal, instruction and assignment and is longer than the whole briefing, only for an ID. */
@@ -194,7 +202,14 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
     own: sections.map(lines => lines.join("\n")).join("\n\n"),
     rules: "Team rules (current):\n" + [(splitTeamLaunchPrompt(prompt)?.common ?? "").replace("\n\n" + followUpPrompt, ""), ...(context.remoteGuide ? [context.remoteGuide] : [])].join("\n\n"),
     cut,
+    activity: own?.activity ?? null,
   };
+}
+
+/** The whole briefing as the message a session on a host without Atrium gets after a compaction. */
+export async function wholeBriefing(context: BriefingContext): Promise<string | null> {
+  const text = await briefingText(context);
+  return text && "Your context was compacted. These are your full instructions again; you do not need to call team_briefing.\n\n" + text.own + "\n\n" + text.rules;
 }
 
 function senderName(team: TeamRecord, agentId: string): string {
@@ -210,10 +225,11 @@ async function readOther(context: BriefingContext, input: BriefingInput): Promis
   const agentId = plannedAgentId(team.hostId, team.id, sessionId);
   const { page = 1, ...again } = input;
   const isLead = team.leader?.id === sessionId;
-  if (input.read === "origin") return isLead && team.origin?.context.trim() ? pick(toPages(team.origin.context, again), page) : "There is no such context for this session.";
+  if (input.read === "origin") return isLead && team.origin?.context.trim() ? pick(toPages(team.origin.context, again, sizeFor(context)), page) : "There is no such context for this session.";
   const { own, users, cut } = await readMessages(context);
+  if (page === 1) noteCall(agentId, false, own?.activity ?? null);
   const inFull = (messages: readonly SessionMessage[]) => {
-    const pages = toPages(messages.map(message => `${minute(message.at)} from ${message.senderAgentId === null ? "the user" : senderName(team, message.senderAgentId)}:\n${message.text}`).join("\n\n"), again);
+    const pages = toPages(messages.map(message => `${minute(message.at)} from ${message.senderAgentId === null ? "the user" : senderName(team, message.senderAgentId)}:\n${message.text}`).join("\n\n"), again, sizeFor(context));
     if (page === pages.length) noteMessagesOpened(agentId, messages.map(message => message.id));
     return pick(pages, page);
   };
@@ -227,7 +243,7 @@ async function readOther(context: BriefingContext, input: BriefingInput): Promis
     .sort((a, b) => b.at.localeCompare(a.at));
   if (!messages.length) return "There are none.";
   return pick(toPages([`${own.complete ? "" : "The oldest part of the history was not read. "}Newest first:`,
-    ...messages.map(message => entry(message, message.text.length <= 200 ? null : { at: 200, open: JSON.stringify({ messageId: message.id }) }, message.senderAgentId === null ? "" : senderName(team, message.senderAgentId)))].join("\n"), again), page);
+    ...messages.map(message => entry(message, message.text.length <= 200 ? null : { at: 200, open: JSON.stringify({ messageId: message.id }) }, message.senderAgentId === null ? "" : senderName(team, message.senderAgentId)))].join("\n"), again, sizeFor(context)), page);
 }
 
 /** What one team_briefing call answers. The caller has verified that sessionId is the session asking. */
@@ -245,7 +261,8 @@ export async function readBriefing(context: BriefingContext, input: BriefingInpu
   const startedAt = Date.now();
   const text = await briefingText(context);
   if (text === null) throw new Error("no-briefing");
-  const pages = briefingPages(text);
+  if (!noteCall(agentId, true, text.activity)) return smallBriefing(context.team, context.sessionId);
+  const pages = briefingPages(text, sizeFor(context));
   startReading(agentId, pages, startedAt, text.cut.map(message => message.id));
   return takePage(agentId, page) ?? pick(pages, page);
 }
@@ -258,7 +275,7 @@ export function briefingNote(session: { kind: "leader" | "member"; sessionId: st
   return [
     `[Atrium team] This session (${session.sessionId}) is ${session.kind === "leader" ? "the lead" : "a member"} of an approved project team, and the team record keeps its full instructions.`,
     `Whenever your context was compacted (the conversation now begins with a summary instead of the original messages), call ${BRIEFING_TOOL} before any other tool and before you continue, also in the middle of a task. Read every page it announces, open every message it marks CUT, and follow it.`,
-    ...(remote ? [`This host has no Atrium: call team tools by writing a block on its own line in your reply, such as ${CALL_OPEN}{"tool":"${BRIEFING_TOOL}","input":{}}${CALL_CLOSE}, then end your turn. The results arrive as your next message.`] : []),
+    ...(remote ? [`This host has no Atrium: call team tools by writing a block on its own line in your reply, such as ${CALL_OPEN}{"tool":"${BRIEFING_TOOL}","input":{}}${CALL_CLOSE}, then end your turn. The results arrive as your next message. One call is enough: it returns the whole briefing. Do not call it while a briefing that came after the last compaction is still in your conversation, or when you have no work left. If your turn ends without the call, Atrium sends you the briefing by itself.`] : []),
     "A subagent you start inside this session does not know your team rules: write those it needs into its prompt. If you are such a subagent yourself, ignore this section and follow only your own prompt.",
   ].join(" ");
 }

@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
 import { BRIEFING_TOOL, briefingNote, fitMessages, toPages } from "../server/team/briefing.ts";
-import { clearBriefingLog } from "../server/team/briefing-log.ts";
+import { clearBriefingLog, MAX_BRIEFS_BETWEEN_MESSAGES, MAX_CALLS_BETWEEN_MESSAGES, MAX_IDLE_READINGS, MAX_TURNS_BETWEEN_MESSAGES } from "../server/team/briefing-log.ts";
 import { REBRIEF_MESSAGE_PREFIX } from "../server/team/compaction.ts";
 import { keptAnswers } from "../server/team/launch-answers.ts";
 import { createTeamOperations, followUpPrompt } from "../server/team/operations.ts";
-import { formatTeamCallResults } from "../server/team/remote-protocol.ts";
+import { CALL_RESULTS_PREFIX, formatTeamCallResults } from "../server/team/remote-protocol.ts";
 import { createTeamSessionAdapter, plannedAgentId, STOP_MESSAGE_PREFIX, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
 import { createTeamStore } from "../server/team/store.ts";
 import { registerTeamAgentTools, remoteSessionChanged } from "../server/team/tools.ts";
@@ -90,7 +90,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
   const kindOf = (team: TeamRecord, id: string) => team.members.some(member => member.id === id) ? "member" as const : team.planner?.id === id ? "planner" as const : "leader" as const;
   const agent = async (sessionId: string) => ({ id: agentId(sessionId), workspaceId,
     metadata: { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId, kind: kindOf((await store.get(teamId))!, sessionId) } } });
-  type Opened = { tools: { name: string; execute(input: unknown, context: unknown): Promise<{ isError?: boolean; structuredContent: { result?: { text: string }; code?: string } }> }[]; appendSystemPrompt?: string[] };
+  type Opened = { tools: { name: string; execute(input: unknown, context: unknown): Promise<{ isError?: boolean; text?: string; structuredContent: { code?: string } }> }[]; appendSystemPrompt?: string[] };
   const capable = { tools: true, disabledTools: [] as string[], appendSystemPrompt: true, mcpServers: true };
   const open = async (sessionId: string, extra: Record<string, unknown> = {}) => {
     const { id, ...rest } = await agent(sessionId);
@@ -104,7 +104,8 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
   const read = async (sessionId: string, input: Record<string, unknown> = {}) => {
     const result = await call(sessionId, input);
     assert.ok(!result.isError, JSON.stringify(result));
-    return result.structuredContent.result!.text;
+    assert.equal(result.structuredContent, undefined, "one copy only");
+    return result.text!;
   };
   /** Page 1 and every page it announces, without the page lines. */
   const readAll = async (sessionId: string) => {
@@ -286,11 +287,11 @@ test("the user's answers from the design survive in the briefing and in a replac
   const team = (await f.store.get(teamId))!;
   assert.equal(keptAnswers(team), answers);
   assert.ok((await f.read(f.lead)).includes(answers));
-  assert.equal(keptAnswers({ leader: null, previousLeaders: [team.leader!] }), answers);
+  assert.equal(keptAnswers({ ...team, leader: null, previousLeaders: [team.leader!] }), answers);
   const replaced = saved(await f.operations.command(teamId, team.revision, "replace-leader"));
   assert.notEqual(replaced.leader!.id, f.lead);
   assert.ok(replaced.leader!.launchPrompt!.includes(answers));
-  assert.equal(keptAnswers({ leader: null, previousLeaders: [] }), null);
+  assert.equal(keptAnswers({ ...team, leader: null, previousLeaders: [] }), null);
 });
 
 test("only the session itself reads its briefing, also while paused, and not in a team that is closing", async t => {
@@ -387,7 +388,7 @@ test("a session that really called the tool gets a short brief, until the plugin
   await f.read("dev", { read: "user-messages" });
   const brief = (await compact(f, "dev", "turn-1"))!;
   assert.ok(brief.length <= 2_000 && !brief.includes("GOAL-END"), String(brief.length));
-  assert.match(brief, /call it now, before any other tool/);
+  assert.match(brief, /call it now without input, before any other tool/);
   assert.match(brief, /Your open tasks:\n- \[todo\]/);
   assert.ok(!brief.includes("[done]"));
   // The other member never called it.
@@ -426,20 +427,110 @@ test("a brief still follows when a cut message was not opened to its end", async
   assert.equal(await compact(f, f.lead, "turn-2", Date.now() - 30_000), null);
 });
 
-test("a session on a host without Atrium reads by a tagged call and always gets the full-length brief", async t => {
+const block = (tool: string, input: object = {}) => `<atrium-team-call>${JSON.stringify({ tool, input })}</atrium-team-call>`;
+const work: Item = { type: "tool_call", callId: "w", name: "shell", status: "completed" };
+/** A session on a host without Atrium: each turn's items go on its timeline, then the turn is handled. */
+function remote(f: Awaited<ReturnType<typeof fixture>>, sessionId = "dev") {
+  let turn = 0;
+  /** What Atrium sent because of this turn: the answer to its calls and a brief. */
+  return async (items: Item[], reply: string | null, at = Date.now()) => {
+    const before = f.sent.length, turnId = `turn-${++turn}`;
+    f.say(sessionId, items, turnId, at);
+    const answer = await remoteSessionChanged(await f.agent(sessionId) as never, f.paseo as never, f.resolve as never, turnId, reply, new AbortController().signal);
+    const brief = f.sent.slice(before).find(entry => entry.messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) ?? null;
+    // The turn the brief starts settles its reservation.
+    if (brief) await f.change(team => ({ ...team, members: team.members.map(member => ({ ...member, status: "idle", pendingMessage: null })) }));
+    return { answer, brief };
+  };
+}
+
+test("on a host without Atrium one message brings the whole briefing after a compaction, never two", async t => {
   const f = await fixture(t, longTeam);
-  const signal = new AbortController().signal;
-  const turn = async (reply: string | null, turnId: string | null) => remoteSessionChanged(await f.agent("dev") as never, f.paseo as never, f.resolve as never, turnId, reply, signal);
-  const block = (input: object) => `<atrium-team-call>${JSON.stringify({ tool: BRIEFING_TOOL, input })}</atrium-team-call>`;
-  let answer = (await turn(block({}), null))!;
-  let all = answer;
-  for (let page = 2; answer.includes("before you continue"); page++) all += answer = (await turn(block({ page }), null))!;
-  assert.ok(!all.includes("…(cut)"));
-  assert.ok(all.includes("DEV-TASK") && all.includes("[Atrium team tools on this host]"));
-  assert.ok(!all.includes(folderPath));
-  f.say("dev", [compacted], "turn-1", Date.now() - 60_000);
-  await turn(null, "turn-1");
-  const brief = f.sent.at(-1)!.message;
-  assert.ok(brief.includes("GOAL-END") && brief.includes(block({})));
-  assert.ok(!brief.includes(folderPath));
+  const step = remote(f);
+  const silent = await step([fromUser("m1", "USER-RULE"), work, compacted], "Done.");
+  assert.equal(silent.answer, null);
+  const text = silent.brief!.message;
+  for (const part of ["GOAL-END", "ROLE-RULES", "DEV-TASK", "USER-RULE", "Team rules (current):", "- team_tasks: ", "you do not need to call team_briefing"]) assert.ok(text.includes(part), part);
+  assert.ok(!text.includes(folderPath) && !text.includes("Page 1 of"));
+  // The session asked by itself in the turn that compacted: only the answer goes, in one piece.
+  const asked = await step([fromUser("m2", "Go on"), work, compacted], block(BRIEFING_TOOL));
+  assert.equal(asked.brief, null);
+  assert.ok(asked.answer!.includes("GOAL-END") && asked.answer!.includes("DEV-TASK") && !asked.answer!.includes("…(cut)") && !asked.answer!.includes("Page 1 of"));
+  assert.equal((await f.store.get(teamId))!.members.find(member => member.id === "dev")!.compactionPending, undefined);
+});
+
+test("a compaction caused by reading the briefing brings no brief; one after real work, or after another tool's answer, does", async t => {
+  const results = (id: string, tool: string) => fromUser(CALL_RESULTS_PREFIX + id, `[Atrium team tool results]\n1. ${tool}: "text"\nContinue`);
+  for (const [items, expected] of [
+    [[results("a", "team_briefing"), compacted], false],
+    [[results("a", "team_briefing"), compacted, work], false],
+    [[results("a", "team_briefing"), compacted, work, compacted], true],
+    [[results("a", "team_tasks"), compacted], true],
+  ] as const) {
+    clearBriefingLog();
+    const f = await fixture(t);
+    assert.equal(!!(await remote(f)([...items], "Done.")).brief, expected, JSON.stringify(items.map(item => item.type)));
+  }
+});
+
+test("whatever a session writes, automatic messages end when every turn compacts", async t => {
+  const replies: Record<string, (turn: number) => string | null> = {
+    silent: () => null,
+    briefing: () => block(BRIEFING_TOOL),
+    "briefing and tasks": () => block(BRIEFING_TOOL) + "\n" + block("team_tasks"),
+    tasks: () => block("team_tasks"),
+    "cut messages": () => block(BRIEFING_TOOL, { read: "cut-messages" }),
+    mixed: turn => [block("team_tasks"), null, block(BRIEFING_TOOL), block(BRIEFING_TOOL) + "\n" + block("team_tasks")][turn % 4],
+  };
+  for (const [name, reply] of Object.entries(replies)) for (const busy of [false, true]) {
+    clearBriefingLog();
+    const f = await fixture(t);
+    const step = remote(f);
+    const queue: Item[] = [fromUser("m1", "Go")];
+    let turns = 0, briefs = 0, answers = 0;
+    while (queue.length && turns < 200) {
+      const { answer, brief } = await step([queue.shift()!, ...(busy ? [work] : []), compacted], reply(turns++));
+      if (answer) { answers++; queue.push(fromUser(CALL_RESULTS_PREFIX + turns, answer)); }
+      if (brief) { briefs++; queue.push(fromUser(brief.messageId, brief.message)); }
+    }
+    const seen = `${name}${busy ? ", working" : ""}: ${turns} turns, ${briefs} briefs, ${answers} answers`;
+    assert.equal(queue.length, 0, seen);
+    assert.ok(briefs <= MAX_BRIEFS_BETWEEN_MESSAGES && turns <= MAX_TURNS_BETWEEN_MESSAGES + 5, seen);
+    if (name === "briefing") assert.ok(turns <= MAX_CALLS_BETWEEN_MESSAGES + 2, seen);
+    if (name === "silent") assert.equal(briefs, 1, seen);
+    // A new message starts the count again.
+    const next = await step([fromUser("m2", "Next"), work, compacted], null);
+    assert.ok(next.brief, seen);
+  }
+});
+
+test("locally a brief never leads to another, and reading in a row without work turns short", async t => {
+  const f = await fixture(t, longTeam);
+  f.say("dev", [fromUser("m1", "Go")]);
+  for (let reading = 1; reading <= MAX_IDLE_READINGS; reading++) assert.ok((await f.read("dev")).includes("GOAL-END"));
+  const small = await f.read("dev");
+  assert.ok(small.length <= 2_000 && !small.includes("GOAL-END") && small.includes("Your open tasks:"), small);
+  assert.match(small, /^You asked for the whole briefing several times in a row/);
+  f.say("dev", [work]);
+  assert.ok((await f.read("dev")).includes("GOAL-END"), "after work it is whole again");
+  let briefs = 0, item: Item | null = fromUser("m2", "Go on");
+  for (let turn = 1; item && turn < 50; turn++) {
+    const before = f.sent.length;
+    f.say("dev", [item, work, compacted], `turn-${turn}`, Date.now() + turn * 1_000);
+    await f.turnAfter("dev", `turn-${turn}`);
+    const brief = f.sent.slice(before)[0];
+    item = brief ? fromUser(brief.messageId, brief.message) : null;
+    if (brief) briefs++;
+  }
+  assert.equal(item, null);
+  assert.equal(briefs, 1);
+});
+
+test("free text that contains the headings does not shift the borders of the user's answers", async t => {
+  const goal = "GOAL\n\nThe user's answers while the team was designed:\nnot an answer", rules = "Rules.\n\nLeader instructions: quoted";
+  const f = await fixture(t, { ...composition, goal, leaderInstructions: rules });
+  const team = (await f.store.get(teamId))!;
+  const prompt = (answers: string) => team.leader!.launchPrompt!.replace("Goal: " + goal, () => `Goal: ${goal}\n\nThe user's answers while the team was designed:\n${answers}`) + "\n\nContext\n\nLeader instructions: from the old chat";
+  assert.equal(keptAnswers({ ...team, leader: { ...team.leader!, launchPrompt: prompt("- SQLite") } }), "- SQLite");
+  assert.equal(keptAnswers(team), null);
 });

@@ -368,6 +368,9 @@ const defaultDependencies: AdapterDependencies = {
   tempFolder: async () => null,
 };
 
+/** Message IDs of re-brief messages. A turn started by one never triggers another re-brief, so
+ * team_message and the session message RPC refuse IDs with this prefix (operations.ts). */
+export const REBRIEF_MESSAGE_PREFIX = "compaction-rebrief-";
 export const STOP_MESSAGE_PREFIX = "atrium-team-stop-";
 /** What an interrupted remote session reads instead of Paseo's stop command. */
 export const REMOTE_STOP_MESSAGE = "[Atrium team] The user paused this team. Stop working now: do not run more commands or start new work, and end your turn with a one-line note of where you stopped.";

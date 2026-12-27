@@ -11,6 +11,9 @@ export const CALL_CLOSE = "</atrium-team-call>";
 export const MAX_CALLS_PER_TURN = 8;
 const MAX_CALL_BYTES = 64 * 1024;
 const MAX_RESULT_CHARS = 12_000;
+/** A briefing comes as one message here, because every further page would cost another turn. */
+export const MAX_BRIEFING_CHARS = 40_000;
+const BRIEFING = "team_briefing";
 /** Prefix of the message carrying call results. Deterministic per turn, so a retry is the same message. */
 export const CALL_RESULTS_PREFIX = "atrium-team-calls-";
 
@@ -33,6 +36,14 @@ export function teamCallGuide(tools: readonly AgentToolDefinition[]): string {
       "File paths of goal images in these instructions are on another computer and cannot be opened here; when the images were sent, they are attached to your first message.",
     "Team tools (name, description, input JSON schema):",
     ...tools.map(tool => `- ${tool.name}: ${tool.description}\n  input: ${schemaText(tool)}`),
+  ].join("\n");
+}
+
+/** The same after a compaction, when the session has used the tools before: what each is for in one sentence. */
+export function shortTeamCallGuide(tools: readonly AgentToolDefinition[]): string {
+  return [
+    `[Atrium team tools on this host] Call a team tool by writing a block on its own line in your reply, like ${CALL_OPEN}{"tool":"team_tasks","input":{}}${CALL_CLOSE} (plain JSON, no code fence, at most ${MAX_CALLS_PER_TURN} per turn), then end your turn. The results are your next message.`,
+    ...tools.map(tool => `- ${tool.name}: ${/^.*?\.(?= |$)/.exec(tool.description)?.[0] ?? tool.description} input: ${schemaText(tool).replace(/"\$schema":"[^"]*",?|,?"additionalProperties":false/g, "")}`),
   ].join("\n");
 }
 
@@ -106,7 +117,8 @@ export async function runTeamCalls(calls: readonly TeamCall[], tools: readonly A
 export function formatTeamCallResults(results: readonly TeamCallResult[]): string {
   const lines = results.map((entry, index) => {
     let body = JSON.stringify(entry.result.structuredContent ?? entry.result.text ?? null);
-    if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS) + "…(cut)";
+    const max = entry.tool === BRIEFING ? MAX_BRIEFING_CHARS : MAX_RESULT_CHARS;
+    if (body.length > max) body = body.slice(0, max) + "…(cut)";
     return `${index + 1}. ${entry.tool ?? "(unreadable call)"}${entry.result.isError ? " failed" : ""}: ${body}`;
   });
   return ["[Atrium team tool results]", ...lines,

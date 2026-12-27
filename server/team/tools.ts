@@ -8,9 +8,10 @@ import type { TeamStore } from "./store";
 import { MAX_QUESTION_ROUNDS, MAX_ROUND_QUESTIONS, TeamQuestionsInputSchema, questionRoundsLeft } from "../../shared/team/planning";
 import { TaskAddInputSchema, TaskUpdateInputSchema } from "./ledger";
 import { plannedAgentId } from "./sessions";
-import { BRIEFING_DESCRIPTION, BRIEFING_TOOL, BriefingInputSchema, briefingNote, readBriefing } from "./briefing";
+import { BRIEFING_DESCRIPTION, BRIEFING_TOOL, BriefingInputSchema, briefingNote, readBriefing, wholeBriefing } from "./briefing";
 import { rebriefAfterCompaction, type BriefPlace } from "./compaction";
-import { extractTeamCalls, formatTeamCallResults, runTeamCalls, teamCallGuide } from "./remote-protocol";
+import { MAX_TURNS_BETWEEN_MESSAGES, tooManyCalls, turnsSinceMessage } from "./briefing-log";
+import { extractTeamCalls, formatTeamCallResults, runTeamCalls, shortTeamCallGuide, teamCallGuide } from "./remote-protocol";
 
 type OperationContext = { store: TeamStore; operations: ReturnType<typeof createTeamOperations> };
 type ResolveOperations = (context: PluginHandlerContext) => Promise<OperationContext>;
@@ -192,12 +193,17 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
       name: BRIEFING_TOOL,
       description: BRIEFING_DESCRIPTION,
       input: BriefingInputSchema,
-      execute: (input, context) => call(context, (operations, actor) => operations.readTasks(actor), async team => ({
-        text: await readBriefing({
-          team, sessionId: expected.sessionId, paseo: context.paseo, tempFolder: await place.tempFolder?.(context, team) ?? null,
-          ...(place.remote ? { remoteGuide: remoteTeamGuide(expected.kind, resolveOperations) } : {}),
-        }, input),
-      })),
+      execute: async (input, context) => {
+        let text = "";
+        const result = await call(context, (operations, actor) => operations.readTasks(actor), async team => {
+          text = await readBriefing({
+            team, sessionId: expected.sessionId, paseo: context.paseo, tempFolder: await place.tempFolder?.(context, team) ?? null,
+            ...(place.remote ? { remoteGuide: shortRemoteGuide(expected.kind, resolveOperations) } : {}),
+          }, input);
+        });
+        // As text only: Codex prints structured content next to a text copy of it, twice the length.
+        return result.isError ? result : { text };
+      },
     }),
     defineAgentTool({
       name: "team_task_add",
@@ -374,7 +380,11 @@ async function sessionChanged(agent: ObservedAgent, paseo: Paseo, { store, opera
 
 /** What a remote session of this kind is told about its team tools. The tools are only described. */
 export function remoteTeamGuide(kind: TeamActor["kind"], resolveOperations: ResolveOperations): string {
-  return teamCallGuide(scopedTools({ teamId: "", sessionId: "", agentId: "", kind }, resolveOperations, kind === "planner", { remote: true }));
+  return teamCallGuide(describedTools(kind, resolveOperations));
+}
+const shortRemoteGuide = (kind: TeamActor["kind"], resolveOperations: ResolveOperations) => shortTeamCallGuide(describedTools(kind, resolveOperations));
+function describedTools(kind: TeamActor["kind"], resolveOperations: ResolveOperations): AgentToolDefinition[] {
+  return scopedTools({ teamId: "", sessionId: "", agentId: "", kind }, resolveOperations, kind === "planner", { remote: true });
 }
 
 /**
@@ -385,6 +395,7 @@ export function remoteTeamGuide(kind: TeamActor["kind"], resolveOperations: Reso
 export async function remoteSessionChanged(agent: ObservedAgent, paseo: Paseo, resolveOperations: ResolveOperations,
   completedTurnId: string | null, reply: string | null, signal: AbortSignal): Promise<string | null> {
   let message: string | null = null;
+  let reading: string | undefined;
   const context = { paseo } as PluginHandlerContext;
   const resolved = await resolveOperations(context);
   const calls = reply ? extractTeamCalls(reply) : [];
@@ -394,9 +405,21 @@ export async function remoteSessionChanged(agent: ObservedAgent, paseo: Paseo, r
       const team = await resolved.store.get(actor.teamId);
       const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0, { remote: true });
       const toolContext = { agent, paseo, signal } as unknown as AgentToolContext;
-      message = formatTeamCallResults(await runTeamCalls(calls, tools, toolContext));
+      const results = await runTeamCalls(calls, tools, toolContext);
+      message = formatTeamCallResults(results);
+      const whole = (input: unknown) => { const { read, messageId } = input as { read?: unknown; messageId?: unknown }; return read === undefined && messageId === undefined; };
+      if (calls.some((call, index) => "tool" in call && call.tool === BRIEFING_TOOL && !results[index].result.isError && whole(call.input))) reading = actor.sessionId;
+      // Each answer starts a turn. A session that only keeps asking for its briefing gets no more of them.
+      if (calls.every(call => "tool" in call && call.tool === BRIEFING_TOOL) && tooManyCalls(agent.id)) message = null;
     }
   }
-  await sessionChanged(agent, paseo, resolved, completedTurnId, async () => ({ remote: true }));
+  await sessionChanged(agent, paseo, resolved, completedTurnId, async team => ({ remote: true, reading, whole: async sessionId => {
+    const kind = team.leader?.id === sessionId ? "leader" : "member";
+    return wholeBriefing({ team, sessionId, paseo, tempFolder: null, remoteGuide: shortRemoteGuide(kind, resolveOperations) });
+  } }));
+  // The calls above ran in any case; what ends is the answering, and with it the next turn.
+  const turns = turnsSinceMessage(agent.id);
+  if (message && turns >= MAX_TURNS_BETWEEN_MESSAGES) return turns > MAX_TURNS_BETWEEN_MESSAGES ? null
+    : message + "\nThis is the last automatic answer until the user or the team writes to you. Finish without team tools and end your turn.";
   return message;
 }
