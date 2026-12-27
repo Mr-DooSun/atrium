@@ -23,7 +23,7 @@ export const BriefingInputSchema = z.strictObject({
   messageId: z.string().min(1).max(256).optional(),
 });
 export type BriefingInput = z.infer<typeof BriefingInputSchema>;
-export const BRIEFING_DESCRIPTION = "Read your own team instructions again in full: the user's messages to you, the goal, your instructions and assignment, and the team rules. Call it without input first after your context was compacted, and read every page it announces. read \"cut-messages\" gives every user message the briefing marked CUT in full; \"user-messages\" and \"team-messages\" list all, and messageId gives one in full; \"origin\" (lead) is the context the team was created from.";
+export const BRIEFING_DESCRIPTION = "Read your own team instructions again in full: the user's messages to you, the goal, your instructions and assignment, and the team rules. Call it without input first after your context was compacted, and read every page it announces. read \"cut-messages\" opens the user messages the briefing marked CUT; \"user-messages\" and \"team-messages\" list all, and messageId gives one in full; \"origin\" (lead) is the context the team was created from.";
 
 /** Codex cuts a tool result at 10,000 tokens and a host without Atrium gets at most 12,000
  * characters of JSON (remote-protocol.ts). Korean takes about one token per character, English a
@@ -123,6 +123,28 @@ export function fitMessages(messages: readonly SessionMessage[], budget = MESSAG
   return fitted;
 }
 
+/** Room for the messages that cut-messages opens. A session must read them after every compaction, and
+ * a long paste is mostly reference text, whose instructions stand at its start or end. */
+const OPEN_BUDGET = 9_000;
+const OPEN_WHOLE = 4_000;
+const OPEN_HEAD = 1_500, OPEN_TAIL = 600;
+
+/** The cut messages, newest first: whole up to a length, then both ends, then only how to open them. */
+export function openCut(messages: readonly SessionMessage[], describe: (message: SessionMessage) => string): string {
+  let left = OPEN_BUDGET;
+  return messages.map(message => {
+    const open = `open it with {"messageId":${JSON.stringify(message.id)}} if it may hold more instructions`;
+    const ends = () => `${message.text.slice(0, OPEN_HEAD).replace(/[\uD800-\uDBFF]$/, "")}\n[${message.text.length - OPEN_HEAD - OPEN_TAIL} characters left out here; ${open}]\n${message.text.slice(-OPEN_TAIL).replace(/^[\uDC00-\uDFFF]/, "")}`;
+    const weight = weightOf(message.text);
+    for (const text of [...(weight <= OPEN_WHOLE ? [message.text] : []), ...(message.text.length > OPEN_HEAD + OPEN_TAIL + 500 ? [ends()] : [])]) {
+      if (weightOf(text) > left) continue;
+      left -= weightOf(text);
+      return `${describe(message)}:\n${text}`;
+    }
+    return `${describe(message)}: ${line(message.text, 40)} [${message.text.length} characters not shown; ${open}]`;
+  }).join("\n\n");
+}
+
 const fromUser = (read: SessionMessages | null) => read?.messages.filter(message => message.senderAgentId === null) ?? [];
 
 function userMessages(title: string, read: SessionMessages | null, fitted: ReturnType<typeof fitMessages>): string[] {
@@ -180,7 +202,7 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
   const sections: string[][] = [
     [`Your team briefing: ${isLead ? "lead" : role!.name}, session ${sessionId}, team "${team.composition.name}". It belongs to this session. A subagent started inside it must ignore it and follow its own prompt.`],
     [`Order: messages you received later and the task ledger win over the older texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. You do not need team_roster now: it repeats these texts at length.`],
-    ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. Their missing part can hold instructions you must follow. Read ${cut.length === 1 ? "it" : "them"} in full with ${BRIEFING_TOOL} ${OPEN_CUT} before any other work.`]] : []),
+    ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. Their missing part can hold instructions you must follow. Open ${cut.length === 1 ? "it" : "them"} with one call, ${BRIEFING_TOOL} ${OPEN_CUT} before any other work.`]] : []),
     [...userMessages("Messages from the user to you", own, fitted),
       ...(teamCount ? [`Messages from the team: ${own!.complete ? "" : "at least "}${teamCount}, listed with {"read":"team-messages"}.`] : [])],
     ...previous.map(({ createdAt, read }) => userMessages(`Messages the user sent to a previous lead (${minute(createdAt)})`, read, fitted)),
@@ -228,17 +250,18 @@ async function readOther(context: BriefingContext, input: BriefingInput): Promis
   if (input.read === "origin") return isLead && team.origin?.context.trim() ? pick(toPages(team.origin.context, again, sizeFor(context)), page) : "There is no such context for this session.";
   const { own, users, cut } = await readMessages(context);
   if (page === 1) noteCall(agentId, false, own?.activity ?? null);
-  const inFull = (messages: readonly SessionMessage[]) => {
-    const pages = toPages(messages.map(message => `${minute(message.at)} from ${message.senderAgentId === null ? "the user" : senderName(team, message.senderAgentId)}:\n${message.text}`).join("\n\n"), again, sizeFor(context));
+  const describe = (message: SessionMessage) => `${minute(message.at)} from ${message.senderAgentId === null ? "the user" : senderName(team, message.senderAgentId)}`;
+  const opened = (text: string, messages: readonly SessionMessage[]) => {
+    const pages = toPages(text, again, sizeFor(context));
     if (page === pages.length) noteMessagesOpened(agentId, messages.map(message => message.id));
     return pick(pages, page);
   };
   if (input.messageId !== undefined) {
     const message = [...own?.messages ?? [], ...users].find(candidate => candidate.id === input.messageId);
-    return message ? inFull([message]) : "No such message in this session's history.";
+    return message ? opened(`${describe(message)}:\n${message.text}`, [message]) : "No such message in this session's history.";
   }
   if (!own) return "The messages could not be read just now; try again later.";
-  if (input.read === "cut-messages") return cut.length ? inFull(cut) : "No message is cut.";
+  if (input.read === "cut-messages") return cut.length ? opened(openCut(cut, describe), cut) : "No message is cut.";
   const messages = (input.read === "user-messages" ? [...users] : own.messages.filter(message => message.senderAgentId !== null))
     .sort((a, b) => b.at.localeCompare(a.at));
   if (!messages.length) return "There are none.";

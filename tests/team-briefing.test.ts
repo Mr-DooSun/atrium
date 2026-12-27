@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
-import { BRIEFING_TOOL, briefingNote, fitMessages, toPages } from "../server/team/briefing.ts";
+import { BRIEFING_TOOL, briefingNote, fitMessages, openCut, toPages } from "../server/team/briefing.ts";
 import { clearBriefingLog, MAX_BRIEFS_BETWEEN_MESSAGES, MAX_CALLS_BETWEEN_MESSAGES, MAX_IDLE_READINGS, MAX_TURNS_BETWEEN_MESSAGES } from "../server/team/briefing-log.ts";
 import { REBRIEF_MESSAGE_PREFIX } from "../server/team/compaction.ts";
 import { keptAnswers } from "../server/team/launch-answers.ts";
@@ -189,7 +189,7 @@ test("a user instruction stays listed behind many team reports, and reads in ful
 
 test("a user message too long for the page is marked cut, opens in full, and hides no short one", async t => {
   const f = await fixture(t);
-  const long = "LONG-RULE " + "긴 지시입니다. ".repeat(500) + "LONG-END";
+  const long = "LONG-RULE " + "긴 지시입니다. ".repeat(400) + "LONG-END";
   const multi = "첫 줄\n둘째 줄: `코드`\n셋째 줄";
   f.say(f.lead, [fromUser("m1", "OLDEST short rule"), fromUser("m2", multi), fromUser("m3", long), fromUser("m4", "NEWEST short rule")]);
   const { text } = await f.readAll(f.lead);
@@ -224,6 +224,18 @@ test("the user's messages stay within their budget, newest whole first, and unli
   assert.ok(page.includes("rule number 29.") && page.includes("rule number 10.") && !page.includes("rule number 9."));
   assert.match(page, /- 10 older ones are not shown: look through them with \{"read":"user-messages"\}/);
   assert.ok((await f.read(f.lead, { read: "user-messages" })).includes("rule number 0."));
+});
+
+test("opening the cut messages stays bounded: long pastes give both ends, and every one can be opened", () => {
+  const message = (id: string, text: string) => ({ id, at: new Date(base).toISOString(), text, senderAgentId: null });
+  const paste = (id: string) => message(id, `START-${id} ` + "참고 자료 ".repeat(4_800) + ` END-${id}`);
+  const rule = message("rule", "RULE-START " + "지시 ".repeat(1_000) + "RULE-END");
+  const text = openCut([paste("a"), rule, paste("b"), paste("c"), paste("d")], () => "user");
+  assert.ok(text.includes(rule.text), "an instruction of ordinary length stays whole");
+  for (const id of ["a", "b"]) assert.ok(text.includes(`START-${id} `) && text.includes(` END-${id}`), id);
+  for (const id of ["a", "b", "c", "d"]) assert.ok(text.includes(`{"messageId":"${id}"}`), id);
+  assert.ok(text.length < 11_000, String(text.length));
+  assert.ok(openCut(Array.from({ length: 20 }, (_, index) => paste(`p${index}`)), () => "user").length < 16_000);
 });
 
 test("the sessions to write to are listed, so team_roster and its long texts are not needed", async t => {
@@ -415,7 +427,8 @@ test("no brief follows once every page was read after the compaction; an unfinis
 
 test("a brief still follows when a cut message was not opened to its end", async t => {
   const f = await fixture(t);
-  f.say(f.lead, [fromUser("m1", "긴 지시입니다. ".repeat(1_500))]);
+  // About 7,000 characters in two messages: two pages.
+  f.say(f.lead, [fromUser("m1", "긴 지시입니다. ".repeat(430)), fromUser("m2", "긴 지시입니다. ".repeat(430))]);
   await f.readAll(f.lead);
   assert.match((await compact(f, f.lead, "turn-1", Date.now() - 60_000))!, /open every message it marks CUT/);
   await f.change(team => ({ ...team, leader: { ...team.leader!, status: "idle", pendingMessage: null } }));
