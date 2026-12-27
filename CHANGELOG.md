@@ -11,6 +11,8 @@ features or behavior changes go in a minor release (0.2.0).
 ### Added
 
 - While an agent team works, Atrium removes installed packages and caches nobody has used for two hours from the team's temporary folder: a `.venv` made by uv, a `node_modules` made by npm, `__pycache__`, `.mypy_cache` and `.ruff_cache`. An environment goes only if every file in it matches the original its tracked lock file names in the local package cache, so it can be made again exactly; anything edited, added, in use or in doubt stays. Build output, source and uncommitted work are never touched. `ATRIUM-REMOVED.md` in that folder says what went and how to get it back, and the team's tools mention it. The disk gains less than the sizes shown, because uv shares its files with its cache. It does not need an update of running sessions, and the folder still goes when the team ends.
+- The lead and members of an agent team keep following their instructions after their context is compacted, also in the middle of a turn. They get a new tool, `team_briefing`, that returns their own instructions as they are now and in full: the user's messages to them, the goal, the lead's or role's instructions, the first assignment, the user's answers from the team's design, the temporary folder and the team rules. A standing instruction that compaction does not remove tells them to read it before they go on. It needs an AI app for which Paseo applies such instructions. New sessions on a host without Atrium get the same through their written tool calls.
+- A lead that replaces another one can read the messages the user sent to the previous lead, but not that lead's answers or the team's messages.
 
 ### Changed
 
@@ -19,6 +21,11 @@ features or behavior changes go in a minor release (0.2.0).
 - When a member's request is refused or queued by the team limits, the answer says what to do instead. The limits and their defaults are the same.
 - On phones and other narrow touch screens, a role in a team proposal or a team's configuration opens on its own page instead of unfolding inside the list. Its name, current AI and permissions, and the close button stay in view, and Instructions, AI settings and Permissions are separate tabs. The instructions field fills the page and shrinks to fit above the keyboard, and reasoning and mode are shown without unfolding. The save bar stays at the bottom while there are changes, and what you typed is kept when you close the page, rotate the device or the draft changes elsewhere. Wide screens keep the panel beside the list.
 - In the role list, a chip marks a role that may only use app subagents or works alone; requesting team helpers is the default and has no chip. The team lead no longer shows a "Several" chip. On narrow touch screens, each execution limit has its own row.
+- The brief Atrium sends after a compaction is short for a session that has already used `team_briefing`, and is not sent when the session has read everything again since the compaction. Every other session gets the full-length brief as before, which now also names the temporary folder and where to read what it cuts off.
+
+### Fixed
+
+- A replaced lead's successor starts with the answers the user gave while the team was designed. They were lost with the first lead.
 
 ## [0.52.0] - 2026-12-26
 

@@ -41,19 +41,20 @@ export const MAX_SUMMARY_TASKS = 40;
 /**
  * One line per task. `assigneeId` keeps the tasks assigned to that session; `mine` keeps the tasks
  * a session owns or created. Open tasks come first, then the most recently updated, and at most
- * MAX_SUMMARY_TASKS are listed.
+ * MAX_SUMMARY_TASKS (or `max`) are listed.
  */
 export function summarizeTaskLedger(
   team: Pick<TeamRecord, "tasks">,
-  options?: { assigneeId?: string | null; mine?: string },
+  options?: { assigneeId?: string | null; mine?: string; openOnly?: boolean; max?: number },
 ): string {
-  const tasks = team.tasks.filter(task =>
+  const closed = (task: TeamRecord["tasks"][number]) => task.status === "done" || task.status === "dropped";
+  const max = options?.max ?? MAX_SUMMARY_TASKS;
+  const tasks = team.tasks.filter(task => !(options?.openOnly && closed(task)) &&
     (options?.assigneeId === undefined || task.assigneeId === options.assigneeId) &&
     (options?.mine === undefined || task.assigneeId === options.mine || task.createdBy === options.mine));
-  if (!tasks.length) return "No tasks in the ledger.";
-  const closed = (task: TeamRecord["tasks"][number]) => task.status === "done" || task.status === "dropped";
+  if (!tasks.length) return options?.openOnly ? "No open tasks." : "No tasks in the ledger.";
   const ordered = [...tasks].sort((a, b) => Number(closed(a)) - Number(closed(b)) || b.updatedAt.localeCompare(a.updatedAt));
-  const lines = ordered.slice(0, MAX_SUMMARY_TASKS).map(task => {
+  const lines = ordered.slice(0, max).map(task => {
     const description = [`- [${task.status}] ${task.id} ${JSON.stringify(brief(task.title))} — assignee: ${task.assigneeId ?? "unassigned"}`];
     if (task.status === "dropped" && task.dropReason) description.push(`drop reason: ${brief(task.dropReason)}`);
     const note = task.notes.at(-1);
@@ -61,7 +62,7 @@ export function summarizeTaskLedger(
     return description.join(" — ");
   });
   const hidden = ordered.length - lines.length;
-  if (hidden > 0) lines.push(`- …and ${hidden} more (${ordered.slice(MAX_SUMMARY_TASKS).filter(task => !closed(task)).length} open); read them with team_tasks.`);
+  if (hidden > 0) lines.push(`- …and ${hidden} more (${ordered.slice(max).filter(task => !closed(task)).length} open); read them with team_tasks.`);
   return lines.join("\n");
 }
 

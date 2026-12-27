@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { TeamRecord } from "../../shared/team/model";
+import { hasUsedBriefing, readAllSince } from "./briefing-log";
 import { summarizeTaskLedger } from "./ledger";
 import type { createTeamOperations } from "./operations";
+import { CALL_CLOSE, CALL_OPEN } from "./remote-protocol";
 import { plannedAgentId } from "./sessions";
 
 /** Message IDs of re-brief messages. A turn started by one never triggers another re-brief, so
@@ -99,17 +101,34 @@ export async function completedTurnCompaction(paseo: Paseo, agentId: string, tur
   }
 }
 
+/** Where a session runs, as far as its brief depends on it. */
+export interface BriefPlace {
+  /** On a host without Atrium, where the session writes its tool calls in its reply. */
+  remote?: boolean;
+  tempFolder?: string | null;
+}
+const MAX_SHORT_BRIEF = 2_000;
+const MAX_SHORT_TASKS = 12;
+
 /**
  * The re-brief for the team's current lead or one of its live members, or null for anyone else
- * (planner, former leads, ended sessions) and for a team that is not running.
+ * (planner, former leads, ended sessions) and for a team that is not running. A session that has
+ * really called team_briefing gets a short one that points there. Every other session gets the full
+ * length: that it was opened with the tool is no evidence (briefing-log.ts).
  */
-export function compactionBrief(team: TeamRecord, sessionId: string): string | null {
+export function compactionBrief(team: TeamRecord, sessionId: string, place: BriefPlace = {}): string | null {
   if (team.status !== "active") return null;
   const isLeader = team.leader?.id === sessionId;
   const member = isLeader ? undefined : team.members.find(candidate => candidate.id === sessionId);
   const session = isLeader ? team.leader : member;
   // A failed session has ended its run; a brief would start it again, so it gets none.
   if (!session?.agentId || !REBRIEF_STATUSES.includes(session.status)) return null;
+  if (!place.remote && hasUsedBriefing(session.agentId)) {
+    for (let max = MAX_SHORT_TASKS; ; max--) {
+      const brief = shortBrief(team, sessionId, max);
+      if (brief.length <= MAX_SHORT_BRIEF || max === 1) return brief;
+    }
+  }
   const lines = [
     "Your context was compacted, so here is your team briefing again from the Atrium team record.",
     `Team: ${team.composition.name}`,
@@ -130,13 +149,31 @@ export function compactionBrief(team: TeamRecord, sessionId: string): string | n
     lines.push(
       `Your role: ${role?.name ?? member.roleId} (role ${member.roleId}), session ${sessionId}.`,
       ...(role?.instructions ? [`Role instructions: ${clip(role.instructions, 1500)}`] : []),
-      `Your assignment: ${clip(member.task, 1500)}`,
+      `Your first assignment (later work came as messages and tasks): ${clip(member.task, 1500)}`,
       `You report to: ${reportsTo}, with team_message.`,
       "Your tasks (assigned to you or created by you):", summarizeTaskLedger(team, { mine: sessionId }),
     );
   } else return null;
+  if (place.tempFolder) lines.push(`Temporary files belong in ${place.tempFolder}.`);
+  lines.push(place.remote
+    ? `Long texts above are cut. Read your full instructions, the team rules and the user's messages to you before you continue: write ${CALL_OPEN}{"tool":"team_briefing","input":{}}${CALL_CLOSE} on its own line in your reply and end your turn; the result is your next message. Other team tools are called the same way.`
+    : "Long texts above are cut. If you have the tool team_briefing, call it before you continue and read every page it announces: it has your full instructions, the team rules and the user's messages to you. If you do not have it, team_roster has the full goal, instructions and assignments.");
   lines.push(LEDGER_SOURCE_OF_TRUTH);
   return lines.join("\n");
+}
+
+function shortBrief(team: TeamRecord, sessionId: string, maxTasks: number): string {
+  const member = team.members.find(candidate => candidate.id === sessionId);
+  const role = member && team.composition.roles.find(candidate => candidate.id === member.roleId);
+  return [
+    "Your context was compacted. If you have not read team_briefing since then, call it now, before any other tool, and read every page it announces: it has your full instructions, the team rules and the user's messages to you.",
+    `Team: ${team.composition.name}`,
+    member ? `Your role: ${role?.name ?? member.roleId}, session ${sessionId}.` : `Your role: lead (coordinator) of this team, session ${sessionId}.`,
+    `Team goal (start): ${clip(team.composition.goal, 300)}`,
+    ...(member ? [`Your first assignment (start; later work came as messages and tasks): ${clip(member.task, 300)}`] : []),
+    member ? "Your open tasks:" : "Open tasks:", summarizeTaskLedger(team, { ...(member ? { mine: sessionId } : {}), openOnly: true, max: maxTasks }),
+    LEDGER_SOURCE_OF_TRUTH,
+  ].join("\n");
 }
 
 /**
@@ -145,7 +182,7 @@ export function compactionBrief(team: TeamRecord, sessionId: string): string | n
  * re-briefs of this team that can be delivered now. Failures are swallowed: a re-brief is
  * best-effort and must never block lifecycle reconciliation.
  */
-export async function rebriefAfterCompaction(paseo: Paseo, operations: Operations, team: TeamRecord, sessionId: string, turnId: string | null): Promise<void> {
+export async function rebriefAfterCompaction(paseo: Paseo, operations: Operations, team: TeamRecord, sessionId: string, turnId: string | null, place: BriefPlace = {}): Promise<void> {
   try {
     // Cheap checks first: sessions that would never get a brief cost no timeline read.
     const key = turnId && compactionBrief(team, sessionId)
@@ -154,7 +191,9 @@ export async function rebriefAfterCompaction(paseo: Paseo, operations: Operation
     if (!key && !deferred) return;
     await operations.rebriefCompactions(team.id, turnId ? { sessionId, turnId } : null, key ? { sessionId, key } : null, isNewerCompaction,
       (current, id, compaction) => {
-        const message = compactionBrief(current, id);
+        // Read to the end since this compaction, in the same turn: a brief would only repeat it.
+        if (!place.remote && readAllSince(plannedAgentId(current.hostId, current.id, id), parseKey(compaction)?.at ?? Infinity)) return null;
+        const message = compactionBrief(current, id, place);
         return message ? { message, messageId: rebriefMessageId(id, compaction) } : null;
       });
   } catch { /* Best-effort; the ledger stays readable with team_tasks. */ }

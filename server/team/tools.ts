@@ -8,7 +8,8 @@ import type { TeamStore } from "./store";
 import { MAX_QUESTION_ROUNDS, MAX_ROUND_QUESTIONS, TeamQuestionsInputSchema, questionRoundsLeft } from "../../shared/team/planning";
 import { TaskAddInputSchema, TaskUpdateInputSchema } from "./ledger";
 import { plannedAgentId } from "./sessions";
-import { rebriefAfterCompaction } from "./compaction";
+import { BRIEFING_DESCRIPTION, BRIEFING_TOOL, BriefingInputSchema, briefingNote, readBriefing } from "./briefing";
+import { rebriefAfterCompaction, type BriefPlace } from "./compaction";
 import { extractTeamCalls, formatTeamCallResults, runTeamCalls, teamCallGuide } from "./remote-protocol";
 
 type OperationContext = { store: TeamStore; operations: ReturnType<typeof createTeamOperations> };
@@ -128,7 +129,8 @@ const ASK_GUIDANCE: Record<string, string> = {
   "questions-closed": "No more questions can be asked for this draft. Propose the team now with team_propose, use reasonable assumptions for what is still open, and state them in your summary.",
 };
 
-function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, mayAsk = false): AgentToolDefinition[] {
+function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, mayAsk = false,
+  place: { remote?: boolean; tempFolder?: TempFolderOf } = {}): AgentToolDefinition[] {
   async function call(
     context: AgentToolContext,
     operation: (operations: OperationContext["operations"], actor: TeamActor) => Promise<TeamOperationResult>,
@@ -186,6 +188,17 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
   }
   const tools: AgentToolDefinition[] = [
     readRoster,
+    defineAgentTool({
+      name: BRIEFING_TOOL,
+      description: BRIEFING_DESCRIPTION,
+      input: BriefingInputSchema,
+      execute: (input, context) => call(context, (operations, actor) => operations.readTasks(actor), async team => ({
+        text: await readBriefing({
+          team, sessionId: expected.sessionId, paseo: context.paseo, tempFolder: await place.tempFolder?.(context, team) ?? null,
+          ...(place.remote ? { remoteGuide: remoteTeamGuide(expected.kind, resolveOperations) } : {}),
+        }, input),
+      })),
+    }),
     defineAgentTool({
       name: "team_task_add",
       description: "Record a new task in the team ledger. It starts in todo and the server assigns its task ID. assigneeId is a team session ID from team_roster, or null for unassigned.",
@@ -263,6 +276,9 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
 /** Environment for a team session about to open, or null to leave its environment alone. */
 export type ResolveSessionEnv = (context: PluginHandlerContext, session: { teamId: string; hostId: string }) => Promise<Record<string, string> | null>;
 
+/** The team's temporary folder while it can be used. */
+type TempFolderOf = (context: PluginHandlerContext, team: TeamRecord) => Promise<string | null>;
+
 /** Any session the record names, unlike findTeamActor: a replaced lead still runs in the team. */
 function recordedSession(teams: readonly TeamRecord[], agentId: string, metadata: Metadata): TeamRecord | null {
   const parsed = identity.safeParse(metadata["atrium.team.session"]);
@@ -285,6 +301,10 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
       return team && await resolveEnv(context, { teamId: team.id, hostId: team.hostId });
     } catch { return null; }
   }
+  const tempFolder: TempFolderOf = async (context, team) => {
+    try { return (await resolveEnv?.(context, { teamId: team.id, hostId: team.hostId }))?.TMPDIR ?? null; }
+    catch { return null; }
+  };
   const remove = [
     server.addHook("agent.open.before", async ({ request: original }, context) => {
       if (original.purpose === "history" || !original.metadata["atrium.team.session"]) return;
@@ -298,9 +318,14 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
         const actor = scopedActor(teams, request.agentId, request.workspaceId, request.metadata);
         if (!actor) return unchanged;
         const team = teams.find(candidate => candidate.id === actor.teamId);
-        const own = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
+        const own = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0, { tempFolder });
         const tools = team ? extend(team, own) : own;
-        return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))] };
+        // Only a session that can call the tool is told to; an older Paseo names no capabilities.
+        const { capabilities } = request;
+        const note = actor.kind !== "planner" && capabilities?.appendSystemPrompt === true && capabilities.tools && !capabilities.disabledTools.includes(BRIEFING_TOOL)
+          ? briefingNote({ kind: actor.kind, sessionId: actor.sessionId }, { tempFolder: env?.TMPDIR ?? null }) : null;
+        return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))],
+          ...(note ? { appendSystemPrompt: [...request.appendSystemPrompt ?? [], note] } : {}) };
       } catch {
         // Local storage/host problems must never introduce an unscoped tool or block ordinary agents.
         return unchanged;
@@ -309,7 +334,8 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
   ];
   async function onChange(agent: ObservedAgent, context: PluginHandlerContext, completedTurnId?: string | null) {
     if (!agent.metadata["atrium.team.session"]) return;
-    try { await sessionChanged(agent, context.paseo, await resolveOperations(context), completedTurnId ?? null); }
+    try { await sessionChanged(agent, context.paseo, await resolveOperations(context), completedTurnId ?? null,
+      async team => ({ tempFolder: await tempFolder(context, team) })); }
     catch { /* Lifecycle notifications are best-effort; explicit refresh is always available. */ }
   }
   remove.push(server.addHook("agent.create.after", async ({ agent }, context) => onChange(agent, context)));
@@ -338,16 +364,17 @@ async function verifiedSession(agent: ObservedAgent, store: TeamStore) {
   return { team, session };
 }
 
-async function sessionChanged(agent: ObservedAgent, paseo: Paseo, { store, operations }: OperationContext, completedTurnId: string | null) {
+async function sessionChanged(agent: ObservedAgent, paseo: Paseo, { store, operations }: OperationContext, completedTurnId: string | null,
+  place: (team: TeamRecord) => Promise<BriefPlace>) {
   const found = await verifiedSession(agent, store);
   if (!found) return;
-  await rebriefAfterCompaction(paseo, operations, found.team, found.session.id, completedTurnId);
+  await rebriefAfterCompaction(paseo, operations, found.team, found.session.id, completedTurnId, await place(found.team));
   await operations.refreshTeam(found.team.id, true, completedTurnId ? { sessionId: found.session.id, turnId: completedTurnId } : undefined);
 }
 
 /** What a remote session of this kind is told about its team tools. The tools are only described. */
 export function remoteTeamGuide(kind: TeamActor["kind"], resolveOperations: ResolveOperations): string {
-  return teamCallGuide(scopedTools({ teamId: "", sessionId: "", agentId: "", kind }, resolveOperations, kind === "planner"));
+  return teamCallGuide(scopedTools({ teamId: "", sessionId: "", agentId: "", kind }, resolveOperations, kind === "planner", { remote: true }));
 }
 
 /**
@@ -365,11 +392,11 @@ export async function remoteSessionChanged(agent: ObservedAgent, paseo: Paseo, r
     const actor = scopedActor((await resolved.store.list()).teams, agent.id, agent.workspaceId, agent.metadata);
     if (actor) {
       const team = await resolved.store.get(actor.teamId);
-      const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
+      const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0, { remote: true });
       const toolContext = { agent, paseo, signal } as unknown as AgentToolContext;
       message = formatTeamCallResults(await runTeamCalls(calls, tools, toolContext));
     }
   }
-  await sessionChanged(agent, paseo, resolved, completedTurnId);
+  await sessionChanged(agent, paseo, resolved, completedTurnId, async () => ({ remote: true }));
   return message;
 }
