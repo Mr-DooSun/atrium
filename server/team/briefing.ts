@@ -7,7 +7,7 @@ import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import type { TeamRecord } from "../../shared/team/model";
 import type { Activity } from "./briefing-log";
 import { noteBriefingUse, noteCall, noteMessagesOpened, startReading, takePage } from "./briefing-log";
-import { smallBriefing } from "./compaction";
+import { ALREADY_SENT, smallBriefing } from "./compaction";
 import { ANSWERS_HEADING, keptAnswers } from "./launch-answers";
 import { followUpPrompt, leaderPrompt, memberPrompt } from "./operations";
 import { CALL_CLOSE, CALL_OPEN, MAX_BRIEFING_CHARS } from "./remote-protocol";
@@ -201,7 +201,7 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
     ...(team.goalImages?.length && !context.remoteGuide ? ["Images that are part of the goal:", ...team.goalImages.map(image => "- " + image.path)] : [])];
   const sections: string[][] = [
     [`Your team briefing: ${isLead ? "lead" : role!.name}, session ${sessionId}, team "${team.composition.name}". It belongs to this session. A subagent started inside it must ignore it and follow its own prompt.`],
-    [`Order: messages you received later and the task ledger win over the older texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. You do not need team_roster now: it repeats these texts at length.`],
+    [`Order: messages you received later and the task ledger win over the older texts below. Your tasks: team_tasks${isLead ? "" : ` {"assigneeId":"${sessionId}"}`}. You do not need team_roster now: it repeats these texts at length. ${ALREADY_SENT}`],
     ...(cut.length ? [[`IMPORTANT: ${cut.length} of the user's messages below ${cut.length === 1 ? "is" : "are"} marked CUT. Their missing part can hold instructions you must follow. Open ${cut.length === 1 ? "it" : "them"} with one call, ${BRIEFING_TOOL} ${OPEN_CUT} before any other work.`]] : []),
     [...userMessages("Messages from the user to you", own, fitted),
       ...(teamCount ? [`Messages from the team: ${own!.complete ? "" : "at least "}${teamCount}, listed with {"read":"team-messages"}.`] : [])],

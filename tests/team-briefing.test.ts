@@ -158,6 +158,7 @@ test("the first page holds what the session must not lose, before the common rul
   assert.ok(order.every(at => at >= 0), String(order));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.ok(!page.includes("DEV-TASK"));
+  assert.ok(page.includes("give every new message a new messageId"));
   const member = await f.read("dev");
   const mine = ["ROLE-RULES", "DEV-TASK", "GOAL build", "Team rules (current):"].map(mark => member.indexOf(mark));
   assert.deepEqual(mine, [...mine].sort((a, b) => a - b));
@@ -402,6 +403,7 @@ test("a session that really called the tool gets a short brief, until the plugin
   assert.ok(brief.length <= 2_000 && !brief.includes("GOAL-END"), String(brief.length));
   assert.match(brief, /call it now without input, before any other tool/);
   assert.match(brief, /Your open tasks:\n- \[todo\]/);
+  assert.match(brief, /give every new message a new messageId/);
   assert.ok(!brief.includes("[done]"));
   // The other member never called it.
   assert.ok((await compact(f, "qa", "turn-1"))!.includes("GOAL-END"));

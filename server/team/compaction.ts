@@ -9,6 +9,8 @@ import { isWork, toMessage } from "./session-messages";
 import { plannedAgentId, REBRIEF_MESSAGE_PREFIX } from "./sessions";
 
 export { REBRIEF_MESSAGE_PREFIX };
+/** A compacted session tends to repeat its last report, and a message ID cannot carry a second text. */
+export const ALREADY_SENT = "You may have sent a report or message before the compaction that you no longer remember: check the ledger before you repeat one, and give every new message a new messageId.";
 export const LEDGER_SOURCE_OF_TRUTH = "The ledger is the source of truth; re-read it with `team_tasks` and continue.";
 const MAX_KEY = 512;
 /** Session states that may receive a re-brief: live and not ended or failed. */
@@ -169,7 +171,7 @@ export function compactionBrief(team: TeamRecord, sessionId: string, place: Brie
   lines.push(place.remote
     ? `Long texts above are cut. Read your full instructions, the team rules and the user's messages to you before you continue: write ${CALL_OPEN}{"tool":"team_briefing","input":{}}${CALL_CLOSE} on its own line in your reply and end your turn; the result is your next message. Other team tools are called the same way.`
     : "Long texts above are cut. If you have the tool team_briefing, call it before you continue and read every page it announces: it has your full instructions, the team rules and the user's messages to you. If you do not have it, team_roster has the full goal, instructions and assignments.");
-  lines.push(LEDGER_SOURCE_OF_TRUTH);
+  lines.push(ALREADY_SENT, LEDGER_SOURCE_OF_TRUTH);
   return lines.join("\n");
 }
 
@@ -189,7 +191,7 @@ function shortBrief(team: TeamRecord, sessionId: string, maxTasks: number): stri
     `Team goal (start): ${clip(team.composition.goal, 300)}`,
     ...(member ? [`Your first assignment (start; later work came as messages and tasks): ${clip(member.task, 300)}`] : []),
     member ? "Your open tasks:" : "Open tasks:", summarizeTaskLedger(team, { ...(member ? { mine: sessionId } : {}), openOnly: true, max: maxTasks }),
-    LEDGER_SOURCE_OF_TRUTH,
+    ALREADY_SENT, LEDGER_SOURCE_OF_TRUTH,
   ].join("\n");
 }
 
