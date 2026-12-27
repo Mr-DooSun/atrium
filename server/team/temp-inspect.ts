@@ -53,15 +53,15 @@ export function inside(path: string, directory: string): boolean {
 }
 
 /** Complete output of a command, or an error. */
-function complete(result: ExecResult): string {
+export function complete(result: ExecResult): string {
   if (result.timedOut) throw new TempCheckError("check-timeout");
   if (result.spawnError || result.truncated || result.code !== 0 || result.stderr.trim()) throw new TempCheckError("check-failed");
   return result.stdout;
 }
 
-const LIST_LIMIT = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 * 1024, env: { LC_ALL: "C" } };
+export const LIST_LIMIT = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 * 1024, env: { LC_ALL: "C" } };
 // A daemon started by the desktop app may have no /usr/sbin in PATH.
-const tool = (name: "lsof" | "ps") => process.platform !== "darwin" ? name : name === "lsof" ? "/usr/sbin/lsof" : "/bin/ps";
+export const tool = (name: "lsof" | "ps") => process.platform !== "darwin" ? name : name === "lsof" ? "/usr/sbin/lsof" : "/bin/ps";
 
 /**
  * Processes that use the folder: a working directory, an open or mapped file, a socket, or its path
@@ -144,8 +144,9 @@ export interface TempWalk {
   newest: number | null;
 }
 
-/** One pass over everything below `folder`, never through a link. */
-export async function walkFolder(dep: TempInspectDependencies, folder: string, uid: number): Promise<TempWalk> {
+/** One pass over everything below `folder`, never through a link. The change time of the paths in
+ * `marked` is left out of the digest: setting a read mark (temp-reclaim-use.ts) changes it. */
+export async function walkFolder(dep: TempInspectDependencies, folder: string, uid: number, marked: ReadonlySet<string> = new Set()): Promise<TempWalk> {
   const root = await lstat(folder, { bigint: true });
   if (!root.isDirectory()) throw new TempCheckError("check-failed");
   const deadline = dep.now() + dep.walkTimeoutMs;
@@ -167,7 +168,7 @@ export async function walkFolder(dep: TempInspectDependencies, folder: string, u
       const stats: BigIntStats[] = await Promise.all(batch.map(name => lstat(join(folder, parent, name), { bigint: true })));
       stats.forEach((stat, index) => {
         const path = join(parent, batch[index]);
-        hash.update(JSON.stringify([path, ...[stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].map(String)]));
+        hash.update(JSON.stringify([path, ...[stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, marked.has(path) ? "marked" : stat.ctimeNs].map(String)]));
         if (stat.uid !== BigInt(uid)) reasons.add("owner", path);
         if (stat.dev !== root.dev) reasons.add("mount", path);
         if (stat.birthtimeNs <= 0n) result.newest = null;
@@ -206,11 +207,11 @@ const ALLOWED_KEYS: Record<string, readonly string[] | true> = {
   advice: true, color: true, alias: true,
 };
 type Setting = { section: string; name: string; key: string; value: string };
-const allowedSetting = ({ section, key }: Setting) => ALLOWED_KEYS[section] === true ||
+export const allowedSetting = ({ section, key }: Setting) => ALLOWED_KEYS[section] === true ||
   (Object.hasOwn(ALLOWED_KEYS, section) && (ALLOWED_KEYS[section] as readonly string[]).includes(key));
 
 /** Files Git reads through a link; following one would judge a repository somewhere else. */
-const GIT_FILES = ["HEAD", "objects", "refs", "config", "config.worktree", "commondir", "gitdir", "index", "packed-refs"];
+export const GIT_FILES = ["HEAD", "objects", "refs", "config", "config.worktree", "commondir", "gitdir", "index", "packed-refs"];
 /** An operation stopped halfway keeps work outside every branch, status and stash. */
 const UNFINISHED = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer"];
 /** Those of them that are refs, and so not files in every repository. */
@@ -234,7 +235,7 @@ type Kind = "link" | "directory" | "file" | "special";
 function kindOfStats(stat: Pick<BigIntStats, "isSymbolicLink" | "isDirectory" | "isFile">): Kind {
   return stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "directory" : stat.isFile() ? "file" : "special";
 }
-async function kindOf(path: string): Promise<Kind | "missing"> {
+export async function kindOf(path: string): Promise<Kind | "missing"> {
   try { return kindOfStats(await lstat(path)); }
   catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return "missing";
@@ -291,7 +292,7 @@ export async function readPlainFile(path: string): Promise<string> {
 }
 const lines = (text: string) => text.split("\n").filter(Boolean);
 /** "gitdir: <path>" of a .git file, or the path in a commondir or gitdir file, made absolute. */
-async function pointer(file: string, prefix = ""): Promise<string | null> {
+export async function pointer(file: string, prefix = ""): Promise<string | null> {
   const text = (await readPlainFile(file)).replace(/[\r\n]+$/, "");
   if (!text.startsWith(prefix) || text.length === prefix.length || text.includes("\n") || text.includes("\0")) return null;
   return resolve(dirname(file), text.slice(prefix.length));

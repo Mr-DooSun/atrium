@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { TeamIdSchema } from "../../shared/team/model";
 import { MAX_TEMP_EXAMPLES, MAX_TEMP_REPOSITORIES } from "../../shared/team/temp-rpc";
@@ -45,7 +45,7 @@ export const TempOwnerSchema = z.object({
 });
 export type TempOwner = z.infer<typeof TempOwnerSchema>;
 
-export interface TempPaths { root: string; folder: string; trash: string; owner: string }
+export interface TempPaths { root: string; folder: string; trash: string; owner: string; /** What was removed from it while the team works (temp-reclaim-record.ts). */ reclaimed: string }
 
 /** The part of the path that is trusted to exist: the user's home. Only tests pass another. */
 export interface TempBase { path: string; /** Other spellings of the same directory. */ aliases: string[]; uid: number }
@@ -54,6 +54,30 @@ let testBase: string | null = null;
 /** For tests: every folder is made under this directory. Without it, tests get no folders at all. */
 export function setTeamTempBase(path: string | null): void { testBase = path; }
 
+/** Lets a disposable daemon keep its teams' folders inside its own home instead of the user's. */
+export const TEMP_BASE_VARIABLE = "ATRIUM_TEAM_TEMP_BASE";
+/**
+ * The directory that variable gives this daemon: undefined to go by the user's home as always, null
+ * to have no folders at all. The daemon in the user's own ~/.paseo never listens to it, so one left
+ * in a shell cannot hide the folders of real teams. Any other daemon gets the directory it names or
+ * nothing: falling back to the user's home is what the variable is there to prevent.
+ */
+export async function chosenBase(env: NodeJS.ProcessEnv, userHome: string, uid: number): Promise<string | null | undefined> {
+  const value = env[TEMP_BASE_VARIABLE];
+  if (value === undefined) return undefined;
+  const real = (path: string) => realpath(path).catch(() => null);
+  const own = env.PASEO_HOME ? await real(env.PASEO_HOME) : null;
+  const standard = join(userHome, ".paseo");
+  if (!own || own === (await real(standard) ?? standard)) return undefined;
+  const chosen = isAbsolute(value) ? await real(value) : null;
+  const suffix = chosen === null ? ".." : relative(own, chosen);
+  if (chosen === null || suffix === ".." || suffix.startsWith(".." + sep) || isAbsolute(suffix) || await directoryState(chosen, uid) !== "directory") {
+    console.warn(`[atrium] team: ${TEMP_BASE_VARIABLE} is not a directory of this daemon's home; teams get no temporary folder`);
+    return null;
+  }
+  return chosen;
+}
+
 /** Null where the feature is off: Windows, or a test that did not choose a directory. */
 export async function teamTempBase(): Promise<TempBase | null> {
   const uid = process.getuid?.();
@@ -61,7 +85,10 @@ export async function teamTempBase(): Promise<TempBase | null> {
   // The second one is set by the tests' own helper: Node sets the first only in its test runner.
   if (testBase === null && (process.env.NODE_TEST_CONTEXT || process.env.ATRIUM_TEST)) return null;
   // Not $HOME: a changed HOME would lose the folders made before.
-  const home = testBase ?? userInfo().homedir;
+  const userHome = userInfo().homedir;
+  const chosen = testBase === null ? await chosenBase(process.env, userHome, uid) : undefined;
+  if (chosen === null) return null;
+  const home = testBase ?? chosen ?? userHome;
   const path = await realpath(home);
   return { path, aliases: resolve(home) === path ? [] : [resolve(home)], uid };
 }
@@ -70,7 +97,7 @@ export function teamTempPaths(base: string, hostId: string, teamId: string): Tem
   const root = join(base, ".atrium", "t");
   // Short on purpose: a Unix socket path holds about 104 bytes. IDs never become a path component.
   const name = createHash("sha256").update(JSON.stringify(["atrium-team-tmp", 1, hostId, teamId])).digest("hex").slice(0, 12);
-  return { root, folder: join(root, name), trash: join(root, name + ".del"), owner: join(root, name + ".json") };
+  return { root, folder: join(root, name), trash: join(root, name + ".del"), owner: join(root, name + ".json"), reclaimed: join(root, name + ".reclaim.json") };
 }
 
 export type PathState = "missing" | "link" | "owner" | "directory";
@@ -210,7 +237,11 @@ export function createTempFolders(base: TempBase, home: string) {
 
   /** After the team's record is deleted. Kept while a folder is left. */
   async function forget(hostId: string, teamId: string): Promise<void> {
-    if ((await read(hostId, teamId)).status === "ours" && await gone(hostId, teamId)) await unlink(paths(hostId, teamId).owner);
+    if ((await read(hostId, teamId)).status !== "ours" || !await gone(hostId, teamId)) return;
+    const at = paths(hostId, teamId);
+    // First, so that a failure leaves the owner file that says whose this one is.
+    await unlink(at.reclaimed).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+    await unlink(at.owner);
   }
 
   return { base, paths, read, write, ensure, live, gone, forget };
@@ -224,5 +255,8 @@ export function teamTempEnv(path: string, platform: NodeJS.Platform = process.pl
     ...(platform === "darwin" && Buffer.byteLength(path) <= 62 ? { MAC_CHROMIUM_TMPDIR: path } : {}) };
 }
 
+/** Written into the folder by temp-reclaim-record.ts. */
+export const REMOVED_NOTE = "ATRIUM-REMOVED.md";
+
 export const teamTempNote = (path: string) =>
-  `Temporary files: this team's own temporary folder is ${path} (also TMPDIR, TMP and TEMP). Put temporary files, test homes, repository copies and screenshots there, never directly in /tmp. On macOS plain mktemp ignores TMPDIR: use mktemp "$TMPDIR/x.XXXXXX" or mktemp -d "$TMPDIR/x.XXXXXX". Atrium deletes the folder after the team ends, so keep nothing there that must survive.`;
+  `Temporary files: this team's own temporary folder is ${path} (also TMPDIR, TMP and TEMP). Put temporary files, test homes, repository copies and screenshots there, never directly in /tmp. On macOS plain mktemp ignores TMPDIR: use mktemp "$TMPDIR/x.XXXXXX" or mktemp -d "$TMPDIR/x.XXXXXX". Atrium deletes the folder after the team ends, so keep nothing there that must survive. While the team works, Atrium may remove a uv .venv or npm node_modules there that nobody used for two hours and that its lockfile can restore: if one is missing, ${REMOVED_NOTE} in that folder says when it went and how to get it back. Leave the uv, pnpm and npm caches where they are, not in this folder: from a shared cache another copy of the same packages costs seconds and, with uv and pnpm, almost no disk space.`;

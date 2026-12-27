@@ -29,6 +29,8 @@ import { createDiskUsage, FREE_CHECK_INTERVAL_MS, teamPlaces } from "./disk-usag
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createTempCleaner, type TempCleaner } from "./temp-cleaner";
+import { createTempReclaimer, type TempReclaimer } from "./temp-reclaim";
+import { createReclaimWatch, withRemovedEnvironments } from "./temp-reclaim-watch";
 import { createTempFolders, teamTempBase, teamTempEnv, type TempFolders } from "./temp-folder";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
@@ -59,7 +61,7 @@ let remoteWatcher: ReturnType<typeof createRemoteTeamWatcher> | null = null;
 const remoteContexts = new Map<string, PluginHandlerContext>();
 
 /** This daemon's team folders and their cleanup, made on first use. Null where the feature is off. */
-type TeamTemp = { folders: TempFolders; cleaner: TempCleaner };
+type TeamTemp = { folders: TempFolders; cleaner: TempCleaner; reclaimer: TempReclaimer };
 let teamTemp: Promise<TeamTemp | null> | null = null;
 function openTeamTemp(): Promise<TeamTemp | null> {
   teamTemp ??= (async () => {
@@ -67,7 +69,8 @@ function openTeamTemp(): Promise<TeamTemp | null> {
     const home = process.env.PASEO_HOME;
     if (!base || !home) return null;
     const folders = createTempFolders(base, await realpath(home));
-    return { folders, cleaner: createTempCleaner(folders) };
+    const cleaner = createTempCleaner(folders);
+    return { folders, cleaner, reclaimer: createTempReclaimer(folders, cleaner.exclusive) };
   })();
   const opened = teamTemp;
   opened.catch(() => { if (teamTemp === opened) teamTemp = null; });
@@ -75,7 +78,7 @@ function openTeamTemp(): Promise<TeamTemp | null> {
 }
 /** Also for tests, which choose another directory between runs. */
 export function closeTeamTemp(): void {
-  void teamTemp?.then(temp => temp?.cleaner.stop(), () => {});
+  void teamTemp?.then(temp => { temp?.reclaimer.stop(); temp?.cleaner.stop(); }, () => {});
   teamTemp = null;
 }
 
@@ -202,7 +205,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
     // Hooks fire only for this daemon's sessions, and live() answers only for its own folders.
     const folder = await (await openTeamTemp())?.folders.live(hostId, teamId);
     return folder ? teamTempEnv(folder) : null;
-  });
+  }, (team, tools) => withRemovedEnvironments(tools, async () => (await openTeamTemp())?.reclaimer.missing(team.hostId, team.id) ?? 0));
   const watcher = createRemoteTeamWatcher({
     teams: async hostId => (await storeFor(hostId).list()).teams,
     paseo: async hostId => {
@@ -484,7 +487,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
     diskTimer.unref();
     await check().catch(() => {});
   }
-  const removeDiskHook = server.addHook("agent.turn.before", async (_event, context) => { void watchDisk(context); });
+  const reclaim = createReclaimWatch(openTeamTemp, storeFor);
+  const removeDiskHook = server.addHook("agent.turn.before", async (_event, context) => { void watchDisk(context); reclaim.start(context); });
   server.handle(readTeamDiskUsage, async ({ hostId }, context) => {
     try {
       const host = await resolveTeamHost(context, hostId);
@@ -621,7 +625,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
     await queue.add(agent.workspaceId, context as PluginHandlerContext);
   });
   return () => {
-    removeDiskHook(); disk.stop();
+    removeDiskHook(); disk.stop(); reclaim.stop();
     if (diskTimer) clearInterval(diskTimer);
     removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;

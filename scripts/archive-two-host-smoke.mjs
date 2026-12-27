@@ -39,7 +39,7 @@ const daemons = [];
 function isolatedEnv(root) {
   const env = Object.fromEntries(["PATH", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME", "SHELL"]
     .filter(key => process.env[key] != null).map(key => [key, process.env[key]]));
-  return { ...env, HOME: root, PASEO_HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+  return { ...env, HOME: root, PASEO_HOME: root, ATRIUM_TEAM_TEMP_BASE: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "0", XDG_CONFIG_HOME: join(root, "xdg-config") };
 }
 function run(binary, args, label, env) {
