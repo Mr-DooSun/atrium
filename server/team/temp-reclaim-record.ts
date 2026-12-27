@@ -109,7 +109,7 @@ export function noticeText(folder: string, record: Pick<ReclaimRecord, "removals
     if (item.aside) lines.push(`- An interruption stopped the deletion. What is left of it is in ${shown(item.aside)}.`);
     if (item.kind === "npm-modules") lines.push(`- Install again: ${shown(`cd ${quoted(project)} && npm ci`)}`);
     else {
-      lines.push(`- Python: ${item.python ?? "unknown"}`, `- Install again: ${shown(`cd ${quoted(project)} && uv sync --frozen`)} (with the --extra or --group options you used before)`);
+      lines.push(`- Python: ${item.python ?? "unknown"}`, `- Install again: ${shown(`cd ${quoted(project)} && uv sync --frozen${item.python ? ` --python ${item.python}` : ""}`)} (with the --extra or --group options you used before)`);
       if (item.list) lines.push(`- Or exactly the packages it had: ${shown(`cd ${quoted(project)} && uv venv --managed-python --python ${item.python} .venv && uv pip install --require-hashes --no-deps -r ${quoted(join(folder, item.list))}${item.editable ? " && uv pip install --no-deps -e ." : ""}`)}`);
     }
     lines.push("");

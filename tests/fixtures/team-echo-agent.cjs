@@ -70,7 +70,7 @@ async function callMcp(servers, name, args) {
  * the tool's answer, then the notice, and installs again. Only these two commands are ever run. */
 async function restoreEnvironments(answer) {
   const folder = process.env.TMPDIR;
-  const commands = [...readFileSync(join(folder, "ATRIUM-REMOVED.md"), "utf8").matchAll(/^- Install again: `cd (\S+) && (uv sync --frozen|npm ci)`/gm)].map(match => ({ cwd: match[1], command: match[2] }));
+  const commands = [...readFileSync(join(folder, "ATRIUM-REMOVED.md"), "utf8").matchAll(/^- Install again: `cd (\S+) && (uv sync --frozen --python [\d.]+|npm ci)`/gm)].map(match => ({ cwd: match[1], command: match[2] }));
   const failed = commands.filter(({ cwd, command }) => !cwd.startsWith(folder + "/") ||
     spawnSync(command.split(" ")[0], [...command.split(" ").slice(1), "--offline"], { cwd, stdio: "ignore", timeout: 60_000 }).status !== 0);
   writeFileSync(join(folder, "restored.tmp"), JSON.stringify({ told: answer?.removedEnvironments, commands, failed }));

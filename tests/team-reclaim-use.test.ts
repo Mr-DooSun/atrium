@@ -1,12 +1,12 @@
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { inspectDependencies } from "../server/team/temp-inspect.ts";
-import { marksUntouched, marksWork, setMarks, takeProcesses, type Target } from "../server/team/temp-reclaim-use.ts";
+import { marksUntouched, marksWork, readUnseen, setMarks, takeProcesses, type Target } from "../server/team/temp-reclaim-use.ts";
 import { put } from "./helpers/team-temp.ts";
 
 // Real processes and the real process list. The "interpreter" is a program that only waits, shared
@@ -81,10 +81,21 @@ test("a mark shows reading, not looking, and leaves the modification time as it 
   execFileSync("cat", [file]);
   assert.equal(await marksUntouched([file]), false);
 });
-test("a link and a file with a second name are never marked", async () => {
+test("marked files can be read without a trace", async () => {
+  const uid = process.getuid!(), files = ["a", "b c", "d\ne"].map(name => put(join(top, "unseen", name), "text of " + name));
+  await setMarks(inspectDependencies, files, uid);
+  const contents = await readUnseen(inspectDependencies, files, top);
+  assert.deepEqual(files.map(file => contents.get(file)?.toString()), ["text of a", "text of b c", "text of d\ne"]);
+  assert.equal(await marksUntouched(files), true);
+  assert.ok(!readdirSync(top).some(name => name.startsWith("read-")));
+  await assert.rejects(readUnseen(inspectDependencies, [join(top, "not-there")], top));
+  assert.ok(!readdirSync(top).some(name => name.startsWith("read-")));
+});
+test("a link, a file with a second name and one of another user are never marked", async () => {
   const uid = process.getuid!(), file = put(join(top, "one"));
   symlinkSync(file, join(top, "to-one"));
   await assert.rejects(setMarks(inspectDependencies, [join(top, "to-one")], uid), /cannot be marked/);
+  await assert.rejects(setMarks(inspectDependencies, [file], uid + 1), /cannot be marked/);
   execFileSync("ln", [file, join(top, "two")]);
   await assert.rejects(setMarks(inspectDependencies, [file], uid), /cannot be marked/);
 });

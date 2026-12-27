@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { pluginSource } from "./lib/plugin-source.mjs";
+import { requireTeamTempBase, teamFolderInside } from "./lib/team-temp-base.mjs";
 import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
@@ -23,6 +24,8 @@ if (flags.some(flag => !["--management", "--archive-rpc", "--hold-ui"].includes(
   console.error("Usage: node scripts/team-isolated-smoke.mjs <local-git-ref> [--management] [--archive-rpc] [--hold-ui]");
   process.exit(2);
 }
+try { requireTeamTempBase(resolve(dirname(fileURLToPath(import.meta.url)), ".."), ref); }
+catch (error) { console.error(error.message); process.exit(2); }
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
 const pluginId = holdUi ? "atrium-dev" : "atrium-team-test";
 const fixture = resolve(dirname(fileURLToPath(import.meta.url)), "../tests/fixtures/team-echo-agent.cjs");
@@ -377,6 +380,7 @@ try {
   requireFact(workspace?.id && workspace.projectId, "Workspace unavailable");
   step = "planner proposals and user approvals";
   const clean = await makeTeam(ids[0], workspace);
+  requireFact(await teamFolderInside(home), "Team temporary folder is not in the isolated home");
   const dirty = await makeTeam(ids[1], workspace);
   requireFact(clean.workspaceId !== dirty.workspaceId && clean.leader.agentId !== dirty.leader.agentId, "Teams not independent");
   const cleanPrimary = await sdk.workspaces.ref(clean.workspaceId).refresh();

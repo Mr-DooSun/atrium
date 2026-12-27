@@ -23,6 +23,8 @@ export interface UvProofDependencies {
   pythons: string;
   /** Folders of teams and working folders: nothing in one of them is ever run. */
   untrusted: readonly string[];
+  /** Reads a file of the environment. */
+  read?: (path: string) => Promise<Buffer>;
 }
 export interface UvProof {
   python: string;
@@ -144,7 +146,8 @@ const CONFIG_KEYS = new Set(["home", "implementation", "uv", "version_info", "in
  * Only two programs run, uv and a Python uv manages itself, both outside every folder an agent works in.
  */
 async function compareFrame(dep: UvProofDependencies, folder: string, frame: readonly string[]): Promise<string> {
-  const config = new Map((await readText(join(folder, "pyvenv.cfg"))).split("\n").filter(line => line.trim()).map(line => {
+  const read = dep.read ?? readFile;
+  const config = new Map((await read(join(folder, "pyvenv.cfg"))).toString("utf8").split("\n").filter(line => line.trim()).map(line => {
     const at = line.indexOf(" = ");
     return at < 0 ? unproved("unknown setting") : [line.slice(0, at), line.slice(at + 3)] as const;
   }));
@@ -184,7 +187,7 @@ async function compareFrame(dep: UvProofDependencies, folder: string, frame: rea
       const other = await lstat(there).catch(missing);
       if (!other || stat.isSymbolicLink() !== other.isSymbolicLink()) unproved("environment file changed: " + path);
       const same = stat.isSymbolicLink() ? await realpath(here) === await realpath(there) || (path === "lib64" && await realpath(here) === await realpath(join(folder, "lib")))
-        : own(await readFile(here), folder) === own(await readFile(there), fresh);
+        : own(await read(here), folder) === own(await readFile(there), fresh);
       if (!same) unproved("environment file changed: " + path);
     }
     return python;

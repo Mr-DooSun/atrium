@@ -5,10 +5,11 @@
 // not. A disk that keeps no access times is found out with a file of our own, and then nothing is
 // removed from it.
 import { randomUUID } from "node:crypto";
-import { lstat, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { complete, LIST_LIMIT, TempCheckError, tool, type TempInspectDependencies } from "./temp-inspect";
-import { unproved } from "./temp-proof";
+import { eachOf, readFile as readRegular, unproved } from "./temp-proof";
 import type { Candidate } from "./temp-reclaim-scan";
 
 const MARK = "197001020000", MARK_NS = 86_400_000_000_000n;
@@ -40,6 +41,21 @@ export async function marksUntouched(files: readonly string[]): Promise<boolean>
   for (let at = 0; at < files.length; at += 200)
     if (!(await Promise.all(files.slice(at, at + 200).map(file => lstat(file, { bigint: true })))).every(stat => stat.atimeNs === MARK_NS)) return false;
   return true;
+}
+/** The contents of marked files, read so that their marks stay: a use while they are compared still
+ * shows. Linux can ask for that. On macOS clones in `place`, a folder of our own on the same disk, are
+ * read instead; making one reads nothing. Where that does not work the marks move, and it stays. */
+export async function readUnseen(dep: Pick<TempInspectDependencies, "runCommand">, files: readonly string[], place: string): Promise<Map<string, Buffer>> {
+  const contents = new Map<string, Buffer>();
+  const read = (from: (index: number) => string, flags = 0) => eachOf([...files.keys()], 8, async index => { contents.set(files[index], await readRegular(from(index), undefined, flags)); });
+  if (process.platform !== "darwin") { await read(index => files[index], constants.O_NOATIME); return contents; }
+  const clones = await mkdtemp(join(place, "read-"));
+  try {
+    const pairs = files.flatMap((file, index) => [file, join(clones, String(index))]);
+    complete(await dep.runCommand("/usr/bin/xargs", ["-0", "-n", "2", "-P", "4", "/bin/cp", "-c"], { stdin: pairs.join("\0") + "\0" }));
+    await read(index => join(clones, String(index)));
+    return contents;
+  } finally { await rm(clones, { recursive: true, force: true }); }
 }
 /** Whether the disk below `directory` moves the access time forward at the next read. */
 export async function marksWork(dep: Pick<TempInspectDependencies, "runCommand">, directory: string, uid: number, read: (file: string) => Promise<unknown> = readFile): Promise<boolean> {

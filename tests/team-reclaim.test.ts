@@ -51,7 +51,7 @@ test("an unused environment goes after two hours, recorded and explained; everyt
   assert.equal(record.caches[0].examples.length, 5);
   const notice = f.notice()!;
   assert.ok(notice.startsWith(FIRST_LINE + "\n"));
-  for (const text of [`cd ${project} && uv sync --frozen`, `cd ${f.at("web")} && npm ci`, f.uvCache, f.npmCache, "Python: 3.13", record.removals[0].at, "uv pip install --no-deps -e ."]) assert.ok(notice.includes(text), text);
+  for (const text of [`cd ${project} && uv sync --frozen --python 3.13`, `cd ${f.at("web")} && npm ci`, f.uvCache, f.npmCache, "Python: 3.13", record.removals[0].at, "uv pip install --no-deps -e ."]) assert.ok(notice.includes(text), text);
   assert.match(readFileSync(f.at(record.removals[0].list!), "utf8"), /^demo==1\.0/);
   assert.equal(lstatSync(f.paths.reclaimed).mode & 0o777, 0o600);
 }));
@@ -104,6 +104,31 @@ test("Node reading any one package is a use of node_modules", withFixture(async 
   execFileSync(process.execPath, ["-e", "require('@scope/right')"], { cwd: f.at("web") });
   await f.idle(4);
   assert.ok(existsSync(f.at("web/node_modules")));
+  await f.check();
+  assert.equal(existsSync(f.at("web/node_modules")), false);
+}));
+
+test("a short use while the contents are compared", async () => {
+  const f = await reclaimFixture();
+  try {
+    const environment = await ready(f), inner = f.dep.runCommand!;
+    f.dep.runCommand = async (command, args, options) => {
+      if (command.endsWith("/uv") && args[0] === "venv") read(join(environment, "pyvenv.cfg"));
+      return inner(command, args, options);
+    };
+    f.restart();
+    await f.check(0);
+    await f.idle(6);
+    assert.ok(existsSync(environment), "used seconds ago, yet removed");
+  } finally { f.dispose(); }
+});
+test("a package read while node_modules is compared keeps it for two more hours", withFixture(async f => {
+  f.npmProject(f.at("web"));
+  await f.idle(4);
+  f.state.steps.read = () => { delete f.state.steps.read; read(f.at("web/node_modules/@scope/right/package.json")); };
+  await f.idle(5);
+  assert.ok(existsSync(f.at("web/node_modules")));
+  assert.ok(!f.state.seen.includes("journaled"));
   await f.check();
   assert.equal(existsSync(f.at("web/node_modules")), false);
 }));
@@ -232,8 +257,8 @@ test("the notice names what is decided or done, never what is only being moved",
   const removal: Removal = { path: "x/.venv", kind: "uv-environment", at: new Date().toISOString(), bytes: 1, cache: "/c", python: "3.13", list: null, editable: false, aside: null };
   const text = (state: "moving" | "deleting") => noticeText("/t", { removals: [], caches: [], moving: { nonce: "n", at: removal.at, state, items: [], removal } });
   assert.ok(!text("moving").includes("x/.venv"));
-  assert.ok(text("deleting").includes("cd /t/x && uv sync --frozen"));
-  assert.ok(noticeText("/t it's", { removals: [removal], caches: [], moving: null }).includes("cd '/t it'\\''s/x' && uv sync --frozen"));
+  assert.ok(text("deleting").includes("cd /t/x && uv sync --frozen --python 3.13`"));
+  assert.ok(noticeText("/t it's", { removals: [removal], caches: [], moving: null }).includes("cd '/t it'\\''s/x' && uv sync --frozen --python 3.13`"));
 });
 test("our own folder must be a real one only this user can enter", withFixture(async f => {
   f.uvProject(f.at("co"));

@@ -162,12 +162,18 @@ async function run(work, target) {
     need(lstatSync(folder).isDirectory(), "the team's folder is in the disposable home");
     say("PASS: a team runs, and its folder is in the disposable home");
 
+    // Not the one uv would choose for a new environment, and the project does not say which it wants.
+    const installed = JSON.parse(sh("uv", ["python", "list", "--only-installed", "--managed-python", "--output-format", "json"]))
+      .filter(item => item.implementation === "cpython" && item.variant === "default" && item.version_parts.major === 3 && item.version_parts.minor >= 12 && /^3\.\d+\.\d+$/.test(item.version))
+      .sort((a, b) => a.version_parts.minor - b.version_parts.minor || a.version_parts.patch - b.version_parts.patch);
+    need(new Set(installed.map(item => item.version_parts.minor)).size > 1, "two versions of Python installed by uv, 3.12 or later");
+    const python = installed[0].version;
     const project = name => {
       const path = join(folder, name);
       mkdirSync(path); git(path, "init", "-q", "-b", "main");
       writeFileSync(join(path, "pyproject.toml"), `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = ["iniconfig==2.1.0"]\n`);
       writeFileSync(join(path, ".gitignore"), ".venv\nnode_modules\n__pycache__\n");
-      sh("uv", ["sync", "-q", "--managed-python"], { cwd: path });
+      sh("uv", ["sync", "-q", "--managed-python", "--python", python], { cwd: path });
       return path;
     };
     const app = project("app"), busy = project("busy"), web = join(folder, "web");
@@ -178,7 +184,11 @@ async function run(work, target) {
     for (const path of [app, busy, web]) { git(path, "add", "."); git(path, "commit", "-qm", "first"); }
     mkdirSync(join(app, "dist")); writeFileSync(join(app, "dist/result.txt"), "kept"); writeFileSync(join(app, "work.txt"), "not committed");
     const freeze = path => sh("uv", ["pip", "freeze", "-q"], { cwd: path });
-    const packages = freeze(app);
+    const packages = freeze(app), version = () => sh(join(app, ".venv/bin/python"), ["-c", "import platform; print(platform.python_version())"]).trim();
+    need(version() === python && !existsSync(join(app, ".python-version")), "an environment of Python " + python);
+    // What a plain "uv sync" would have made instead.
+    const other = sh("uv", ["python", "find", "--managed-python", ">=3.12"], { cwd: home }).trim();
+    need(other !== installed[0].path, `uv prefers another Python than ${python}`);
     sleeper = spawn(".venv/bin/python", ["-c", "import time; time.sleep(600)"], { cwd: busy, env, stdio: "ignore" });
 
     await waitFor("the unused environments to go", () => !existsSync(join(app, ".venv")) && !existsSync(join(web, "node_modules")), 90_000);
@@ -191,10 +201,10 @@ async function run(work, target) {
     const report = JSON.parse(await waitFor("the session's report", () => existsSync(join(folder, "restored.json")) && readFileSync(join(folder, "restored.json"), "utf8")));
     need(/^2 unused .*ATRIUM-REMOVED\.md/.test(report.told), "team_tasks says what happened: " + report.told);
     need(report.commands.length === 2 && report.failed.length === 0, "the notice's commands work: " + JSON.stringify(report));
-    need(freeze(app) === packages, "the same packages are back");
+    need(freeze(app) === packages && version() === python, "the same packages and Python are back");
     sh(join(app, ".venv/bin/python"), ["-c", "import iniconfig"]);
     sh(process.execPath, ["-e", "require('is-odd')"], { cwd: web });
-    say("PASS: the session read the reason and installed both again without a network");
+    say("PASS: the session read the reason and installed both again without a network, with the same Python (" + python + ")");
 
     sleeper.kill();
     await waitFor("the environment that was in use", () => !existsSync(join(busy, ".venv")), 90_000);

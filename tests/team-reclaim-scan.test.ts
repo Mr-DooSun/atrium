@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, cpSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scanFolder } from "../server/team/temp-reclaim-scan.ts";
 import { existsSync, reclaimFixture, type ReclaimFixture } from "./helpers/team-reclaim.ts";
 import { git, put, repository } from "./helpers/team-temp.ts";
 
@@ -62,6 +63,13 @@ test("an environment needs its lock file in Git; outside a checkout only bytecod
   await f.idle();
   for (const path of ["untracked/.venv", "none/.venv", "copy/.venv", "copy/.ruff_cache", "named/venv"]) assert.ok(existsSync(f.at(path)), path);
   assert.equal(existsSync(f.at("copy/__pycache__")), false);
+}));
+
+test("a folder of another user, or with a name the notice could not show, is no candidate", withFixture(async f => {
+  for (const name of ["co", "a\nb", "a\x1bb"]) f.uvProject(f.at(name));
+  const candidates = async (uid: number) => (await scanFolder({ now: Date.now, walkTimeoutMs: 60_000 }, f.folder, uid)).groups.flatMap(group => group.candidates.map(item => item.path));
+  assert.deepEqual(await candidates(process.getuid!()), ["co/.venv"]);
+  assert.deepEqual(await candidates(process.getuid!() + 1), []);
 }));
 
 test("in a checkout the caches of mypy and ruff go as well", withFixture(async f => {

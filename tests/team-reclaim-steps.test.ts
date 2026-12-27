@@ -5,7 +5,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync,
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { ReclaimDependencies } from "../server/team/temp-reclaim.ts";
-import { emptyRecord, type Moving } from "../server/team/temp-reclaim-record.ts";
+import { emptyRecord, readRecord, type Moving } from "../server/team/temp-reclaim-record.ts";
 import { runs } from "../server/team/temp-runner.ts";
 import { existsSync, reclaimFixture, type ReclaimFixture } from "./helpers/team-reclaim.ts";
 import { ok, put } from "./helpers/team-temp.ts";
@@ -26,6 +26,8 @@ async function ready(f: ReclaimFixture, path = "co") {
 // Between the steps of a removal.
 const python = (f: ReclaimFixture) => ({ pid: 7, cwd: "/", command: `${f.at("co/.venv/bin/python")} -c x` });
 const races: [string, string, (f: ReclaimFixture) => void][] = [
+  // Its contents are being compared, which reads the same file.
+  ["read", "it is read", f => { read(f.at("co/.venv/pyvenv.cfg")); }],
   ["proved", "a process starts", f => { f.state.processes = [python(f)]; }],
   ["proved", "a session opens there", f => { f.state.used = [f.at("co")]; }],
   ["journaled", "the environment is replaced", f => { renameSync(f.at("co/.venv"), f.at("co/old")); f.uvProject(join(f.base, "new")); renameSync(join(f.base, "new/.venv"), f.at("co/.venv")); }],
@@ -39,6 +41,7 @@ const races: [string, string, (f: ReclaimFixture) => void][] = [
   ["moved", "the lock file changes", f => { writeFileSync(f.at("co/uv.lock"), "version = 2\n"); }],
   ["checked", "the team ends", f => { f.state.active = false; }],
   ["checked", "the plugin stops", f => f.stop()],
+  ["checked", "the folder becomes another daemon's", f => { writeFileSync(f.paths.owner, JSON.stringify({ ...JSON.parse(readFileSync(f.paths.owner, "utf8")), home: "/another-home" })); }],
   ["checked", "somebody takes the notice's name", f => { put(f.at("ATRIUM-REMOVED.md"), "mine\n"); }],
   ["committed", "the notice cannot be written", f => { put(f.at("ATRIUM-REMOVED.md"), "mine\n"); }],
 ];
@@ -48,7 +51,7 @@ for (const [step, name, change] of races) test(`put back when, once ${step}, ${n
   await f.check();
   assert.ok(existsSync(join(environment, "pyvenv.cfg")));
   // The next step was not even begun.
-  const next = { proved: "journaled", moved: "checked", checked: "committed", committed: "noted" }[step];
+  const next = { read: "proved", proved: "journaled", moved: "checked", checked: "committed", committed: "noted" }[step];
   if (next) assert.ok(!f.state.seen.includes(next), next);
   if (name !== "the environment is replaced") assert.equal(lstatSync(environment).ino, ino);
   const record = await f.record();
@@ -84,6 +87,73 @@ test("a place that is taken again is not overwritten, not even an empty folder",
   assert.ok(existsSync(join(top, nonce, "0/pyvenv.cfg")), "kept aside until the team ends");
   assert.equal((await f.record()).moving, null);
   assert.equal(f.notice(), null);
+}));
+
+test("what was moved is not put back through a link further up", withFixture(async f => {
+  const away = join(f.base, "away");
+  await ready(f, "deep/co");
+  f.state.steps.moved = () => { renameSync(f.at("deep"), away); symlinkSync(away, f.at("deep")); f.state.failPlaces = true; };
+  await f.check();
+  assert.equal(existsSync(join(away, "co/.venv")), false);
+  assert.equal(readdirSync(f.at(".atrium-reclaim")).length, 2, "kept aside, beside the lists");
+}));
+test("while something cannot be put back, nothing else goes, and it goes back once it can", withFixture(async f => {
+  f.uvProject(f.at("co")); f.uvProject(f.at("co2"));
+  f.compiled(put(f.at("other/a.py"), "x = 1\n"));
+  await f.idle(4);
+  // Its folder cannot be written to, so that nothing can be moved back into it.
+  f.state.steps.committed = () => { delete f.state.steps.committed; put(f.at("ATRIUM-REMOVED.md"), "mine\n"); chmodSync(f.at("co"), 0o500); };
+  const waits = async (when: string) => {
+    const { moving } = await f.record();
+    assert.deepEqual([moving?.state, moving?.items[0].path], ["moving", "co/.venv"], when);
+    assert.ok(existsSync(join(f.aside(moving!), "pyvenv.cfg")), when);
+    assert.ok(existsSync(f.at("co2/.venv")) && existsSync(f.at("other/__pycache__")), when);
+  };
+  try {
+    await f.check();
+    await waits("the same check");
+    rmSync(f.at("ATRIUM-REMOVED.md"));
+    await f.idle(6);
+    await waits("later ones");
+  } finally { chmodSync(f.at("co"), 0o700); }
+  await f.check();
+  assert.ok(existsSync(f.at("co/.venv/pyvenv.cfg")));
+  assert.equal((await f.record()).moving, null);
+  assert.deepEqual([existsSync(f.at("co2/.venv")), existsSync(f.at("other/__pycache__"))], [false, false]);
+}));
+test("a change once it is moved stops the check there too, when it cannot be put back", withFixture(async f => {
+  f.uvProject(f.at("co")); f.uvProject(f.at("co2"));
+  await f.idle(4);
+  f.state.steps.moved = () => { delete f.state.steps.moved; f.state.used = [f.at("co")]; chmodSync(f.at("co"), 0o500); };
+  try { await f.check(); } finally { chmodSync(f.at("co"), 0o700); }
+  assert.equal((await f.record()).moving?.items[0].path, "co/.venv");
+  assert.ok(existsSync(f.at("co2/.venv")));
+  await f.check();
+  assert.ok(existsSync(f.at("co/.venv/pyvenv.cfg")));
+}));
+
+const cacheRaces: [string, string, (f: ReclaimFixture) => void][] = [
+  ["proved", "a process works beside it", f => { f.state.processes = [{ pid: 7, cwd: f.at("co") }]; }],
+  ["moved", "its contents change", f => { const top = f.at(".atrium-reclaim"); put(join(top, readdirSync(top)[0], "0/notes.txt")); }],
+];
+for (const [step, name, change] of cacheRaces) test(`bytecode stays when, once ${step}, ${name}`, withFixture(async f => {
+  f.compiled(put(join(f.checkout(f.at("co"), { "a.txt": "a" }), "a.py"), "x = 1\n"));
+  await f.idle(4);
+  f.state.steps[step] = () => { delete f.state.steps[step]; change(f); };
+  await f.check();
+  assert.ok(existsSync(f.at("co/__pycache__/a.cpython-313.pyc")));
+  assert.equal(f.state.seen.includes("journaled"), step === "moved");
+  assert.deepEqual([(await f.record()).moving, (await f.record()).caches], [null, []]);
+}));
+
+test("a check that takes too long leaves the rest for the next one", withFixture(async f => {
+  f.uvProject(f.at("co")); f.uvProject(f.at("co2"));
+  await f.idle(4);
+  f.state.steps.deleted = () => { delete f.state.steps.deleted; f.state.uptime += 6 * 60_000; };
+  await f.check();
+  assert.deepEqual([existsSync(f.at("co/.venv")), existsSync(f.at("co2/.venv"))], [false, true]);
+  await f.check();
+  assert.equal(existsSync(f.at("co2/.venv")), false);
 }));
 
 /** The state a stop between two steps leaves behind. */
@@ -132,6 +202,21 @@ test("interrupted while moved, with its place taken again: both stay", withFixtu
   mkdirSync(f.at("co/.venv"));
   await f.check(0);
   assert.deepEqual(readdirSync(f.at("co/.venv")), []);
+  assert.ok(existsSync(join(f.aside(moving), "pyvenv.cfg")));
+  assert.equal((await f.record()).moving, null);
+}));
+test("interrupted while moved, with another folder in its place aside: that one is moved nowhere", withFixture(async f => {
+  const moving = await interrupted(f, "moved");
+  renameSync(f.aside(moving), join(f.base, "x"));
+  put(join(f.aside(moving), "file"));
+  await f.check(0);
+  assert.equal(existsSync(f.at("co/.venv")), false);
+  assert.ok(existsSync(join(f.aside(moving), "file")));
+}));
+test("interrupted while moved, with a file where its project was: it stays aside, and the cleanup goes on", withFixture(async f => {
+  const moving = await interrupted(f, "moved");
+  rmSync(f.at("co"), { recursive: true }); put(f.at("co"), "file");
+  await f.check(0);
   assert.ok(existsSync(join(f.aside(moving), "pyvenv.cfg")));
   assert.equal((await f.record()).moving, null);
 }));
@@ -198,6 +283,11 @@ test("when the record cannot be written, what was moved goes back", withFixture(
   await f.idle(4);
   chmodSync(f.paths.root, 0o700);
   assert.ok(existsSync(join(environment, "pyvenv.cfg")), "no journal, no move");
+}));
+
+test("a record that belongs to another user is not read", withFixture(async f => {
+  await ready(f);
+  await assert.rejects(readRecord(f.paths, process.getuid!() + 1), /not ours/);
 }));
 
 test("a second copy of the plugin leaves a running one's work alone", withFixture(async f => {

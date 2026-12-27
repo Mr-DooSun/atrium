@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createTempFolders } from "../server/team/temp-folder.ts";
-import { put } from "./helpers/team-temp.ts";
+import { git, put, repository } from "./helpers/team-temp.ts";
 // @ts-expect-error A plain script without types.
 import { removeTeamTempLeftovers } from "../scripts/lib/team-temp-leftovers.mjs";
-
+// @ts-expect-error A plain script without types.
+import { requireTeamTempBase, teamFolderInside } from "../scripts/lib/team-temp-base.mjs";
 // @ts-expect-error A plain script without types.
 import { endHome } from "../scripts/perf/lib/daemon.mjs";
 
@@ -104,4 +105,22 @@ test("a perf home goes only after its daemon stopped and its team folders are go
   await end(home, { stop: () => { order.push("stop"); }, leftovers: async path => { order.push("leftovers"); assert.ok(existsSync(path)); } });
   assert.deepEqual(order, ["stop", "stop", "leftovers"]);
   assert.deepEqual([existsSync(home), existsSync(other)], [false, true]);
+});
+
+test("a smoke run starts only with a version that keeps its teams in the disposable home", async t => {
+  const { home, user } = setup(t);
+  const source = join(user, "source");
+  repository(source);
+  const commit = (text: string) => { put(join(source, "server/team/temp-folder.ts"), text); git(source, "add", "."); git(source, "commit", "-qm", "x"); return git(source, "rev-parse", "HEAD").trim(); };
+  const old = commit("userInfo().homedir\n"), current = commit('const NAME = "ATRIUM_TEAM_TEMP_BASE";\n');
+  requireTeamTempBase(source, current);
+  for (const ref of [old, "not-there"]) assert.throws(() => requireTeamTempBase(source, ref), /~\/\.atrium\/t/);
+  assert.equal(await teamFolderInside(home), false, "no team folder at all");
+  const folder = (await createTempFolders({ path: realpathSync(home), aliases: [], uid: process.getuid!() }, realpathSync(home)).ensure("host", "team", true))!;
+  assert.equal(await teamFolderInside(home), true);
+  rmSync(folder, { recursive: true });
+  assert.equal(await teamFolderInside(home), false, "only the file beside it");
+  mkdirSync(folder);
+  renameSync(join(home, ".atrium"), join(user, ".atrium")); symlinkSync(join(user, ".atrium"), join(home, ".atrium"));
+  assert.equal(await teamFolderInside(home), false, "a link that leads out of it");
 });

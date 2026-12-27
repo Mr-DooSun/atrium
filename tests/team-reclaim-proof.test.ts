@@ -50,6 +50,10 @@ const uvCases: [string, (project: string) => void, RegExp, Partial<UvProofDepend
   ["a lock that names another file of the same version", project => { const lock = join(project, "uv.lock"); writeFileSync(lock, readFileSync(lock, "utf8").replace(/sha256:[0-9a-f]{64}/, "sha256:" + "0".repeat(64))); }, /original not in the cache/],
   ["an empty package cache", () => {}, /original not in the cache/, { cache: "/nonexistent" }],
   ["an interpreter uv does not manage", project => { const link = join(project, ".venv/bin/python"); unlinkSync(link); symlinkSync("/bin/sh", link); }, /not a Python that uv manages/],
+  ["a package that lists a file outside the environment", project => world.install(join(project, ".venv"), "demo", "1.0", { ...world.demo, "../../../../outside.txt": "x" }), /file outside the environment/],
+  ["a lock that has the same version twice", project => { const lock = join(project, "uv.lock"), text = readFileSync(lock, "utf8"); writeFileSync(lock, text + text.slice(text.indexOf("[[package]]"))); }, /demo 1\.0: not in the lock/],
+  ["something written into its lock", project => writeFileSync(join(project, ".venv/.lock"), "x"), /environment file changed: \.lock/],
+  ["no package in it", project => { rmSync(site(project, "demo"), { recursive: true }); rmSync(site(project, "demo-1.0.dist-info"), { recursive: true }); }, /nothing installed/],
   ["an environment of another uv version", project => { const file = join(project, ".venv/pyvenv.cfg"); writeFileSync(file, readFileSync(file, "utf8").replace("0.9.9", "0.9.8")); }, /not made by the installed uv/],
 ];
 for (const [name, change, reason, dependencies] of uvCases) test("a .venv stays: " + name, async () => {
@@ -57,6 +61,17 @@ for (const [name, change, reason, dependencies] of uvCases) test("a .venv stays:
   await uv(project);
   change(project);
   await assert.rejects(uv(project, dependencies), reason);
+});
+
+test("of a package's script only the first line may differ", async () => {
+  const project = world.uvProject(place());
+  const lock = world.wheel("tool", "1.0", { "tool.py": "", "tool-1.0.data/scripts/run": "#!python\nprint(1)\n" });
+  appendFileSync(join(project, "uv.lock"), "\n" + lock);
+  const install = (script: string) => world.install(join(project, ".venv"), "tool", "1.0", { "tool.py": "", "../../../bin/run": script });
+  install("#!/somewhere/.venv/bin/python\nprint(1)\n");
+  await uv(project);
+  install("#!/somewhere/.venv/bin/python\nprint(2)\n");
+  await assert.rejects(uv(project), /script differs from the locked package/);
 });
 
 test("the checkout's own package counts only as a link to this very checkout", async () => {
@@ -130,6 +145,9 @@ const npmCases: [string, (modules: string, project: string) => void, RegExp, str
   ["the cache of a tool", modules => { put(join(modules, ".cache/tool/1")); }, /file no package has: \.cache/],
   ["a package linked from elsewhere", (modules, project) => { rmSync(join(modules, "left"), { recursive: true }); symlinkSync(project, join(modules, "left")); }, /./],
   ["a command that leads outside", modules => symlinkSync("/bin/sh", join(modules, ".bin/sh")), /file no package has: \.bin\/sh/],
+  ["a link between packages that is no command", modules => symlinkSync("index.js", join(modules, "left/alias.js")), /file no package has: left\/alias\.js/],
+  ["a folder of commands inside a package", modules => { mkdirSync(join(modules, "left/.bin")); symlinkSync("../index.js", join(modules, "left/.bin/x")); }, /file no package has: left\/\.bin\/x/],
+  ["no hash in the lock", (_modules, project) => editLock(project, packages => { delete packages["node_modules/left"].integrity; }), /no hash in the lock/],
   ["a package file that became a link", modules => { const file = join(modules, "left/index.js"); unlinkSync(file); symlinkSync("../@scope/right/index.js", file); }, /./],
   ["esbuild's binary changed once more", modules => writeFileSync(join(modules, "esbuild/bin/esbuild"), "patched\n"), /differs from the locked package: esbuild\/bin\/esbuild/],
   ["another version of esbuild's binary", (_modules, project) => editLock(project, packages => { packages["node_modules/esbuild"].version = "0.24.0"; }), /differs from the locked package: esbuild/],
@@ -177,6 +195,13 @@ test("bytecode counts only while its header names the source beside it", async (
   sameTimes(source, () => writeFileSync(source, "x = 12345\n"));
   await assert.rejects(provePythonCache(dirname(file)), /not compiled/);
   world.compiled(source);
+  // A header that names a hash of the source instead, and the right name in another folder.
+  const bytes = readFileSync(file); bytes[4] = 1; writeFileSync(file, bytes);
+  await assert.rejects(provePythonCache(dirname(file)), /not compiled/);
+  world.compiled(source);
+  assert.equal(await compiledFrom(file), true);
+  mkdirSync(join(folder, "elsewhere")); copyFileSync(file, join(folder, "elsewhere", "a.cpython-313.pyc"));
+  assert.equal(await compiledFrom(join(folder, "elsewhere", "a.cpython-313.pyc")), false);
   put(join(dirname(file), "notes.txt"));
   await assert.rejects(provePythonCache(dirname(file)), /not compiled/);
   unlinkSync(join(dirname(file), "notes.txt"));

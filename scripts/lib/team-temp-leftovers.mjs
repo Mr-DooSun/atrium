@@ -1,6 +1,6 @@
 // Atrium up to 0.52.0 keeps every team's temporary folder in the user's real home, also for a daemon
 // with a disposable PASEO_HOME; later versions follow ATRIUM_TEAM_TEMP_BASE, which the scripts set to
-// that home (server/team/temp-folder.ts). A script can run either. Once such a home is gone nothing
+// that home (server/team/temp-folder.ts). scripts/perf can run either. Once such a home is gone nothing
 // cleans up after it, so it calls this after its daemon stopped and before it deletes the home.
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";

@@ -16,7 +16,7 @@ import { proveNpmModules } from "./temp-proof-npm";
 import { proveUvEnvironment, uvPlaces } from "./temp-proof-uv";
 import { asidePath, missingEnvironments, noticeWritable, openAside, readRecord, writeList, writeNotice, writeRecord, type Moving, type ReclaimRecord, type Removal } from "./temp-reclaim-record";
 import { createTracking, isEnvironment, linksBelow, scanFolder, type Candidate, type Group, type Scan } from "./temp-reclaim-scan";
-import { markedFiles, marksUntouched, marksWork, setMarks, takeProcesses, type Target } from "./temp-reclaim-use";
+import { markedFiles, marksUntouched, marksWork, readUnseen, setMarks, takeProcesses, type Target } from "./temp-reclaim-use";
 import { createRunners, runs } from "./temp-runner";
 
 export const CHECK_INTERVAL_MS = 30 * 60_000;
@@ -38,7 +38,7 @@ export interface ReclaimOptions {
   active(): Promise<boolean>;
   places(): Promise<ReclaimPlaces>;
 }
-type Step = "proved" | "journaled" | "moved" | "checked" | "committed" | "noted" | "deleted";
+type Step = "read" | "proved" | "journaled" | "moved" | "checked" | "committed" | "noted" | "deleted";
 export interface ReclaimDependencies extends TempInspectDependencies {
   caches: PackageCaches;
   /** Where uv may be, and where it keeps its interpreters. */
@@ -222,7 +222,6 @@ export function createTempReclaimer(folders: TempFolders, exclusive: <T>(hostId:
     try {
       await save();
       await recover();
-      if (record.moving) return;
       const scan = await scanFolder(dep, folder, base.uid);
       const candidates = scan.groups.flatMap(group => group.candidates.map(candidate => ({ group, candidate })));
       const environments = candidates.filter(({ candidate }) => isEnvironment(candidate.kind));
@@ -255,23 +254,24 @@ export function createTempReclaimer(folders: TempFolders, exclusive: <T>(hostId:
       await save();
 
       const untracked = createTracking(dep, folder, scan.groups);
-      const inTime = () => !stopped && dep.uptime() - started < dep.budgetMs;
+      // The record holds one move. While something could not be put back, nothing else is moved, or the
+      // next check would no longer know where it belongs.
+      const goOn = () => !stopped && !record.moving && dep.uptime() - started < dep.budgetMs;
       let removed = false, others: Scan["links"] | null | undefined;
       for (const { group, candidate } of environments) {
         const state = watched[candidate.path];
-        if (!state || !inTime() || Math.min(state.quiet, groups[group.path].quiet) < IDLE_MS) continue;
+        if (!state || !goOn() || Math.min(state.quiet, groups[group.path].quiet) < IDLE_MS) continue;
         if (state.refused !== null && state.quiet < state.refused + RETRY_MS) continue;
         others ??= others === undefined ? await linksElsewhere(options) : null;
         try { if (await removeEnvironment(group, candidate, scan, others)) removed = true; }
         catch (error) {
           if (!(error instanceof Unproved) && !(error instanceof TempCheckError)) console.warn("[atrium] team: an unused environment stays:", error instanceof Error ? (error as NodeJS.ErrnoException).code ?? error.name : "error");
-          if (record.moving) return;
           state.refused = state.quiet;
           await save();
         }
       }
       const caches: { group: Group; candidate: Candidate }[] = candidates.filter(({ group, candidate }) => !isEnvironment(candidate.kind) && groups[group.path].quiet >= IDLE_MS);
-      for (let at = 0; at < caches.length && inTime(); at += BATCH) if (await removeCaches(caches.slice(at, at + BATCH), untracked)) removed = true;
+      for (let at = 0; at < caches.length && goOn(); at += BATCH) if (await removeCaches(caches.slice(at, at + BATCH), untracked)) removed = true;
       if (removed) {
         // Removing something changes the times of the folder it was in. That is no use of it.
         const after = await scanFolder(dep, folder, base.uid);
@@ -290,16 +290,18 @@ export function createTempReclaimer(folders: TempFolders, exclusive: <T>(hostId:
         await untracked(candidate);
         const files = await markedFiles(folder!, candidate);
         const marked = new Set(files.map(file => relative(root, file)));
-        if (!await marksUntouched(files)) return false;
         const before = await walkFolder(dep, root, base.uid, marked);
         whole(before);
         const { used, team } = await options.places();
         const untrusted = [folders.paths(hostId, teamId).root, ...used, ...team].filter(path => !homeItself(path));
-        const prove = async () => candidate.kind === "uv-environment"
-          ? { ...await proveUvEnvironment({ runCommand: dep.runCommand, cache: dep.caches.uv, programs: dep.programs, pythons: dep.pythons, untrusted }, root), cache: dep.caches.uv }
-          : { ...await proveNpmModules(dep.caches.npm, root), cache: dep.caches.npm, python: null, requirements: null, editable: false };
-        // Comparing the contents reads the marked files, also when it fails. That is no use of them.
-        const proof = await prove().finally(() => setMarks(dep, files, base.uid));
+        const contents = await readUnseen(dep, files, aside!);
+        await dep.step?.("read");
+        const read = async (path: string, limit?: number) => contents.get(path) ?? readFile(path, limit);
+        const proof = candidate.kind === "uv-environment"
+          ? { ...await proveUvEnvironment({ runCommand: dep.runCommand, cache: dep.caches.uv, programs: dep.programs, pythons: dep.pythons, untrusted, read }, root), cache: dep.caches.uv }
+          : { ...await proveNpmModules(dep.caches.npm, root, read), cache: dep.caches.npm, python: null, requirements: null, editable: false };
+        // The marks stood all the while: whoever read one since the start of this check used it.
+        if (!await marksUntouched(files)) return false;
         const lock = join(dirname(root), candidate.kind === "uv-environment" ? "uv.lock" : "package-lock.json");
         await dep.step?.("proved");
         const interpreter = candidate.kind === "uv-environment" ? await realpath(join(root, "bin", "python")) : null;

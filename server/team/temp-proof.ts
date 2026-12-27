@@ -25,18 +25,18 @@ export async function eachOf<T>(items: readonly T[], limit: number, work: (item:
 }
 
 /** Opens a regular file: never through a link, and never a pipe that would not finish. */
-async function withFile<T>(path: string, use: (handle: FileHandle, size: number) => Promise<T>): Promise<T> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+async function withFile<T>(path: string, use: (handle: FileHandle, size: number) => Promise<T>, flags = 0): Promise<T> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | flags);
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) unproved("not a regular file");
     return await use(handle, stat.size);
   } finally { await handle.close(); }
 }
-export const readFile = (path: string, limit = 256 * 1024 * 1024) => withFile(path, async (handle, size) => {
+export const readFile = (path: string, limit = 256 * 1024 * 1024, flags = 0) => withFile(path, async (handle, size) => {
   if (size > limit) unproved("file too large");
   return handle.readFile();
-});
+}, flags);
 export const readText = async (path: string) => (await readFile(path, 64 * 1024 * 1024)).toString("utf8");
 /** In pieces, so that a library of hundreds of megabytes neither fills memory nor holds up the plugin. */
 export const hashFile = (path: string) => withFile(path, async handle => {

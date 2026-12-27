@@ -38,7 +38,7 @@ type LockedPackage = { version?: unknown; resolved?: unknown; integrity?: unknow
 const PACKAGE_PATH = /^node_modules\/(?:@[^/]+\/)?[^/]+(?:\/node_modules\/(?:@[^/]+\/)?[^/]+)*$/;
 
 /** `folder` is the node_modules beside the project's package-lock.json. */
-export async function proveNpmModules(cache: string, folder: string): Promise<{ lock: string }> {
+export async function proveNpmModules(cache: string, folder: string, read: (path: string, limit?: number) => Promise<Buffer> = readFile): Promise<{ lock: string }> {
   const project = dirname(folder);
   const lock = await readFile(join(project, "package-lock.json"));
   const packages = (JSON.parse(lock.toString("utf8")) as { packages?: Record<string, LockedPackage> }).packages ?? unproved("old lock format");
@@ -65,7 +65,7 @@ export async function proveNpmModules(cache: string, folder: string): Promise<{ 
       const at = join(root, name.split("/").slice(1).join("/"));
       if (at === root || !inside(at, root)) unproved("unknown file name in a package");
       known.set(at, sha256(data));
-      if (!(await readFile(at, 1024 * 1024 * 1024)).equals(data)) different.push(at);
+      if (!(await read(at, 1024 * 1024 * 1024)).equals(data)) different.push(at);
     });
   });
   /** The one accepted change: esbuild's install script puts the binary of its own package for this

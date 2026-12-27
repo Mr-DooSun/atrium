@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { pluginSource } from "./lib/plugin-source.mjs";
+import { requireTeamTempBase, teamFolderInside } from "./lib/team-temp-base.mjs";
 import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
@@ -29,6 +30,8 @@ const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resourc
 const pluginId = "atrium-archive-test";
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = join(sourceRoot, "tests/fixtures/team-echo-agent.cjs");
+try { requireTeamTempBase(sourceRoot, ref); }
+catch (error) { console.error(error.message); process.exit(2); }
 class SmokeFailure extends Error {}
 const requireFact = (value, description) => { if (!value) throw new SmokeFailure(description); };
 let step = "temporary environment";
@@ -151,6 +154,7 @@ async function closedTeam(d, workspace) {
   const proposed = await waitFor("Planner proposal", () => refreshed(d, id), r => idle(r.planner) && r.composition.roles.length === 1);
   await rpc(d, "team.approve", { id, expectedRevision: proposed.revision }, "saved");
   const active = await waitFor("Leader idle", () => refreshed(d, id), r => r.status === "active" && idle(r.leader));
+  requireFact(await teamFolderInside(d.home), `${d.name}: team temporary folder is not in the isolated home`);
   await rpc(d, "team.message.send", { id, sessionId: active.leader.id, message: "fixture complete", messageId: randomUUID() }, "saved");
   const pending = await waitFor("Completion", () => refreshed(d, id), r => r.status === "completion-pending" && idle(r.leader));
   await rpc(d, "team.command", { id, expectedRevision: pending.revision, command: "close" }, "saved");
