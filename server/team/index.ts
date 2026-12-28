@@ -13,6 +13,7 @@ import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOpe
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessions";
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
+import { briefingNote } from "./briefing";
 import { registerTeamAgentTools } from "./tools";
 import { withClientRecords } from "./client-records";
 import { planningSender, teamChangeSender } from "./feeds";
@@ -148,7 +149,10 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
   const store = storeFor(hostId);
   const rawAdapter = createTeamSessionAdapter(host.paseo, hostId, host.remote ? {
     getOwnHostId: async () => hostId,
-    remote: { guide: kind => remoteTeamGuide(kind, () => teamOperationsFor(local, hostId)) },
+    remote: {
+      guide: kind => remoteTeamGuide(kind, () => teamOperationsFor(local, hostId)),
+      systemPrompt: (kind, sessionId) => kind === "planner" ? undefined : briefingNote({ kind, sessionId }, true),
+    },
   } : { tempFolder: async teamId => (await openTeamTemp())?.folders.live(hostId, teamId) ?? null });
   if (host.remote && remoteWatcher) {
     remoteContexts.set(hostId, local);

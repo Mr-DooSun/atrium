@@ -12,6 +12,7 @@ import { type TeamStore, TeamStoreError } from "./store";
 import { TeamClosureError } from "./cleanup";
 import { nextTaskId, remainingTaskSummary, type TaskAddInputSchema, type TaskUpdateInputSchema } from "./ledger";
 import { REBRIEF_MESSAGE_PREFIX, REBRIEF_STATUSES } from "./compaction";
+import { ANSWERS_HEADING, keptAnswers, LEADER_INSTRUCTIONS_HEADING } from "./launch-answers";
 import { isModeUnselected } from "../../shared/team/ai-compat";
 import { answersFit, describeRound, hasProposal, openRound, questionRoundsLeft, roundMessageId, undeliveredRound, MAX_ROUND_QUESTIONS,
   type TeamQuestionInput, type TeamQuestionRound } from "../../shared/team/planning";
@@ -212,22 +213,26 @@ const taskLedgerPrompt = "Use team_tasks to read the task ledger. It is the sour
 /** The same words for the lead and every member. It names no tool: teams work in any language. */
 const buildOutputPrompt = "Build output: before you report your work, and whenever build output has grown large while you work, delete build output that you created yourself in the folder you work in or the team's temporary folder, if it can be regenerated and is no longer needed. Leave what was there before you started and what another session in the same folder still needs. Keep installed and compiled dependencies that will be needed again soon, so that the next build does not start from scratch, and keep any output the user or the team is to receive. Never delete while a build, test or server, yours or anyone else's, is using it. Never touch source files, files tracked by version control, uncommitted work, user data such as .env, other working folders or caches shared between projects. Follow the project's own cleanup rules if it has any, but never beyond these limits. When unsure, keep it and say so in your report.";
 
-/** What the user answered while the team was designed; there only until the draft starts. */
+/** What the user answered while the team was designed. The questions leave with the draft; a later
+ * lead gets the copy its predecessor was started with. */
 const answeredContext = (team: TeamRecord): string[] => {
   const rounds = team.planning?.rounds?.filter(round => round.resolution?.kind === "answered") ?? [];
-  return rounds.length ? ["The user's answers while the team was designed:\n" + rounds.map(describeRound).join("\n")] : [];
+  const answers = rounds.length ? rounds.map(describeRound).join("\n") : keptAnswers(team);
+  return answers ? [ANSWERS_HEADING + "\n" + answers] : [];
 };
-const leaderPrompt = (team: TeamRecord) => formatTeamLaunchPrompt([
+/** Left out of team_briefing, which lists the sessions; the tool descriptions say the rest. */
+export const followUpPrompt = "Send follow-up work on something a member already did to that same member with team_message; its session ID is members[].id in team_roster. For a role whose staffing is \"single\", send every further piece of that role's work, including several parallel pieces, to its one member: it splits them itself with its own subagents or sub-members, so do not try to start more members of that role. Request a new member only for a pool role, or for a role that has no live member yet. A role whose staffing is \"single\" keeps one member: if team_request_member returns role-has-member, send the work with team_message to the sessionId in that response (if it gives pendingRequestId instead, that member has not started yet: follow its guidance).";
+export const leaderPrompt = (team: TeamRecord) => formatTeamLaunchPrompt([
   "You are the coordinator of an approved software project team. Use the team roster and messaging tools to collaborate with approved roles. Respect the user's scope, repository rules, and execution limits. Request user approval for changes in scope. Report completion to the user for confirmation.",
   "Language: speak to the user in the user's own language, for every message addressed to them — progress updates, questions, approval requests and the final report. Identify it from the user's most recent message that has an identifiable language (ignore messages that are only emoji, code, paths or commands); if there is none, use the language of the Goal below, which is the user's own words; use the Leader instructions only if the Goal's language is unclear; if the user switches language, follow the switch. Messages to and from team members may be in any language and never decide the language you use with the user: when you relay a member's report, translate and summarize it in the user's language. Keep code, file paths, commands, identifiers and quoted error text exactly as written.",
   "Delegate in proportion to the work. Approved roles are available, not mandatory: handle a small task with one member (or none if no role is needed), and split work across several members only where the pieces are independent and large enough to benefit. There is no required sequence of reviewer, backend, frontend, QA or verification steps; check the result in whatever way fits the change. A member allowed to delegate may split its own task further when it turns out to be large.",
-  "Send follow-up work on something a member already did to that same member with team_message; its session ID is members[].id in team_roster. For a role whose staffing is \"single\", send every further piece of that role's work, including several parallel pieces, to its one member: it splits them itself with its own subagents or sub-members, so do not try to start more members of that role. Request a new member only for a pool role, or for a role that has no live member yet. A role whose staffing is \"single\" keeps one member: if team_request_member returns role-has-member, send the work with team_message to the sessionId in that response (if it gives pendingRequestId instead, that member has not started yet: follow its guidance).",
+  followUpPrompt,
   taskLedgerPrompt,
   "When assigning or receiving work, check the ledger for an existing entry before adding a task with its done criteria. Every task must be done or dropped with a reason before reporting completion.",
   "Before reporting completion, confirm the team has finished its work and temporary test servers, monitors and watch commands started for that work are stopped unless the user needs them to remain. Never terminate unrelated or user-managed services. Make team_report_completion the last coordination action; end your turn promptly after summarizing the result. If deliberately leaving a service running, state why in the report. If the user asks for more work after the report, coordinate it with the team tools as before (the team becomes active again) and report completion again when it is done.",
   buildOutputPrompt,
   "Once a member's work is merged, check, without changing anything there, that no unneeded build output was left in its worktree; dependencies kept on purpose are fine. If some was, ask that member while its session is still open. Never wake or restart a closed member only to clean: leave its worktree as it is and name it in your report.",
-], ["Goal: " + team.composition.goal + goalImageContext(team), ...answeredContext(team), "Leader instructions: " + team.composition.leaderInstructions]);
+], ["Goal: " + team.composition.goal + goalImageContext(team), ...answeredContext(team), LEADER_INSTRUCTIONS_HEADING + team.composition.leaderInstructions]);
 /** Who a member reports to. The lead is named by role, not session ID: a lead replacement would
  * leave an ID written into the prompt stale, while team_roster always shows the current lead. */
 function reportTarget(team: TeamRecord, parentMemberId: string | null): string {
@@ -249,7 +254,7 @@ function memberSubworkNote(role: TeamRole, parentMemberId: string | null): strin
     team: `Decide yourself how to do this task; nobody has to tell you to split it. Do small work, and work whose steps depend on each other, yourself. Use your AI app's own subagents inside this session (such as Claude Code's Task tool or Codex subagents) for small independent parts like searches, analysis or focused edits. Request team members with team_request_member only for large independent parts that need their own session, worktree or review. Do not split by habit: every session costs time and usage, so split only when it clearly helps. To get a helper like yourself, request your own role (roleId "${role.id}"); it reports back to you.${nested} ${worktrees} The user's team limits are enforced: a request with status queued starts by itself when a slot frees, so do not request it again; on depth-limit or total-limit do the part yourself or with your app's subagents, and tell the session you report to if the work cannot be finished that way. When only requested members' results are left, end your turn instead of polling; they arrive as messages. Integrate and check the results before you report.`,
   }[roleSubwork(role.permissions)];
 }
-const memberPrompt = (team: TeamRecord, task: string, role: TeamRole, parentMemberId: string | null) => formatTeamLaunchPrompt([
+export const memberPrompt = (team: TeamRecord, task: string, role: TeamRole, parentMemberId: string | null) => formatTeamLaunchPrompt([
   "You are a participant in an approved software project team. Follow the user's authorized scope and project rules, and communicate results to your team using its messaging tools.",
   taskLedgerPrompt,
   "When you receive an assignment, find its task in team_tasks and use the existing ID. If there is no entry for that work, add one assigned to your own team session ID. If the requester created the task and has yet to assign it, ask them to set its assignee.",

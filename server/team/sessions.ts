@@ -345,6 +345,8 @@ export function teamSessionStatus(agent: Pick<AgentSnapshot, "status" | "archive
 export interface RemoteSessions {
   /** Appended to a session's launch prompt: the team tools it may call and how. */
   guide(kind: TeamSessionKind): string;
+  /** Kept in the session's own settings: how to read its instructions again after a compaction. */
+  systemPrompt?(kind: TeamSessionKind, sessionId: string): string | undefined;
 }
 
 interface AdapterDependencies {
@@ -366,6 +368,10 @@ const defaultDependencies: AdapterDependencies = {
   tempFolder: async () => null,
 };
 
+/** Message IDs of re-brief messages. A turn started by one never triggers another re-brief, so
+ * team_message and the session message RPC refuse IDs with this prefix (operations.ts). */
+export const REBRIEF_MESSAGE_PREFIX = "compaction-rebrief-";
+export const STOP_MESSAGE_PREFIX = "atrium-team-stop-";
 /** What an interrupted remote session reads instead of Paseo's stop command. */
 export const REMOTE_STOP_MESSAGE = "[Atrium team] The user paused this team. Stop working now: do not run more commands or start new work, and end your turn with a one-line note of where you stopped.";
 
@@ -591,10 +597,11 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     // The first prompt is always the launch prompt (the planner's is unmarked).
     const prompt = target.prompt === undefined ? undefined : deps.remote ? target.prompt + "\n\n" + deps.remote.guide(target.kind) : await withTempNote(target.prompt, target.teamId);
     const operationKey = "atrium-team-session-" + hash(hostId, target.teamId, "session", target.sessionId);
+    const systemPrompt = deps.remote?.systemPrompt?.(target.kind, target.sessionId);
     const created = await sdk(() => handle.agents.create({
       agentId: id,
       idempotencyKey: operationKey,
-      config,
+      config: systemPrompt ? { ...config, systemPrompt } : config,
       title: target.title,
       ...(target.parentAgentId ? { parent: target.parentAgentId } : {}),
       ...(prompt === undefined ? {} : { prompt, clientMessageId: id }),
@@ -699,7 +706,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     if (deps.remote) {
       // No stop command reaches another host; interrupting the turn with a stop request is the
       // closest. The session ends that turn itself.
-      await sdk(() => found.handle.send(REMOTE_STOP_MESSAGE, { messageId: "atrium-team-stop-" + randomUUID(), activeTurnBehavior: "interrupt" }));
+      await sdk(() => found.handle.send(REMOTE_STOP_MESSAGE, { messageId: STOP_MESSAGE_PREFIX + randomUUID(), activeTurnBehavior: "interrupt" }));
       return (await requireSession(target)).observation;
     }
     const home = deps.homeArgs();

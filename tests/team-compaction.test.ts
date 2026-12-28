@@ -199,7 +199,7 @@ test("a member's re-brief names its role, assignment, lead and only its own task
   assert.equal(sessionId, "dev");
   assert.match(message, /Your role: Developer \(role developer\), session dev\./);
   assert.match(message, /Role instructions: Implement approved application features\./);
-  assert.match(message, /Your assignment: Implement the login form/);
+  assert.match(message, /Your first assignment \(later work came as messages and tasks\): Implement the login form/);
   assert.match(message, new RegExp(`You report to: the team lead \\(session ${team.leader!.id}\\)`));
   assert.match(message, /Your tasks \(assigned to you or created by you\):\n- \[in_progress\] task-2 "Login form" — assignee: dev\n/);
   assert.ok(!message.includes("task-1") && !message.includes("task-3") && !message.includes("Whole task ledger"));
@@ -380,7 +380,7 @@ test("a re-brief deferred by the concurrency limit is delivered once a slot free
   f.idle("next");
   await f.turnAfter("next", "member", "next-turn");
   assert.deepEqual(f.sent.map(entry => entry.sessionId), ["dev"]);
-  assert.match(f.sent[0].message, /Your assignment: Implement the login form/);
+  assert.match(f.sent[0].message, /Your first assignment \(later work came as messages and tasks\): Implement the login form/);
   stored = await f.read();
   assert.equal(stored.members[0].compactionNotified, mark(101));
   assert.equal(stored.members[0].compactionPending, undefined);

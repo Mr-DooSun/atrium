@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { TeamRecord } from "../../shared/team/model";
+import { hasUsedBriefing, mayBrief, noteBrief, noteTurn, readAllSince } from "./briefing-log";
 import { summarizeTaskLedger } from "./ledger";
 import type { createTeamOperations } from "./operations";
-import { plannedAgentId } from "./sessions";
+import { CALL_CLOSE, CALL_OPEN, CALL_RESULTS_PREFIX } from "./remote-protocol";
+import { isWork, toMessage } from "./session-messages";
+import { plannedAgentId, REBRIEF_MESSAGE_PREFIX } from "./sessions";
 
-/** Message IDs of re-brief messages. A turn started by one never triggers another re-brief, so
- * team_message and the session message RPC refuse IDs with this prefix (operations.ts). */
-export const REBRIEF_MESSAGE_PREFIX = "compaction-rebrief-";
+export { REBRIEF_MESSAGE_PREFIX };
+/** A compacted session tends to repeat its last report, and a message ID cannot carry a second text. */
+export const ALREADY_SENT = "You may have sent reports or messages you no longer remember: check the ledger before you repeat one, and give every new message a new messageId.";
+/** On a host without Atrium a report written as plain text is not delivered either. The session cannot
+ * see its earlier replies, so it is told how to send again without harm, not to judge what happened. */
+export const ALREADY_SENT_REMOTE = "You may have sent reports you no longer remember, or written one outside a team_message block, which reaches nobody. If you are not sure one arrived, check the ledger first; to send it again, use a new messageId and say that it may be a repeat.";
 export const LEDGER_SOURCE_OF_TRUTH = "The ledger is the source of truth; re-read it with `team_tasks` and continue.";
 const MAX_KEY = 512;
 /** Session states that may receive a re-brief: live and not ended or failed. */
@@ -72,7 +78,9 @@ export const MAX_TURN_PAGES = 4;
  * Pages back one whole turn at a time from the tail (bounded) until the turn is found, since a
  * follow-up turn may already have started. Only entry kinds, turn IDs, sequence numbers and
  * message IDs are inspected; no timeline text is returned or retained. A turn that a re-brief
- * message started is never reported, so the re-brief cannot feed itself.
+ * message started is never reported, so the re-brief cannot feed itself. Nor is a turn that began
+ * with a briefing (its call was answered, on a host without Atrium) and compacted before any work:
+ * the briefing itself filled the context, and its text came after the compaction before it.
  */
 export async function completedTurnCompaction(paseo: Paseo, agentId: string, turnId: string): Promise<string | null> {
   try {
@@ -86,8 +94,13 @@ export async function completedTurnCompaction(paseo: Paseo, agentId: string, tur
       if (turn.length) {
         const startedByRebrief = turn.some(({ item }) => item.type === "user_message" &&
           [item.messageId, item.clientMessageId].some(id => typeof id === "string" && id.startsWith(REBRIEF_MESSAGE_PREFIX)));
+        noteTurn(agentId, turnId, turn.some(entry => toMessage(entry) !== null), turn.some(({ item }) => isWork(item)));
         if (startedByRebrief) return null;
-        const compaction = turn.filter(({ item }) => item.type === "compaction" && item.status === "completed").at(-1);
+        const last = turn.findLastIndex(({ item }) => item.type === "compaction" && item.status === "completed");
+        const compaction = turn[last];
+        const startedByBriefing = turn.some(({ item }) => item.type === "user_message" && /^\d+\. team_briefing: /m.test(item.text) &&
+          [item.messageId, item.clientMessageId].some(id => typeof id === "string" && id.startsWith(CALL_RESULTS_PREFIX)));
+        if (startedByBriefing && !turn.slice(0, last).some(({ item }) => isWork(item))) return null;
         return compaction ? compactionKey(epoch, compaction.seqStart, compaction.timestamp) : null;
       }
       if (pages >= MAX_TURN_PAGES || !page.hasOlder || !page.startCursor) return null;
@@ -99,17 +112,39 @@ export async function completedTurnCompaction(paseo: Paseo, agentId: string, tur
   }
 }
 
+/** Where a session runs, as far as its brief depends on it. */
+export interface BriefPlace {
+  /** On a host without Atrium, where the session writes its tool calls in its reply. */
+  remote?: boolean;
+  tempFolder?: string | null;
+  /** The session whose turn just ended with a call for its whole briefing: the answer is on its way. */
+  reading?: string;
+  /** The whole briefing as one message. On a host without Atrium every call costs a turn, so the
+   * text comes by itself instead of a brief that asks for it. */
+  whole?(sessionId: string): Promise<string | null>;
+}
+const MAX_SHORT_BRIEF = 2_000;
+const MAX_SHORT_TASKS = 12;
+
 /**
  * The re-brief for the team's current lead or one of its live members, or null for anyone else
- * (planner, former leads, ended sessions) and for a team that is not running.
+ * (planner, former leads, ended sessions) and for a team that is not running. A session that has
+ * really called team_briefing gets a short one that points there. Every other session gets the full
+ * length: that it was opened with the tool is no evidence (briefing-log.ts).
  */
-export function compactionBrief(team: TeamRecord, sessionId: string): string | null {
+export function compactionBrief(team: TeamRecord, sessionId: string, place: BriefPlace = {}): string | null {
   if (team.status !== "active") return null;
   const isLeader = team.leader?.id === sessionId;
   const member = isLeader ? undefined : team.members.find(candidate => candidate.id === sessionId);
   const session = isLeader ? team.leader : member;
   // A failed session has ended its run; a brief would start it again, so it gets none.
   if (!session?.agentId || !REBRIEF_STATUSES.includes(session.status)) return null;
+  if (!place.remote && hasUsedBriefing(session.agentId)) {
+    for (let max = MAX_SHORT_TASKS; ; max--) {
+      const brief = shortBrief(team, sessionId, max);
+      if (brief.length <= MAX_SHORT_BRIEF || max === 1) return brief;
+    }
+  }
   const lines = [
     "Your context was compacted, so here is your team briefing again from the Atrium team record.",
     `Team: ${team.composition.name}`,
@@ -130,13 +165,37 @@ export function compactionBrief(team: TeamRecord, sessionId: string): string | n
     lines.push(
       `Your role: ${role?.name ?? member.roleId} (role ${member.roleId}), session ${sessionId}.`,
       ...(role?.instructions ? [`Role instructions: ${clip(role.instructions, 1500)}`] : []),
-      `Your assignment: ${clip(member.task, 1500)}`,
+      `Your first assignment (later work came as messages and tasks): ${clip(member.task, 1500)}`,
       `You report to: ${reportsTo}, with team_message.`,
       "Your tasks (assigned to you or created by you):", summarizeTaskLedger(team, { mine: sessionId }),
     );
   } else return null;
-  lines.push(LEDGER_SOURCE_OF_TRUTH);
+  if (place.tempFolder) lines.push(`Temporary files belong in ${place.tempFolder}.`);
+  lines.push(place.remote
+    ? `Long texts above are cut. Read your full instructions, the team rules and the user's messages to you before you continue: write ${CALL_OPEN}{"tool":"team_briefing","input":{}}${CALL_CLOSE} on its own line in your reply and end your turn; the result is your next message. Other team tools are called the same way.`
+    : "Long texts above are cut. If you have the tool team_briefing, call it before you continue and read every page it announces: it has your full instructions, the team rules and the user's messages to you. If you do not have it, team_roster has the full goal, instructions and assignments.");
+  lines.push(ALREADY_SENT, LEDGER_SOURCE_OF_TRUTH);
   return lines.join("\n");
+}
+
+/** What a session gets that asks for its whole briefing again and again without doing anything else. */
+export function smallBriefing(team: TeamRecord, sessionId: string): string {
+  return "You asked for the whole briefing several times in a row without other work in between, so your context seems too small to keep it. Go on with this short version, or end your turn if nothing is left to do.\n" +
+    shortBrief(team, sessionId, 3).split("\n").slice(1).join("\n");
+}
+
+function shortBrief(team: TeamRecord, sessionId: string, maxTasks: number): string {
+  const member = team.members.find(candidate => candidate.id === sessionId);
+  const role = member && team.composition.roles.find(candidate => candidate.id === member.roleId);
+  return [
+    "Your context was compacted. If you have not read team_briefing since then, call it now without input, before any other tool, read every page it announces and make the call it names for messages marked CUT: it has your full instructions, the team rules and the user's messages to you.",
+    `Team: ${team.composition.name}`,
+    member ? `Your role: ${role?.name ?? member.roleId}, session ${sessionId}.` : `Your role: lead (coordinator) of this team, session ${sessionId}.`,
+    `Team goal (start): ${clip(team.composition.goal, 300)}`,
+    ...(member ? [`Your first assignment (start; later work came as messages and tasks): ${clip(member.task, 300)}`] : []),
+    member ? "Your open tasks:" : "Open tasks:", summarizeTaskLedger(team, { ...(member ? { mine: sessionId } : {}), openOnly: true, max: maxTasks }),
+    ALREADY_SENT, LEDGER_SOURCE_OF_TRUTH,
+  ].join("\n");
 }
 
 /**
@@ -145,17 +204,30 @@ export function compactionBrief(team: TeamRecord, sessionId: string): string | n
  * re-briefs of this team that can be delivered now. Failures are swallowed: a re-brief is
  * best-effort and must never block lifecycle reconciliation.
  */
-export async function rebriefAfterCompaction(paseo: Paseo, operations: Operations, team: TeamRecord, sessionId: string, turnId: string | null): Promise<void> {
+export async function rebriefAfterCompaction(paseo: Paseo, operations: Operations, team: TeamRecord, sessionId: string, turnId: string | null,
+  readPlace: () => Promise<BriefPlace> = async () => ({})): Promise<void> {
   try {
     // Cheap checks first: sessions that would never get a brief cost no timeline read.
     const key = turnId && compactionBrief(team, sessionId)
       ? await completedTurnCompaction(paseo, plannedAgentId(team.hostId, team.id, sessionId), turnId) : null;
     const deferred = [team.leader, ...team.members].some(session => session?.compactionPending);
     if (!key && !deferred) return;
-    await operations.rebriefCompactions(team.id, turnId ? { sessionId, turnId } : null, key ? { sessionId, key } : null, isNewerCompaction,
+    const place = await readPlace();
+    const agentIdOf = (id: string) => plannedAgentId(team.hostId, team.id, id);
+    const waiting = [team.leader, ...team.members].flatMap(session => session && (session.compactionPending || (key && session.id === sessionId)) ? [session.id] : []);
+    const whole = new Map(place.whole ? await Promise.all(waiting.map(async id => [id, await place.whole!(id).catch(() => null)] as const)) : []);
+    const result = await operations.rebriefCompactions(team.id, turnId ? { sessionId, turnId } : null, key ? { sessionId, key } : null, isNewerCompaction,
       (current, id, compaction) => {
-        const message = compactionBrief(current, id);
+        // Read to the end since this compaction, in the same turn: a brief would only repeat it.
+        if (id === place.reading || (!place.remote && readAllSince(agentIdOf(id), parseKey(compaction)?.at ?? Infinity))) return null;
+        // Whatever keeps such a session compacting, it ends here until somebody writes to it.
+        if (place.remote && !mayBrief(agentIdOf(id))) return null;
+        const brief = compactionBrief(current, id, place);
+        const message = brief && (whole.get(id) ?? brief);
         return message ? { message, messageId: rebriefMessageId(id, compaction) } : null;
       });
+    if (result.status !== "saved") return;
+    const notified = (record: TeamRecord, id: string) => [record.leader, ...record.members].find(session => session?.id === id)?.compactionNotified;
+    for (const id of waiting) if (notified(result.team, id) !== notified(team, id)) noteBrief(agentIdOf(id));
   } catch { /* Best-effort; the ledger stays readable with team_tasks. */ }
 }
