@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-28
+
 ### Added
 
 - While an agent team works, Atrium removes installed packages and caches nobody has used for two hours from the team's temporary folder: a `.venv` made by uv, a `node_modules` made by npm, `__pycache__`, `.mypy_cache` and `.ruff_cache`. An environment goes only if every file in it matches the original its tracked lock file names in the local package cache, so it can be made again exactly; anything edited, added, in use or in doubt stays. Build output, source and uncommitted work are never touched. `ATRIUM-REMOVED.md` in that folder says what went and how to get it back, and the team's tools mention it. The disk gains less than the sizes shown, because uv shares its files with its cache. It does not need an update of running sessions, and the folder still goes when the team ends.
@@ -878,7 +880,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.53.0
 [0.52.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.52.0
 [0.51.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.51.0
 [0.50.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.50.1
