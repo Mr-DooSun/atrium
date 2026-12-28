@@ -1,5 +1,5 @@
 import { isModeUnselected, type AdjustedAiField } from "../../shared/team/ai-compat";
-import { DEFAULT_TEAM_LIMITS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, NEW_ROLE_PERMISSIONS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 import { hasProposal, openRound, roundMessageId, undeliveredRound } from "../../shared/team/planning";
 import { suggestTeamName } from "./team-name";
@@ -91,8 +91,9 @@ export function newRoleAi(form: Pick<TeamForm, "plannerAi" | "leaderAi" | "leade
 }
 
 export function roleForm(defaultAi: AiSelection | null): RoleForm {
-  // A new role is one member, like a person on a team; "pool" is chosen deliberately.
-  return { id: newTeamId(), name: "", instructions: "", ai: defaultAi, permissions: { canDelegate: false, canCreateWorktree: false }, staffing: "single" };
+  // A new role is one member, like a person on a team; "pool" is chosen deliberately. It may
+  // request team members when it needs them; a lower level is chosen deliberately too.
+  return { id: newTeamId(), name: "", instructions: "", ai: defaultAi, permissions: { ...NEW_ROLE_PERMISSIONS }, staffing: "single" };
 }
 
 const displayLimit = (limit: number | null): string | null => limit === null ? null : String(limit);

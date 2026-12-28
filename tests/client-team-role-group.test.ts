@@ -171,6 +171,8 @@ test("the approval card shows each role's staffing and lets the user switch a ro
 test("a new role starts as one member (single) and a chosen staffing survives the saved composition", () => {
   const role = form.roleForm(ai);
   assert.equal(role.staffing, "single");
+  // It may request team members when it needs them; worktrees stay a separate, deliberate choice.
+  assert.deepEqual(plain(role.permissions), { canDelegate: true, canCreateWorktree: false });
   const base = form.blankTeamForm({ plannerAi: ai });
   const built = form.buildTeamComposition({ ...base, goal: "Audit", leaderAi: ai, leaderAiSource: "user", roles: [{ ...role, name: "Auditor", staffing: "single" }] })!;
   assert.equal(built.roles[0].staffing, "single");

@@ -8,6 +8,14 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Members of a new agent team decide by themselves when to split their work. A role the planner proposes, or that you add, may now request team members in their own sessions by default; before, it could only use its AI app's subagents unless this was turned on. The planner is told to lower a role only for a reason, such as an independent check, and to say why. Members are told to do small work themselves, use the app's subagents for small independent parts, and request a team member only for large ones. Creating worktrees is still a separate permission, off by default.
+- Saved drafts and approved teams keep their permissions. When the planner revises a draft, a role already in it keeps its permissions unless you ask to change them.
+- When a member's request is refused or queued by the team limits, the answer says what to do instead. The limits and their defaults are the same.
+- On phones and other narrow touch screens, a role in a team proposal or a team's configuration opens on its own page instead of unfolding inside the list. Its name, current AI and permissions, and the close button stay in view, and Instructions, AI settings and Permissions are separate tabs. The instructions field fills the page and shrinks to fit above the keyboard, and reasoning and mode are shown without unfolding. The save bar stays at the bottom while there are changes, and what you typed is kept when you close the page, rotate the device or the draft changes elsewhere. Wide screens keep the panel beside the list.
+- In the role list, a chip marks a role that may only use app subagents or works alone; requesting team helpers is the default and has no chip. The team lead no longer shows a "Several" chip. On narrow touch screens, each execution limit has its own row.
+
 ## [0.52.0] - 2026-12-26
 
 ### Added

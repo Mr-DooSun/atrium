@@ -135,12 +135,13 @@ type ScreenModule = typeof import("../client/team/screen.tsx") & { TeamEditor: (
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const plannerQuestions = loadClient<typeof import("../client/team/planner-questions.tsx")>("client/team/planner-questions.tsx", [], { modules: { "../../shared/team/planning": planning } });
 const refinement = loadClient<typeof import("../client/team/refinement.tsx")>("client/team/refinement.tsx");
-function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown; touch?: boolean; askFirst?: boolean; planningStatus?: string } = {}) {
+function setup(record: TeamRecord | null, runEffects = false, options: { originAgentId?: string; preview?: unknown; noWorkspaces?: boolean; t?: (key: string, params?: Record<string, string>) => string; navigation?: unknown; touch?: boolean; askFirst?: boolean; planningStatus?: string; roleDetails?: unknown } = {}) {
   const { react, mount } = createReact({ runEffects });
   const calls: { name: string; input: any }[] = []; // Generic transport payload inspected below.
   const saved: TeamRecord[] = [];
   const remembered: TeamComposition[] = [];
   const askFirstSaved: boolean[] = [];
+  const rolePages: boolean[] = [];
   let result: unknown = { status: "error", code: "sdk-failed" };
   const mod = loadClient<ScreenModule>("client/team/screen.tsx", ["TeamEditor"], {
     react,
@@ -159,12 +160,13 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
       "./form": form, "./settings": {}, "./strings": { teamText: {} }, "./use-team-records": {}, "./refinement": refinement,
       "./management-logic": managementLogic, "./management-panel": { TeamManagementView: () => null }, "./panel-bus": panelBus,
       "./proposal-logic": proposalLogic,
+      "./proposal-overview": { TeamProposalOverview: "TeamProposalOverview", TeamRolePage: "TeamRolePage", useRoleDetails: () => options.roleDetails ?? { layout: "inline", shown: { pane: null, inline: [] } } },
       ...(options.touch === undefined ? {} : { "./menu": { useTeamTouch: () => options.touch, ActionMenu: () => null } }),
     },
   });
   const props = {
     record, draftId: "stable-draft", scope: { ...scope, ...(options.originAgentId ? { originAgentId: options.originAgentId } : {}) }, rootPath: "/example/root", workspaces: options.noWorkspaces ? [] : [workspace],
-    defaults: null, askFirstDefault: options.askFirst ?? true, planningStatus: options.planningStatus ?? "ready", onAskFirst: (value: boolean) => askFirstSaved.push(value), p: palette, disabled: false, fillable: false, onDirty() {}, onBusy() {},
+    defaults: null, askFirstDefault: options.askFirst ?? true, planningStatus: options.planningStatus ?? "ready", onAskFirst: (value: boolean) => askFirstSaved.push(value), p: palette, disabled: false, fillable: false, onDirty() {}, onBusy() {}, onRolePage: (open: boolean) => rolePages.push(open),
     navigation: options.navigation, onRecord: (team: TeamRecord) => saved.push(team), onRemember: (value: TeamComposition) => remembered.push(value),
   };
   const component = mount(mod.TeamEditor, props);
@@ -181,7 +183,7 @@ function setup(record: TeamRecord | null, runEffects = false, options: { originA
     const row = el("Pressable", params => params.testID === testID)!;
     row.onPress();
   };
-  return { calls, saved, remembered, askFirstSaved, action, field, el, disclose, component, props, confirm, setResult: (value: unknown) => { result = value; } };
+  return { calls, saved, remembered, askFirstSaved, rolePages, action, field, el, disclose, component, props, confirm, setResult: (value: unknown) => { result = value; } };
 }
 
 function planned(team = draft()): TeamRecord {
@@ -849,7 +851,7 @@ test("proposal overview makes each model/profile selection and role count visibl
   const mod = loadClient<typeof import("../client/team/proposal-overview.tsx")>("client/team/proposal-overview.tsx", [], {
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "../provider-icons": providerIcons, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
-  const overview = mount(mod.TeamProposalOverview, { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette });
+  const overview = mount((props: Omit<Parameters<typeof mod.TeamProposalOverview>[0], "details">) => mod.TeamProposalOverview({ ...props, details: mod.useRoleDetails(props.composition.roles, false) }), { composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette });
   const roles = findAll(overview.tree(), el => typeName(el) === "ProposalRole");
   assert.equal(roles.length, 2);
   assert.equal(roles[0].props.leader, true);
@@ -1038,7 +1040,7 @@ test("proposal overview hides limit controls initially and allows disclosing the
   });
   const initial = form.editTeamForm(composition);
   const patches: Partial<form.TeamForm>[] = [];
-  const h = mount(mod.TeamProposalOverview, {
+  const h = mount((props: Omit<Parameters<typeof mod.TeamProposalOverview>[0], "details">) => mod.TeamProposalOverview({ ...props, details: mod.useRoleDetails(props.composition.roles, true) }), {
     composition, catalog: availableCatalog as import("../client/team/ai-select.tsx").TeamProviderCatalog, p: palette,
     editor: { form: initial, disabled: false, onPatch: value => patches.push(value), onAddRole() {}, onRemoveRole() {}, onRolePatch() {} },
   });
@@ -1319,12 +1321,17 @@ test("a role card marks pool staffing with a chip; single, the default for new r
     react, modules: { "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) }, "./ai-selection": aiSelection, "./form": form, "../../shared/team/model": { DEFAULT_TEAM_LIMITS, ROLE_SUBWORK_LEVELS, roleSubwork, withRoleSubwork }, "./ai-select": { TeamAiSelect: "TeamAiSelect" }, "./proposal-logic": proposalLogic, "@getpaseo/plugin/client/ui": { SettingsSwitch: "SettingsSwitch" } },
   });
   const role = composition.roles[0];
-  const chips = (staffing?: "single" | "pool") => findAll(mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions,
-    permissions: role.permissions, staffing, catalog: availableCatalog, p: palette }).tree(), el => typeName(el) === "Chip").map(el => el.props.label);
+  const chips = (staffing?: "single" | "pool", permissions: object = { canDelegate: true, canCreateWorktree: false }) => findAll(mount(mod.ProposalRole, { title: role.name, ai: role.ai, instructions: role.instructions,
+    permissions, staffing, catalog: availableCatalog, p: palette }).tree(), el => typeName(el) === "Chip").map(el => el.props.label);
   assert.deepEqual(chips("single"), []);
   // "pool" is stored as no value; both read as pool.
   assert.deepEqual(chips(), ["staffingPoolChip"]);
   assert.deepEqual(chips("pool"), ["staffingPoolChip"]);
+  // Requesting helpers is the default; only a level the role was lowered to has a chip.
+  assert.deepEqual(chips("single", { canDelegate: false, canCreateWorktree: false }), ["subworkApp"]);
+  assert.deepEqual(chips("single", { canDelegate: false, canCreateWorktree: false, appSubagents: false }), ["subworkSolo"]);
+  // The lead is always one person, so its card says nothing about staffing.
+  assert.deepEqual(findAll(mount(mod.ProposalRole, { title: "leader", leader: true, ai: role.ai, instructions: "", catalog: availableCatalog, p: palette }).tree(), el => typeName(el) === "Chip"), []);
 });
 
 test("the text-link action is still a native button, so Enter opens it from the keyboard", () => {
@@ -1697,4 +1704,50 @@ test("while the host is away the questions stay, locked, with the answers typed 
   h.component.update({ ...h.props, record });
   assert.equal(actions().disabled, false);
   assert.deepEqual(plain(actions().answers), [{ choices: [1], text: "Because" }]);
+});
+
+test("an open role covers the review on a narrow touch layout: the review stays mounted under it, and the bar only saves", () => {
+  const over = { layout: "page", shown: { pane: "review", inline: [] } };
+  const h = setup(planned(), true, { roleDetails: over });
+  assert.equal(h.rolePages.at(-1), true, "the title and tabs above make way");
+  const covered = () => findAll(h.component.tree(), el => el.props.testID === "team-creation-page")[0]!;
+  const footer = () => findAll(h.component.tree(), el => el.props.testID === "team-creation-footer")[0];
+  assert.ok(h.el("TeamRolePage", () => true));
+  assert.equal(findAll(covered(), el => typeName(el) === "TeamProposalOverview").length, 1, "its scroll position and typed values stay");
+  assert.equal(covered().props.importantForAccessibility, "no-hide-descendants");
+  assert.equal(footer(), undefined, "nothing to save yet, and starting waits for the review");
+  h.el("TeamRolePage", () => true)!.editor.onRolePatch("review", { instructions: "Changed" });
+  assert.deepEqual(findAll(footer()!, el => typeName(el) === "Action").map(el => el.props.label), ["saveDraft", "discardChanges"]);
+  assert.equal(h.el("TeamRolePage", () => true)!.editor.form.roles[0].instructions, "Changed");
+
+  // The side pane and rows expanded in place leave the screen as it was.
+  for (const layout of ["pane", "inline"]) {
+    const plain = setup(planned(), true, { roleDetails: { ...over, layout } });
+    assert.equal(plain.rolePages.at(-1), false);
+    assert.equal(plain.el("TeamRolePage", () => true), undefined);
+    assert.ok(plain.action("startTeam"));
+  }
+});
+
+test("a running team's title and tabs leave the screen while a role is open, and come back after", () => {
+  const { react, mount } = createReact();
+  const record = { ...draft(), status: "active" as const };
+  const mod = loadClient<{ TeamProjectScreen(props: unknown): unknown }>("client/team/screen.tsx", ["TeamProjectScreen"], {
+    react, modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }), useProject: () => ({ displayName: "Fixture", rootPath: "/fixture" }),
+        useRpc: () => async () => ({}), useWorkspaces: () => [{ key: "Main", items: [workspace.ref] }], useSettings: () => ({ status: "ready", values: {} }) },
+      "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }) },
+      "./form": form, "./status": status, "./management-logic": managementLogic,
+      "./use-team-records": { useTeamRecords: () => ({ records: [record], status: "ready", applyRecord() {} }) },
+      "./management-panel": { TeamManagementView: "TeamManagementView" },
+    },
+  });
+  const screen = mount(mod.TeamProjectScreen, { scope: { ...scope, teamId: record.id }, props: { params: { view: "configuration" } }, p: palette, projectRef: {} });
+  const tabs = () => findAll(screen.tree(), el => el.props.accessibilityRole === "tab").length;
+  const editor = () => findAll(screen.tree(), el => typeName(el) === "TeamEditor")[0]!.props;
+  assert.equal(tabs(), 2);
+  editor().onRolePage(true);
+  assert.equal(tabs(), 0);
+  editor().onRolePage(false);
+  assert.equal(tabs(), 2);
 });

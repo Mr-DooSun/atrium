@@ -29,7 +29,7 @@ test("leader and member launch prompts delimit common operations separately from
   const member = f.launched.find(request => request.kind === "member")!.prompt!;
   assert.ok(member.startsWith(OPEN));
   assert.match(member.slice(0, member.indexOf(CLOSE)), /keep user-approved services running/);
-  assert.match(member.slice(0, member.indexOf(CLOSE)), /Do small work yourself/);
+  assert.match(member.slice(0, member.indexOf(CLOSE)), /Do small work, and work whose steps depend on each other, yourself/);
   assert.match(member.slice(0, member.indexOf(CLOSE)), /request your own role \(roleId "[^"]+"\)/);
   assert.equal(member.slice(member.indexOf(CLOSE) + CLOSE.length), `Role: ${memberRole.name}\n\nRole instructions: ${roleInstructions}\n\nTask: ${task}`);
 });

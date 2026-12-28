@@ -42,7 +42,7 @@
 
 ## 5. 유연한 위임
 
-- 플래너 지시문에서 "구현 담당 + 독립 검증" 고정 구성을 없앴습니다. 작은 변경은 역할 하나로도 충분하고, 큰 작업만 실제 경계에 따라 나눕니다. reviewer/backend/frontend/QA/verification 역할은 필요할 때만 둡니다. `canDelegate`·`canCreateWorktree`는 작업 크기에 맞춰 줍니다.
+- 플래너 지시문에서 "구현 담당 + 독립 검증" 고정 구성을 없앴습니다. 작은 변경은 역할 하나로도 충분하고, 큰 작업만 실제 경계에 따라 나눕니다. reviewer/backend/frontend/QA/verification 역할은 필요할 때만 둡니다. 새 역할은 `canDelegate`가 켜진 채 시작하고(`NEW_ROLE_PERMISSIONS`), 독립 판단이나 혼자 해야 하는 일처럼 이유가 있을 때만 플래너가 낮춥니다. `canCreateWorktree`는 따로 줍니다. 이미 초안에 있는 역할의 권한은 플래너가 `permissionChanges`에 적은 역할만 바뀝니다.
 - 리더 지시문에 "작업 크기에 비례해 위임하고, 고정된 검토·QA 단계는 없다"는 내용을 넣었습니다. 위임 권한이 있는 팀원에게는 "작업이 클 때만 하위 위임"을 알려 줍니다.
 - 제안 검증에서 역할 틀을 강제하는 코드는 원래 없었습니다. Claude·GPT를 섞으라는 첫 제안 규칙(`mixed-provider-required`)은 공급자 다양성 규칙이라 그대로 둡니다.
 

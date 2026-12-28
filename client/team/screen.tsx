@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
+import { ActivityIndicator, Platform, Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
 import { useHosts, useProject, useProjects, useRpc, useSettings, useTranslation, useWorkspace, useWorkspaces, type PluginScreenProps, type PluginWorkspacePanelProps, type PluginTab, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { KeyboardScrollView } from "../keyboard";
@@ -29,7 +29,7 @@ import { TeamManagementView } from "./management-panel";
 import { detailsPanelScrollTarget } from "./management-logic";
 import { useReducedMotion } from "../reduced-motion";
 import { allUsedRolesRetained, canEditTeamConfiguration, roleInUse } from "./management-logic";
-import { TeamProposalOverview } from "./proposal-overview";
+import { TeamProposalOverview, TeamRolePage, useRoleDetails } from "./proposal-overview";
 import { aiModelLabels, launchFacts, limitsSummary, roleSummaryParts } from "./proposal-logic";
 import { SPACE, TYPE } from "../tokens";
 import { openTeamDirectory } from "./open-bus";
@@ -295,6 +295,8 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
   // The create and configure screens scroll as one page with their title; only the management
   // view keeps its title and tabs above its own scroll.
   const editorShown = !(selectedId !== null && selected === null) && !(selected === null && formLoading);
+  // State, not a derived value: the editor knows which role is open.
+  const [rolePageOpen, setRolePageOpen] = useState(false);
   const headerInEditor = editorShown && showEditor && !operational;
   const header = <View style={{ gap: 12 }}>
     <View style={{ gap: 8 }}>
@@ -333,7 +335,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: p.background }}>
     {unsentTeams.onDevice() && <UnsentTeamsOnDevice onReady={() => { if (!unsentReady) setUnsentReady(true); }} />}
     <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: operational && view === "management" ? 1260 : 920, alignSelf: "center" }}>
-      {!headerInEditor && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
+      {!headerInEditor && !(rolePageOpen && showEditor) && <View style={{ paddingHorizontal: inset, paddingTop: inset }}>{header}</View>}
       {operational && selected && <View style={{ display: view === "management" ? "flex" : "none", flex: 1, minHeight: 0 }}>
         <KeyboardScrollView ref={scrollRef} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 24, gap: 24 }}
           scrollEventThrottle={64} {...scroll} onScroll={event => { scrollOffset.current = event.nativeEvent.contentOffset.y; scroll.onScroll(event); }}>
@@ -353,7 +355,7 @@ function TeamProjectScreen({ scope, props, p, projectRef, hostAway, hostLabel }:
             onEmptied={() => { if (opened.current) opened.current = { ...opened.current, unsent: null }; }}
             rootPath={project?.rootPath ?? lastRootPath.current} workspaces={workspaces} defaults={defaults} p={p} navigation={navigation} inset={inset} header={headerInEditor ? header : undefined}
             askFirstDefault={plannerPreferences.status !== "ready" || plannerPreferences.values.askFirst !== false} onAskFirst={setAskFirstToSave} planningStatus={records.planning}
-            disabled={unavailable || cloneBusy || managementBusy} fillable={!hostAway && !cloneBusy && !managementBusy} onDirty={setDirty} onBusy={setEditorBusy}
+            disabled={unavailable || cloneBusy || managementBusy} fillable={!hostAway && !cloneBusy && !managementBusy} onDirty={setDirty} onBusy={setEditorBusy} onRolePage={setRolePageOpen}
             onRecord={(team) => { records.applyRecord(team); setSelectedId(team.id); }} onRemember={remember} /></View>}
     </View>
     {cloneSource !== null && <Modal title={t("cloneTeam")} open onOpenChange={(open) => { if (!open && !cloneBusyRef.current) setCloneSource(null); }}>
@@ -386,7 +388,7 @@ function openUnsent(key: string, reservedId: string, status: "loading" | "ready"
   return { draftId: reservedId, unsent: null };
 }
 
-function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRecord, onRemember }: {
+function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, scope, rootPath, workspaces, defaults, p, navigation, disabled, fillable = false, inset = 24, header, askFirstDefault, onAskFirst, planningStatus, onDirty, onBusy, onRolePage, onRecord, onRemember }: {
   record: PlannedTeamRecord | null; draftId: string; scope: Scope;
   /** Unsent text this new team's form starts with, and how to drop it for an empty form. */
   unsent?: UnsentTeam | null; onStartOver?(): void;
@@ -400,7 +402,9 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
   header?: ReactNode;
   /** May the planner ask first: this device's last choice, and whether the host can take the setting. */
   askFirstDefault: boolean; onAskFirst(value: boolean): void; planningStatus: PlanningStatus;
-  onDirty(value: boolean): void; onBusy(value: boolean): void; onRecord(team: TeamRecord): void; onRemember(composition: TeamComposition): void;
+  onDirty(value: boolean): void; onBusy(value: boolean): void;
+  /** An open role takes the whole screen: the title and tabs above this editor make way for it. */
+  onRolePage(value: boolean): void; onRecord(team: TeamRecord): void; onRemember(composition: TeamComposition): void;
 }) {
   const { t } = useTranslation(teamText);
   // Read when the editor opens; it goes on with its own state.
@@ -748,6 +752,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
   const editor = {
     form: shownForm,
     disabled: !editable || conflict,
+    busy,
     onPatch: patch,
     onRolePatch: (id: string, values: Partial<TeamForm["roles"][number]>) => setForm(current => ({
       ...current, roles: current.roles.map(role => role.id === id ? { ...role, ...values } : role),
@@ -761,9 +766,10 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
     },
     canRemoveRole: (id: string) => !record || !roleInUse(record, id),
   };
+  const proposalEditor = configurable || dirty ? editor : undefined;
+  const roleDetails = useRoleDetails((proposalEditor?.form ?? record?.composition ?? shownForm).roles, !!proposalEditor);
   const participantOverview = (record: TeamRecord, includeGoal = true) => <TeamProposalOverview
-    composition={record.composition} catalog={catalog} p={p} includeGoal={includeGoal} editor={configurable || dirty
-      ? { ...editor, disabled: !editable || conflict } : undefined} />;
+    composition={record.composition} catalog={catalog} p={p} includeGoal={includeGoal} editor={proposalEditor} details={roleDetails} />;
 
   const originSection = (originAgentId || record?.origin) && <View style={{ gap: 8, paddingTop: 4, minWidth: 0 }}>
     <Pressable testID="team-origin-disclosure" accessibilityRole="button" accessibilityLabel={t("originContext")}
@@ -810,9 +816,17 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
   // Asking the planner waits for local edits to be saved; reading its conversation never does.
   const showRefinementActions = showRefinement && !refinementOpen && !proposalInProgress && !dirty;
   const showConversationLink = showRefinement && !refinementOpen && !proposalInProgress && !showPlannerStatus;
-  const showFooter = draft || canEditActive || dirty || !!error || record?.status === "starting";
+  // On a narrow touch layout an open role covers the page, which stays laid out (and scrolled) under it.
+  const overviewShown = !!record && ((showGoalForm && advanced) || showFallback || reviewable || !draft);
+  const rolePage = overviewShown && roleDetails.layout === "page" && roleDetails.shown.pane !== null;
+  useEffect(() => { onRolePage(rolePage); return () => { onRolePage(false); }; }, [rolePage, onRolePage]);
+  // Over a role the bar only saves (or explains why it cannot): starting the team waits for the review.
+  const showFooter = rolePage ? dirty || !!error : draft || canEditActive || dirty || !!error || record?.status === "starting";
 
   return <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+    <View testID="team-creation-page" accessibilityElementsHidden={rolePage} importantForAccessibility={rolePage ? "no-hide-descendants" : "auto"} pointerEvents={rolePage ? "none" : "auto"}
+      style={{ flex: 1, minWidth: 0, minHeight: 0, ...(rolePage && Platform.OS === "web" ? { visibility: "hidden" } as object : {}) }}>
     <KeyboardScrollView ref={editorScroll} testID="team-creation-content" style={{ flex: 1, minHeight: 0 }}
       contentContainerStyle={{ paddingHorizontal: inset, paddingTop: header ? inset : 16, paddingBottom: 24, gap: 24 }}
       scrollEventThrottle={64} {...scroll} onScrollBeginDrag={() => { followRefinement.current = false; scroll.onScrollBeginDrag(); }}
@@ -942,6 +956,11 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
       {!configurable && dirty && <Note p={p}>{t("unsavedChangesHeld")}</Note>}
     </>}
     </KeyboardScrollView>
+    </View>
+    {rolePage && record && <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
+      <TeamRolePage composition={record.composition} catalog={catalog} p={p} editor={proposalEditor} details={roleDetails} inset={inset} />
+    </View>}
+    </View>
     {/* This action bar is outside the roster scroll, so approval and save stay accessible even
         with many role rows or expanded instructions. There is exactly one primary transition. */}
     {showFooter && <View testID="team-creation-footer" style={{ gap: 8, borderTopWidth: 1, borderTopColor: p.guide, backgroundColor: p.background, paddingHorizontal: inset, paddingVertical: 12 }}>
@@ -959,7 +978,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
       {showGoalForm && !!form.goal.trim() && !plannerAvailable && <Note p={p}>{t("plannerRequired")}</Note>}
       {showGoalForm && record === null && !!form.goal.trim() && !askFirstSettled && <Note p={p}>{t("askFirstChecking")}</Note>}
       {showGoalForm && !!form.goal.trim() && plannerAvailable && <Note p={p}>{t(workspaceId === null ? "workspaceAutoCreated" : "draftHint")}</Note>}
-      {reviewable && dirty && <Note p={p}>{t("refinementUnsaved")}</Note>}
+      {reviewable && dirty && !rolePage && <Note p={p}>{t("refinementUnsaved")}</Note>}
       {reviewable && !dirty && !proposalInProgress && !leaderChosen && <Note p={p} error>{t("leaderAiRequired")}</Note>}
       {/* Why Start (or Approve) is off; the role row itself carries a "choose a mode" chip. */}
       {((reviewable && !dirty && !proposalInProgress) || canEditActive || (!draft && record?.status === "starting")) && modeChoicePending && <Note p={p} error>{t("modeChoiceRequired")}</Note>}
@@ -981,7 +1000,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
           revealRefinement.current = true;
           setRefinementOpen(true);
         }} />}
-        {showConversationLink && openPlanner && <Action label={t("refinementConversation")} p={p} link onPress={openPlanner} />}
+        {showConversationLink && !rolePage && openPlanner && <Action label={t("refinementConversation")} p={p} link onPress={openPlanner} />}
         {/* Deleting the draft is never beside the primary action: it waits in ⋯ at the far end (standards §3). */}
         {record && draft && !dirty && <View style={{ marginLeft: "auto" }}>
           <ActionMenu p={p} testID="team-draft-menu" items={[

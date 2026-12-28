@@ -78,7 +78,7 @@ function withRetained(options: SelectOption[], value: string, label: (id: string
 }
 
 export function TeamAiSelect({
-  catalog, value, onChange, disabled = false, defaultMode = true,
+  catalog, value, onChange, disabled = false, defaultMode = true, expanded = false,
 }: {
   catalog: TeamProviderCatalog;
   value: AiSelection | null;
@@ -86,12 +86,14 @@ export function TeamAiSelect({
   disabled?: boolean;
   /** Leads and roles start in the profile's unattended mode; the planner keeps the provider default. */
   defaultMode?: boolean;
+  /** Reasoning and mode always in view, with nothing to unfold: for a screen that shows only this. */
+  expanded?: boolean;
 }) {
   const { t } = useTranslation(teamText);
   // A mode that must be chosen again keeps the mode selector in view until it is.
   const [advancedShown, setAdvancedOpen] = useState(() => isModeUnselected(value));
   const modeUnselected = isModeUnselected(value);
-  const advancedOpen = advancedShown || modeUnselected;
+  const advancedOpen = expanded || advancedShown || modeUnselected;
   // One of many on a screen, so held rather than kept by name.
   useHoldScreen(advancedShown && !modeUnselected);
   // The notice belongs to the exact selection it describes and disappears after any other edit.
@@ -165,7 +167,7 @@ export function TeamAiSelect({
         error={model ? undefined : t(models.length === 0 ? "noModels" : "modelRequired")}
       />
       {models.length === 0 && <SettingsAction label={t("noModels")} actionLabel={t("retry")} onPress={catalog.refresh} disabled={disabled} />}
-      {(thinkingOptions.length > 0 || value.thinkingOptionId !== null || modes.length > 0 || value.modeId !== null) && <SettingsAction
+      {!expanded && (thinkingOptions.length > 0 || value.thinkingOptionId !== null || modes.length > 0 || value.modeId !== null) && <SettingsAction
         testID="team-ai-advanced"
         label={[
           thinkingOptions.length > 0 || value.thinkingOptionId !== null ? t("reasoning") : null,

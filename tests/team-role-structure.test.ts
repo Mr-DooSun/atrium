@@ -333,8 +333,7 @@ test("planner, lead and member prompts carry the staffing, follow-up and report-
   assert.match(planner, /"single" is the default \(a new role without staffing is saved as single\)/);
   assert.match(planner, /splits them itself as its subwork allows/);
   assert.match(planner, /Choose "pool" only when separate requests must be judged independently of one another/);
-  assert.match(planner, /may request helpers of its own role, so do not add roles only to serve as its sub-members/);
-  assert.match(planner, /permissions\.appSubagents \(default true; omit it\)/);
+  assert.match(planner, /may request helpers of its own role or other approved roles within the team limits\. Do not add roles only to serve as its sub-members/);
 
   const lead = f.launched.find(entry => entry.kind === "leader")!.prompt!;
   assert.match(lead, /Send follow-up work .* with team_message/);
@@ -576,8 +575,61 @@ test("member prompts say how the role may split its task: alone, app subagents, 
   assert.match(operationsOf("v-1"), /may use your AI app's own subagents inside this session/);
   assert.match(operationsOf("v-1"), /cannot request team members/);
   assert.match(operationsOf("s-1"), /Do this task yourself in this session\. Do not start your AI app's own subagents/);
-  assert.match(operationsOf("c-1"), /request team members with team_request_member/);
+  assert.match(operationsOf("c-1"), /Request team members with team_request_member only for large independent parts/);
   assert.match(operationsOf("c-1"), /request your own role \(roleId "captain"\)/);
+  assert.match(operationsOf("c-1"), /Do not split by habit/);
+  // Without the worktree permission a member is told its team members share an existing folder.
+  assert.match(operationsOf("c-1"), /You may not create worktrees.*never let two sessions edit the same files/);
+  assert.doesNotMatch(operationsOf("c-1"), /never pass it on whole/);
+  // A helper that may delegate again is told not to pass its part on.
+  const team = await f.read();
+  saved(await f.operations.requestMember(f.actorOf(team, "c-1", "member"), request("c-2", captain.id)));
+  assert.match(operationsOf("c-2"), /do that part yourself, never pass it on whole/);
+});
+
+test("the user's limits hold for a delegating member: concurrency queues, depth and total are refused with what to do", async t => {
+  type Answer = { status: string; code?: string; guidance?: string; result?: { status: string; guidance?: string } };
+  const start = async (limits: Partial<TeamComposition["limits"]>) => {
+    const f = await fixture(t, { ...composition, limits: { ...DEFAULT_TEAM_LIMITS, ...limits } });
+    const team = saved(await f.operations.requestMember(f.leader, request("c-1", captain.id)));
+    const ask = async (from: string, id: string, extra: object = {}) =>
+      (await (await f.tools(f.actorOf(team, from, "member"))).get("team_request_member")!({ ...request(id, captain.id), ...extra })).structuredContent as Answer;
+    return { f, ask };
+  };
+  const depth = await start({ delegationDepth: 2 });
+  assert.equal((await depth.ask("c-1", "c-2")).result?.status, "running");
+  const tooDeep = await depth.ask("c-2", "c-3");
+  assert.equal(tooDeep.code, "depth-limit");
+  assert.match(tooDeep.guidance!, /do the part yourself/);
+  // Requesting members does not include creating worktrees.
+  const worktree = await depth.ask("c-1", "c-4", { placement: { kind: "new-worktree", branch: "b", baseRef: "main" } });
+  assert.equal(worktree.code, "worktree-denied");
+  assert.match(worktree.guidance!, /without a new worktree/);
+
+  const total = await start({ totalMembers: 1 });
+  const full = await total.ask("c-1", "c-2");
+  assert.equal(full.code, "total-limit");
+  assert.match(full.guidance!, /do the part yourself/);
+  assert.equal((await total.f.read()).members.length, 1);
+
+  const concurrent = await start({ concurrentMembers: 1 });
+  const queued = await concurrent.ask("c-1", "c-2");
+  assert.equal(queued.result?.status, "queued");
+  assert.match(queued.result!.guidance!, /do not request it again/);
+  // The requester ends its turn: the slot frees and the helper starts on its own, under it.
+  concurrent.f.idle("c-1");
+  const team = saved(await concurrent.f.operations.refreshTeam(teamId));
+  const helper = team.members.find(entry => entry.id === "c-2")!;
+  assert.deepEqual([helper.status, helper.parentMemberId], ["running", "c-1"]);
+});
+
+test("stored drafts and approved teams keep a role that may not delegate", async t => {
+  const f = await fixture(t);
+  // The approved file was loaded by this version: nothing was raised, and the server still refuses.
+  const team = saved(await f.operations.requestMember(f.leader, request("owner-1", owner.id)));
+  assert.deepEqual(team.composition.roles.map(role => role.permissions), composition.roles.map(role => role.permissions));
+  const answer = await (await f.tools(f.actorOf(team, "owner-1", "member"))).get("team_request_member")!(request("x", verifier.id));
+  assert.equal((answer.structuredContent as { code: string }).code, "delegation-denied");
 });
 
 test("only a member of the same role skips role-has-member; any other request for a held single role is refused", async t => {
