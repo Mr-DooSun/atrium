@@ -12,8 +12,9 @@ import { agentFamily } from "../../shared/agent-family";
 import { allAgents, recordedSessionsSettled, type TeamClosureOptions } from "./cleanup";
 import { sessionEntries } from "./operations";
 import { plannedAgentId } from "./sessions";
-import { directoryState, NOTHING_FOUND, type TempFolders, type TempOwner, type TempPaths, type TempRunner } from "./temp-folder";
+import { directoryState, NOTHING_FOUND, type TempFolders, type TempOwner, type TempPaths } from "./temp-folder";
 import { checkFailure, findProcesses, inside, inspectDependencies, inspectRepositories, noRemoteToken, shownRepositories, TempCheckError, TempReasons, walkFolder, type TempInspectDependencies, type TempWalk } from "./temp-inspect";
+import { createRunners, runs } from "./temp-runner";
 
 type Paseo = PluginHandlerContext["paseo"];
 export type TempCleanOptions = Pick<TeamClosureOptions, "store" | "adapter" | "hostId" | "teamId"> & { paseo: Paseo };
@@ -43,12 +44,6 @@ const PASSING: ReadonlySet<string> = new Set<TeamTempReason>(["process", "termin
 const PASSING_INTERVAL_MS = 10 * 60_000;
 const LASTING_INTERVAL_MS = 6 * 60 * 60_000;
 
-// Runs of this process, by nonce. A reloaded plugin can share the process with its old copy, whose
-// deletion may still be going on, so the set outlives the module.
-const registry = globalThis as { [key: symbol]: unknown };
-const RUNS = Symbol.for("atrium.team-temp.runs");
-const runs = (registry[RUNS] ??= new Set<string>()) as Set<string>;
-
 const interruptedToken = (owner: TempOwner) => owner.trash?.manualOnly
   ? createHash("sha256").update(JSON.stringify(["atrium-team-tmp-interrupted", 1, owner.hostId, owner.teamId, owner.trash.dev, owner.trash.ino, owner.trash.at, owner.trash.nonce])).digest("hex")
   : null;
@@ -65,28 +60,7 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
   const busy = new Map<string, number>();
   const teamKey = (hostId: string, teamId: string) => JSON.stringify([hostId, teamId]);
 
-  let startedAt = "";
-  async function processStart(pid: number): Promise<string> {
-    const result = await dep.runCommand(process.platform === "darwin" ? "/bin/ps" : "ps", ["-o", "lstart=", "-p", String(pid)], { timeoutMs: 10_000, env: { LC_ALL: "C" } });
-    return result.code === 0 ? result.stdout.trim() : "";
-  }
-  /** Always with a start time: without one, a later process with the same number would look like
-   * this run and the folder would seem to be in cleanup for good. */
-  async function newRunner(): Promise<TempRunner> {
-    startedAt ||= await processStart(process.pid);
-    if (!startedAt) throw new TempCheckError("check-failed");
-    return { pid: process.pid, startedAt, nonce: randomUUID() };
-  }
-  /** Another plugin process, or this one's earlier copy, is in the middle of a cleanup. */
-  async function running(runner: TempRunner | null): Promise<boolean> {
-    if (!runner) return false;
-    if (runner.pid === process.pid) return runs.has(runner.nonce);
-    try { process.kill(runner.pid, 0); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
-    const now = await processStart(runner.pid).catch(() => "");
-    // Not being able to ask just now is not proof that the number was reused.
-    return !now || now === runner.startedAt;
-  }
+  const { newRunner, running } = createRunners(dep.runCommand);
 
   const spellings = (path: string) => [path, ...base.aliases.map(alias => join(alias, relative(base.path, path)))];
 
@@ -351,6 +325,12 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     chains.set(options.hostId, work);
     return work;
   }
+  /** Work on this host's folders by the cleanup of running teams, in line with the ones here. */
+  function exclusive<T>(hostId: string, work: () => Promise<T>): Promise<T> {
+    const result = (chains.get(hostId) ?? Promise.resolve()).then(work);
+    chains.set(hostId, result.catch(() => {}));
+    return result;
+  }
   /** An unexpected error must not leave a run that looks alive. A started deletion keeps its state. */
   async function failed({ hostId, teamId }: TempCleanOptions): Promise<void> {
     const found = await folders.read(hostId, teamId);
@@ -428,6 +408,6 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     timers.clear();
   }
 
-  return { clean: enqueue, schedule, kick, describe, stop };
+  return { clean: enqueue, exclusive, schedule, kick, describe, stop };
 }
 export type TempCleaner = ReturnType<typeof createTempCleaner>;

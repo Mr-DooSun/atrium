@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- While an agent team works, Atrium removes installed packages and caches nobody has used for two hours from the team's temporary folder: a `.venv` made by uv, a `node_modules` made by npm, `__pycache__`, `.mypy_cache` and `.ruff_cache`. An environment goes only if every file in it matches the original its tracked lock file names in the local package cache, so it can be made again exactly; anything edited, added, in use or in doubt stays. Build output, source and uncommitted work are never touched. `ATRIUM-REMOVED.md` in that folder says what went and how to get it back, and the team's tools mention it. The disk gains less than the sizes shown, because uv shares its files with its cache. It does not need an update of running sessions, and the folder still goes when the team ends.
+
 ### Changed
 
 - Members of a new agent team decide by themselves when to split their work. A role the planner proposes, or that you add, may now request team members in their own sessions by default; before, it could only use its AI app's subagents unless this was turned on. The planner is told to lower a role only for a reason, such as an independent check, and to say why. Members are told to do small work themselves, use the app's subagents for small independent parts, and request a team member only for large ones. Creating worktrees is still a separate permission, off by default.

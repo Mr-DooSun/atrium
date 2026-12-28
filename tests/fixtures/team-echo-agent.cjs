@@ -1,6 +1,9 @@
 // A deterministic ACP provider, not an AI agent. No real provider or credentials are used.
 const readline = require("node:readline");
 const { randomUUID } = require("node:crypto");
+const { spawnSync } = require("node:child_process");
+const { readFileSync, renameSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
 const port = process.argv[2];
 const sessions = new Map();
 const permissionRequests = new Map();
@@ -61,6 +64,17 @@ async function callMcp(servers, name, args) {
   const result = await rpc("tools/call", { name, arguments: args });
   if (result?.error || result?.result?.isError) throw new Error("Fixture tool failed");
   return result.result.structuredContent;
+}
+
+/** What a session does that finds its packages gone (scripts/team-reclaim-smoke.mjs): reads the line in
+ * the tool's answer, then the notice, and installs again. Only these two commands are ever run. */
+async function restoreEnvironments(answer) {
+  const folder = process.env.TMPDIR;
+  const commands = [...readFileSync(join(folder, "ATRIUM-REMOVED.md"), "utf8").matchAll(/^- Install again: `cd (\S+) && (uv sync --frozen --python [\d.]+|npm ci)`/gm)].map(match => ({ cwd: match[1], command: match[2] }));
+  const failed = commands.filter(({ cwd, command }) => !cwd.startsWith(folder + "/") ||
+    spawnSync(command.split(" ")[0], [...command.split(" ").slice(1), "--offline"], { cwd, stdio: "ignore", timeout: 60_000 }).status !== 0);
+  writeFileSync(join(folder, "restored.tmp"), JSON.stringify({ told: answer?.removedEnvironments, commands, failed }));
+  renameSync(join(folder, "restored.tmp"), join(folder, "restored.json"));
 }
 
 async function prompt(sent, servers) {
@@ -126,6 +140,8 @@ async function prompt(sent, servers) {
     });
   } else if (text === "fixture ui running") {
     await new Promise(resolve => setTimeout(resolve, 4500));
+  } else if (text === "fixture restore environments") {
+    await restoreEnvironments(await callMcp(servers, "team_tasks", {}));
   } else if (text === "fixture complete") {
     await callMcp(servers, "team_report_completion", { report: "Fixture team completed." });
   }

@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { removeTeamTempLeftovers } from "../../lib/team-temp-leftovers.mjs";
 
 export const PLUGIN = "atrium-perf";
 export const TOOLBOX = "atrium-toolbox";
@@ -91,6 +92,23 @@ async function addProbe(source) {
   await cp(join(here, "../inject/perf-probe.ts"), join(source, "server/perf-probe.ts"));
 }
 
+/**
+ * Stops the daemon and removes its home. A version from before ATRIUM_TEAM_TEMP_BASE keeps its teams'
+ * folders in ~/.atrium/t, where only the home tells them from everyone else's: those go first, and if
+ * the daemon does not stop or they cannot be removed, the home stays and is named.
+ */
+export async function endHome(home, { stop, keep = false, leftovers = removeTeamTempLeftovers }) {
+  try {
+    stop();
+    if (keep) return;
+    await leftovers(home);
+  } catch (error) {
+    console.error(`Cleanup incomplete; the measured daemon's home stays: ${home}`);
+    throw error;
+  }
+  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 /** A busy Mac can drop the connection while the plugin builds; that one start is tried again. */
 export async function startDaemon(input) {
   try { return await startOnce(input); }
@@ -113,7 +131,8 @@ async function startOnce({ target, port, webUi = false, probe = true, toolbox = 
   const home = await realpath(await mkdtemp("/private/tmp/atrium-perf-home-"));
   const host = `127.0.0.1:${port}`;
   const env = { ...Object.fromEntries(["PATH", "TMPDIR", "LANG", "USER", "LOGNAME", "SHELL"].filter(k => process.env[k]).map(k => [k, process.env[k]])),
-    HOME: home, PASEO_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+    // Team folders go with the home, also when this process is killed.
+    HOME: home, PASEO_HOME: home, ATRIUM_TEAM_TEMP_BASE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
   // Toolbox looks for the real AI CLIs; with only the system folders it finds none and starts none.
   if (toolbox) Object.assign(env, { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/sh" });
   // Paseo's own synthetic AI (development only): it can leave background shells, the fixture cannot.
@@ -156,7 +175,7 @@ async function startOnce({ target, port, webUi = false, probe = true, toolbox = 
   d.stop = async ({ keep = false } = {}) => {
     if (!running.delete(d)) return;
     await within("disconnecting", 5_000, d.disconnect());
-    try { d.cli(["daemon", "stop"], true); } finally { if (!keep) await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    await endHome(home, { keep, stop: () => d.cli(["daemon", "stop"], true) });
   };
   running.add(d);
   try {

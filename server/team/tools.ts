@@ -273,7 +273,8 @@ function recordedSession(teams: readonly TeamRecord[], agentId: string, metadata
     [team.planner, team.leader, ...team.previousLeaders, ...team.members].some(session => session?.id === sessionId) ? team : null;
 }
 
-export function registerTeamAgentTools(server: PluginServerContext, resolveOperations: ResolveOperations, resolveEnv?: ResolveSessionEnv): () => void {
+export function registerTeamAgentTools(server: PluginServerContext, resolveOperations: ResolveOperations, resolveEnv?: ResolveSessionEnv,
+  extend: (team: TeamRecord, tools: AgentToolDefinition[]) => AgentToolDefinition[] = (_team, tools) => tools): () => void {
   // Set on every open and kept nowhere: a session restored after the folder is gone gets the
   // system's own temporary directory instead of a path that no longer exists.
   async function sessionEnv(request: { agentId: string; metadata: Metadata }, context: PluginHandlerContext): Promise<Record<string, string> | null> {
@@ -297,7 +298,8 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
         const actor = scopedActor(teams, request.agentId, request.workspaceId, request.metadata);
         if (!actor) return unchanged;
         const team = teams.find(candidate => candidate.id === actor.teamId);
-        const tools = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
+        const own = scopedTools(actor, resolveOperations, !!team && questionRoundsLeft(team) > 0);
+        const tools = team ? extend(team, own) : own;
         return { ...request, tools: [...request.tools, ...tools.filter(tool => !request.tools.some(existing => existing.name === tool.name))] };
       } catch {
         // Local storage/host problems must never introduce an unscoped tool or block ordinary agents.
