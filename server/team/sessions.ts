@@ -66,7 +66,7 @@ export interface TeamWorktreeObservation {
 
 export type TeamSdkErrorCode = "other-host" | "invalid-target" | "workspace-unavailable" |
   "agent-unavailable" | "ownership-mismatch" | "provider-unavailable" | "invalid-model" |
-  "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed" | "mode-required";
+  "invalid-parent" | "has-descendants" | "cli-failed" | "sdk-failed" | "mode-required" | "message-id-used";
 
 export class TeamSdkError extends Error {
   /** unsent: a message was refused before Paseo was asked to send it, so it cannot have arrived. */
@@ -690,12 +690,17 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
       throw error instanceof TeamSdkError ? new TeamSdkError(error.code, true) : error;
     }
     const text = await withGuide(message, target);
-    // Any failure from here on is uncertain: the daemon can report an error after the provider took
+    // Any other failure from here on is uncertain: the daemon can report an error after the provider took
     // the message (it answers a retry with agent_request_outcome_unknown), or the reply can be lost.
     await sdk(() => found.handle.send(text, {
       messageId: options.messageId,
       ...(options.sourceAgentId ? { sourceAgentId: options.sourceAgentId, sourceAgentServerId: hostId } : {}),
       activeTurnBehavior: "steer",
+    }).catch((error: unknown) => {
+      // Paseo compares a message with the earlier one of the same ID before it takes it, so this one
+      // was not and will not be delivered. The error carries no code, only exactly this text.
+      if (error instanceof Error && error.message === "agent_request_key_conflict") refuse("message-id-used");
+      throw error;
     }));
   }
 

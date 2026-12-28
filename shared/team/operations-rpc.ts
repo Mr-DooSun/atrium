@@ -16,7 +16,7 @@ export const TeamOperationErrorCodeSchema = z.enum([
   "delegation-denied", "worktree-denied", "invalid-hierarchy", "depth-limit", "concurrent-limit",
   "total-limit", "member-unavailable", "role-has-member", "request-conflict", "not-current-leader", "role-in-use",
   "invalid-assignee", "task-not-found", "task-edit-denied", "drop-reason-required", "tasks-remaining",
-  "task-limit", "reserved-message-id",
+  "task-limit", "reserved-message-id", "message-id-used",
   "questions-closed", "questions-pending", "already-answered", "invalid-answer",
 ]);
 export type TeamOperationErrorCode = z.infer<typeof TeamOperationErrorCodeSchema>;

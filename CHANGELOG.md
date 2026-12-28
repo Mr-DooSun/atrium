@@ -27,6 +27,7 @@ features or behavior changes go in a minor release (0.2.0).
 ### Fixed
 
 - A replaced lead's successor starts with the answers the user gave while the team was designed. They were lost with the first lead.
+- A team message sent with an ID that was already used for another message no longer leaves its recipient marked as sending, which refused every later message to it. The sender is told that the message was not delivered and needs a new ID. If a send fails without a clear answer, the mark stays as before, because the message may have arrived. A session that an earlier version left marked this way is not freed by the update: stop it from the team screen while it is working.
 
 ## [0.52.0] - 2026-12-26
 
