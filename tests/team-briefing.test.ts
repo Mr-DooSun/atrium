@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test, type TestContext } from "node:test";
+import { withRemovedEnvironments } from "../server/team/temp-reclaim-watch.ts";
 import { BRIEFING_TOOL, briefingNote, fitMessages, openCut, toPages } from "../server/team/briefing.ts";
 import { clearBriefingLog, MAX_BRIEFS_BETWEEN_MESSAGES, MAX_IDLE_BRIEFS, MAX_IDLE_CALLS, MAX_IDLE_READINGS, MAX_IDLE_TURNS, MAX_TURNS_BETWEEN_MESSAGES, noteTurn } from "../server/team/briefing-log.ts";
 import { REBRIEF_MESSAGE_PREFIX } from "../server/team/compaction.ts";
@@ -82,11 +83,11 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
     const entries = options.wholeTurns ? all.filter(entry => entry.turnId === all.at(-1)?.turnId) : all.slice(-options.limit);
     return { agentId: id, epoch: "e1", entries, hasOlder: entries.length < all.length, startCursor: entries[0] ? { epoch: "e1", seq: entries[0].seqStart } : null };
   } } }) } };
-  let tempFolder: string | null = folderPath;
+  let tempFolder: string | null = folderPath, removed = 0;
   const hooks = new Map<string, (payload: never, context: never) => Promise<unknown>>();
   const resolve = async () => ({ store, operations });
   registerTeamAgentTools({ addHook(name: string, handler: (payload: never, context: never) => Promise<unknown>) { hooks.set(name, handler); return () => {}; } } as never,
-    resolve as never, async () => tempFolder ? { TMPDIR: tempFolder } : null);
+    resolve as never, async () => tempFolder ? { TMPDIR: tempFolder } : null, (_team, tools) => withRemovedEnvironments(tools, async () => removed));
   const kindOf = (team: TeamRecord, id: string) => team.members.some(member => member.id === id) ? "member" as const : team.planner?.id === id ? "planner" as const : "leader" as const;
   const agent = async (sessionId: string) => ({ id: agentId(sessionId), workspaceId,
     metadata: { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId, kind: kindOf((await store.get(teamId))!, sessionId) } } });
@@ -130,7 +131,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition) {
     assert.equal(result.status, "saved", JSON.stringify(result));
   };
   return { store, operations, paseo, sent, agents, agentId, agent, lead, say, broken, open, call, read, readAll, turnAfter, change, resolve, capable,
-    setTemp: (path: string | null) => { tempFolder = path; } };
+    setTemp: (path: string | null) => { tempFolder = path; }, setRemoved: (count: number) => { removed = count; } };
 }
 
 test("a member reads its own long instructions uncut, and nothing written for others", async t => {
@@ -255,6 +256,32 @@ test("the sessions to write to are listed, so team_roster and its long texts are
   const member = (await f.readAll("dev")).text;
   assert.ok(member.includes(`Your lead: session ${f.lead}.`) && member.includes('team_tasks {"assigneeId":"dev"}'));
   assert.ok(!member.includes("Tester: qa"));
+});
+
+test("a member requested by another member knows whom it reports to, and that member knows its helpers", async t => {
+  const f = await fixture(t, { ...composition, roles: [{ ...role, permissions: { canDelegate: true, canCreateWorktree: false } }, other] });
+  await f.change(team => ({ ...team, members: team.members.map(member => member.id === "qa" ? { ...member, parentMemberId: "dev" } : member) }));
+  const [lead, dev, qa] = [(await f.readAll(f.lead)).text, (await f.readAll("dev")).text, (await f.readAll("qa")).text];
+  assert.match(lead, /- Developer: dev, \w+\n- Tester: qa, \w+, requested by dev for part of its task/);
+  assert.match(dev, new RegExp(`Your lead: session ${f.lead}\\.\\nMembers you requested .*:\\n- Tester: qa, `));
+  assert.ok(qa.includes(`You report to: Developer, session dev, the member that requested you.\nYour lead: session ${f.lead}.`) && !qa.includes("Members you requested"));
+  // How to split work, as a member started now is told, and not the words of an older version.
+  assert.ok(dev.includes("Decide yourself how to do this task; nobody has to tell you to split it.") && dev.includes('request your own role (roleId "developer")'));
+  assert.ok(qa.includes("Report to: dev (Developer), the team member that requested this task.") && qa.includes("You cannot request team members; if a part needs its own session, tell the session you report to."));
+});
+
+test("the notice of removed packages and the briefing live side by side", async t => {
+  const f = await fixture(t);
+  assert.ok((await f.readAll("dev")).text.includes(`${folderPath}, never directly in /tmp`) && (await f.readAll("dev")).text.includes("ATRIUM-REMOVED.md in it says how to get it back"));
+  f.setRemoved(2);
+  const opened = (await f.open("dev"))!;
+  assert.equal(opened.tools.filter(tool => tool.name === BRIEFING_TOOL).length, 1);
+  assert.equal(opened.appendSystemPrompt?.length, 1);
+  const context = { agent: await f.agent("dev"), paseo: f.paseo, signal: new AbortController().signal };
+  const tasks = JSON.stringify(await opened.tools.find(tool => tool.name === "team_tasks")!.execute({}, context));
+  assert.equal(tasks.match(/removedEnvironments/g)!.length, 1, tasks);
+  const briefing = await f.call("dev", {}, opened);
+  assert.ok(!briefing.isError && briefing.text!.includes("DEV-TASK") && briefing.structuredContent === undefined);
 });
 
 test("launch prompts, notices and Atrium's own messages are not listed as messages", async t => {

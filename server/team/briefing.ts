@@ -13,6 +13,7 @@ import { followUpPrompt, leaderPrompt, memberPrompt } from "./operations";
 import { CALL_CLOSE, CALL_OPEN, MAX_BRIEFING_CHARS } from "./remote-protocol";
 import { readSessionMessages, type SessionMessage, type SessionMessages } from "./session-messages";
 import { plannedAgentId } from "./sessions";
+import { REMOVED_NOTE } from "./temp-folder";
 
 type Paseo = PluginHandlerContext["paseo"];
 
@@ -188,12 +189,19 @@ interface BriefingText { own: string; rules: string; cut: SessionMessage[]; acti
 
 /** The sessions a lead or member writes to, so that nobody needs team_roster, which repeats every
  * goal, instruction and assignment and is longer than the whole briefing, only for an ID. */
-function sessionList(team: TeamRecord, isLead: boolean): string[] {
-  if (!isLead) return [`Your lead: session ${team.leader?.id ?? "unavailable"}.`];
+function sessionList(team: TeamRecord, isLead: boolean, sessionId: string): string[] {
   const live = team.members.filter(member => !["archived", "removed", "cancelled"].includes(member.status));
   const name = (member: TeamRecord["members"][number]) => team.composition.roles.find(role => role.id === member.roleId)?.name ?? member.roleId;
+  if (!isLead) {
+    const requester = team.members.find(member => member.id === team.members.find(own => own.id === sessionId)?.parentMemberId);
+    const requested = live.filter(member => member.parentMemberId === sessionId);
+    return [...(requester ? [`You report to: ${name(requester)}, session ${requester.id}, the member that requested you.`] : []),
+      `Your lead: session ${team.leader?.id ?? "unavailable"}.`,
+      ...(requested.length ? ["Members you requested (they report to you; send them further work on their part with team_message):",
+        ...requested.map(member => `- ${name(member)}: ${member.id}, ${member.status}`)] : [])];
+  }
   return [live.length ? "Members (send further work for a role to its session with team_message):" : "Members: none yet.",
-    ...live.map(member => `- ${name(member)}: ${member.id}, ${member.status}`)];
+    ...live.map(member => `- ${name(member)}: ${member.id}, ${member.status}${member.parentMemberId ? `, requested by ${member.parentMemberId} for part of its task` : ""}`)];
 }
 
 async function briefingText(context: BriefingContext): Promise<BriefingText | null> {
@@ -223,8 +231,8 @@ async function briefingText(context: BriefingContext): Promise<BriefingText | nu
     sections.push([`Role instructions (current): ${role!.instructions}`],
       [`Your first assignment (${minute(member!.createdAt)}; later work came as messages and tasks): ${member!.task}`], goal);
   }
-  sections.push(sessionList(team, isLead));
-  if (context.tempFolder) sections.push([`Temporary files belong in ${context.tempFolder}, never directly in /tmp (on macOS: mktemp "$TMPDIR/x.XXXXXX").`]);
+  sections.push(sessionList(team, isLead, sessionId));
+  if (context.tempFolder) sections.push([`Temporary files belong in ${context.tempFolder}, never directly in /tmp (on macOS: mktemp "$TMPDIR/x.XXXXXX"). If a .venv or node_modules is missing there, ${REMOVED_NOTE} in it says how to get it back.`]);
   // Built anew, so a rule that changed with an update replaces the one the session started with.
   const prompt = isLead ? leaderPrompt(team) : memberPrompt(team, member!.task, role!, member!.parentMemberId);
   return {
