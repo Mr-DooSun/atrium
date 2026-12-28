@@ -81,6 +81,7 @@ function memberGuidance(team: TeamRecord, member: TeamMember, single: boolean): 
   if (member.status === "queued") return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: it is queued until a concurrency slot frees and then starts on its own. After it starts, send work to session ${member.id} with team_message. Retrying team_request_member with the same requestId and task only re-checks the queue.` };
   return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: its creation failed or is still in progress. Retry team_request_member with the same requestId and task to start it, then send work to session ${member.id} with team_message.` };
 }
+const MESSAGE_ID_USED_GUIDANCE = "This messageId was already used for another message to this session, and this one was not delivered. If it is a new message, send it with a new messageId. If you were repeating an earlier message, first check whether that one arrived.";
 const CONCURRENT_LIMIT_GUIDANCE = "The approved concurrency limit is reached. Retry with the same messageId after a running member finishes.";
 
 const QUEUED_GUIDANCE = "The approved concurrency limit is reached. This request starts by itself when a running member finishes; do not request it again. Continue with your own part, or end your turn if only this result is left.";
@@ -253,6 +254,7 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
       execute: (input, context) => call(context, (operations, actor) => operations.communicate(actor, input.sessionId, input.message, input.messageId),
         undefined, async (code, store, actor) => {
           if (code === "concurrent-limit") return { guidance: CONCURRENT_LIMIT_GUIDANCE };
+          if (code === "message-id-used") return { guidance: MESSAGE_ID_USED_GUIDANCE };
           if (code !== "role-has-member" && code !== "session-unavailable") return {};
           const team = await store.get(actor.teamId);
           const recipient = team?.members.find(member => member.id === input.sessionId || (member.agentId !== null && member.agentId === input.sessionId));

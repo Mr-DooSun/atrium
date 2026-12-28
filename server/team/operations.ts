@@ -990,10 +990,31 @@ export function createTeamOperations(deps: {
       return refuse("request-conflict");
     // Reserve a running slot before calling the SDK; a later observation reconciles an uncertain send.
     team = await save(team, current => setSession(current, { ...(stamp ? stamp(session) : session), status: "running", pendingMessage: { id: messageId, digest, acknowledged: false } }));
-    await adapter.send(target(team, entry.kind, session), message, { messageId, ...(sourceAgentId ? { sourceAgentId } : {}) });
+    try { await adapter.send(target(team, entry.kind, session), message, { messageId, ...(sourceAgentId ? { sourceAgentId } : {}) }); }
+    catch (error) {
+      // Certain that this message will not arrive, so nothing would ever settle its reservation. One
+      // made by an earlier call stays: that message may have arrived.
+      if (error instanceof TeamSdkError && error.code === "message-id-used" && !session.pendingMessage)
+        await releaseRefused(team, entry.kind, session, { id: messageId, digest })
+          .catch(failure => console.warn("[atrium] team: could not release a refused message:", failure instanceof Error ? failure.message : String(failure)));
+      throw error;
+    }
     const reserved = sessionEntries(team).find(candidate => candidate.session.id === sessionId)!.session;
     team = await save(team, current => setSession(current, { ...reserved, pendingMessage: { id: messageId, digest, acknowledged: true } }));
     return reconcileOne(team, entry.kind, { ...reserved, pendingMessage: { id: messageId, digest, acknowledged: true } });
+  }
+
+  /** Takes back the reservation deliver just made, if it is still that one. before: the session as it
+   * was then; what it does now is read from Paseo afterwards. Other fields saved with the reservation stay. */
+  async function releaseRefused(team: TeamRecord, kind: SessionKind, before: Session, message: { id: string; digest: string }): Promise<void> {
+    const current = await store.get(team.id);
+    const reserved = current && sessionEntries(current).find(candidate => candidate.session.id === before.id)?.session;
+    const pending = reserved?.pendingMessage;
+    if (!current || !reserved || !pending || pending.id !== message.id || pending.digest !== message.digest || pending.acknowledged) return;
+    const freed = { ...reserved, status: reserved.status === "running" ? before.status : reserved.status, pendingMessage: null } as Session;
+    const released = await save(current, latest => setSession(latest, freed));
+    // A planner's round may still wait for its answer, which reconciling without a message would settle.
+    if (kind !== "planner") await reconcileOne(released, kind, freed);
   }
 
   function send(id: string, sessionId: string, message: string, messageId: string, expectedRevision?: number): OperationResult {
