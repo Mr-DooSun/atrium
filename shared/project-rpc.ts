@@ -5,7 +5,13 @@ import { z } from "zod";
 export const projectHostIdSchema = z.string().min(1).max(256).regex(/^\S+$/);
 
 /** Sidebar visibility only; these RPCs never remove Paseo projects or archive sessions. */
-export const hiddenProjectSchema = z.object({ hostId: projectHostIdSchema, projectId: z.string().min(1) });
+export const hiddenProjectSchema = z.object({
+  hostId: projectHostIdSchema,
+  projectId: z.string().min(1),
+  // When it was removed (ms): a workspace added to the project later shows it again. Absent from
+  // older servers, whose projects stay hidden until they are added back by hand.
+  hiddenAt: z.number().int().nonnegative().optional().catch(undefined),
+});
 export type HiddenProject = z.infer<typeof hiddenProjectSchema>;
 export const projectVisibilityInputSchema = z.object({
   projectId: z.string().min(1),

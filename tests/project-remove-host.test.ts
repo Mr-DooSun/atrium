@@ -14,7 +14,7 @@ import { setSessionGroups } from "../shared/session-groups.ts";
 import { setProjectGroups } from "../shared/project-groups.ts";
 
 type Handler = (input: unknown, context?: unknown) => Promise<unknown>;
-interface Hidden { hostId: string; projectId: string }
+interface Hidden { hostId: string; projectId: string; hiddenAt?: number }
 interface Result { ok: true; hiddenProjects: Hidden[] }
 
 describe("project hide / unhide / remove", () => {
@@ -36,6 +36,11 @@ describe("project hide / unhide / remove", () => {
     }),
   });
   const call = (rpc: { name: string }, input: unknown, context?: unknown) => handlers.get(rpc.name)!(input, context);
+  /** The list without its times, after checking that each entry has one. */
+  const untimed = (list: Hidden[]) => list.map(({ hiddenAt, ...entry }) => {
+    assert.ok(typeof hiddenAt === "number" && Math.abs(Date.now() - hiddenAt) < 60_000, "when it was removed is kept");
+    return entry;
+  });
   const hide = (input: Record<string, unknown>, context?: unknown) => call(hideProject, hideProject.input.parse(input), context) as Promise<Result>;
   const unhide = (input: Record<string, unknown>, context?: unknown) => call(unhideProject, unhideProject.input.parse(input), context) as Promise<Result>;
   const getOrder = () => call(getProjectOrder, {}) as Promise<{ order: string[]; nodes: Record<string, string[]>; hiddenProjects: Hidden[] }>;
@@ -93,32 +98,32 @@ describe("project hide / unhide / remove", () => {
   test("hide persists in atrium/project-order.json and project.order.get returns it", async () => {
     assert.deepEqual((await getOrder()).hiddenProjects, []);
     const out = await hide({ projectId: "p1", hostId: "srv_a" }, A);
-    assert.deepEqual(out, { ok: true, hiddenProjects: [{ hostId: "srv_a", projectId: "p1" }] });
-    assert.deepEqual(onDisk().hiddenProjects, [{ hostId: "srv_a", projectId: "p1" }]);
-    assert.deepEqual((await getOrder()).hiddenProjects, [{ hostId: "srv_a", projectId: "p1" }]);
-    assert.deepEqual(getProjectOrder.output.parse(await getOrder()).hiddenProjects, [{ hostId: "srv_a", projectId: "p1" }]);
+    assert.deepEqual({ ...out, hiddenProjects: untimed(out.hiddenProjects) }, { ok: true, hiddenProjects: [{ hostId: "srv_a", projectId: "p1" }] });
+    assert.deepEqual(untimed(onDisk().hiddenProjects), [{ hostId: "srv_a", projectId: "p1" }]);
+    assert.deepEqual(untimed((await getOrder()).hiddenProjects), [{ hostId: "srv_a", projectId: "p1" }]);
+    assert.deepEqual(untimed(getProjectOrder.output.parse(await getOrder()).hiddenProjects), [{ hostId: "srv_a", projectId: "p1" }]);
   });
 
   test("unhide restores the project; unhiding something that is not hidden is a no-op", async () => {
     await hide({ projectId: "p1", hostId: "srv_a" }, A);
     await hide({ projectId: "p2", hostId: "srv_a" }, A);
-    assert.deepEqual((await unhide({ projectId: "p1", hostId: "srv_a" }, A)).hiddenProjects, [{ hostId: "srv_a", projectId: "p2" }]);
-    assert.deepEqual((await getOrder()).hiddenProjects, [{ hostId: "srv_a", projectId: "p2" }]);
-    assert.deepEqual((await unhide({ projectId: "never", hostId: "srv_a" }, A)).hiddenProjects, [{ hostId: "srv_a", projectId: "p2" }]);
+    assert.deepEqual(untimed((await unhide({ projectId: "p1", hostId: "srv_a" }, A)).hiddenProjects), [{ hostId: "srv_a", projectId: "p2" }]);
+    assert.deepEqual(untimed((await getOrder()).hiddenProjects), [{ hostId: "srv_a", projectId: "p2" }]);
+    assert.deepEqual(untimed((await unhide({ projectId: "never", hostId: "srv_a" }, A)).hiddenProjects), [{ hostId: "srv_a", projectId: "p2" }]);
     assert.deepEqual((await unhide({ projectId: "p2", hostId: "srv_a" }, A)).hiddenProjects, []);
     assert.deepEqual(onDisk().hiddenProjects, []);
   });
 
   test("hide is idempotent: no duplicate entries in the result or the file", async () => {
     for (let i = 0; i < 3; i++) await hide({ projectId: "p1", hostId: "srv_a" }, A);
-    assert.deepEqual(onDisk().hiddenProjects, [{ hostId: "srv_a", projectId: "p1" }]);
+    assert.deepEqual(untimed(onDisk().hiddenProjects), [{ hostId: "srv_a", projectId: "p1" }]);
     assert.equal((await getOrder()).hiddenProjects.length, 1);
   });
 
   test("the deprecated project.remove behaves as hide, and unhide undoes it", async () => {
     const out = await call(removeProject, removeProject.input.parse({ projectId: "p1", hostId: "srv_a" }), A) as Result;
-    assert.deepEqual(out, { ok: true, hiddenProjects: [{ hostId: "srv_a", projectId: "p1" }] });
-    assert.deepEqual((await getOrder()).hiddenProjects, [{ hostId: "srv_a", projectId: "p1" }]);
+    assert.deepEqual({ ...out, hiddenProjects: untimed(out.hiddenProjects) }, { ok: true, hiddenProjects: [{ hostId: "srv_a", projectId: "p1" }] });
+    assert.deepEqual(untimed((await getOrder()).hiddenProjects), [{ hostId: "srv_a", projectId: "p1" }]);
     await call(removeProject, { projectId: "p1", hostId: "srv_a" }, A);
     assert.equal((await getOrder()).hiddenProjects.length, 1, "removing twice does not stack");
     assert.deepEqual((await unhide({ projectId: "p1", hostId: "srv_a" }, A)).hiddenProjects, []);
@@ -127,9 +132,9 @@ describe("project hide / unhide / remove", () => {
   test("the same project id on two hosts is hidden and restored independently", async () => {
     await hide({ projectId: "same", hostId: "srv_a" }, A);
     const out = await hide({ projectId: "same", hostId: "srv_b" }, A);
-    assert.deepEqual(out.hiddenProjects, [{ hostId: "srv_a", projectId: "same" }, { hostId: "srv_b", projectId: "same" }]);
-    assert.deepEqual((await unhide({ projectId: "same", hostId: "srv_a" }, A)).hiddenProjects, [{ hostId: "srv_b", projectId: "same" }]);
-    assert.deepEqual((await getOrder()).hiddenProjects, [{ hostId: "srv_b", projectId: "same" }]);
+    assert.deepEqual(untimed(out.hiddenProjects), [{ hostId: "srv_a", projectId: "same" }, { hostId: "srv_b", projectId: "same" }]);
+    assert.deepEqual(untimed((await unhide({ projectId: "same", hostId: "srv_a" }, A)).hiddenProjects), [{ hostId: "srv_b", projectId: "same" }]);
+    assert.deepEqual(untimed((await getOrder()).hiddenProjects), [{ hostId: "srv_b", projectId: "same" }]);
   });
 
   test("hiding does not disturb the saved order, and ordering edits keep the hidden list", async () => {
@@ -137,11 +142,11 @@ describe("project hide / unhide / remove", () => {
     await call(setNodeOrder, setNodeOrder.input.parse({ group: "g", order: ["x", "y"] }));
     await hide({ projectId: "p1", hostId: "srv_a" }, A);
     let stored = onDisk();
-    assert.deepEqual([stored.order, stored.nodes, stored.hiddenProjects], [["a", "b"], { g: ["x", "y"] }, [{ hostId: "srv_a", projectId: "p1" }]]);
+    assert.deepEqual([stored.order, stored.nodes, untimed(stored.hiddenProjects)], [["a", "b"], { g: ["x", "y"] }, [{ hostId: "srv_a", projectId: "p1" }]]);
     await call(setProjectOrder, setProjectOrder.input.parse({ order: ["b", "a"] }));
     await call(setNodeOrder, setNodeOrder.input.parse({ group: "g", order: [] }));
     stored = onDisk();
-    assert.deepEqual([stored.order, stored.hiddenProjects], [["b", "a"], [{ hostId: "srv_a", projectId: "p1" }]]);
+    assert.deepEqual([stored.order, untimed(stored.hiddenProjects)], [["b", "a"], [{ hostId: "srv_a", projectId: "p1" }]]);
     await unhide({ projectId: "p1", hostId: "srv_a" }, A);
     assert.deepEqual(onDisk().order, ["b", "a"]);
   });
@@ -172,7 +177,7 @@ describe("project hide / unhide / remove", () => {
     for (const [name, rpc] of [["hide", hideProject], ["unhide", unhideProject], ["remove", removeProject]] as const) {
       test(`${name}: a host other than the daemon's own, or an offline one, is stored as given; no host lookup happens`, async () => {
         const out = await call(rpc, rpc.input.parse({ projectId: "p1", hostId: "srv_elsewhere" }), A) as Result;
-        assert.deepEqual(out.hiddenProjects, name === "unhide" ? [] : [{ hostId: "srv_elsewhere", projectId: "p1" }]);
+        assert.deepEqual(untimed(out.hiddenProjects), name === "unhide" ? [] : [{ hostId: "srv_elsewhere", projectId: "p1" }]);
         assert.deepEqual(touched, []);
       });
       test(`${name}: works with no Paseo context at all, and with a daemon that cannot name itself`, async () => {
@@ -185,14 +190,14 @@ describe("project hide / unhide / remove", () => {
     test("hide and unhide of another host's project persist and round-trip through project.order.get", async () => {
       await hide({ projectId: "remote", hostId: "srv_other" }, A);
       await hide({ projectId: "local", hostId: "srv_a" }, A);
-      assert.deepEqual(onDisk().hiddenProjects, [{ hostId: "srv_other", projectId: "remote" }, { hostId: "srv_a", projectId: "local" }]);
-      assert.deepEqual((await unhide({ projectId: "remote", hostId: "srv_other" }, A)).hiddenProjects, [{ hostId: "srv_a", projectId: "local" }]);
-      assert.deepEqual((await getOrder()).hiddenProjects, [{ hostId: "srv_a", projectId: "local" }]);
+      assert.deepEqual(untimed(onDisk().hiddenProjects), [{ hostId: "srv_other", projectId: "remote" }, { hostId: "srv_a", projectId: "local" }]);
+      assert.deepEqual(untimed((await unhide({ projectId: "remote", hostId: "srv_other" }, A)).hiddenProjects), [{ hostId: "srv_a", projectId: "local" }]);
+      assert.deepEqual(untimed((await getOrder()).hiddenProjects), [{ hostId: "srv_a", projectId: "local" }]);
     });
 
     test("the longest allowed host id works", async () => {
       const hostId = "h".repeat(256);
-      assert.deepEqual((await hide({ projectId: "p1", hostId }, A)).hiddenProjects, [{ hostId, projectId: "p1" }]);
+      assert.deepEqual(untimed((await hide({ projectId: "p1", hostId }, A)).hiddenProjects), [{ hostId, projectId: "p1" }]);
     });
   });
 

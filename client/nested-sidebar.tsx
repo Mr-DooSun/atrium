@@ -19,7 +19,7 @@ import {
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { devLabel } from "./dev-label";
-import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
+import { checkoutKey, worktreeKey, hiddenProjectKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
 import { BESIDE_BELOW, DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
@@ -51,7 +51,7 @@ import { isArchiving, useArchiving } from "./archiving-store";
 import { useSidebarDirectory } from "./sidebar-directory";
 import { findProjectGroup, groupProjectBlocks, moveProjectToGroup, projectGroupDropAt, projectGroupKey, type ProjectGroup, type ProjectGroupDropZone, type ProjectUnit } from "../shared/project-groups";
 import { ProjectGroupDialog, groupAccent, type ProjectGroupPick } from "./project-groups";
-import { HiddenProjects, HideProjectModal, useHideProject } from "./hide-project";
+import { HiddenProjects, HideProjectModal, useHideProject, useKeepShown } from "./hide-project";
 import type { PopupAnchor } from "./project-add-position";
 import { PopupMenu, mixHex, usePopup } from "./popup-menu";
 import { ChildAgentButton } from "./child-agent-button";
@@ -117,7 +117,7 @@ import { setRowCollapsed, setRowsCollapsed, useCollapsed, useExpanded } from "./
 import { ancestorRows, effectiveCollapsed, openParentRows, parentRowKeys, topLevelSessions } from "./collapse-logic";
 import { sidebarSettings } from "../shared/sidebar/settings";
 import { sidebarFeatures } from "../shared/sidebar/settings-logic";
-import { sidebarHostName, displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, visibleProjectBlocks } from "./sidebar-visibility";
+import { sidebarHostName, displayedOrder, reorderGroupMembers, reorderProjectUnits, hiddenKeySet, makeBringsBack, visibleProjectBlocks } from "./sidebar-visibility";
 import { workspaceCustomTitle, workspaceRowLabel } from "./workspace-naming";
 import { type SubagentSummary } from "../shared/subagents/rpc";
 import { useSubagentMap } from "./subagent-feed";
@@ -584,6 +584,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const occupied = useMemo(() => new Set(byWorkspace.map(group => group.key)), [byWorkspace]);
   const projectWorkspace = useMemo(() => makeProjectWorkspace(chatDir, directory), [chatDir, directory]);
   const workspaceHosts = useWorkspaces({ where: projectWorkspace, groupBy: w => w.hostId });
+  const workspaceProjects = useWorkspaces({ where: projectWorkspace, groupBy: w => hiddenProjectKey(w.hostId, w.projectId ?? "") });
   const history = useWorktreeHistory(workspaceHosts.map(group => group.key));
   const [terminals, changeTerminals] = useKeptState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const onTerminals = useMemo(() => makeOnTerminals(changeTerminals), [changeTerminals]);
@@ -731,7 +732,18 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     () => displayedOrder(allBlocks.map((b) => rootOf(b.projectKey)), savedOrder),
     [allBlocks, savedOrder, rootOf],
   );
-  const hiddenProjects = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
+  // A removed project comes back with the first workspace added to it since, however it was made:
+  // otherwise that workspace would be nowhere in the sidebar, with nothing to say so.
+  const projectOf = useMemo(() => new Map(workspaceProjects.flatMap(group => group.items.map(ref => [ref.key, group.key] as const))), [workspaceProjects]);
+  const bringsBack = useMemo(() => makeBringsBack(order.hidden, projectOf, teamClaims), [order.hidden, projectOf, teamClaims]);
+  const broughtBack = useWorkspaces({ where: w => projectWorkspace(w) && bringsBack(w), groupBy: w => hiddenProjectKey(w.hostId, w.projectId ?? "") });
+  const [hidden, shownAgain] = useMemo(() => {
+    const back = new Set(broughtBack.map(group => group.key));
+    const isBack = (entry: HiddenProject) => back.has(hiddenProjectKey(entry.hostId, entry.projectId));
+    return [order.hidden.filter(entry => !isBack(entry)), order.hidden.filter(isBack)];
+  }, [order.hidden, broughtBack]);
+  useKeepShown(shownAgain);
+  const hiddenProjects = useMemo(() => hiddenKeySet(hidden), [hidden]);
   const completedRows = useMemo(() => visibleProjectBlocks(
     completed.map(group => ({ projectKey: group.key, items: group.items })), projectRefs, hiddenProjects,
   ).flatMap(group => group.items).filter(ref => !selectedHostId || ref.hostId === selectedHostId),
@@ -1337,7 +1349,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         {!reordering ? (
           <WorkspaceBarButton
             p={p}
-            hidden={order.hidden}
+            hidden={hidden}
             selectedHostId={selectedHostId}
             onHostSelected={selectHost}
             onOpen={(workspace, project) => {
@@ -1350,7 +1362,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         {!reordering ? (
           <ListOptions
             p={p}
-            removedProjects={order.hidden}
+            removedProjects={hidden}
             hasRows={bulkRows.length > 0}
             anyOpen={anyOpen}
             onFoldAll={() => setRowsCollapsed(bulkRows, anyOpen, { remember })}

@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- A project removed from the sidebar comes back when a workspace is added to it later, also when an agent, the `paseo` command or Paseo's own screens add it. Before, only **Add workspace to sidebar** and **Add projects to sidebar** in Atrium did that, and any other new workspace was missing from the sidebar without a word. Workspaces the project already had do not bring it back, and neither do a team's workspaces or those started from another workspace of the same project. For projects removed with an earlier version, workspaces added after this update count.
+
 ## [0.54.0] - 2026-12-29
 
 ### Added

@@ -106,11 +106,12 @@ export function mergeSettings(ownHost: string, files: SettingsFiles): SavedSetti
   }
 
   // Hidden anywhere is hidden: showing a project again clears it from every file.
-  const hidden: HiddenProject[] = [];
-  const seen = new Set<string>();
+  // The last time it was hidden counts, whichever file has it.
+  const hidden = new Map<string, HiddenProject>();
   for (const saved of all) for (const entry of saved.hiddenProjects ?? []) {
     const key = JSON.stringify([entry.hostId, entry.projectId]);
-    if (!seen.has(key)) { seen.add(key); hidden.push(entry); }
+    const first = hidden.get(key);
+    if (!first || (entry.hiddenAt ?? -1) > (first.hiddenAt ?? -1)) hidden.set(key, entry);
   }
 
   const projectGroups: ProjectGroup[] = [];
@@ -124,7 +125,7 @@ export function mergeSettings(ownHost: string, files: SettingsFiles): SavedSetti
     if (list) projectGroups.push(...list);
   }
 
-  return { order, nodes, hiddenProjects: hidden, groups: own.groups ?? [], projectGroups, projectNames: names };
+  return { order, nodes, hiddenProjects: [...hidden.values()], groups: own.groups ?? [], projectGroups, projectNames: names };
 }
 
 const same = (a: readonly unknown[], b: readonly unknown[]) => JSON.stringify(a) === JSON.stringify(b);

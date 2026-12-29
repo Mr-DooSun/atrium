@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, test } from "node:test";
 import { hiddenProjectKey } from "../shared/project-rpc.ts";
+import * as projectRpc from "../shared/project-rpc.ts";
 import { displayedOrder, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
 import { createReact, findAll, loadClient, plain, popupStub, stubModule, textOf, typeName } from "./helpers/client-sandbox.ts";
@@ -65,7 +66,7 @@ describe("hidden projects are scoped to their host", () => {
   test("the sidebar hides projects without unregistering them and offers restoration", () => {
     const sidebar = source("client/nested-sidebar.tsx");
     assert.match(sidebar, /visibleProjectBlocks\(allBlocks, projectRefs, hiddenProjects\)/);
-    assert.match(sidebar, /removedProjects=\{order.hidden\}/);
+    assert.match(sidebar, /removedProjects=\{hidden\}/);
     assert.match(sidebar, /<HiddenProjects hidden=\{removedProjects\}/);
     assert.doesNotMatch(sidebar, /<HiddenProjects hidden=\{order.hidden\}/);
     assert.match(sidebar, /onHide=\{hide.begin\}/);
@@ -649,6 +650,7 @@ test("the sidebar host selector scopes project trees, session groups and General
     return [...groups].map(([key, items]) => ({ key, items }));
   };
   const writes: unknown[] = [];
+  let shownAgain: unknown[] = [];
   const save = (value: unknown) => writes.push(value);
   // Rows a host's own directory no longer lists, though the SDK snapshot still has them.
   const gone = new Set<string>();
@@ -660,7 +662,7 @@ test("the sidebar host selector scopes project trees, session groups and General
   const hiddenProject = { ...b, ...ref("b", "hidden"), rootPath: "/hidden" };
   const order = {
     saved: [projectOrderKey("b", "/repo"), projectOrderKey("a", "/repo")],
-    nodes: {}, groups: [mixed, other], projectGroups: [], projectNames: {}, hidden,
+    nodes: {}, groups: [mixed, other], projectGroups: [], projectNames: {}, hidden: hidden as projectRpc.HiddenProject[],
     save, saveNodes: save, saveGroups: save,
   };
   const { NestedSidebar } = loadClient("client/nested-sidebar.tsx", [], {
@@ -691,6 +693,8 @@ test("the sidebar host selector scopes project trees, session groups and General
       "./subagent-feed": { useSubagentMap: () => ({ map: new Map() }) },
       "./team/directory-subagents": { useRemoteSubagents: () => () => new Map() },
       "./project-order": stubModule({ useProjectOrder: () => order }),
+      "./hide-project": stubModule({ useKeepShown: (entries: unknown[]) => { shownAgain = entries; } }),
+      "../shared/project-rpc": projectRpc,
       "../shared/tree": sidebarTree,
       "../shared/project-order": projectOrder,
       "../shared/project-groups": projectGroups,
@@ -769,6 +773,20 @@ test("the sidebar host selector scopes project trees, session groups and General
   assert.equal(elements("HostFilter")[0].props.selectedHostId, null);
   assert.equal(props.active, active);
   assert.deepEqual(writes, []);
+
+  // A removed project stays away with the workspaces it had, and comes back with one added later.
+  const removed = { hostId: "b", projectId: "hidden", hiddenAt: Date.parse("2026-12-30T00:00:00.000Z") };
+  const inRemoved = (id: string, createdAt: string) => ({ ...workspace(hiddenProject, id), hostId: "b", projectId: "hidden", createdAt });
+  const removedRows = () => projects().filter(([key]) => key === hiddenProject.key);
+  const listed = () => plain(elements("ListOptions")[0].props.removedProjects);
+  order.hidden = [removed];
+  workspaces.push(inRemoved("before", "2026-12-29T00:00:00.000Z"));
+  sidebar.update(props);
+  assert.deepEqual([removedRows(), listed(), plain(shownAgain)], [[], [removed], []]);
+  workspaces.push(inRemoved("after", "2026-12-30T00:00:01.000Z"));
+  sidebar.update(props);
+  assert.deepEqual(removedRows(), [["b:hidden", "b:before", "b:after"]]);
+  assert.deepEqual([listed(), plain(shownAgain)], [[], [removed]], "no longer offered for adding, and the removal is forgotten");
 });
 
 test("another host's ready team records shape its rows, and its team opens through that host's installation", () => {
