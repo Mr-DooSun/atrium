@@ -179,6 +179,23 @@ export function isAgentBusy(a: Pick<PluginAgentSnapshot, "status" | "backgroundW
   return isAgentTurnActive(a.status) || backgroundCount(a) > 0;
 }
 
+/** Why a row cannot be archived now, for its menu; null when it can. Closing a team ends what its
+ * sessions left running (the dialog names it), so only a running turn holds that back. */
+export function archiveWait({ turn, background = 0, workspace = null, closesTeam = false }: {
+  /** A turn runs in the session or in one below it. */
+  turn: boolean;
+  /** The session's own background tasks. */
+  background?: number;
+  /** The state of a workspace that goes with the row. */
+  workspace?: Bucket | null;
+  closesTeam?: boolean;
+}): { key: "archiveWaitTurn" | "archiveWaitBackground" | "archiveWaitWorkspace"; n: number } | null {
+  if (turn) return { key: "archiveWaitTurn", n: 0 };
+  if (closesTeam) return null;
+  if (background > 0) return { key: "archiveWaitBackground", n: background };
+  return workspace && isBusyBucket(workspace) ? { key: "archiveWaitWorkspace", n: 0 } : null;
+}
+
 /** The provider's own mark, as on Paseo's agent tabs; a generic bot for unknown providers. */
 export function ProviderMark({ provider, p }: { provider: string; p: Palette }) {
   const mark = providerMark(provider);

@@ -13,7 +13,7 @@ import { providerMark } from "../provider-icons";
 import { teamText } from "./strings";
 import { TEAM_SESSION_STATUS, TEAM_DISPLAY_STATUS } from "./status";
 import { taskSummary, teamSessionPresentation } from "./sidebar-logic";
-import { SPACE, TYPE } from "../tokens";
+import { BESIDE_BELOW, SPACE, TYPE } from "../tokens";
 
 export function TeamSidebarFeed({ hostId, onChange }: { hostId: string; onChange(teams: readonly TeamRecord[]): void }) {
   const [attempt, setAttempt] = useState(0);
@@ -147,9 +147,9 @@ export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
         <Text numberOfLines={1} style={{ ...TYPE.meta, color, flexShrink: 1 }}>{label}</Text>
       </View> : null}
       {failures > 0 && <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.warning, flexShrink: 1 }}>{t("memberFailures", { n: failures })}</Text>}
-      {checkout ? <View style={{ minWidth: 0, flexShrink: 2, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
+      {checkout ? <View style={{ minWidth: extra ? BESIDE_BELOW.minWidth : 0, flexShrink: 2, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{checkout}</View> : null}
       {customName ? <Text numberOfLines={1} style={{ ...TYPE.meta, color: p.muted, flexShrink: 3 }}>{customName}</Text> : null}
-      {extra ? <View style={{ minWidth: 0, flexShrink: 3, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{extra}</View> : null}
+      {extra ? <View style={{ minWidth: 0, flexShrink: BESIDE_BELOW.belowShrink, flexDirection: "row", overflow: "hidden", alignItems: "center" }}>{extra}</View> : null}
     </View>
   );
 }

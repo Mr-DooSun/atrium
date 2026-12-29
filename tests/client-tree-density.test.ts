@@ -52,7 +52,10 @@ test("what is below a row is said once, in one line", () => {
   assert.ok(textOf(one).includes("runningBelow:1"));
   const many = render({ sessions: 3, running: 1, subagents: 0, branches: [{ label: "main", count: 2, worktreePath: null }, { label: "feat/x", count: 1, worktreePath: "/w/x" }] });
   assert.equal(many.props.accessibilityLabel, "belowCount:3 · belowRunning:1 · main 2 · feat/x 1");
-  assert.equal(findAll(many, (el: Any) => el.props.numberOfLines === 1).length, 1, "one line of text");
+  // The count is its own text, so a narrow row cuts the branches and not the number.
+  const [count, branches] = findAll(many, (el: Any) => el.props.numberOfLines === 1);
+  assert.deepEqual([textOf(count), textOf(branches)], ["belowCount:3 · belowRunning:1", "· main 2 · feat/x 1"]);
+  assert.ok(branches!.props.style.flexShrink > count!.props.style.flexShrink);
 });
 
 test("a merged leader with nothing to add stays one line; extra info joins its meta line", () => {

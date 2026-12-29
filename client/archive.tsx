@@ -45,6 +45,8 @@ export interface ArchiveState {
   affectedTitles?: readonly string[];
   /** Titles of sessions opened under the team's sessions, archived along. */
   extraTitles?: readonly string[];
+  /** The team's sessions with background work left, which closing the team ends: a line for each. */
+  backgroundLeft?: readonly string[];
   /** Blocked only until the user agrees to archive those sessions too. */
   consent?: boolean;
   remoteOrdinary?: boolean;
@@ -113,6 +115,13 @@ export function useArchive(
   const affectedTitles = plan?.agentIds.map(titleOf);
   // Sessions opened under the team's sessions; untitled ones are shown as such, never as raw IDs.
   const extraTitles = extraIds.map(id => { const title = titleOf(id); return title === id ? tt("archiveUntitledSession") : title; });
+  const left = useSessionFacts(known => {
+    if (!plan || plan.kind === "ordinary" || !target) return "[]";
+    const ids = new Set([...plan.agentIds, ...extraIds]);
+    return JSON.stringify([...known.agents.values()].filter(({ ref, tasks }) => tasks > 0 && ref.hostId === target.ref.hostId && ids.has(ref.id)).map(({ title, tasks }) => [title, tasks]));
+  });
+  const backgroundLeft = (JSON.parse(left) as [string | null, number][])
+    .map(([title, n]) => `${title || tt("archiveUntitledSession")} · ${t("archiveWaitBackground", { n })}`);
   // The only block the user can resolve here: agree to archive those sessions along.
   const needsConsent = (plan: ArchivePlan | null) => plan?.blockedReason === "foreign-descendants" && (plan.extraAgentIds ?? []).length > 0;
   const consent = needsConsent(plan);
@@ -354,7 +363,7 @@ export function useArchive(
   return {
     confirming,
     pending,
-    begin, cancel, plan, affectedTitles, extraTitles, consent, queued, previewPending: previewPending && !early, remoteOrdinary, remoteCount: remotePlan ? remotePlanIds(remotePlan).size : undefined, remoteTeam,
+    begin, cancel, plan, affectedTitles, extraTitles, backgroundLeft, consent, queued, previewPending: previewPending && !early, remoteOrdinary, remoteCount: remotePlan ? remotePlanIds(remotePlan).size : undefined, remoteTeam,
     error: confirming && previewKey.current !== key ? unavailable : error,
     confirmHidden: previewKey.current !== key || (previewPending ? !early : !plan && !remoteOrdinary) || (!!plan?.blockedReason && !consent),
     confirm,
@@ -479,6 +488,11 @@ export function ArchiveModal({
         <Text style={{ color: danger ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>
           {warning}
         </Text>
+        {teamPlan && (!teamPlan.blockedReason || state.consent) && state.backgroundLeft?.length ? (
+          <Text style={{ color: p.danger, fontSize: 13, lineHeight: 19 }}>
+            {[tt("archiveBackgroundLeft"), ...state.backgroundLeft.map(line => `• ${line}`)].join("\n")}
+          </Text>
+        ) : null}
         {teamPlan && (!teamPlan.blockedReason || state.consent) && (!!state.affectedTitles?.length || extras.length > 0) ? (
           <ScrollView style={{ maxHeight: 144 }}>
             <Text selectable style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>

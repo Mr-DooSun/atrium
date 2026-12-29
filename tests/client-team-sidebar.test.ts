@@ -170,6 +170,10 @@ test("the ordinary session menu can create a team and team rows expose managemen
   assert.equal(findAll(plain, el => el.props.accessibilityLabel === "manageTeam").length, 0);
   create[0].props.onPress();
   assert.deepEqual(calls, ["closed", "created"]);
+  const waiting = SessionMenu({ ...common, archiveBlocked: "a task runs", archiveTeamKind: "close" });
+  const archive = findAll(waiting, el => el.props.accessibilityLabel === "archiveTeam. a task runs");
+  assert.deepEqual([archive.length, archive[0].props.accessibilityState.disabled, archive[0].props.onPress], [1, true, undefined]);
+  assert.match(textOf(waiting), /archiveTeam.*a task runs/);
   const existing = SessionMenu({ ...common, onManageTeam: () => calls.push("managed") });
   assert.equal(findAll(existing, el => el.props.accessibilityLabel === "manageTeam").length, 1);
   assert.equal(findAll(existing, el => el.props.accessibilityLabel === "createTeam").length, 0);

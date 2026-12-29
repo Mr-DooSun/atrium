@@ -14,7 +14,7 @@ export function sessionFactsModules(react: Any, options: { ownHost?: string | nu
   const ownHost = options.ownHost ?? null;
   const own = { useOwnHost: () => ownHost, OwnHostContext: react.createContext(ownHost) };
   const facts = loadClient("client/session-facts.tsx", ["FactsContext"], { react, modules: {
-    "../shared/team/archive-rpc": { hasTeamOwnershipHint }, "./marks": loadClient("client/marks.tsx", [], { modules: { "./subagent-rows-logic": subagentRows } }), "./own-host": own,
+    "../shared/team/archive-rpc": { hasTeamOwnershipHint }, "./marks": loadClient("client/marks.tsx", [], { modules: { "./subagent-rows-logic": subagentRows } }), "./own-host": own, "./subagent-rows-logic": subagentRows,
   } });
   facts.FactsContext._currentValue = {
     read: () => facts.sessionFacts(grouped(options.agents?.() ?? [], facts.agentFactKey), grouped(options.workspaces?.() ?? [], facts.workspaceFactKey)),
