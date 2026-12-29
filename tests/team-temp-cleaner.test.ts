@@ -164,6 +164,21 @@ describe("changes between the two checks", { concurrency: 6 }, () => {
     }
   });
 
+  test("an unrelated directory under the other name is never called the original, also after a move", async t => {
+    const f = await setup(t);
+    put(join(repository(join(f.folder, "work")), "new.txt"));
+    put(join(f.folder, "notes.txt"));
+    await f.clean(); // Moved aside and back once, so the folder's identity is on record.
+    assert.ok((await f.owner()).aside);
+    mkdirSync(f.at.trash);
+    const shown = await f.clean();
+    assert.deepEqual(shown.reasons, [{ code: "changed", count: 1, examples: [] }]);
+    assert.ok(existsSync(join(f.folder, "work/new.txt")) && existsSync(f.at.trash));
+    rmSync(f.at.trash, { recursive: true });
+    await f.clean();
+    assert.deepEqual(await f.codes(), ["git-no-remote", "git-uncommitted"]);
+  });
+
   test("a folder that took the old name is never overwritten", async t => {
     const f = await setup(t);
     put(join(f.folder, "first"));
@@ -171,9 +186,12 @@ describe("changes between the two checks", { concurrency: 6 }, () => {
     await f.clean();
     assert.ok(existsSync(join(f.folder, "second")) && existsSync(join(f.at.trash, "first")));
     f.state.steps = {}; f.state.agents[0]!.archivedAt = "2026-12-26T00:00:00.000Z";
-    await f.clean();
-    assert.deepEqual(await f.codes(), ["changed"]);
+    const shown = await f.clean();
+    // Shown with both places, and never merged.
+    assert.deepEqual([shown.path, shown.reasons], [f.at.trash, [{ code: "occupied", count: 1, examples: [f.folder] }]]);
     assert.ok(existsSync(join(f.folder, "second")) && existsSync(join(f.at.trash, "first")));
+    rmSync(f.folder, { recursive: true }); // Once the new one is gone, it goes on by itself.
+    assert.equal((await f.clean()).state, "deleted");
   });
 
   test("a folder that appears while the old one is deleted is not reported as deleted", async t => {

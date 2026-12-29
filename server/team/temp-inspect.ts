@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { MAX_TEMP_EXAMPLES, MAX_TEMP_REPOSITORIES, type TeamTempReason } from "../../shared/team/temp-rpc";
 import { run, type ExecResult } from "../core/exec";
 import type { TempOwner } from "./temp-folder";
+import { DISPOSABLE_MARKER, disposableRoots } from "./temp-disposable";
 
 export interface TempInspectDependencies {
   runCommand: typeof run;
@@ -137,6 +138,9 @@ export interface TempWalk {
   /** Paths relative to the folder ("" is the folder). */
   dotGit: { parent: string; path: string; kind: "directory" | "file" | "link" | "special" }[];
   gitDirectories: string[];
+  links: string[];
+  /** Directories with a marker file of a test run (temp-disposable.ts). */
+  markers: string[];
   /** Pipes and devices: whoever opens one may wait forever. */
   special: string[];
   sockets: TempSocket[];
@@ -153,7 +157,7 @@ export async function walkFolder(dep: TempInspectDependencies, folder: string, u
   const reasons = new TempReasons();
   const hash = createHash("sha256");
   const linked = new Set<string>();
-  const result: TempWalk = { reasons, bytes: 0, digest: "", dotGit: [], gitDirectories: [], special: [], sockets: [], newest: 0 };
+  const result: TempWalk = { reasons, bytes: 0, digest: "", dotGit: [], gitDirectories: [], links: [], markers: [], special: [], sockets: [], newest: 0 };
   let blocks = root.blocks;
   const pending = [""];
   while (pending.length) {
@@ -177,7 +181,9 @@ export async function walkFolder(dep: TempInspectDependencies, folder: string, u
         if (stat.isDirectory() || stat.nlink < 2n || !linked.has(inode)) blocks += stat.blocks;
         if (!stat.isDirectory() && stat.nlink > 1n) linked.add(inode);
         if (stat.isSocket()) result.sockets.push({ name: batch[index], id: inode });
-        else if (!stat.isFile() && !stat.isDirectory() && !stat.isSymbolicLink()) result.special.push(path);
+        else if (stat.isSymbolicLink()) result.links.push(path);
+        else if (!stat.isFile() && !stat.isDirectory()) result.special.push(path);
+        if (batch[index] === DISPOSABLE_MARKER) result.markers.push(parent);
         // On a file system that ignores case, Git opens ".GIT" as a repository too.
         if (batch[index].toLowerCase() === ".git")
           result.dotGit.push({ parent, path, kind: kindOfStats(stat) });
@@ -217,7 +223,7 @@ const UNFINISHED = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTA
 /** Those of them that are refs, and so not files in every repository. */
 const UNFINISHED_REFS = ["MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
-type Repository = {
+export type Repository = {
   /** Absolute repository directory and its path inside the folder. */
   directory: string; path: string;
   settings: Setting[];
@@ -229,6 +235,19 @@ export type NoRemoteRepository = TempOwner["noRemoteRepositories"]["items"][numb
 export interface GitFindings {
   reasons: TempReasons;
   noRemote: { directory: string; repository: NoRemoteRepository }[];
+  groups: RepositoryGroup[];
+  /** Something in a repository leads to an unknown place: what belongs together cannot be told. */
+  unresolved: boolean;
+}
+/** Repositories and checkouts that belong together: worktrees, submodules, one inside the other. */
+export interface RepositoryGroup {
+  /** Absolute: every repository directory and every checkout. */
+  paths: string[];
+  repositories: Repository[];
+  /** Why it has to stay, by the path that is the reason. Empty: nothing in it would be lost. */
+  found: { code: TeamTempReason; path: string }[];
+  /** Made by a test run: no reason to keep anything, but kept with whatever leads into it. */
+  exempt?: boolean;
 }
 
 type Kind = "link" | "directory" | "file" | "special";
@@ -299,6 +318,53 @@ export async function pointer(file: string, prefix = ""): Promise<string | null>
 }
 const real = (path: string) => realpath(path).catch(() => null);
 
+/** Where a remote is: the real path of a repository on this machine, or null for one that is not there. */
+async function remotePlace(url: string, base: string): Promise<string | null> {
+  let path = url;
+  if (/^file:\/\//i.test(url)) { try { path = fileURLToPath(url); } catch { return null; } }
+  else if (/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//i.test(url)) return "network";
+  else if (url.includes("::") || url.includes("://")) return null;
+  else if (/^[^/]+:/.test(url)) return "network"; // host:path
+  for (const candidate of [path, join(path, ".git"), path + ".git"].map(item => resolve(base, item))) {
+    const found = await real(candidate);
+    if (found && await kindOf(join(found, "HEAD")) === "file" && await kindOf(join(found, "objects")) === "directory") return found;
+  }
+  return null;
+}
+
+/** Objects a repository borrows from others, as absolute paths. Relative ones start at its own. */
+export async function borrowedObjects(repository: Repository): Promise<string[]> {
+  const objects = join(repository.directory, "objects"), file = join(objects, "info", "alternates");
+  if (await kindOf(file) === "missing") return [];
+  const found = (await readPlainFile(file)).split("\n").filter(line => line && !line.startsWith("#"));
+  if (found.some(line => line.startsWith('"'))) throw new TempCheckError("check-failed"); // A quoted path: not worth guessing.
+  return found.map(line => resolve(objects, line));
+}
+
+/** Whether every place a repository's settings and object store name is a plain path in `root`. Any
+ * other remote counts as one elsewhere, also one that is not there now or that nobody here knows. */
+async function staysIn(repository: Repository, root: string): Promise<boolean> {
+  const bases = [repository.directory, ...repository.checkouts.map(checkout => checkout.path)];
+  const within = async (path: string) => {
+    if (!inside(path, root)) return false;
+    // Through a link it may lead out again.
+    for (let at = path; ; at = dirname(at)) if (await kindOf(at) !== "missing") return inside(await realpath(at), root);
+  };
+  const names = new Set([".", ...repository.settings.filter(item => item.section === "remote").map(item => item.name)]);
+  for (const { section, key, value } of repository.settings) {
+    // A branch may name a URL where others name a remote.
+    const place = section === "remote" ? key === "url" || (key === "pushdefault" && !names.has(value))
+      : section === "submodule" ? key === "url" : section === "branch" && (key === "remote" || key === "pushremote") && !names.has(value);
+    if (!place) continue;
+    let path = value;
+    if (/^file:\/\//i.test(value)) { try { path = fileURLToPath(value); } catch { return false; } }
+    else if (value.includes("::") || value.includes("://") || /^[^/]+:/.test(value)) return false;
+    for (const base of bases) if (!await within(resolve(base, path))) return false;
+  }
+  for (const path of await borrowedObjects(repository)) if (!await within(path)) return false;
+  return true;
+}
+
 /** The remotes whose copy survives this folder. */
 async function acceptedRemotes(repository: Repository, doomed: string): Promise<{ any: boolean; accepted: string[]; refused: string[] }> {
   const urls = new Map<string, string[]>();
@@ -309,19 +375,10 @@ async function acceptedRemotes(repository: Repository, doomed: string): Promise<
     if (key === "url") urls.get(name)!.push(value);
     if (key === "fetch") fetches.set(name, [...fetches.get(name) ?? [], value]);
   }
-  const survives = async (url: string): Promise<boolean> => {
-    let path = url;
-    if (/^file:\/\//i.test(url)) { try { path = fileURLToPath(url); } catch { return false; } }
-    else if (/^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//i.test(url)) return true;
-    else if (url.includes("::") || url.includes("://")) return false;
-    else if (/^[^/]+:/.test(url)) return true; // host:path
-    const base = repository.checkouts[0]?.path ?? repository.directory;
-    // It must be there now and be a repository. Every team's temporary folder is as good as gone.
-    for (const candidate of [path, join(path, ".git"), path + ".git"].map(item => resolve(base, item))) {
-      const found = await real(candidate);
-      if (found && await kindOf(join(found, "HEAD")) === "file" && await kindOf(join(found, "objects")) === "directory") return !inside(found, doomed);
-    }
-    return false;
+  const survives = async (url: string) => {
+    const place = await remotePlace(url, repository.checkouts[0]?.path ?? repository.directory);
+    // Every team's temporary folder is as good as gone.
+    return place === "network" || (place !== null && !inside(place, doomed));
   };
   const accepted: string[] = [], refused: string[] = [];
   for (const [name, list] of urls) {
@@ -338,16 +395,19 @@ function matchesRef(pattern: string, ref: string): boolean {
   return star < 0 ? pattern === ref : ref.length >= pattern.length - 1 && ref.startsWith(pattern.slice(0, star)) && ref.endsWith(pattern.slice(star + 1));
 }
 
-/** Work in the folder's repositories that exists nowhere else. */
-export async function inspectRepositories(dep: TempInspectDependencies, folder: string, walk: Pick<TempWalk, "dotGit" | "gitDirectories" | "special">): Promise<GitFindings> {
+/** Work in the folder's repositories that exists nowhere else. Those of a test run do not count. */
+export async function inspectRepositories(dep: TempInspectDependencies, folder: string, walk: Pick<TempWalk, "dotGit" | "gitDirectories" | "special" | "markers">): Promise<GitFindings> {
   const reasons = new TempReasons();
-  const findings: GitFindings = { reasons, noRemote: [] };
+  const findings: GitFindings = { reasons, noRemote: [], groups: [], unresolved: false };
   const git = createGitReader(dep, folder);
   const shown = (path: string) => relative(folder, path) || ".";
-  const unknown = (path: string) => reasons.add("git-unknown", shown(path));
-  const attempt = async (path: string, check: () => Promise<void>) => {
+  type Flag = RepositoryGroup["found"][number] & { /** Nobody can say what it is linked to. */ unresolved?: boolean };
+  const flags: Flag[] = [];
+  const flag = (code: TeamTempReason, path: string) => { flags.push({ code, path }); };
+  const unknown = (path: string) => { flags.push({ code: "git-unknown", path, unresolved: true }); };
+  const attempt = async (path: string, check: () => Promise<void>, failed = unknown) => {
     try { await check(); }
-    catch (error) { if (error instanceof TempCheckError && error.code === "check-timeout") reasons.add("check-timeout"); else unknown(path); }
+    catch (error) { if (error instanceof TempCheckError && error.code === "check-timeout") reasons.add("check-timeout"); else failed(path); }
   };
 
   const repositories = new Map<string, Repository>();
@@ -356,7 +416,20 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
     // A repository's own parts are not repositories, but its submodules' are, under modules/.
     repositories.set(directory, { directory, path, settings: [], checkouts: [], linkedDirectories: [] });
   }
-  let links = false;
+  /** What belongs together, as a tree of paths that ends in one for the whole group. */
+  const nodes = new Map<string, string>();
+  for (const path of [...repositories.keys(), ...walk.dotGit.map(({ parent }) => join(folder, parent))]) nodes.set(path, path);
+  const head = (path: string): string => { let at = path; while (nodes.get(at) !== at) at = nodes.get(at)!; nodes.set(path, at); return at; };
+  const unite = (a: string, b: string) => { nodes.set(head(a), head(b)); };
+  /** The repository or checkout around a path in the folder. */
+  const around = (path: string): string | null => {
+    for (let at = path; inside(at, folder); at = dirname(at)) { if (nodes.has(at)) return at; if (at === folder) break; }
+    return null;
+  };
+  for (const path of nodes.keys()) { const outer = path === folder ? null : around(dirname(path)); if (outer) unite(path, outer); }
+  /** Where the files that tie a checkout to its repository lead, by the path they were found at. */
+  const leads: { from: string; to: string }[] = [];
+
   for (const repository of repositories.values()) await attempt(repository.directory, async () => {
     const worktrees = join(repository.directory, "worktrees");
     const kind = await kindOf(worktrees);
@@ -364,7 +437,7 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
     if (kind === "directory") for (const name of await readdir(worktrees)) repository.linkedDirectories.push(join(worktrees, name));
     for (const directory of [repository.directory, ...repository.linkedDirectories]) {
       if (await kindOf(directory) !== "directory") throw new TempCheckError("check-failed");
-      for (const name of GIT_FILES) if (await kindOf(join(directory, name)) === "link") { links = true; unknown(directory); }
+      for (const name of GIT_FILES) if (await kindOf(join(directory, name)) === "link") unknown(directory);
     }
     if (walk.special.some(path => inside(join(folder, path), repository.directory))) return unknown(repository.directory);
     // Git reads the settings, refs and objects of the directory a commondir file names instead of
@@ -379,8 +452,7 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
   // Which checkout belongs to which repository, from the files themselves and never by asking Git.
   for (const { parent, path, kind } of walk.dotGit) await attempt(join(folder, parent), async () => {
     const checkout = join(folder, parent), entry = join(folder, path);
-    if (kind === "link") { links = true; return unknown(checkout); }
-    if (kind === "special") return unknown(checkout);
+    if (kind === "link" || kind === "special") return unknown(checkout);
     if (kind === "directory") {
       const repository = repositories.get(entry);
       // Whatever core.bare says, this is a checkout: Git asked without one would miss its changes.
@@ -388,15 +460,22 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       return;
     }
     const target = await pointer(entry, "gitdir: ");
+    // It leads nowhere: no repository can be asked, but none is linked to it either.
+    if (target && await kindOf(target) === "missing") return flag("git-unknown", checkout);
     const directory = target && await real(target);
     if (!directory) return unknown(checkout);
-    if (!inside(directory, folder)) return reasons.add("git-linked-worktree", shown(checkout));
+    leads.push({ from: checkout, to: directory });
+    if (!inside(directory, folder)) return flag("git-linked-worktree", checkout);
+    const holder = around(directory);
+    if (holder) unite(checkout, holder);
     let common: string | null = directory;
     if (await kindOf(join(directory, "commondir")) !== "missing") {
       const shared = await pointer(join(directory, "commondir"));
       common = shared && await real(shared);
       if (!common) return unknown(checkout);
-      if (!inside(common, folder)) return reasons.add("git-linked-worktree", shown(checkout));
+      leads.push({ from: checkout, to: common });
+      if (!inside(common, folder)) return flag("git-linked-worktree", checkout);
+      if (repositories.has(common)) unite(checkout, common);
       const back = await pointer(join(directory, "gitdir"));
       if (!back || await real(back) !== await real(entry)) return unknown(checkout);
     }
@@ -409,6 +488,20 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
   // Read every repository's settings before running anything in one of them: asking a repository can
   // make Git run a filter that only its submodule's settings name.
   for (const repository of repositories.values()) await attempt(repository.directory, async () => {
+    // A worktree registered here may be outside the folder and would lose its repository.
+    for (const directory of repository.linkedDirectories) {
+      const back = await pointer(join(directory, "gitdir"));
+      if (!back) { unknown(repository.directory); continue; }
+      const place = await real(back);
+      leads.push({ from: repository.directory, to: place ?? back }); // Also one that is not there now.
+      if (inside(place ?? back, folder)) continue;
+      const kind = await kindOf(back);
+      // A copied repository still lists the original's worktrees; those name the original instead.
+      const claims = kind === "file" ? await pointer(back, "gitdir: ") : null;
+      if (await kindOf(join(directory, "locked")) !== "missing" || (kind !== "missing" && (!claims || await real(claims) === directory))) {
+        flag("git-linked-worktree", repository.directory);
+      }
+    }
     for (const directory of [repository.directory, ...repository.linkedDirectories]) for (const name of ["config", "config.worktree"]) {
       const file = join(directory, name);
       const kind = await kindOf(file);
@@ -416,7 +509,8 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       if (kind !== "file") throw new TempCheckError("check-failed");
       repository.settings.push(...await git.settings(file));
     }
-    if (!repository.settings.every(allowedSetting)) return unknown(repository.directory);
+    // Which other places they name is known all the same (temp-links.ts reads the values).
+    if (!repository.settings.every(allowedSetting)) return flag("git-unknown", repository.directory);
     for (const { value } of repository.settings.filter(item => item.section === "core" && item.key === "worktree")) {
       // Only a submodule may name its checkout, and that checkout must name it back.
       const path = await real(resolve(repository.directory, value));
@@ -425,34 +519,60 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
     const bare = repository.settings.filter(item => item.section === "core" && item.key === "bare").at(-1)?.value === "true";
     // An index without a checkout belongs to one kept somewhere else.
     if (!repository.checkouts.length && (!bare || await kindOf(join(repository.directory, "index")) !== "missing")) return unknown(repository.directory);
-    // A worktree registered here may be outside the folder and would lose its repository.
-    for (const directory of repository.linkedDirectories) {
-      const back = await pointer(join(directory, "gitdir"));
-      if (!back) return unknown(repository.directory);
-      if (inside(await real(back) ?? back, folder)) continue;
-      const kind = await kindOf(back);
-      // A copied repository still lists the original's worktrees; those name the original instead.
-      const claims = kind === "file" ? await pointer(back, "gitdir: ") : null;
-      if (await kindOf(join(directory, "locked")) !== "missing" || (kind !== "missing" && (!claims || await real(claims) === directory)))
-        reasons.add("git-linked-worktree", shown(repository.directory));
-    }
   });
-  // One untrusted repository is enough: asking any other could still reach it.
-  if (links || reasons.has("git-unknown") || reasons.has("git-linked-worktree") || reasons.has("check-timeout")) return findings;
+  if (reasons.has("check-timeout")) { findings.unresolved = true; return findings; }
+
+  const groups = new Map<string, RepositoryGroup>();
+  for (const path of nodes.keys()) {
+    const group = groups.get(head(path)) ?? { paths: [], repositories: [], found: [] };
+    groups.set(head(path), group);
+    group.paths.push(path);
+    if (repositories.has(path)) group.repositories.push(repositories.get(path)!);
+  }
+  // A test run's own repositories: all of the group is in the directory of one run, it can be told what
+  // each part is linked to, and none of that is anywhere else. A clone of real work, a worktree of it or
+  // anything in doubt is judged like any other.
+  const runs = await disposableRoots(folder, Number((await lstat(folder)).uid), walk.markers, [...nodes.keys()].map(path => relative(folder, path)));
+  for (const [key, group] of groups) await attempt(group.paths[0], async () => {
+    const run = runs.get(relative(folder, group.paths[0]))?.root;
+    if (!run || group.paths.some(path => runs.get(relative(folder, path))?.root !== run)) return;
+    if (flags.some(item => head(around(item.path) ?? item.path) === key)) return;
+    const root = join(folder, run);
+    if (leads.some(({ from, to }) => head(from) === key && !inside(to, root))) return;
+    for (const repository of group.repositories) if (!await staysIn(repository, root)) return;
+    group.exempt = true;
+  });
+  findings.groups = [...groups.values()];
+  const settle = () => {
+    for (const { code, path } of flags) {
+      const group = groups.get(head(around(path) ?? path));
+      if (!group || group.exempt) continue;
+      group.found.push({ code, path });
+      reasons.add(code, shown(path));
+    }
+  };
+  // Asking one repository could still reach a place like this, whichever it belongs to.
+  if (flags.some(item => item.unresolved) || reasons.has("check-timeout")) {
+    findings.unresolved = true;
+    settle();
+    return findings;
+  }
 
   const heads = new Map([...repositories.values()].flatMap(repository => repository.checkouts.map(checkout => [checkout.path, checkout.directory] as const)));
-  for (const repository of repositories.values()) await attempt(repository.directory, async () => {
+  const doubtful = new Set(flags.map(item => head(around(item.path) ?? item.path)));
+  // Asking a repository can reach those around and in it, so one in doubt speaks for its whole group.
+  for (const [key, group] of groups) if (!group.exempt && !doubtful.has(key)) for (const repository of group.repositories) await attempt(repository.directory, async () => {
     const { directory } = repository;
     // Only for people to read: its own checkout's name, not that of a linked worktree found first.
-    const name = shown(repository.checkouts.find(checkout => checkout.directory === directory)?.path ?? directory);
+    const name = repository.checkouts.find(checkout => checkout.directory === directory)?.path ?? directory;
     for (const holder of [directory, ...repository.linkedDirectories]) for (const marker of UNFINISHED)
-      if (await kindOf(join(holder, marker)) !== "missing") reasons.add("git-uncommitted", name);
+      if (await kindOf(join(holder, marker)) !== "missing") flag("git-uncommitted", name);
     if (repository.settings.some(item => item.section === "extensions" && item.key === "refstorage" && item.value !== "files"))
       for (const holder of [directory, ...repository.linkedDirectories]) for (const marker of UNFINISHED_REFS)
-        if (await git.revision(holder, marker) !== null) reasons.add("git-uncommitted", name);
+        if (await git.revision(holder, marker) !== null) flag("git-uncommitted", name);
     // Not a file check: packed refs and reftable keep the stash elsewhere.
-    if (await git.revision(directory, "refs/stash") !== null) reasons.add("git-stash", name);
-    for (const checkout of repository.checkouts) if (await changedCheckout(git, checkout, heads)) reasons.add("git-uncommitted", shown(checkout.path));
+    if (await git.revision(directory, "refs/stash") !== null) flag("git-stash", name);
+    for (const checkout of repository.checkouts) if (await changedCheckout(git, checkout, heads)) flag("git-uncommitted", checkout.path);
 
     const remotes = await acceptedRemotes(repository, dirname(folder));
     if (!remotes.any) {
@@ -460,8 +580,8 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       if (!Number.isSafeInteger(commits)) throw new TempCheckError("check-failed");
       if (!commits) return;
       const time = Number((await git.read(directory, null, ["rev-list", "--timestamp", "--max-count=1", "--all"])).split(" ")[0]);
-      reasons.add("git-no-remote", name);
-      findings.noRemote.push({ directory, repository: { path: name, commits, lastCommitAt: time > 0 && time < 8e12 ? new Date(time * 1000).toISOString() : null } });
+      flag("git-no-remote", name);
+      findings.noRemote.push({ directory, repository: { path: shown(name), commits, lastCommitAt: time > 0 && time < 8e12 ? new Date(time * 1000).toISOString() : null } });
       return;
     }
     const exclude: string[] = [];
@@ -469,8 +589,9 @@ export async function inspectRepositories(dep: TempInspectDependencies, folder: 
       const at = line.indexOf(" "), ref = line.slice(at + 1);
       if (remotes.accepted.some(pattern => matchesRef(pattern, ref)) && !remotes.refused.some(pattern => matchesRef(pattern, ref))) exclude.push("^" + line.slice(0, at));
     }
-    if ((await git.read(directory, null, ["rev-list", "--max-count=1", "--all", "--stdin"], exclude.join("\n") + "\n")).trim()) reasons.add("git-unpushed", name);
-  });
+    if ((await git.read(directory, null, ["rev-list", "--max-count=1", "--all", "--stdin"], exclude.join("\n") + "\n")).trim()) flag("git-unpushed", name);
+  }, path => flag("git-unknown", path)); // Its links were all read before: only Git's answer is missing.
+  settle();
   findings.noRemote.sort((a, b) => a.repository.path < b.repository.path ? -1 : 1);
   return findings;
 }

@@ -10,7 +10,7 @@ import { userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { TeamIdSchema } from "../../shared/team/model";
-import { MAX_TEMP_EXAMPLES, MAX_TEMP_REPOSITORIES } from "../../shared/team/temp-rpc";
+import { MAX_TEMP_EXAMPLES, MAX_TEMP_REPOSITORIES, TeamTempKeptSchema } from "../../shared/team/temp-rpc";
 
 const timestamp = z.iso.datetime();
 const digits = z.string().regex(/^\d+$/);
@@ -42,6 +42,15 @@ export const TempOwnerSchema = z.object({
   /** The renamed folder a deletion was committed to. manualOnly restricts: automatic cleanup must
    * never finish a deletion that only went ahead because the user confirmed it. */
   trash: z.object({ dev: digits, ino: digits, at: timestamp, nonce: z.string(), manualOnly: z.boolean() }).nullable(),
+  // Optional, all of them: an owner file from before them is still ours, and an older version, which
+  // drops them, then takes everything in the folder for what it looks like and keeps more.
+  reclaimableBytes: z.number().int().nonnegative().nullable().optional(),
+  reclaimableEstimated: z.boolean().optional(),
+  kept: TeamTempKeptSchema.optional(),
+  /** The folder that was last moved aside, so that nothing else under that name is taken for it. */
+  aside: z.object({ dev: digits, ino: digits }).optional(),
+  /** A directory in the folder that holds what was found to be safe to delete while the rest stays. */
+  staging: z.object({ name: z.string().regex(/^\.atrium-removing-[0-9a-f]{8}$/), dev: digits, ino: digits, at: timestamp }).optional(),
 });
 export type TempOwner = z.infer<typeof TempOwnerSchema>;
 
@@ -144,7 +153,7 @@ async function commitOwner(paths: TempPaths, owner: TempOwner, fresh: boolean): 
 }
 
 export const NOTHING_FOUND = {
-  reasons: [], noRemoteToken: null, noRemoteRepositories: { total: 0, items: [] },
+  reasons: [], noRemoteToken: null, noRemoteRepositories: { total: 0, items: [] }, kept: undefined,
 } satisfies Partial<TempOwner>;
 
 export type OwnerRead = { status: "ours"; owner: TempOwner } | { status: "missing" | "not-ours" | "link" | "owner" };
@@ -244,7 +253,7 @@ export function createTempFolders(base: TempBase, home: string) {
     await unlink(at.owner);
   }
 
-  return { base, paths, read, write, ensure, live, gone, forget };
+  return { base, home, paths, read, write, ensure, live, gone, forget };
 }
 export type TempFolders = ReturnType<typeof createTempFolders>;
 

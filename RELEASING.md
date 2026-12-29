@@ -84,6 +84,7 @@ $PASEO plugin reload atrium-dev
 $PASEO plugin logs atrium-dev                   # Plugin ready 확인
 ```
 
+- 개발판 폴더를 새 빌드로 덮어쓰기 전에는 손으로 복사하지 말고 `node scripts/dev-backup.mjs <개발판 폴더> --before <태그>`로 백업한다. 폴더 옆에 `<폴더>.bak-YYYYMMDD-HHMMSS-before-<태그>`를 만들고, 그 폴더의 백업을 최근 3개만 남기고 지운다. 이름이 이 형식과 정확히 같은 실제 폴더만 지운다. `--dry-run`을 붙이면 무엇을 지울지만 보여 준다.
 - `plugin reload` 뒤 앱이 예전 화면 코드를 그대로 들고 있으면 앱을 새로고침(`Cmd + R`)하거나 설정 → 플러그인에서 Atrium Dev를 껐다 켠다.
 
 ### Toolbox 개발판

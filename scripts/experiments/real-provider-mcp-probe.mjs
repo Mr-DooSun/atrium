@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createPaseoClient } from "@getpaseo/client";
+import { markDisposable } from "../lib/disposable.mjs";
 
 const token = randomUUID();
 const seen = [];
@@ -31,7 +32,7 @@ const url = `http://127.0.0.1:${server.address().port}/mcp`;
 
 const sdk = createPaseoClient({ url: "ws://127.0.0.1:6767/ws", reconnect: { enabled: false } });
 await sdk.connect();
-const cwd = await mkdtemp(join(tmpdir(), "atrium-mcp-probe-"));
+const cwd = markDisposable(await mkdtemp(join(tmpdir(), "atrium-mcp-probe-")));
 const results = {};
 const created = [];
 try {

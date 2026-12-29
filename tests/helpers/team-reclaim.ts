@@ -1,6 +1,7 @@
 // A working team's temporary folder with projects whose packages can be shown to come from a lock
 // file. uv, its interpreter, both package caches and the process list are the test's own; Git, touch
 // and the files are real. No package manager runs and nothing is downloaded.
+import "./disposable.ts";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";

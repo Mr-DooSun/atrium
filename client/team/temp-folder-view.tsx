@@ -7,7 +7,8 @@ import { knownTempReason, type TeamTempFolder } from "../../shared/team/temp-rpc
 import type { Palette } from "../theme";
 import { RADIUS, SPACE, TYPE } from "../tokens";
 import { Action, Note } from "./controls";
-import { formatBytes, isCleaning, TEMP_REASON_KEYS, tempStatusKey } from "./temp-folder-logic";
+import { freesText } from "./disk-usage-logic";
+import { formatBytes, isCleaning, keptReasonKey, TEMP_REASON_KEYS, tempStatusKey } from "./temp-folder-logic";
 import type { TempDialog, TempRun } from "./use-temp-folders";
 import { teamText } from "./strings";
 
@@ -19,11 +20,17 @@ export function TempFolderSection({ folder, run, disabled, p, onClean, onResume 
   const status = run === "running" ? "tempCleaning" : tempStatusKey(folder, run === "done");
   const deleted = status === "tempDeleted";
   const size = deleted ? null : formatBytes(folder.bytes, locale);
+  const frees = size && freesText(folder, size, bytes => formatBytes(bytes, locale)!);
   const example = (value: string) => value === "." ? t("tempRoot") : value;
   return <View testID="team-temp-folder" style={{ marginLeft: 36, marginBottom: SPACE.md, padding: SPACE.md, gap: SPACE.sm, borderRadius: RADIUS.md, backgroundColor: p.hover }}>
-    <Text style={{ color: p.foreground, ...TYPE.control, fontWeight: "600" }}>{t("tempTitle") + (size ? " · " + t("tempSize", { size }) : "")}</Text>
+    <Text style={{ color: p.foreground, ...TYPE.control, fontWeight: "600" }}>{t("tempTitle") + (size ? " · " + t("tempSize", { size }) : "") + (frees ? " · " + t(frees.key, { size: frees.size }) : "")}</Text>
     <Note p={p} error={status === "tempFailed" || status === "tempInterrupted"}>{t(status)}</Note>
-    {!cleaning && !deleted && folder.reasons.map(reason => <View key={reason.code} style={{ gap: SPACE.xxs }}>
+    {!cleaning && status === "tempKeptOnly" && folder.kept!.items.map(item => <View key={item.path} style={{ gap: SPACE.xxs }}>
+      <Text selectable style={{ color: p.foreground, ...TYPE.control }}>{item.path}</Text>
+      <Text style={{ color: p.muted, ...TYPE.meta }}>{item.reasons.map(reason => t(keptReasonKey(reason))).join(" ")}</Text>
+    </View>)}
+    {!cleaning && status === "tempKeptOnly" && folder.kept!.total > folder.kept!.items.length && <Note p={p}>{t("tempMoreRepositories", { n: folder.kept!.total - folder.kept!.items.length })}</Note>}
+    {!cleaning && !deleted && status !== "tempKeptOnly" && folder.reasons.map(reason => <View key={reason.code} style={{ gap: SPACE.xxs }}>
       <Note p={p}>{"• " + t(TEMP_REASON_KEYS[knownTempReason(reason.code)]) + (reason.count > 1 ? " (" + reason.count + ")" : "")}</Note>
       {reason.examples.length > 0 && <Text style={{ color: p.muted, ...TYPE.meta, marginLeft: SPACE.md }}>{reason.examples.map(example).join(", ")}</Text>}
     </View>)}

@@ -11,12 +11,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { createPaseoClient } from "@getpaseo/client";
+import { markDisposable } from "../lib/disposable.mjs";
 
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
 const probe = resolve(dirname(fileURLToPath(import.meta.url)), "probe-agent.cjs");
 const freePort = () => new Promise((ok, fail) => { const s = createServer(); s.once("error", fail).listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const envFor = root => ({ ...Object.fromEntries(["PATH", "TMPDIR", "LANG", "USER", "LOGNAME", "SHELL"].filter(k => process.env[k]).map(k => [k, process.env[k]])),
-  HOME: root, PASEO_HOME: root, XDG_CONFIG_HOME: join(root, "xdg"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  HOME: root, PASEO_HOME: root, ATRIUM_TEAM_TEMP_BASE: root, XDG_CONFIG_HOME: join(root, "xdg"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
 const cli = (d, args) => {
   const r = spawnSync(paseo, [...args, "--host", d.host], { env: envFor(d.home), encoding: "utf8", timeout: 120_000 });
   return { code: r.status, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim().split("\n").slice(-3).join(" | ") };
@@ -24,7 +25,7 @@ const cli = (d, args) => {
 const daemonCmd = (d, verb) => spawnSync(paseo, ["daemon", verb, "--home", d.home], { env: envFor(d.home), stdio: "ignore", timeout: 120_000 });
 
 async function makeDaemon(name, mcp) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), `atrium-probe-${name}-`)));
+  const home = markDisposable(await realpath(await mkdtemp(join(tmpdir(), `atrium-probe-${name}-`))));
   const port = await freePort();
   const host = `127.0.0.1:${port}`;
   const providers = Object.fromEntries(["claude", "codex", "copilot", "pi", "opencode", "cursor", "muse"].map(p => [p, { enabled: false }]));

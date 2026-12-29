@@ -1,6 +1,7 @@
 // A team's temporary folder under a directory the test made, with a daemon and a process list the
 // test controls. Git is the real one.
 import { execFileSync } from "node:child_process";
+import "./disposable.ts";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,7 +18,8 @@ const ai = { providerId: "codex", modelId: "model", thinkingOptionId: null, mode
 
 export function git(cwd: string, ...args: string[]): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  return execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "protocol.file.allow=always", ...args], {
+  // No maintenance left running behind a commit: its lock file comes and goes while a test copies or compares.
+  return execFileSync("git", ["-c", "maintenance.auto=false", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "protocol.file.allow=always", ...args], {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
   });
 }

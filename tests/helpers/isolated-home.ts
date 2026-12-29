@@ -5,6 +5,7 @@
 // When PASEO_HOME is unset (the mode RELEASING.md also requires) or points at the real ~/.paseo, it is
 // replaced by a fresh temp dir. Default-home resolution is still covered through the injected `home`
 // and `env` of the usage detection tests; nothing here ever writes to the real home.
+import "./disposable.ts";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";

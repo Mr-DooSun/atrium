@@ -31,7 +31,8 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createTempCleaner, type TempCleaner } from "./temp-cleaner";
 import { createTempReclaimer, type TempReclaimer } from "./temp-reclaim";
-import { createReclaimWatch, withRemovedEnvironments } from "./temp-reclaim-watch";
+import { cargoOptions, createReclaimWatch, withRemovedEnvironments } from "./temp-reclaim-watch";
+import { createCargoCleaner, withCargoTargets, type CargoCleaner } from "./cargo-cleaner";
 import { createTempFolders, teamTempBase, teamTempEnv, type TempFolders } from "./temp-folder";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
@@ -62,7 +63,7 @@ let remoteWatcher: ReturnType<typeof createRemoteTeamWatcher> | null = null;
 const remoteContexts = new Map<string, PluginHandlerContext>();
 
 /** This daemon's team folders and their cleanup, made on first use. Null where the feature is off. */
-type TeamTemp = { folders: TempFolders; cleaner: TempCleaner; reclaimer: TempReclaimer };
+type TeamTemp = { folders: TempFolders; cleaner: TempCleaner; reclaimer: TempReclaimer; cargo(hostId: string): CargoCleaner; stopCargo(): void };
 let teamTemp: Promise<TeamTemp | null> | null = null;
 function openTeamTemp(): Promise<TeamTemp | null> {
   teamTemp ??= (async () => {
@@ -71,7 +72,14 @@ function openTeamTemp(): Promise<TeamTemp | null> {
     if (!base || !home) return null;
     const folders = createTempFolders(base, await realpath(home));
     const cleaner = createTempCleaner(folders);
-    return { folders, cleaner, reclaimer: createTempReclaimer(folders, cleaner.exclusive) };
+    const targets = new Map<string, CargoCleaner>();
+    return { folders, cleaner, reclaimer: createTempReclaimer(folders, cleaner.exclusive),
+      cargo(hostId) {
+        let cargo = targets.get(hostId);
+        if (!cargo) targets.set(hostId, cargo = createCargoCleaner(teamStorePath(home, hostId).replace(/\.json$/, ".cargo-targets.json")));
+        return cargo;
+      },
+      stopCargo() { for (const cargo of targets.values()) cargo.stop(); } };
   })();
   const opened = teamTemp;
   opened.catch(() => { if (teamTemp === opened) teamTemp = null; });
@@ -79,7 +87,7 @@ function openTeamTemp(): Promise<TeamTemp | null> {
 }
 /** Also for tests, which choose another directory between runs. */
 export function closeTeamTemp(): void {
-  void teamTemp?.then(temp => { temp?.reclaimer.stop(); temp?.cleaner.stop(); }, () => {});
+  void teamTemp?.then(temp => { temp?.reclaimer.stop(); temp?.cleaner.stop(); temp?.stopCargo(); }, () => {});
   teamTemp = null;
 }
 
@@ -209,7 +217,10 @@ export function registerTeam(pluginServer: PluginServerContext) {
     // Hooks fire only for this daemon's sessions, and live() answers only for its own folders.
     const folder = await (await openTeamTemp())?.folders.live(hostId, teamId);
     return folder ? teamTempEnv(folder) : null;
-  }, (team, tools) => withRemovedEnvironments(tools, async () => (await openTeamTemp())?.reclaimer.missing(team.hostId, team.id) ?? 0));
+  }, (team, tools) => withRemovedEnvironments(tools, async () => (await openTeamTemp())?.reclaimer.missing(team.hostId, team.id) ?? 0,
+    async () => (await (await openTeamTemp())?.cargo(team.hostId).removed({ teamId: team.id }) ?? [])
+      // Old news after a day: whoever needed it has built it again.
+      .filter(item => Date.now() - Date.parse(item.at) < 24 * 60 * 60_000).map(item => item.path)));
   const watcher = createRemoteTeamWatcher({
     teams: async hostId => (await storeFor(hostId).list()).teams,
     paseo: async hostId => {
@@ -491,7 +502,12 @@ export function registerTeam(pluginServer: PluginServerContext) {
     diskTimer.unref();
     await check().catch(() => {});
   }
-  const reclaim = createReclaimWatch(openTeamTemp, storeFor);
+  const reclaim = createReclaimWatch(openTeamTemp, storeFor, async (paseo, hostId) => {
+    const temp = await openTeamTemp();
+    if (!temp) return;
+    const options = cargoOptions({ paseo, hostId, store: storeFor(hostId), adapter: createTeamSessionAdapter(paseo, hostId) }, temp.folders);
+    await temp.cleaner.exclusive(hostId, () => temp.cargo(hostId).check(options));
+  });
   const removeDiskHook = server.addHook("agent.turn.before", async (_event, context) => { void watchDisk(context); reclaim.start(context); });
   server.handle(readTeamDiskUsage, async ({ hostId }, context) => {
     try {
@@ -502,7 +518,9 @@ export function registerTeam(pluginServer: PluginServerContext) {
         const workspace = await host.paseo.workspaces.ref(team.workspaceId!).refresh();
         return workspace?.workspaceDirectory ? { path: workspace.workspaceDirectory, branch: workspace.gitRuntime?.currentBranch ?? null } : null;
       });
-      return { status: "ready" as const, usage: await disk.read(places) };
+      const usage = await disk.read(places);
+      const cargo = (await openTeamTemp().catch(() => null))?.cargo(host.hostId);
+      return { status: "ready" as const, usage: cargo ? await withCargoTargets(usage, cargo) : usage };
     } catch (error) { return failure(error); }
   });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {

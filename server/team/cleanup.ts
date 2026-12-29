@@ -586,7 +586,9 @@ function terminalTeam(team: TeamRecord): boolean {
   return team.status === "closed" || team.status === "cancelled";
 }
 
-async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind: Candidate["kind"], id: string): Promise<Checked> {
+/** The worktree Atrium made for this team under this ID, proved by the record, Paseo's own metadata and
+ * the path. A candidate comes back only with all three; what is in it was not looked at. */
+async function locateCandidate(options: TeamClosureOptions, team: TeamRecord, kind: Candidate["kind"], id: string): Promise<Checked> {
   const { paseo, adapter, hostId } = options;
   const dep = { ...dependencies, ...options.overrides };
   const inspection: Inspection = { id, kind, state: "unknown" };
@@ -642,12 +644,32 @@ async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind
     const slug = kind === "primary" ? plannedTeamWorktreeSlug(hostId, team.id) : plannedWorktreeSlug(hostId, team.id, id);
     if (!isAbsolute(candidate.path) || await dep.realPath(candidate.path) !== resolve(candidate.path) || basename(candidate.path) !== slug)
       return result("unknown");
+    return { inspection, candidate };
+  } catch { return result("unknown"); }
+}
+
+async function readCandidate(options: TeamClosureOptions, team: TeamRecord, kind: Candidate["kind"], id: string): Promise<Checked> {
+  const dep = { ...dependencies, ...options.overrides };
+  const located = await locateCandidate(options, team, kind, id);
+  const { inspection, candidate } = located;
+  if (!candidate) return located;
+  const result = (state: Inspection["state"]): Checked => ({ inspection: { ...inspection, state } });
+  try {
     if (!terminalTeam(team) || !sessions(team).every(entry => terminalSession(entry.session))) return result("in-use");
     const projectRoot = await verifyUnused(options, team, candidate, candidate.path);
     if (!projectRoot) return result("in-use");
     const state = await gitState(dep, candidate, candidate.path, projectRoot);
     return { inspection: { ...inspection, state }, candidate };
   } catch { return result("unknown"); }
+}
+
+/** Worktrees Atrium itself made for this team, whether it still works or has ended. Never the project's
+ * own checkout, nor a folder the team was only given. */
+export async function ownedWorktrees(options: TeamClosureOptions, team: TeamRecord): Promise<string[]> {
+  const found: Checked[] = [];
+  if (team.workspaceOwnership === "dedicated" && team.primaryWorktreeCleanup?.status !== "deleted") found.push(await locateCandidate(options, team, "primary", team.id));
+  for (const { id, status } of team.worktrees) if (status === "created" || status === "retained") found.push(await locateCandidate(options, team, "member", id));
+  return found.flatMap(({ candidate }) => candidate ? [candidate.path] : []);
 }
 
 /** A missing descriptor/path is insufficient if Git still registers the reservation. */

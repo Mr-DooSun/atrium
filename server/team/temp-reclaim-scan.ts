@@ -92,7 +92,7 @@ function note(group: Open | null, path: string, stat: BigIntStats): void {
 
 /** Where a link leads in the end, and the place it names itself: one to an environment's bin/python
  * ends at the interpreter, outside the environment. */
-async function leadsTo(path: string): Promise<string[]> {
+export async function leadsTo(path: string): Promise<string[]> {
   const end = await realpath(path).catch(() => null);
   const named = await readlink(path).then(async text => {
     const place = resolve(dirname(path), text);
@@ -147,25 +147,30 @@ async function trackedFiles(dep: TempInspectDependencies, folder: string, checko
 }
 
 /** Answers for one check, asking Git once per checkout. */
-export function createTracking(dep: TempInspectDependencies, folder: string, groups: readonly Group[]) {
+export function createTracking(dep: TempInspectDependencies, folder: string, groups: readonly Pick<Group, "path" | "checkout">[]) {
   const answers = new Map<string, Promise<string[]>>();
   const files = (path: string) => {
     let answer = answers.get(path);
     if (!answer) answers.set(path, answer = trackedFiles(dep, folder, join(folder, path)));
     return answer;
   };
-  /** Throws unless no checkout around `candidate` tracks anything in it and, for an environment, the
-   * innermost one tracks the lock file beside it. */
-  return async function untracked(candidate: Pick<Candidate, "path" | "kind">): Promise<void> {
-    const around = groups.filter(group => group.checkout && inside(candidate.path, group.path)).sort((a, b) => b.path.length - a.path.length);
-    if (!around.length && candidate.kind !== "python-cache") unproved("not in a checkout");
+  /** Throws unless no checkout around `target` tracks anything in it. */
+  async function tracksNone(target: string): Promise<typeof groups> {
+    const around = groups.filter(group => group.checkout && inside(target, group.path)).sort((a, b) => b.path.length - a.path.length);
     for (const { path } of around) {
-      const own = spelled(relative(path, candidate.path));
+      const own = spelled(relative(path, target));
       if ((await files(path)).some(file => spelled(file) === own || spelled(file).startsWith(own + "/"))) unproved("holds tracked files");
     }
+    return around;
+  }
+  /** The same and, for an environment, that the innermost one tracks the lock file beside it. */
+  async function untracked(candidate: Pick<Candidate, "path" | "kind">): Promise<void> {
+    const around = await tracksNone(candidate.path);
+    if (!around.length && candidate.kind !== "python-cache") unproved("not in a checkout");
     if (!isEnvironment(candidate.kind)) return;
     const lock = candidate.kind === "uv-environment" ? "uv.lock" : "package-lock.json";
     if (!(await files(around[0].path)).includes(relative(around[0].path, join(dirname(candidate.path), lock)))) unproved("lock file not tracked");
     if (basename(candidate.path) !== (candidate.kind === "uv-environment" ? ".venv" : "node_modules")) unproved("unknown folder");
-  };
+  }
+  return Object.assign(untracked, { tracksNone });
 }

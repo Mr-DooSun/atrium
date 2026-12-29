@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { markDisposable } from "../../lib/disposable.mjs";
 import { removeTeamTempLeftovers } from "../../lib/team-temp-leftovers.mjs";
 
 export const PLUGIN = "atrium-perf";
@@ -128,7 +129,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () =>
 async function startOnce({ target, port, webUi = false, probe = true, toolbox = false, atrium = true, mock = false, log = () => {} }) {
   if (!Number.isInteger(port) || port < 1024 || port === 6767) throw new Error("Use a free port other than 6767");
   if (await portBusy(port)) throw new Error(`Port ${port} is in use; pass another --port`);
-  const home = await realpath(await mkdtemp("/private/tmp/atrium-perf-home-"));
+  const home = markDisposable(await realpath(await mkdtemp("/private/tmp/atrium-perf-home-")));
   const host = `127.0.0.1:${port}`;
   const env = { ...Object.fromEntries(["PATH", "TMPDIR", "LANG", "USER", "LOGNAME", "SHELL"].filter(k => process.env[k]).map(k => [k, process.env[k]])),
     // Team folders go with the home, also when this process is killed.

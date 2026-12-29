@@ -1,5 +1,6 @@
 // Git before 2.36 has no `worktree list -z`. A shim in front of the real Git answers that option
 // the way old Git does (unknown switch, exit 129) so the newline fallback is exercised.
+import "./helpers/disposable.ts";
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

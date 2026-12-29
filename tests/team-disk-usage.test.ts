@@ -1,4 +1,5 @@
 import "./helpers/isolated-home.ts";
+import "./helpers/disposable.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -7,9 +8,9 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { run } from "../server/core/exec.ts";
 import { createDiskUsage, MEASURE_INTERVAL_MS, outputDirectories, teamPlaces } from "../server/team/disk-usage.ts";
-import { lowFreeLimit, readTeamDiskUsage, type TeamDiskFolder } from "../shared/team/disk-rpc.ts";
+import { lowFreeLimit, readTeamDiskUsage, TeamDiskUsageSchema, type TeamDiskFolder, type TeamDiskUsage } from "../shared/team/disk-rpc.ts";
 import type { TeamRecord } from "../shared/team/model.ts";
-import { isDiskUnsupported, isLarge, outputBytes, summarizeDisk } from "../client/team/disk-usage-logic.ts";
+import { freesText, isDiskUnsupported, isLarge, keptReason, outputBytes, summarizeDisk } from "../client/team/disk-usage-logic.ts";
 
 const GB = 1e9;
 const place = (path: string) => ({ path, branch: "work", teamIds: ["team"] });
@@ -71,14 +72,15 @@ test("a folder is measured one at a time, not again within ten minutes, and keep
   } } });
   const read = () => usage.read([place(a), place(b)]);
   await read(); await read(); await usage.settled();
-  assert.deepEqual(calls, ["git", "git", "nice", "git", "git", "nice"]);
+  // The last one is for what all of them free together.
+  assert.deepEqual(calls, ["git", "git", "nice", "git", "git", "nice", "nice"]);
   assert.equal(most, 1);
   now += MEASURE_INTERVAL_MS - 1;
   await read(); await usage.settled();
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 7);
   now += 1; broken = true;
   await read(); await usage.settled();
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 10);
   const { folders } = await read();
   assert.equal(folders[0].state, "failed");
   assert.ok(outputBytes(folders[0])! >= 50_000);
@@ -90,15 +92,44 @@ test("a folder is measured one at a time, not again within ten minutes, and keep
 
 test("a build that removes files while they are added up does not lose the size, and a folder without Git has none", async () => {
   const answers: Record<string, { code: number; stdout?: string; stderr?: string }> = {
-    git: { code: 0, stdout: "!! target/\0" }, prefix: { code: 0, stdout: "\n" }, nice: { code: 1, stdout: "2048\t./target\n", stderr: "du: ./target/x: No such file or directory" } };
+    git: { code: 0, stdout: "!! target/\0" }, prefix: { code: 0, stdout: "\n" }, nice: { code: 1, stdout: "2048\t/work/target\n", stderr: "du: /work/target/x: No such file or directory" } };
   const usage = createDiskUsage({ notify: async () => true, overrides: { space: async () => ({ free: 1, total: 100 }),
     runCommand: async (command, args) => ({ stdout: "", stderr: "", timedOut: false, spawnError: null, truncated: false, ...answers[args.includes("--show-prefix") && answers.git.code === 0 ? "prefix" : command] }) } });
   await usage.read([place("/work")]); await usage.settled();
-  assert.deepEqual((await usage.read([place("/work")])).folders[0].directories, [{ path: "target", kind: "output", bytes: 2048 * 1024 }]);
+  assert.deepEqual((await usage.read([place("/work")])).folders[0].directories, [{ path: "target", kind: "output", bytes: 2048 * 1024, reclaimableBytes: null, reclaimableEstimated: true }]);
   answers.git = { code: 128, stderr: "fatal: not a git repository" };
   await usage.read([place("/plain")]); await usage.settled();
   const [plain] = (await usage.read([place("/plain")])).folders;
   assert.deepEqual([plain.state, plain.directories, plain.measuredAt], ["failed", null, null]);
+});
+
+test("copies in two folders free nothing one by one and their blocks once together", { skip: process.platform !== "darwin" }, async t => {
+  const a = repository(t), b = repository(t);
+  for (const root of [a, b]) writeFileSync(join(root, ".gitignore"), "target\nnode_modules\n");
+  put(join(a, "target/x"), 3_000_000);
+  execFileSync("sync", [join(a, "target/x")]);
+  mkdirSync(join(b, "target")); execFileSync("cp", ["-c", join(a, "target/x"), join(b, "target/x")]);
+  const usage = createDiskUsage({ notify: async () => true });
+  await usage.read([place(a), place(b)]); await usage.settled();
+  const read = await usage.read([place(a), place(b)]);
+  const [one, other] = read.folders.map(folder => folder.directories![0]);
+  assert.deepEqual([one.reclaimableBytes, one.reclaimableEstimated, other.reclaimableBytes], [0, false, 0]);
+  assert.deepEqual([read.reclaimableBytes, read.reclaimableEstimated], [one.bytes, true]);
+  // Without the other folder the number for both says nothing any more.
+  assert.equal((await usage.read([place(a)])).reclaimableBytes, undefined);
+  usage.stop();
+});
+
+test("a client reads an answer without the newer fields, and an older one drops them", () => {
+  const usage: TeamDiskUsage = { disk: null, folders: [{ path: "/a", branch: null, teamIds: ["t"], state: "ready", directories: [{ path: "target", kind: "output", bytes: 1 }], measuredAt: null }] };
+  assert.deepEqual(TeamDiskUsageSchema.parse(usage), usage);
+  const size = (bytes: number) => bytes + " B";
+  assert.equal(freesText(usage.folders[0].directories![0], "1 B", size), null);
+  assert.equal(freesText({ reclaimableBytes: 1, reclaimableEstimated: true }, "1 B", size), null);
+  assert.deepEqual(freesText({ reclaimableBytes: 0, reclaimableEstimated: false }, "1 B", size), { key: "diskFrees", size: "0 B" });
+  assert.deepEqual(freesText({ reclaimableBytes: 2, reclaimableEstimated: true }, "5 B", size), { key: "diskFreesAbout", size: "2 B" });
+  assert.deepEqual(freesText({ reclaimableBytes: null }, "5 B", size), { key: "diskFreesUnknown", size: "" });
+  assert.deepEqual([keptReason("busy"), keptReason("of a later version")], ["busy", "unknown"]);
 });
 
 test("a folder inside a larger repository has no size, not that of another folder", async t => {

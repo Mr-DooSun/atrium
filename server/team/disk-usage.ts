@@ -1,10 +1,12 @@
 // How much disk the current teams' build output takes, and a notice when the disk runs low.
-// Only reads: Git names the ignored folders, `du` adds them up, statfs gives the free space.
+// Only reads: Git names the ignored folders, reclaimable.ts measures them, statfs gives the free space.
 import { statfs } from "node:fs/promises";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import type { TeamRecord } from "../../shared/team/model";
 import { lowFreeLimit, type DiskKind, type TeamDiskFolder, type TeamDiskUsage } from "../../shared/team/disk-rpc";
 import { failure, run } from "../core/exec";
+import { measureGroups, type Reclaimable } from "./reclaimable";
 
 /** A size stays good for this long. Asking again sooner measures nothing. */
 export const MEASURE_INTERVAL_MS = 10 * 60_000;
@@ -26,6 +28,8 @@ export function outputDirectories(status: string): { path: string; kind: DiskKin
     if (!entry.startsWith("!! ") || !entry.endsWith("/")) return [];
     const path = entry.slice(3, -1);
     const name = path.split("/").at(-1)!;
+    // What cargo-cleaner.ts moved aside and could neither put back nor delete.
+    if (name.startsWith(".atrium-reclaim-")) return [{ path, kind: "output" as const }];
     return Object.hasOwn(KINDS, name) ? [{ path, kind: KINDS[name] }] : [];
   });
 }
@@ -62,6 +66,18 @@ const dependencies: Dependencies = {
 };
 type Measured = { directories: TeamDiskFolder["directories"]; at: number; failed: boolean };
 
+/** What Git says about the ignored and untracked entries of a checkout. Throws for any other folder. */
+export async function ignoredStatus(runCommand: typeof run, path: string): Promise<string> {
+  const env = { ...Object.fromEntries(Object.keys(process.env).filter(key => key.startsWith("GIT_")).map(key => [key, undefined])), LC_ALL: "C" };
+  // Inside a larger repository Git would list that whole repository, by paths that start at its root.
+  const root = await runCommand("git", ["-C", path, "rev-parse", "--show-prefix"], { timeoutMs: 30_000, env });
+  if (failure(root) !== null || root.stdout.trim()) throw new Error("not-a-repository-root");
+  const status = await runCommand("git", ["-C", path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
+    "--ignored=matching", "--untracked-files=all"], { timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024, env });
+  if (failure(status) !== null) throw new Error("git-unavailable");
+  return status.stdout;
+}
+
 export function createDiskUsage(options: {
   /** Tells the user that the disk ran low, and answers whether the notice went out. */
   notify(disk: { free: number; total: number }): Promise<boolean>;
@@ -72,26 +88,26 @@ export function createDiskUsage(options: {
   /** One folder at a time, whoever asks: measuring reads the disk that builds are using. */
   const waiting = new Set<string>();
   let chain: Promise<void> = Promise.resolve();
+  let together: Reclaimable | null = null;
   let stopped = false;
   let warned = false;
 
   async function measure(path: string): Promise<TeamDiskFolder["directories"]> {
-    const env = { ...Object.fromEntries(Object.keys(process.env).filter(key => key.startsWith("GIT_")).map(key => [key, undefined])), LC_ALL: "C" };
-    // Inside a larger repository Git would list that whole repository, by paths that start at its root.
-    const root = await dep.runCommand("git", ["-C", path, "rev-parse", "--show-prefix"], { timeoutMs: 30_000, env });
-    if (failure(root) !== null || root.stdout.trim()) throw new Error("not-a-repository-root");
-    const status = await dep.runCommand("git", ["-C", path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
-      "--ignored=matching", "--untracked-files=all"], { timeoutMs: 30_000, maxOutputBytes: 16 * 1024 * 1024, env });
-    if (failure(status) !== null) throw new Error("git-unavailable");
-    const found = outputDirectories(status.stdout);
+    const found = outputDirectories(await ignoredStatus(dep.runCommand, path));
     if (!found.length) return [];
-    // Low priority, and never into another disk mounted below. A file that a running build removes
-    // meanwhile makes `du` complain and exit with 1, but its totals still stand.
-    const result = await dep.runCommand("nice", ["-n", "10", "du", "-skx", ...found.map(item => "./" + item.path)], { cwd: path, timeoutMs: 120_000, env: { LC_ALL: "C" } });
-    if (result.spawnError || result.timedOut || result.truncated) throw new Error("du-unavailable");
-    const sizes = new Map(result.stdout.split("\n").flatMap(line => { const match = /^(\d+)\t\.\/(.+)$/.exec(line); return match ? [[match[2], Number(match[1]) * 1024] as const] : []; }));
-    if (!sizes.size) throw new Error("du-unavailable");
-    return found.flatMap(({ path, kind }) => sizes.has(path) ? [{ path, kind, bytes: sizes.get(path)! }] : []).sort((a, b) => b.bytes - a.bytes);
+    const sizes = await measureGroups(found.map(item => [join(path, item.path)]), { runCommand: dep.runCommand });
+    if (sizes.every(size => !size)) throw new Error("size-unavailable");
+    return found.flatMap((item, index) => {
+      const size = sizes[index];
+      return size ? [{ ...item, bytes: size.bytes, reclaimableBytes: size.reclaimableBytes, reclaimableEstimated: size.estimated }] : [];
+    }).sort((a, b) => b.bytes - a.bytes);
+  }
+  /** What deleting the build output of every folder together frees: clones in different worktrees
+   * share blocks that no folder frees alone. */
+  async function measureTogether(): Promise<void> {
+    const paths = [...measured].flatMap(([path, { directories }]) => (directories ?? []).flatMap(item => item.kind === "dependencies" ? [] : [join(path, item.path)]));
+    const [size] = paths.length ? await measureGroups([paths], { runCommand: dep.runCommand }).catch(() => [null]) : [null];
+    together = size;
   }
   function enqueue(path: string): void {
     if (stopped || waiting.has(path)) return;
@@ -103,7 +119,11 @@ export function createDiskUsage(options: {
       try { measured.set(path, { directories: await measure(path), at: dep.now(), failed: false }); }
       // The last size stays: an old number says more than none.
       catch { measured.set(path, { directories: measured.get(path)?.directories ?? null, at: dep.now(), failed: true }); }
-      finally { waiting.delete(path); }
+      finally {
+        // While the last one still counts as being measured, so that the client asks again.
+        if (waiting.size === 1 && !stopped) await measureTogether();
+        waiting.delete(path);
+      }
     });
   }
 
@@ -118,9 +138,10 @@ export function createDiskUsage(options: {
   return {
     async read(places: readonly DiskPlace[]): Promise<TeamDiskUsage> {
       const current = new Set(places.map(place => place.path));
-      for (const path of measured.keys()) if (!current.has(path)) measured.delete(path);
+      for (const path of measured.keys()) if (!current.has(path)) { measured.delete(path); together = null; }
       for (const { path } of places) enqueue(path);
       return {
+        ...together && { reclaimableBytes: together.reclaimableBytes, reclaimableEstimated: together.estimated },
         disk: await disk([...current]),
         folders: places.map(({ path, branch, teamIds }) => {
           const known = measured.get(path);

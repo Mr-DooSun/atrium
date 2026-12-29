@@ -1,6 +1,6 @@
 // What the ended-team list says about a team's temporary folder (shared/team/temp-rpc.ts). Pure:
 // states, reasons and outcomes a newer host may send are read as "unknown" and get general words.
-import { knownTempOutcome, knownTempReason, knownTempState, listTeamTempFolders, type TeamTempFolder, type TeamTempReason } from "../../shared/team/temp-rpc";
+import { knownTempOutcome, knownTempReason, knownTempState, listTeamTempFolders, TEMP_KEPT_LINKED, type TeamTempFolder, type TeamTempReason } from "../../shared/team/temp-rpc";
 
 /** Paseo has no error code for this, only text: a host whose Atrium predates the RPC answers so.
  * Anything else (a lost connection, a failed read) is a failure, never "no folders". */
@@ -27,8 +27,11 @@ export const TEMP_REASON_KEYS = {
   "git-uncommitted": "tempReasonUncommitted", "git-unpushed": "tempReasonUnpushed", "git-stash": "tempReasonStash",
   "git-no-remote": "tempReasonNoRemote", "git-linked-worktree": "tempReasonLinkedWorktree", "git-unknown": "tempReasonGitUnknown",
   link: "tempReasonLink", owner: "tempReasonOwner", "not-ours": "tempReasonNotOurs", mount: "tempReasonMount",
-  changed: "tempReasonChanged", "delete-failed": "tempReasonDeleteFailed", unknown: "tempReasonOther",
+  changed: "tempReasonChanged", occupied: "tempReasonOccupied", "delete-failed": "tempReasonDeleteFailed", unknown: "tempReasonOther",
 } as const satisfies Record<TeamTempReason | "unknown", string>;
+
+/** Why one of the things that were left is still there. */
+export const keptReasonKey = (reason: string) => reason === TEMP_KEPT_LINKED ? "tempKeptLinked" as const : TEMP_REASON_KEYS[knownTempReason(reason)];
 
 /** The one line about where the folder stands. `ran`: the user ran a cleanup from this screen. */
 export function tempStatusKey(folder: TeamTempFolder, ran: boolean) {
@@ -42,6 +45,7 @@ export function tempStatusKey(folder: TeamTempFolder, ran: boolean) {
   if (outcome === "failed") return "tempFailed";
   if (outcome === "confirmation-changed") return "tempChanged";
   if (outcome === "interrupted") return "tempInterrupted";
+  if (folder.kept) return "tempKeptOnly";
   return ran ? "tempHeldAgain" : "tempHeld";
 }
 

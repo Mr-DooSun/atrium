@@ -16,6 +16,7 @@ import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { markDisposable } from "./lib/disposable.mjs";
 
 const self = fileURLToPath(import.meta.url), root = resolve(dirname(self), "..");
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
@@ -30,7 +31,7 @@ if (inside) await run(process.argv[3], process.argv[4]); else await guard(proces
 
 /** Outside the sandbox: only makes the folder, starts the rest and compares the user's folders. */
 async function guard(target) {
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "atrium-reclaim-smoke-")));
+  const work = markDisposable(realpathSync(mkdtempSync(join(tmpdir(), "atrium-reclaim-smoke-"))));
   const allowed = join(work, "allowed"), standIn = join(work, "stand-in");
   mkdirSync(allowed); mkdirSync(standIn); writeFileSync(join(standIn, "kept"), "kept");
   const quote = path => JSON.stringify(path);

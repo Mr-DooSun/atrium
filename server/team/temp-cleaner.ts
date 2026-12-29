@@ -3,7 +3,7 @@
 // deleted; whatever cannot be shown to be safe stays, with every reason for the team directory.
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readdir, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { TeamRecord } from "../../shared/team/model";
@@ -14,6 +14,9 @@ import { sessionEntries } from "./operations";
 import { plannedAgentId } from "./sessions";
 import { directoryState, NOTHING_FOUND, type TempFolders, type TempOwner, type TempPaths } from "./temp-folder";
 import { checkFailure, findProcesses, inside, inspectDependencies, inspectRepositories, noRemoteToken, shownRepositories, TempCheckError, TempReasons, walkFolder, type TempInspectDependencies, type TempWalk } from "./temp-inspect";
+import { reclaimOrphans } from "./temp-orphans";
+import { planKept, shownKept, type TempPlan } from "./temp-links";
+import { measureReclaimable } from "./reclaimable";
 import { createRunners, runs } from "./temp-runner";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -29,7 +32,7 @@ export interface TempCleanerDependencies extends TempInspectDependencies {
   checkTimeoutMs: number;
   remove(path: string): Promise<void>;
   /** Called between the steps of a cleanup, for tests that change something in between. */
-  step?(name: "checked" | "renamed" | "committed"): Promise<void>;
+  step?(name: "checked" | "renamed" | "committed" | "staged" | "restored"): Promise<void>;
 }
 export const cleanerDependencies: TempCleanerDependencies = {
   ...inspectDependencies,
@@ -40,9 +43,14 @@ export const cleanerDependencies: TempCleanerDependencies = {
 
 const ended = (team: TeamRecord) => team.status === "closed" || team.status === "cancelled";
 /** Reasons that may pass by themselves. The others wait for the user, so they are looked at rarely. */
-const PASSING: ReadonlySet<string> = new Set<TeamTempReason>(["process", "terminal", "session", "check-failed", "check-timeout", "changed", "delete-failed"]);
+const PASSING: ReadonlySet<string> = new Set<TeamTempReason>(["process", "terminal", "session", "check-failed", "check-timeout", "changed", "occupied", "delete-failed"]);
 const PASSING_INTERVAL_MS = 10 * 60_000;
 const LASTING_INTERVAL_MS = 6 * 60 * 60_000;
+const ORPHAN_INTERVAL_MS = 6 * 60 * 60_000;
+
+/** About single repositories. Any other reason is about the folder as a whole, and all of it stays. */
+const PARTIAL: ReadonlySet<string> = new Set<TeamTempReason>(["git-uncommitted", "git-unpushed", "git-stash", "git-no-remote", "git-linked-worktree", "git-unknown"]);
+const MEASURE_TIMEOUT_MS = 60_000;
 
 const interruptedToken = (owner: TempOwner) => owner.trash?.manualOnly
   ? createHash("sha256").update(JSON.stringify(["atrium-team-tmp-interrupted", 1, owner.hostId, owner.teamId, owner.trash.dev, owner.trash.ino, owner.trash.at, owner.trash.nonce])).digest("hex")
@@ -174,17 +182,47 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     /** Every path to "deleted" looks at the disk itself. Nothing found before is carried over. */
     async function finishDeleted(): Promise<boolean> {
       if (!await folders.gone(hostId, teamId)) return false;
-      await finish("deleted", { ...structuredClone(NOTHING_FOUND), state: "deleted", bytes: null, sizeAt: null, trash: null });
+      await finish("deleted", { ...structuredClone(NOTHING_FOUND), state: "deleted", bytes: null, sizeAt: null, trash: null,
+        reclaimableBytes: undefined, reclaimableEstimated: undefined, aside: undefined, staging: undefined });
       return true;
     }
     const hold = (reasons: TempReasons, change: Partial<TempOwner> = {}, outcome: TeamTempOutcome = "held") =>
-      finish(outcome, { state: "held", reasons: reasons.list(), noRemoteToken: null, noRemoteRepositories: { total: 0, items: [] }, ...change });
+      finish(outcome, { state: "held", reasons: reasons.list(), noRemoteToken: null, noRemoteRepositories: { total: 0, items: [] }, kept: undefined, ...change });
+    /** For what stays: how much room it would make. Only to show, so it never fails a cleanup. */
+    async function measured(): Promise<Partial<TempOwner>> {
+      if (stopped) return {};
+      const { reclaimableBytes, estimated } = await measureReclaimable([at.folder], { timeoutMs: MEASURE_TIMEOUT_MS, runCommand: dep.runCommand });
+      return { reclaimableBytes, reclaimableEstimated: estimated };
+    }
+
+    /** What is under the other name is the folder itself, and not something else's. */
+    async function isAside(): Promise<boolean> {
+      const now = await directoryState(at.trash, base.uid) === "directory" ? await identity(at.trash) : null;
+      return now !== null && now.dev === owner.aside?.dev && now.ino === owner.aside.ino;
+    }
+    /** Both names are taken. Which of the two is the team's can only be said of one that was moved. */
+    const taken = async (reasons: TempReasons) => { if (await isAside()) reasons.add("occupied", at.folder); else reasons.add("changed"); };
+    /**
+     * Gives the folder that was moved aside its name back. Something may have made a new one there
+     * meanwhile: an empty one makes way (rmdir takes no other), anything else stays, and so do both.
+     */
+    async function putBack(): Promise<boolean> {
+      try {
+        if (await directoryState(at.folder, base.uid) === "directory") {
+          if (!await isAside()) return false;
+          await rmdir(at.folder);
+        }
+        if (await directoryState(at.folder, base.uid) !== "missing") return false;
+        await rename(at.trash, at.folder);
+        return true;
+      } catch { return false; }
+    }
 
     runs.add(runner.nonce);
     try {
       if (owner.state === "deleting") return await resume();
-      if (["checking", "held", "pending"].includes(owner.state) && await directoryState(at.trash, base.uid) === "directory" &&
-          await directoryState(at.folder, base.uid) === "missing") await rename(at.trash, at.folder); // Moved aside, but its deletion was never committed.
+      // Moved aside, but its deletion was never committed.
+      if (["checking", "held", "pending"].includes(owner.state) && await directoryState(at.trash, base.uid) === "directory") await putBack();
       if (await finishDeleted()) return;
       await save({ state: "checking", runner, trash: null });
 
@@ -192,18 +230,24 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
       const place = await directoryState(at.folder, base.uid);
       if (place === "link" || place === "owner") { reasons.add(place); return await hold(reasons); }
       // Renaming onto an empty directory would silently replace it.
-      if (place === "missing" || await directoryState(at.trash, base.uid) !== "missing") { reasons.add("changed"); return await hold(reasons); }
+      if (place === "missing") { reasons.add("changed"); return await hold(reasons); }
+      if (await directoryState(at.trash, base.uid) !== "missing") { await taken(reasons); return await hold(reasons); }
       const before = await identity(at.folder);
       const names = [...spellings(at.folder), ...spellings(at.trash)];
+      const unfinished = await finishStaging(names, team);
+      if (unfinished) return await hold(unfinished);
 
       const first = await inspect(names, team, reasons);
-      const { walk, token, shown } = first;
+      const { walk, token, shown, plan } = first;
       const confirmed = token !== null && confirmation.confirmNoRemote === token;
-      if (!walk || (reasons.codes.length && !confirmed))
-        return await hold(reasons, shown, token !== null && confirmation.confirmNoRemote ? "confirmation-changed" : "held");
+      // Only what the repositories do not need goes. Not while the user is answering a question about them.
+      const partial = !confirmed && !confirmation.confirmNoRemote && plan?.remove.length ? plan : null;
+      if (!walk || (reasons.codes.length && !confirmed && !partial))
+        return await hold(reasons, { ...shown, ...await measured() }, token !== null && confirmation.confirmNoRemote ? "confirmation-changed" : "held");
 
       await dep.step?.("checked");
       if (stopped) return await hold(reasons, { ...shown, state: "pending" });
+      await save({ aside: before });
       await rename(at.folder, at.trash);
       const problems = new TempReasons();
       await dep.step?.("renamed");
@@ -221,9 +265,10 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
       }
       if (stopped) problems.add("changed");
       if (problems.codes.length) {
-        // Put it back under its name. If something is there now, it stays aside and is kept.
-        if (await directoryState(at.folder, base.uid) === "missing") await rename(at.trash, at.folder).catch(() => {});
-        if (confirmed && !stopped && problems.codes.every(code => code === "changed")) {
+        // Put it back under its name. If something else is there now, it stays aside and is kept.
+        const back = await putBack();
+        if (!back) await taken(problems);
+        if (back && confirmed && !stopped && problems.codes.every(code => code === "changed")) {
           // The user agreed to something that is no longer there. Look again, so that they are asked
           // about what is there now.
           const again = new TempReasons();
@@ -231,8 +276,9 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
           return await hold(again.codes.length ? again : problems, latest.shown, latest.token !== null && latest.token !== token ? "confirmation-changed" : "held");
         }
         problems.merge(reasons);
-        return await hold(problems, { ...shown, noRemoteToken: null });
+        return await hold(problems, { ...shown, noRemoteToken: null, kept: undefined });
       }
+      if (partial) return await removeRest(partial, since, names, team, reasons, shown);
 
       // From here a restart finishes the deletion instead of starting over. One write says all of it:
       // that it began, on which directory, and that only the user may continue a confirmed one.
@@ -252,11 +298,70 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
       const git = walk && await check(reasons, () => inspectRepositories(timed, at.folder, walk));
       if (git) reasons.merge(git.reasons);
       if (walk) await check(reasons, () => findProcesses(timed, at.folder, names, walk.sockets));
+      // Without a plan all of it stays, for the reasons already found.
+      const plan = walk && git && reasons.codes.length && reasons.codes.every(code => PARTIAL.has(code)) ? await check(new TempReasons(), () => planKept(at.folder, walk, git)) : null;
       const noRemote = git?.noRemote ?? [];
       const tokenOf = (folder: string) => noRemoteToken(timed, folder, [hostId, teamId], noRemote.map(item => relative(at.folder, item.directory)));
       // Offered only when a confirmation is all that is missing.
       const token = reasons.codes.length === 1 && reasons.has("git-no-remote") ? await check(reasons, () => tokenOf(at.folder)) : null;
-      return { walk, token, tokenOf, shown: { ...(walk ? { bytes: walk.bytes, sizeAt: stamp() } : {}), noRemoteToken: token, noRemoteRepositories: shownRepositories(noRemote) } };
+      return { walk, token, tokenOf, plan, shown: { kept: plan && !plan.remove.length ? shownKept(plan) : undefined, ...(walk ? { bytes: walk.bytes, sizeAt: stamp() } : {}), noRemoteToken: token, noRemoteRepositories: shownRepositories(noRemote) } };
+    }
+
+    /**
+     * Deletes what the kept repositories do not need. The folder is aside and was checked again. What
+     * goes is moved into one directory inside it, and the rest is back in its place before anything is
+     * deleted. No step says "deleting" about the folder, so a restart in between, also of an older
+     * version, puts the folder back and never deletes a kept repository.
+     */
+    async function removeRest(plan: TempPlan, since: string, names: readonly string[], record: TeamRecord, reasons: TempReasons, shown: Partial<TempOwner>): Promise<void> {
+      const name = ".atrium-removing-" + randomUUID().slice(0, 8), aside = join(at.trash, name);
+      await mkdir(aside, { mode: 0o700 });
+      await save({ staging: { name, ...await identity(aside), at: since } });
+      for (const [index, path] of plan.remove.entries()) {
+        if (stopped) break;
+        const from = join(at.trash, path), to = join(aside, String(index));
+        try { await rename(from, to); }
+        catch {
+          // A directory that may not be written to cannot be moved to another one either.
+          if (await directoryState(from, base.uid) === "directory") await openDirectories(from).then(() => rename(from, to)).catch(() => {});
+        }
+      }
+      await dep.step?.("staged");
+      if (!await putBack()) { await taken(reasons); return hold(reasons, { ...shown, noRemoteToken: null, kept: undefined }); }
+      await dep.step?.("restored");
+      if (stopped) return hold(reasons, { ...shown, kept: undefined, state: "pending" });
+      const place = join(at.folder, name);
+      if (!await removeTrash(place) || await directoryState(place, base.uid) !== "missing") {
+        reasons.add("delete-failed");
+        return hold(reasons, { ...shown, noRemoteToken: null, kept: undefined }, "failed");
+      }
+      await save({ staging: undefined });
+      // What is left is looked at once more, so that what is shown, and what a confirmation stands
+      // for, is what is there.
+      const left = new TempReasons();
+      const again = await inspect(names, record, left);
+      return hold(left, { ...again.shown, ...await measured(), ...(left.codes.length ? {} : { state: "pending" }) });
+    }
+
+    /** What an interrupted cleanup had already found safe to delete. Null: nothing in the way. */
+    async function finishStaging(names: readonly string[], record: TeamRecord): Promise<TempReasons | null> {
+      const { staging } = owner;
+      if (!staging) return null;
+      const place = join(at.folder, staging.name);
+      const now = await directoryState(place, base.uid) === "directory" ? await identity(place) : null;
+      const reasons = new TempReasons();
+      if (now?.dev === staging.dev && now.ino === staging.ino) {
+        await check(reasons, () => findSessions(options, record, names));
+        const walk = await check(reasons, () => walkFolder(timed, place, base.uid));
+        await check(reasons, () => findProcesses(timed, at.folder, names, walk?.sockets ?? []));
+        if (reasons.codes.length) return reasons;
+        // Anything new in it was never checked: then it is only a directory like any other.
+        if (walk && !walk.reasons.codes.length && walk.newest !== null && walk.newest < Date.parse(staging.at) && !stopped) {
+          if (!await removeTrash(place)) { reasons.add("delete-failed"); return reasons; }
+        }
+      }
+      await save({ staging: undefined });
+      return null;
     }
 
     async function remove(): Promise<void> {
@@ -364,6 +469,14 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     timers.set(key, timer);
   }
 
+  let orphansAt: number | null = null;
+  /** Empty folders of daemons that no longer exist, whichever host they were for. Now and then. */
+  async function orphans(): Promise<number> {
+    if (stopped || (orphansAt !== null && dep.now() - orphansAt < ORPHAN_INTERVAL_MS)) return 0;
+    orphansAt = dep.now();
+    return reclaimOrphans(base, folders.home, dep, running);
+  }
+
   /** At a quiet moment (the list was read, a sweep ran): ended teams whose folder is still there and
    * was not looked at lately. Also finds folders left by a restart or by an older version. */
   async function kick(teams: readonly TeamRecord[], optionsFor: (teamId: string) => TempCleanOptions): Promise<void> {
@@ -376,6 +489,7 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
       if (left.checkedAt && dep.now() - Date.parse(left.checkedAt) < interval) continue;
       void enqueue(optionsFor(team.id), {});
     }
+    void orphans().catch(error => { console.warn("[atrium] team: empty temporary folders stay:", error instanceof Error ? error.message : String(error)); });
   }
 
   /** What the team directory shows, from saved values and the disk entry itself; never a new check. */
@@ -398,6 +512,8 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     return { teamId, state, path: await directoryState(at.trash, base.uid) === "missing" ? at.folder : at.trash,
       reasons: owner.reasons, bytes: owner.bytes, sizeAt: owner.sizeAt, checkedAt: owner.checkedAt,
       noRemoteToken: state === "held" ? owner.noRemoteToken : null, noRemoteRepositories: owner.noRemoteRepositories,
+      ...(owner.reclaimableBytes === undefined || state === "active" ? {} : { reclaimableBytes: owner.reclaimableBytes, reclaimableEstimated: owner.reclaimableEstimated ?? true }),
+      ...(state === "held" && owner.kept ? { kept: owner.kept } : {}),
       // New content since the deletion stopped was never checked, so there is nothing to confirm.
       interruptedToken: state === "held" && unfinished && !changed ? interruptedToken(owner) : null, lastAttempt: owner.lastAttempt };
   }
@@ -408,6 +524,6 @@ export function createTempCleaner(folders: TempFolders, overrides: Partial<TempC
     timers.clear();
   }
 
-  return { clean: enqueue, exclusive, schedule, kick, describe, stop };
+  return { clean: enqueue, exclusive, schedule, kick, orphans, describe, stop };
 }
 export type TempCleaner = ReturnType<typeof createTempCleaner>;
