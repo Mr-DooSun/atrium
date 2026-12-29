@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.54.1] - 2026-12-30
+
 ### Fixed
 
 - A project removed from the sidebar comes back when a workspace is added to it later, also when an agent, the `paseo` command or Paseo's own screens add it. Before, only **Add workspace to sidebar** and **Add projects to sidebar** in Atrium did that, and any other new workspace was missing from the sidebar without a word. Workspaces the project already had do not bring it back, and neither do a team's workspaces or those started from another workspace of the same project. For projects removed with an earlier version, workspaces added after this update count.
@@ -905,7 +907,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.54.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.54.1...HEAD
+[0.54.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.1
 [0.54.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.0
 [0.53.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.53.0
 [0.52.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.52.0
