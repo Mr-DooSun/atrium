@@ -7,6 +7,7 @@ import { projectOrderKey } from "../shared/project-order.ts";
 import * as archive from "../shared/team/archive-rpc.ts";
 import * as tree from "../shared/tree.ts";
 import * as projectOrder from "../shared/project-order.ts";
+import * as projectRpc from "../shared/project-rpc.ts";
 import * as projectGroups from "../shared/project-groups.ts";
 import * as sessionGroups from "../shared/session-groups.ts";
 import { createTeamDraft } from "../shared/team/lifecycle.ts";
@@ -149,7 +150,7 @@ function sidebar(own: string, configured: ReturnType<typeof host>[], unavailable
       opened.push({ via: "own screen", hostId, projectId, ...(teamId ? { teamId } : {}), ...(originAgentId ? { originAgentId } : {}) });
     } },
     "../shared/team/archive-rpc": archive,
-    "../shared/tree": tree, "../shared/project-order": projectOrder, "../shared/project-groups": projectGroups,
+    "../shared/tree": tree, "../shared/project-rpc": projectRpc, "../shared/project-order": projectOrder, "../shared/project-groups": projectGroups,
     "../shared/session-groups": sessionGroups, "../shared/team/view": teamView, "../shared/sidebar/settings-logic": settings,
     "./team/sidebar-logic": teamSidebar, "./sidebar-visibility": visibility, "./collapse-logic": collapse, "./subagent-rows-logic": subagents,
   };

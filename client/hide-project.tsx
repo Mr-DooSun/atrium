@@ -5,7 +5,7 @@
 // The entry lives with the Atrium on the project's own host when that installation is reachable
 // here (see project-order-hosts), else on this plugin's own daemon: a project of any host can be
 // hidden, even while that host is offline. Each entry names the project's own host.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { sidebarHostName } from "./sidebar-visibility";
@@ -102,6 +102,21 @@ export function useUnhideProject() {
     if (remote.length === 0 || held(queryClient.getQueryData<Saved>(PROJECT_ORDER_KEY))) applyHidden((await unhide(entry)).hiddenProjects);
     else void queryClient.invalidateQueries({ queryKey: PROJECT_ORDER_KEY });
   };
+}
+
+/** Forgets that these projects were removed: each got a new workspace since. The sidebar shows them
+ * already; this makes it last. Tried once per removal, so a host that refuses is not asked again and again. */
+export function useKeepShown(entries: readonly HiddenProject[]) {
+  const unhide = useUnhideProject();
+  const tried = useRef(new Set<string>());
+  useEffect(() => {
+    for (const { hostId, projectId, hiddenAt } of entries) {
+      const key = JSON.stringify([hostId, projectId, hiddenAt]);
+      if (tried.current.has(key)) continue;
+      tried.current.add(key);
+      void unhide({ hostId, projectId }).catch(() => {});
+    }
+  }, [entries]);
 }
 
 /** The confirmation: what hiding does and does not touch. */

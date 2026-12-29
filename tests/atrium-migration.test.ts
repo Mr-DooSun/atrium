@@ -53,7 +53,7 @@ test("project order: a file with hiddenProjects keeps it through reads and order
   try {
     const current = join(home, "atrium", "project-order.json");
     await mkdir(join(home, "atrium"));
-    const hidden = [{ hostId: "srv_a", projectId: "p1" }];
+    const hidden = [{ hostId: "srv_a", projectId: "p1", hiddenAt: 1 }];
     await writeFile(current, JSON.stringify({ order: ["o"], nodes: {}, hiddenProjects: hidden, groups: [] }));
     const { registerProjectOrder } = await import(`../server/project-order.ts?scenario=${"hidden"}`);
     const handlers = new Map();
@@ -65,6 +65,44 @@ test("project order: a file with hiddenProjects keeps it through reads and order
     assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).hiddenProjects, []);
     assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).groups, []);
     assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).projectGroups, []);
+  } finally {
+    if (previous === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("project order: projects hidden before the time was kept count as hidden from the first start on; a broken file is left alone", async () => {
+  const home = await mkdtemp(join(tmpdir(), "atrium-order-stamp-"));
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  try {
+    const current = join(home, "atrium", "project-order.json");
+    await mkdir(join(home, "atrium"));
+    const start = async (scenario: string) => {
+      const { registerProjectOrder } = await import(`../server/project-order.ts?scenario=${scenario}`);
+      const handlers = new Map();
+      registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
+      return handlers;
+    };
+    // An order edit waits for the start's own write, so the file is settled after it.
+    const settle = (handlers: Map<unknown, (input: unknown) => Promise<unknown>>) => handlers.get(setProjectOrder)!({ order: ["n"] });
+    const before = Date.now();
+    await writeFile(current, JSON.stringify({ order: ["o"], nodes: {}, hiddenProjects: [
+      { hostId: "srv_a", projectId: "old" }, { hostId: "srv_a", projectId: "timed", hiddenAt: 5 }, { hostId: "srv_a", projectId: "bad", hiddenAt: "x" },
+    ] }));
+    await settle(await start("stamp"));
+    const stamped = JSON.parse(await readFile(current, "utf8")).hiddenProjects;
+    assert.deepEqual(stamped.map((h: { projectId: string }) => h.projectId), ["old", "timed", "bad"]);
+    assert.equal(stamped[1].hiddenAt, 5);
+    for (const entry of [stamped[0], stamped[2]]) assert.ok(entry.hiddenAt >= before && entry.hiddenAt <= Date.now());
+    await settle(await start("stamp-again"));
+    assert.deepEqual(JSON.parse(await readFile(current, "utf8")).hiddenProjects, stamped, "a restart does not move the time");
+
+    await writeFile(current, "{ broken");
+    await (await start("stamp-broken")).get(getProjectOrder)({});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(await readFile(current, "utf8"), "{ broken");
   } finally {
     if (previous === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = previous;

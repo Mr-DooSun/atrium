@@ -13,6 +13,29 @@ export function isHiddenProject(ref: { hostId: string; id: string }, hiddenKeys:
   return hiddenKeys.has(hiddenProjectKey(ref.hostId, ref.id));
 }
 
+/**
+ * Whether a workspace brings its removed project back: one added after the project was removed, by
+ * whatever made it (an agent, the CLI, Paseo's own screens). Work that goes on inside the removed
+ * project does not count: a team's workspaces, and those started from another one of its workspaces.
+ */
+export function makeBringsBack(
+  hidden: readonly HiddenProject[],
+  projectOf: ReadonlyMap<string, string>,
+  isTeamWorkspace: (ref: { hostId: string; id: string }) => unknown,
+) {
+  const hiddenAt = new Map(hidden.map((h) => [hiddenProjectKey(h.hostId, h.projectId), h.hiddenAt]));
+  return (w: {
+    ref: { hostId: string; id: string }; hostId: string; projectId: string | null; createdAt: string | null;
+    parentWorkspace?: { key: string } | null;
+  }): boolean => {
+    if (!w.projectId || !w.createdAt) return false;
+    const key = hiddenProjectKey(w.hostId, w.projectId);
+    const since = hiddenAt.get(key);
+    return since !== undefined && Date.parse(w.createdAt) > since && !isTeamWorkspace(w.ref) &&
+      !(w.parentWorkspace && projectOf.get(w.parentWorkspace.key) === key);
+  };
+}
+
 /** The project blocks to draw: known projects that are not hidden, in the given order. */
 export function visibleProjectBlocks<B extends { projectKey: string }>(
   blocks: readonly B[],

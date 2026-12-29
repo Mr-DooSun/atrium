@@ -120,9 +120,19 @@ export async function setProjectHidden(hostId: string, projectId: string, hidden
   const key = hiddenProjectKey(hostId, projectId);
   const stored = await update((stored) => {
     stored.hiddenProjects = stored.hiddenProjects.filter((entry) => hiddenProjectKey(entry.hostId, entry.projectId) !== key);
-    if (hidden) stored.hiddenProjects.push({ hostId, projectId });
+    if (hidden) stored.hiddenProjects.push({ hostId, projectId, hiddenAt: Date.now() });
   });
   return stored.hiddenProjects;
+}
+
+/** Projects hidden before the time was kept count as hidden from now on, so that a workspace added
+ * from here on shows them again and one that was already there does not. */
+async function stampHiddenProjects(): Promise<void> {
+  await update((stored) => {
+    if (stored.hiddenProjects.every((entry) => entry.hiddenAt !== undefined)) return false;
+    const hiddenAt = Date.now();
+    stored.hiddenProjects = stored.hiddenProjects.map((entry) => ({ ...entry, hiddenAt: entry.hiddenAt ?? hiddenAt }));
+  }, true);
 }
 
 /** Forget a permanently removed project, without disturbing another host's preferences.
@@ -166,6 +176,8 @@ function expect(current: unknown, expected: unknown): void {
 }
 
 export function registerProjectOrder(server: PluginServerContext) {
+  // Best effort: an unreadable file is left alone, and its projects stay hidden.
+  void stampHiddenProjects().catch(() => {});
   server.handle(getProjectOrder, async () => read());
   server.handle(projectOrderChanges, (_input, { push, signal }) => {
     if (signal.aborted) return;

@@ -22,8 +22,8 @@ describe("useHideProject and the hidden list", () => {
   let ownHost: string | null = null;
   let routes = new Map<string, Any>();
 
-  function load(expose: string[]) {
-    const { react, mount } = createReact();
+  function load(expose: string[], runEffects = false) {
+    const { react, mount } = createReact({ runEffects });
     const queryClient = {
       getQueryData: (key: unknown) => queryData.get(JSON.stringify(key)),
       setQueryData: (key: unknown, value: unknown) => { queryData.set(JSON.stringify(key), value); },
@@ -74,6 +74,23 @@ describe("useHideProject and the hidden list", () => {
     queryData.set(JSON.stringify(ORDER_KEY), { order: ["x"], nodes: {}, hiddenProjects: [] });
     hideImpl = async ({ projectId, hostId }) => ({ ok: true, hiddenProjects: hiddenOf([hostId, projectId]) });
     unhideImpl = async () => ({ ok: true, hiddenProjects: [] });
+  });
+
+  test("a project shown again by a new workspace is no longer kept as removed: asked once per removal", async () => {
+    const { mod, mount } = load([], true);
+    unhideImpl = async () => { throw new Error("offline"); };
+    const entry = { hostId: "srv_a", projectId: "p1", hiddenAt: 1 };
+    const hook = mount(({ entries }: { entries: unknown[] }) => mod.useKeepShown(entries), { entries: [] as unknown[] });
+    assert.deepEqual(calls, []);
+    hook.update({ entries: [entry] });
+    await flush();
+    hook.update({ entries: [{ ...entry }] });
+    await flush();
+    assert.deepEqual(plain(calls), [["project.unhide", { hostId: "srv_a", projectId: "p1" }]]);
+    assert.deepEqual(toasts, []);
+    hook.update({ entries: [{ ...entry, hiddenAt: 2 }] });
+    await flush();
+    assert.equal(calls.length, 2, "removed once more, then shown again");
   });
 
   test("hiding another host's project is kept by that host's own Atrium when it is reachable", async () => {
