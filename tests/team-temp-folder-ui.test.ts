@@ -4,6 +4,7 @@ import { createReact, findAll, loadClient, plain, textOf, typeName } from "./hel
 import * as rpc from "../shared/team/temp-rpc";
 import type { TeamTempFolder } from "../shared/team/temp-rpc";
 import * as logic from "../client/team/temp-folder-logic";
+import * as diskLogic from "../client/team/disk-usage-logic";
 import type { TempFolders } from "../client/team/use-temp-folders";
 import type { TeamRoute } from "../client/team/host-routes";
 
@@ -233,7 +234,7 @@ function view() {
   return loadClient<typeof import("../client/team/temp-folder-view")>("client/team/temp-folder-view.tsx", [], {
     react, modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ locale: "en", t: (key: string, vars?: object) => vars ? key + JSON.stringify(vars) : key }) },
-      "../../shared/team/temp-rpc": rpc, "./temp-folder-logic": logic,
+      "../../shared/team/temp-rpc": rpc, "./temp-folder-logic": logic, "./disk-usage-logic": diskLogic,
       "./controls": { Action: "Action", Note: "Note" },
       "@getpaseo/plugin/client/ui": { Modal: Object.assign("Modal", { Content: "ModalContent" }), ScrollView: "ScrollView" },
     },
@@ -253,6 +254,18 @@ test("a kept folder shows its size and reasons, and words from a newer host beco
   const unknown = textOf(section(folder({ state: "later-state", lastAttempt: { at, outcome: "later-outcome" } })));
   assert.match(unknown, /tempUnknownState/);
   assert.doesNotMatch(unknown, /later/);
+});
+
+test("after a partial cleanup it lists what is left and why, and the room that is really gained", () => {
+  const kept = { total: 22, items: [{ path: "work", reasons: ["git-uncommitted", "git-unpushed"] }, { path: "tree", reasons: ["linked"] }, { path: "odd", reasons: ["later"] }] };
+  const value = folder({ kept, reasons: [{ code: "git-uncommitted", count: 1, examples: ["work"] }], reclaimableBytes: 200_000_000, reclaimableEstimated: true });
+  const text = textOf(section(value, "done"));
+  assert.match(text, /tempSize\{"size":"1.2 GB"\} · diskFreesAbout\{"size":"200 MB"\}/);
+  assert.match(text, /tempKeptOnly.*work.*tempReasonUncommitted tempReasonUnpushed.*tree.*tempKeptLinked.*odd.*tempReasonOther.*tempMoreRepositories\{"n":19\}/);
+  assert.doesNotMatch(text, /tempHeld|later/);
+  assert.match(textOf(section(folder({ reclaimableBytes: null, reclaimableEstimated: true }))), /diskFreesUnknown/);
+  assert.doesNotMatch(textOf(section(folder())), /diskFrees/);
+  assert.match(textOf(section({ ...value, lastAttempt: { at, outcome: "failed" } })), /tempFailed.*tempReasonUncommitted/);
 });
 
 test("cleaning, deleted, held again, failed and interrupted read differently", () => {

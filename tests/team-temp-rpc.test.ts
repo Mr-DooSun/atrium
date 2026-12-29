@@ -53,6 +53,12 @@ test("a cut repository list keeps the exact total", () => {
   assert.equal(parse({ ...folder, noRemoteRepositories: { total: 437, items: [...items, repository] } }).success, false);
 });
 
+test("what a partial cleanup left is optional and capped like the repositories", () => {
+  const item = { path: "work", reasons: ["git-uncommitted", "linked", "later"] };
+  assert.equal(parse({ ...folder, kept: { total: 30, items: Array.from({ length: MAX_TEMP_REPOSITORIES }, () => item) }, reclaimableBytes: null, reclaimableEstimated: true }).success, true);
+  assert.equal(parse({ ...folder, kept: { total: 30, items: Array.from({ length: MAX_TEMP_REPOSITORIES + 1 }, () => item) } }).success, false);
+});
+
 test("a folder not checked yet, an unfinished confirmed deletion and another host all have a shape", () => {
   assert.equal(parse({ ...folder, state: "active", reasons: [], bytes: null, sizeAt: null, checkedAt: null, noRemoteToken: null,
     noRemoteRepositories: { total: 0, items: [] }, lastAttempt: null }).success, true);

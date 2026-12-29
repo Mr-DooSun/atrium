@@ -12,6 +12,7 @@ import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { pluginSource } from "./lib/plugin-source.mjs";
 import { requireTeamTempBase, teamFolderInside } from "./lib/team-temp-base.mjs";
+import { markDisposable } from "./lib/disposable.mjs";
 import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
@@ -304,7 +305,7 @@ async function archiveRemaining() {
 }
 
 try {
-  home = await realpath(await mkdtemp(join(tmpdir(), "atrium-team-smoke-")));
+  home = markDisposable(await realpath(await mkdtemp(join(tmpdir(), "atrium-team-smoke-"))));
   port = await freePort();
   host = `127.0.0.1:${port}`;
   const env = isolatedEnv(home);

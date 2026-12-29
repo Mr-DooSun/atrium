@@ -18,6 +18,7 @@ import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { pluginSource } from "./lib/plugin-source.mjs";
 import { requireTeamTempBase, teamFolderInside } from "./lib/team-temp-base.mjs";
+import { markDisposable } from "./lib/disposable.mjs";
 import { removeTeamTempLeftovers } from "./lib/team-temp-leftovers.mjs";
 
 const ref = process.argv[2];
@@ -70,7 +71,7 @@ const exists = path => stat(path).then(() => true, error => error.code === "ENOE
 const git = (d, args, label) => run("git", ["-C", d.repo, ...args], label, d.env);
 
 async function makeDaemon(name) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), `atrium-archive-${name}-`)));
+  const home = markDisposable(await realpath(await mkdtemp(join(tmpdir(), `atrium-archive-${name}-`))));
   const port = await freePort();
   const d = { name, home, port, host: `127.0.0.1:${port}`, env: isolatedEnv(home), repo: join(home, "fixture-repo"), started: false };
   const providers = Object.fromEntries(["claude", "codex", "copilot", "pi", "opencode", "cursor", "muse"]

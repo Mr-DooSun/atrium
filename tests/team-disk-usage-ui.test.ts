@@ -91,6 +91,14 @@ test("the section says how much is left and used, marks a large folder, and open
   assert.doesNotMatch(closed, /target/);
   const tree = show(large, true);
   assert.match(textOf(tree), /First team · feat\/a.*6 GB.*target 6 GB, node_modules 2 GB \(diskDependencies\).*\/work\/b.*diskUnknown.*diskHint/);
+  const cloned: TeamDiskUsage = { disk: null, reclaimableBytes: 1.3e9, reclaimableEstimated: true, folders: [{ ...large.folders[0],
+    directories: [{ path: "target", kind: "output", bytes: 6e9, reclaimableBytes: 0, reclaimableEstimated: false, kept: "shared" }, { path: "node_modules", kind: "dependencies", bytes: 2e9, reclaimableBytes: null }],
+    removed: [{ path: "old/target", at: "2026-12-26T00:00:00.000Z", bytes: 12e9 }] }] };
+  const text = textOf(show(cloned, true));
+  assert.match(text, /diskOutput\{"size":"6 GB"\}, diskFreesAbout\{"size":"1.3 GB"\}/);
+  assert.match(text, /target 6 GB \(diskFrees\{"size":"0 KB"\}\), node_modules 2 GB \(diskFreesUnknown\{"size":""\}, diskDependencies\)/);
+  assert.match(text, /diskKept\{"path":"target","reason":"diskKeptShared"\}/);
+  assert.match(text, /diskRemoved\{"path":"old\/target","size":"12 GB"/);
   // It only shows: the one thing to press opens and closes it.
   assert.equal(findAll(tree, el => typeName(el) === "Pressable").length, 1);
   assert.equal(show({ disk: null, folders: [] }, true), null);

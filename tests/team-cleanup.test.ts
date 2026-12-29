@@ -1,3 +1,4 @@
+import "./helpers/disposable";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createTeamDraft } from "../shared/team/lifecycle";
 import { TeamRecordSchema, type TeamRecord, type TeamSession, type TeamWorktree } from "../shared/team/model";
-import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, cleanMergedWorktrees, inspectRecordedWorktrees, regenerableIgnored, type TeamClosureOptions } from "../server/team/cleanup";
+import { finalizeTeamClosure, inspectRecordedClosure, cleanRecordedWorktree, cleanMergedWorktrees, inspectRecordedWorktrees, ownedWorktrees, regenerableIgnored, type TeamClosureOptions } from "../server/team/cleanup";
 import { TeamSdkError, plannedAgentId, plannedTeamBranch, plannedTeamWorkspaceId, plannedTeamWorktreeSlug, plannedWorktreeSlug, plannedWorktreeWorkspaceId } from "../server/team/sessions";
 
 const hostId = "host";
@@ -195,6 +196,28 @@ function fixture(options: { report?: boolean; withWorktree?: boolean; primary?: 
     dispose() { rmSync(temp, { recursive: true, force: true }); },
   };
 }
+
+test("only a worktree the record, Paseo and its name all call the team's is one Atrium may clean in", async t => {
+  const member = fixture(), primary = fixture({ primary: true });
+  t.after(() => { member.dispose(); primary.dispose(); });
+  const owned = (f: ReturnType<typeof fixture>) => ownedWorktrees(f.options(), f.team);
+  // While the team still works, and never the checkout it was started from.
+  assert.deepEqual(await owned(member), [member.worktree]);
+  assert.deepEqual(await owned(primary), [primary.worktree]);
+  const workspace = member.workspaces.get(member.candidateId)!;
+  workspace.workspaceDirectory = member.source;
+  assert.deepEqual(await owned(member), []);
+  member.edit(team => ({ ...team, worktrees: team.worktrees.map(tree => ({ ...tree, path: member.source })) }));
+  assert.deepEqual(await owned(member), []);
+  // A team given a folder that was there before owns nothing in it.
+  const own = primary.workspaces.get(primary.candidateId)!;
+  const { metadata } = own;
+  own.metadata = {};
+  assert.deepEqual(await owned(primary), []);
+  own.metadata = metadata;
+  primary.edit(({ workspaceOwnership: _, ...team }) => team as TeamRecord);
+  assert.deepEqual(await owned(primary), []);
+});
 
 test("closure archives owned descendants and preserves an integrated clean worktree until explicit cleanup", async t => {
   const f = fixture();

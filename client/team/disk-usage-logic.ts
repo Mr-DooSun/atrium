@@ -1,5 +1,5 @@
 // What the Agent Teams list says about build output (shared/team/disk-rpc.ts). Pure.
-import { LARGE_OUTPUT_BYTES, readTeamDiskUsage, type TeamDiskFolder, type TeamDiskUsage } from "../../shared/team/disk-rpc";
+import { KEPT_REASONS, LARGE_OUTPUT_BYTES, readTeamDiskUsage, type KeptReason, type TeamDiskFolder, type TeamDiskUsage } from "../../shared/team/disk-rpc";
 
 /** Paseo has no error code for this, only text: a host whose Atrium predates the RPC answers so. */
 export function isDiskUnsupported(error: unknown): boolean {
@@ -13,6 +13,16 @@ export const isMeasuring = (folder: TeamDiskFolder) => folder.state === "measuri
 export const outputBytes = (folder: TeamDiskFolder): number | null =>
   folder.directories && folder.directories.reduce((sum, item) => sum + (item.kind === "dependencies" ? 0 : item.bytes), 0);
 export const isLarge = (folder: TeamDiskFolder) => (outputBytes(folder) ?? 0) >= LARGE_OUTPUT_BYTES;
+
+/** What to say about the room a deletion makes, beside a size already shown. Null: nothing to add. */
+export function freesText(item: { reclaimableBytes?: number | null; reclaimableEstimated?: boolean }, shown: string, size: (bytes: number) => string): { key: "diskFrees" | "diskFreesAbout" | "diskFreesUnknown"; size: string } | null {
+  if (item.reclaimableBytes === undefined) return null;
+  if (item.reclaimableBytes === null) return { key: "diskFreesUnknown", size: "" };
+  const text = size(item.reclaimableBytes);
+  return text === shown ? null : { key: item.reclaimableEstimated ? "diskFreesAbout" : "diskFrees", size: text };
+}
+/** A later Atrium may send a reason this one does not know. */
+export const keptReason = (kept: string): KeptReason => KEPT_REASONS.find(reason => reason === kept) ?? "unknown";
 
 /** All folders together, and the folders with the largest build output first. */
 export function summarizeDisk(usage: TeamDiskUsage) {

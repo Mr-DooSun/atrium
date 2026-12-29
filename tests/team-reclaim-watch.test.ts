@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { chosenBase, teamTempNote } from "../server/team/temp-folder.ts";
-import { reclaimPlaces, withRemovedEnvironments } from "../server/team/temp-reclaim-watch.ts";
+import { cargoOptions, reclaimPlaces, withRemovedEnvironments } from "../server/team/temp-reclaim-watch.ts";
 import { plannedAgentId } from "../server/team/sessions.ts";
 import { endedTeam, hostId, teamId } from "./helpers/team-temp.ts";
 
@@ -45,6 +45,24 @@ test("every open session and terminal counts as a place in use, only the team's 
   await assert.rejects(reclaimPlaces(paseo([], null), team), /terminals unreadable/);
 });
 
+test("Cargo targets are looked for in the temporary folders of teams at work, never in a project's own folder", async () => {
+  const teams = { one: endedTeam({ status: "active" }), two: endedTeam() };
+  let team = teams.one;
+  const store = { get: async () => team, list: async () => ({ version: 2 as const, hostId, teams: [team] }) };
+  const daemon = { ...paseo([agent("idle", "/idle"), { agent: { ...agent("busy", "/busy").agent, status: "running" } }, { agent: { ...agent("asks", "/asks").agent, pendingPermissions: [{}] } }, { agent: { ...agent("old", "/old", "2026-12-26T00:00:00.000Z").agent, status: "running" } }].map(({ agent }) => ({ agent: { pendingPermissions: [], ...agent } }))),
+    projects: { list: async () => ({ projects: [{ projectId: "project", projectRootPath: "/project" }, { projectId: "chat", projectRootPath: null }] }) },
+    workspaces: { ref: () => ({ refresh: async () => ({ workspaceDirectory: "/given" }) }) } };
+  const options = cargoOptions({ paseo: daemon, store, hostId, adapter: {} } as unknown as Parameters<typeof cargoOptions>[0], { live: async () => "/temp" });
+  const place = { path: "/temp", kind: "temporary" as const, teamId };
+  assert.deepEqual(await options.places(), [place]);
+  assert.equal(await options.still(place), true);
+  assert.equal(await options.still({ ...place, path: "/other" }), false);
+  assert.deepEqual(await options.others(), ["/project", "/given"]);
+  assert.deepEqual(await options.working(), ["/busy", "/asks"]);
+  team = teams.two;
+  assert.deepEqual([await options.places(), await options.still(place)], [[], false]);
+});
+
 test("team_tasks and team_roster say in one line that something was removed", async () => {
   const tool = (name: string, isError = false) => ({ name, execute: async () => ({ isError, structuredContent: { status: "saved" } }) }) as unknown as AgentToolDefinition;
   const answers = async (missing: () => Promise<number>) => Promise.all(withRemovedEnvironments([tool("team_tasks"), tool("team_roster"), tool("team_message"), tool("team_tasks", true)], missing)
@@ -56,5 +74,8 @@ test("team_tasks and team_roster say in one line that something was removed", as
   assert.match((await answers(async () => 1))[0]!, /^1 unused .venv or node_modules folder was removed/);
   assert.deepEqual(await answers(async () => 0), [undefined, undefined, undefined, undefined]);
   assert.deepEqual(await answers(async () => { throw new Error("damaged"); }), [undefined, undefined, undefined, undefined]);
+  const [both] = await Promise.all(withRemovedEnvironments([tool("team_tasks")], async () => 0, async () => ["/w/target", "/v/target"]).map(async item => (await item.execute({}, {} as never)).structuredContent as Record<string, string>));
+  assert.match(both.removedTargets, /\/w\/target, \/v\/target\. Build again/);
+  assert.equal(both.removedEnvironments, undefined);
   assert.match(teamTempNote("/t"), /ATRIUM-REMOVED\.md/);
 });

@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createPaseoClient } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { markDisposable } from "../lib/disposable.mjs";
 
 const paseo = process.env.PASEO_BIN || "/Applications/Paseo.app/Contents/Resources/bin/paseo";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -21,7 +22,7 @@ const agentScript = join(root, "tests/fixtures/remote-team-agent.cjs");
 const pluginId = "atrium-remote-test";
 const freePort = () => new Promise((ok, fail) => { const s = createServer(); s.once("error", fail).listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const envFor = home => ({ ...Object.fromEntries(["PATH", "TMPDIR", "LANG", "USER", "LOGNAME", "SHELL"].filter(k => process.env[k]).map(k => [k, process.env[k]])),
-  HOME: home, PASEO_HOME: home, XDG_CONFIG_HOME: join(home, "xdg"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  HOME: home, PASEO_HOME: home, ATRIUM_TEAM_TEMP_BASE: home, XDG_CONFIG_HOME: join(home, "xdg"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
 const cli = (d, args) => spawnSync(paseo, [...args, "--host", d.host], { env: envFor(d.home), encoding: "utf8", timeout: 180_000 });
 const daemon = (d, verb) => spawnSync(paseo, ["daemon", verb, "--home", d.home], { env: envFor(d.home), stdio: "ignore", timeout: 120_000 });
 const fail = message => { throw new Error(message); };
@@ -37,7 +38,7 @@ async function waitFor(label, observe, ok, timeout = 120_000) {
 }
 
 async function makeDaemon(name, plugins) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), `atrium-remote-${name}-`)));
+  const home = markDisposable(await realpath(await mkdtemp(join(tmpdir(), `atrium-remote-${name}-`))));
   const host = `127.0.0.1:${await freePort()}`;
   const providers = Object.fromEntries(["claude", "codex", "copilot", "pi", "opencode", "cursor", "muse"].map(p => [p, { enabled: false }]));
   providers["remote-echo"] = { extends: "acp", label: "remote-echo", command: [process.execPath, agentScript, join(home, "prompts.jsonl")],
@@ -54,7 +55,7 @@ let source;
 let ok = false;
 try {
   // A copy of this checkout: server and shared as they are now, client as committed.
-  source = await realpath(await mkdtemp(join(tmpdir(), "atrium-remote-src-")));
+  source = markDisposable(await realpath(await mkdtemp(join(tmpdir(), "atrium-remote-src-"))));
   for (const entry of ["server", "shared", "index.server.ts", "index.client.tsx", "paseo-plugin.json", "package.json", "tsconfig.json", "assets"])
     await cp(join(root, entry), join(source, entry), { recursive: true }).catch(() => {});
   await rm(join(source, "client"), { recursive: true, force: true });

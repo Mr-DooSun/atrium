@@ -27,12 +27,13 @@ export async function markedFiles(folder: string, candidate: Pick<Candidate, "ki
   }
   return packages.length ? packages.map(path => join(path, "package.json")) : unproved("nothing installed");
 }
-/** With touch, not Node's utimes, which would round the modification time it has to put back. */
-export async function setMarks(dep: Pick<TempInspectDependencies, "runCommand">, files: readonly string[], uid: number): Promise<void> {
+/** With touch, not Node's utimes, which would round the modification time it has to put back. A file
+ * with other names shares its times with them, so it is refused unless `linked` says they are ours too. */
+export async function setMarks(dep: Pick<TempInspectDependencies, "runCommand">, files: readonly string[], uid: number, linked = false): Promise<void> {
   for (let at = 0; at < files.length; at += 200) {
     const batch = files.slice(at, at + 200);
     for (const stat of await Promise.all(batch.map(file => lstat(file))))
-      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== uid) unproved("cannot be marked");
+      if (!stat.isFile() || (stat.nlink !== 1 && !linked) || stat.uid !== uid) unproved("cannot be marked");
     // -h: never through a link that took the place of a file just looked at.
     complete(await dep.runCommand("touch", ["-c", "-h", "-a", "-t", MARK, ...batch], { env: { TZ: "UTC", LC_ALL: "C" } }));
   }
@@ -130,7 +131,13 @@ export interface Target {
   around: readonly string[];
   /** The program behind its bin/python. */
   interpreter: string | null;
+  /** All spellings of the workspaces a Cargo target belongs to: Rust's tools at work there use it, other
+   * processes standing there do not. */
+  workspaces?: readonly string[];
 }
+/** Cargo and what it starts, by the program itself: an agent's command line can hold its whole
+ * instructions, and those may well speak of cargo. */
+const RUST_TOOL = /^(?:\S*\/)?(?:cargo(?:-[\w-]+)?|rustc|rustdoc|rust-analyzer[\w.-]*|clippy-driver)(?=\s|$)/;
 
 /** The processes of this moment, and which of them use a target. */
 export async function takeProcesses(dep: TempInspectDependencies, folder: string, spellings: readonly string[]) {
@@ -138,6 +145,8 @@ export async function takeProcesses(dep: TempInspectDependencies, folder: string
   /** Processes that have to do with the folder. `places`: where each stands, what it was started with
    * and what it has open, resolved, as far as that is in the folder. */
   const near: { places: string[]; command: string; all: string }[] = [];
+  /** Rust's tools, and whether it is known where each stands. */
+  const rust: { places: string[]; command: string; known: boolean }[] = [];
   const known = new Map<string, Promise<string>>();
   const actual = (path: string) => {
     let answer = known.get(path);
@@ -157,6 +166,7 @@ export async function takeProcesses(dep: TempInspectDependencies, folder: string
     for (const word of new Set(item.command.split(/[\s'"`=:;,()|&<>]+/).slice(0, 2000)))
       if (word.includes("/") && word.length < 1024 && (isAbsolute(word) || item.cwd)) await add(resolve(item.cwd ?? "/", word));
     for (const path of item.open) if (ours(path)) found.push(path);
+    if (RUST_TOOL.test(item.command)) rust.push({ places: found, command: names(item.command), known: !!item.cwd });
     if (found.length || names(item.command) || names(item.all)) near.push({ places: found, command: names(item.command), all: names(item.all) });
   }
   async function runsElsewhere(item: Process, target: Target): Promise<boolean> {
@@ -178,6 +188,8 @@ export async function takeProcesses(dep: TempInspectDependencies, folder: string
       if (item.places.some(path => all.some(name => below(path, name)))) return true;
       if (all.some(name => mentions(item.command, name)) || target.environment.some(name => mentions(item.all, name))) return true;
     }
+    const { workspaces } = target;
+    if (workspaces && rust.some(item => !item.known || item.places.some(path => workspaces.some(name => below(path, name))) || workspaces.some(name => mentions(item.command, name)))) return true;
     // The same interpreter serves many environments. One started as plain "python" from an activated
     // shell names its own nowhere, so it has to be shown to belong to another.
     if (target.interpreter) for (const item of list) if (item.open.has(target.interpreter) && !await runsElsewhere(item, target)) return true;

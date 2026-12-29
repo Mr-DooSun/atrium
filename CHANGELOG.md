@@ -8,12 +8,22 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Atrium removes Cargo `target` folders over 10 GB that nothing has used for two hours, from the worktrees it made for teams and from the temporary folders of teams at work. It stays with a file at its top or beside the programs of a profile that Cargo did not make, and with any file in its `tmp` or `package`; folders deeper down, such as `deps`, are not searched for files of your own. It also stays while a process, a build in its workspace or a session at work in that worktree uses it, or one of those programs is run, when Git tracks a part of it or a link leads to it, and when deleting it would free almost nothing. Your own checkout is never cleaned. `ATRIUM_CARGO_TARGET_LIMIT_GB` changes the limit or, with `off`, switches this off. The Agent Teams list shows what was removed and why a large target stays.
+- The disk display says how much room deleting build output would really make when that differs from its size. On macOS, copies share their data: three worktrees of 22 GB each can hold 25 GB together, and deleting one of them may free almost nothing. An estimate is marked as one.
+
 ### Changed
 
+- One repository with unsaved work no longer keeps all of an ended team's temporary folder. Atrium keeps the repositories that may hold work and everything they are linked to (worktrees, submodules, borrowed objects, local remotes, symbolic links and paths in their settings), deletes the rest, including loose files, and shows what is left and why. If the links cannot be told, or a process, session or anything else about the folder as a whole is in the way, all of it stays as before. This also applies to folders kept by earlier versions.
+- Repositories made by Atrium's own tests or by pytest no longer keep an ended team's temporary folder. Only a marker or link that the test run itself left and that names that very directory counts. A repository with a remote, worktree, main repository or borrowed objects elsewhere is still checked like any other, and so is one whose links cannot be told.
+- For an ended team's temporary folder, the list also shows how much space deleting it would really free.
 - **Archive** no longer disappears from a session's menu while something is still running. It stays, dimmed, and says what it waits for: a running session, background tasks, or other work in the same workspace.
 
 ### Fixed
 
+- Empty temporary folders left in `~/.atrium/t` by test daemons whose home directory is gone are deleted together with their records, once nothing has changed them for a day.
+- If something makes a new folder under a temporary folder's name while Atrium has it aside for a check, an empty one makes way and the folder gets its name back. Otherwise both stay, and the team shows where each of them is.
 - An agent team can be archived from its lead's row while its sessions only have background work left, such as a script watching CI. **Archive team** was missing there until that work ended, although the team could be closed. The confirmation names each session whose background work will be stopped. While a session is in the middle of a turn, the entry is dimmed and says so.
 - The number of sessions hidden under a folded row is no longer cut off in a narrow sidebar. The branch beside it is shortened instead.
 

@@ -14,11 +14,13 @@ const count = z.number().int().nonnegative();
 export const TEAM_TEMP_STATES = ["active", "pending", "cleaning", "held", "deleted"] as const;
 export type TeamTempState = (typeof TEAM_TEMP_STATES)[number];
 
-/** Why a folder stays. "git-no-remote" is the only one the user may confirm away. */
+/** Why a folder stays. "git-no-remote" is the only one the user may confirm away. "occupied": while it
+ * was moved aside, something made a new folder under its name, which its example names. `path` is where
+ * the folder itself is now, and it gets its name back once the new one is gone. */
 export const TEAM_TEMP_REASONS = [
   "process", "terminal", "session", "check-failed", "check-timeout",
   "git-uncommitted", "git-unpushed", "git-stash", "git-no-remote", "git-linked-worktree", "git-unknown",
-  "link", "owner", "not-ours", "mount", "changed", "delete-failed",
+  "link", "owner", "not-ours", "mount", "changed", "occupied", "delete-failed",
 ] as const;
 export type TeamTempReason = (typeof TEAM_TEMP_REASONS)[number];
 
@@ -38,6 +40,13 @@ export const knownTempOutcome = known(TEAM_TEMP_OUTCOMES);
 
 export const MAX_TEMP_EXAMPLES = 3;
 export const MAX_TEMP_REPOSITORIES = 20;
+/** Beside the git-* reasons in `kept`: something that stays leads to it, or it leads there. */
+export const TEMP_KEPT_LINKED = "linked";
+export const TeamTempKeptSchema = z.object({
+  total: z.number().int().nonnegative(),
+  /** Relative to the folder. */
+  items: z.array(z.object({ path: z.string().min(1), reasons: z.array(z.string().min(1)) })).max(MAX_TEMP_REPOSITORIES),
+});
 
 // Outputs are not strict, unlike records: a later field is dropped by an older client. Add fields
 // as optional only, and never add a result status, which an older client cannot parse.
@@ -53,6 +62,11 @@ export const TeamTempFolderSchema = z.object({
   reasons: z.array(z.object({ code: z.string().min(1), count: z.number().int().positive(), examples: z.array(z.string()).max(MAX_TEMP_EXAMPLES) })),
   /** Space on disk, measured by the last check. Null until then. Copy-on-write files count in full. */
   bytes: count.nullable(),
+  /** What deleting the folder would really free, without what files elsewhere share with it. Null when
+   * it cannot be told, and absent from a version that did not measure it. */
+  reclaimableBytes: count.nullable().optional(),
+  /** The number above is not exact. */
+  reclaimableEstimated: z.boolean().optional(),
   sizeAt: timestamp.nullable(),
   checkedAt: timestamp.nullable(),
   /** Set only when repositories without a remote are the sole reason. It stands for exactly the
@@ -68,6 +82,9 @@ export const TeamTempFolderSchema = z.object({
       lastCommitAt: timestamp.nullable(),
     })).max(MAX_TEMP_REPOSITORIES),
   }),
+  /** All that is left when only repositories keep the folder: those, and what is linked to them. The
+   * rest was deleted. Absent when the whole folder stayed. `total` is always exact. */
+  kept: TeamTempKeptSchema.optional(),
   /** Set while a confirmed deletion is unfinished. Part of the folder is already gone, so its
    * repositories are not checked again when it continues. */
   interruptedToken: token.nullable(),
