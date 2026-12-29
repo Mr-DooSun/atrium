@@ -35,10 +35,12 @@ function sidebar() {
     "./delete": stubModule({ useDelete: () => ({ confirming: false, begin() {} }), DeleteSessionModal: "DeleteSessionModal" }),
     "./rename": stubModule({ useRename: () => ({ editing: false, begin() {} }), useProjectRename: () => ({ editing: false, begin() {} }), RenameModal: "RenameModal", workspaceRowLabel: ({ name }: Any) => name }),
     "./hide-project": stubModule({ useHideProject: () => ({ begin() {} }), HideProjectModal: "HideProjectModal" }),
+    "./team/sidebar": stubModule({ useTeamAnnotationParts: () => [], useTeamRowPresentation: () => undefined }),
     "./team/sidebar-logic": stubModule({ useTeamRowPresentation: () => undefined, showTeamCheckout: () => false }),
   } });
   const child = { kind: "agent", key: ref("child").key, ownsWorkspace: true, children: [] };
   const top = { kind: "workspace", key: ref("w-parent").key, agentKey: ref("parent").key, sharedWorkspace: false, children: [child] };
+  let team: string | null = null;
   const context = () => {
     const activity = new Map<string, Any[]>();
     for (const a of agents) for (const key of subagentRows.soloActivityGroups(a, marks.isAgentTurnActive(a.status))) activity.set(key, [...(activity.get(key) ?? []), a.ref]);
@@ -46,7 +48,8 @@ function sidebar() {
     return stubModule({
       p: { worktrees: ["#1", "#2"] }, solo, subagents: () => null, subagentRunning: (key: string) => subagentRows.soloRunning(solo.get(key)), hasPendingPermission: () => false, liveWorkspace: () => true,
       agentRefs: new Map(agents.map(a => [a.ref.key, a.ref])), workspaceRefs: new Map(workspaces.map(w => [w.ref.key, w.ref])), agentWorkspace: new Map(agents.map(a => [a.ref.key, a.workspace.key])),
-      teams: { byAgent: () => undefined, inWorkspace: () => [] }, view: { active: {}, navigation: {}, layout: { compact: false } }, guard: (fn: Any) => fn, atriumHost: () => true, teamHost: "h",
+      managedHost: () => true, openTeam: () => undefined,
+      teams: { byAgent: (_host: string, id: string) => team && id === "parent" ? { kind: team, team: { id: "t", hostId: "h", composition: { name: "Team" } }, session: { status: "idle" } } : undefined, inWorkspace: () => [] }, view: { active: {}, navigation: {}, layout: { compact: false } }, guard: (fn: Any) => fn, atriumHost: () => true, teamHost: "h",
       projectIndex: new Map(), compact: false, branchesBelow: () => null, rowCheckout: () => null, workspaceName: () => undefined, hostLabel: () => null, folderLabel: () => null, projectAlias: () => undefined,
       createTeam: () => undefined, projectGroupOf: () => null, reordering: false,
     });
@@ -63,8 +66,12 @@ function sidebar() {
     const el = findAll(mount(component, { ...rowProps, node, foldNode: node, open: true, ctx: context() }).tree(), item => "onArchive" in item.props)[0]!;
     return [!!el.props.onArchive, !!el.props.onDelete];
   };
+  /** What the menu says instead when the archive has to wait. */
+  const blocked = (component: Any, node: Any) =>
+    findAll(mount(component, { ...rowProps, node, foldNode: node, open: true, ctx: context() }).tree(), item => "onArchive" in item.props)[0]!.props.archiveBlocked;
   return {
-    agents, workspaces,
+    agents, workspaces, lead: (kind: string | null) => { team = kind; },
+    blocked: () => [blocked(WorkspaceRow, top), blocked(AgentRow, child)],
     menu: () => offers(WorkspaceRow, top),
     /** The same row when other sessions share its workspace, so the workspace's state says nothing about it. */
     sharedMenu: () => offers(WorkspaceRow, { ...top, sharedWorkspace: true }),
@@ -99,6 +106,28 @@ test("a session with only background work left is still not offered for archivin
   assert.deepEqual(s.menu(), [false, false]);
   s.agents[0].backgroundWork = { count: 0 }; s.workspaces[0].indicator = "done";
   assert.deepEqual(s.menu(), [true, true]);
+});
+
+test("an archive that has to wait stays in the menu and says why", () => {
+  const s = sidebar();
+  assert.deepEqual(s.blocked(), [undefined, undefined]);
+  s.agents[0].backgroundWork = { count: 1 };
+  assert.deepEqual(s.blocked(), ["archiveWaitBackground", undefined]);
+  s.agents[0].backgroundWork = { count: 0 }; s.workspaces[0].indicator = "waiting";
+  assert.deepEqual(s.blocked(), ["archiveWaitWorkspace", undefined], "another session of the workspace has work left");
+  s.agents[1].status = "running";
+  assert.deepEqual(s.blocked(), ["archiveWaitTurn", "archiveWaitTurn"]);
+});
+
+test("a team can be archived from its lead's row while background work is left, but not during a turn", () => {
+  const s = sidebar();
+  s.lead("leader");
+  s.agents[0].backgroundWork = { count: 1 }; s.agents[1].backgroundWork = { count: 1 }; s.workspaces[0].indicator = "waiting";
+  assert.deepEqual([s.menu()[0], s.blocked()[0]], [true, undefined]);
+  s.agents[1].status = "running";
+  assert.deepEqual([s.menu()[0], s.blocked()[0]], [false, "archiveWaitTurn"]);
+  s.agents[1].status = "idle"; s.lead("member");
+  assert.deepEqual([s.menu()[0], s.blocked()[0]], [false, "archiveWaitBackground"], "a member's session alone still waits");
 });
 
 /** How a session with background work left can look: its bucket names the first two before the work. */

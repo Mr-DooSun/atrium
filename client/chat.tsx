@@ -31,7 +31,7 @@ import { ROW, TITLE_LINE, type Palette } from "./look";
 import { openNewChatScreen } from "./new-chat-screen";
 import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE } from "./tokens";
 import { PopupMenu, usePopup } from "./popup-menu";
-import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, isAgentBusy, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
+import { ProviderMark, SessionMarks, StatusMark, URGENT, agentBucket, archiveWait, isAgentBusy, isAgentTurnActive, mostUrgent, workspaceBucket } from "./marks";
 import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import { useReadyTeamRoute } from "./team/host-routes";
 import { isArchiving, useArchiving } from "./archiving-store";
@@ -595,6 +595,7 @@ function ChatRow({
     bucket: agentBucket(a),
     background: backgroundCount(a),
     busy: isAgentBusy(a),
+    turn: isAgentTurnActive(a.status),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -625,7 +626,7 @@ function ChatRow({
   const foldable = !!solo?.length || hasSubagentRows(subagents);
   const bucket = mostUrgent(agent.bucket, folded && (soloRunning(solo) || hasRunningSubagents(subagents)) ? "running" : null);
   const toggleLabel = tSidebar(folded ? "expand" : "collapse");
-  const canArchive = !agent.busy;
+  const wait = archiveWait({ turn: agent.turn, background: agent.background });
   const canDelete = !agent.teamHint && canDeleteSession({
     hasAgent: true,
     running: agent.busy,
@@ -646,7 +647,8 @@ function ChatRow({
         open={menuOpen !== null}
         onClose={() => setMenuOpen(null)}
         onOpenInPanes={showPanes ? () => openInPanes({ kind: "atrium.session", agent: reference, title: agent.label }) : undefined}
-        onArchive={canArchive ? archive.begin : undefined}
+        onArchive={wait ? undefined : archive.begin}
+        archiveBlocked={wait ? tSidebar(wait.key, { n: wait.n }) : undefined}
         onDelete={canDelete ? del.begin : undefined}
         p={p}
       />

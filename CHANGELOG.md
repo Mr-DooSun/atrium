@@ -8,6 +8,15 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- **Archive** no longer disappears from a session's menu while something is still running. It stays, dimmed, and says what it waits for: a running session, background tasks, or other work in the same workspace.
+
+### Fixed
+
+- An agent team can be archived from its lead's row while its sessions only have background work left, such as a script watching CI. **Archive team** was missing there until that work ended, although the team could be closed. The confirmation names each session whose background work will be stopped. While a session is in the middle of a turn, the entry is dimmed and says so.
+- The number of sessions hidden under a folded row is no longer cut off in a narrow sidebar. The branch beside it is shortened instead.
+
 ## [0.53.0] - 2026-12-28
 
 ### Added

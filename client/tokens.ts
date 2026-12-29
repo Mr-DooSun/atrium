@@ -40,3 +40,7 @@ const LEGACY_FLOATING_CLEARANCE = 108;
 export function floatingClearance(spaceBelowSidebar: number): number {
   return spaceBelowSidebar >= FLOATING_CONTROL_HEIGHT ? 0 : LEGACY_FLOATING_CLEARANCE;
 }
+
+/** A row's meta line that also counts the rows below it: what stands beside the count shrinks first,
+ * down to an icon and a few letters, and only then the count. */
+export const BESIDE_BELOW = { minWidth: 40, belowShrink: 0.01 } as const;

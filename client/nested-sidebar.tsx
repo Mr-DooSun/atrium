@@ -22,8 +22,8 @@ import { devLabel } from "./dev-label";
 import { checkoutKey, worktreeKey, type WorktreeInfo, type HiddenProject } from "../shared/project-rpc";
 import { branchesBelow, buildTree, checkoutLanes, workspacesEmptiedBy, type Lane, type TreeNode } from "../shared/tree";
 import { CONNECT, PROJECT, ROW, TITLE_LINE, connectorX, slotX, palette, showsFolderChip, worktreeBadge, worktreeColor, type Palette } from "./look";
-import { DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
-import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, isAgentBusy, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
+import { BESIDE_BELOW, DISABLED_OPACITY, RADIUS, SPACE, TOUCH_TARGET, TYPE, floatingClearance } from "./tokens";
+import { HostAttentionMarks, ProviderMark, SessionMarks, StatusMark, WorktreeBadge, WorktreeBar, agentBucket, archiveWait, isAgentBusy, isAgentTurnActive, isBusyBucket, mostUrgent, workspaceBucket } from "./marks";
 import { CountRing } from "./team/count-ring";
 import type { Bucket } from "./look";
 import { ChatSection, useChatDir, useStartChat, type ChatLauncher } from "./chat";
@@ -2743,6 +2743,7 @@ function WorkspaceRow({
     provider: a.provider,
     title: a.title,
     busy: isAgentBusy(a),
+    turn: isAgentTurnActive(a.status),
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
     background: backgroundCount(a),
     teamHint: hasTeamOwnershipHint(a),
@@ -2801,10 +2802,12 @@ function WorkspaceRow({
     branches: ctx.branchesBelow(node.key),
   });
   const bucket = mostUrgent(node.sharedWorkspace ? root?.bucket ?? null : workspaceBucket(ws.indicator), root?.bucket === "needs_input" ? root.bucket : null, below);
-  // Only finished work: nothing in this row or below it is running.
+  // Only finished work: nothing in this row or below it is running. The menu says what it waits for.
   // Another host's empty worktree is checked on that host when archived (useArchive): only a clean,
   // pushed checkout goes without its own Atrium.
-  const canArchive = !!target && (node.sharedWorkspace || !isBusyBucket(workspaceBucket(ws.indicator))) && !root?.busy && !hasActiveDescendants;
+  const archiveKind = archiveMenuKind(membership, ctx.managedHost);
+  const wait = archiveWait({ turn: !!root?.turn || hasActiveDescendants, background: root?.background,
+    workspace: node.sharedWorkspace ? null : workspaceBucket(ws.indicator), closesTeam: archiveKind === "close" });
   const canDelete = !membership && !root?.teamHint && canDeleteSession({
     // The row represents exactly one session even when other roots share its workspace.
     hasAgent: !!rootAgent && !!node.agentKey,
@@ -2867,8 +2870,9 @@ function WorkspaceRow({
       onManageTeam={manageTeam}
       // A team session may start another team too; the new one gets its own workspace.
       onCreateTeam={createTeamHere}
-      archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
-      onArchive={canArchive ? archive.begin : undefined}
+      archiveTeamKind={archiveKind}
+      onArchive={target && !wait ? archive.begin : undefined}
+      archiveBlocked={target && wait ? t(wait.key, { n: wait.n }) : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
@@ -2955,6 +2959,7 @@ function AgentRow({
     bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
     background: backgroundCount(a),
     busy: isAgentBusy(a),
+    turn: isAgentTurnActive(a.status),
     workspace: a.workspace,
     teamHint: hasTeamOwnershipHint(a),
   }));
@@ -3002,7 +3007,8 @@ function AgentRow({
     subagents: countSubagentsUnder(foldNode, ctx.subagents),
     branches: ctx.branchesBelow(node.key),
   });
-  const canArchive = !agent.busy && !hasActiveDescendants;
+  const archiveKind = archiveMenuKind(membership, ctx.managedHost);
+  const wait = archiveWait({ turn: agent.turn || hasActiveDescendants, background: agent.background, closesTeam: archiveKind === "close" });
   const canDelete = !membership && !agent.teamHint && canDeleteSession({
     hasAgent: true,
     running: agent.busy,
@@ -3060,8 +3066,9 @@ function AgentRow({
       onGroup={fixed || membership ? undefined : () => ctx.pickGroup(node.key, agent.label)}
       onManageTeam={manageTeam}
       onCreateTeam={workspace?.project ? ctx.createTeam(reference.hostId, workspace.project.id, reference.id) : undefined}
-      archiveTeamKind={archiveMenuKind(membership, ctx.managedHost)}
-      onArchive={canArchive ? archive.begin : undefined}
+      archiveTeamKind={archiveKind}
+      onArchive={target && !wait ? archive.begin : undefined}
+      archiveBlocked={target && wait ? t(wait.key, { n: wait.n }) : undefined}
       onDelete={canDelete ? del.begin : undefined}
       p={p}
     />
@@ -3123,11 +3130,12 @@ function BelowLine({ summary, p }: { summary: BelowSummary; p: Palette }) {
     <View
       accessible
       accessibilityLabel={belowLabel(summary, (key, values) => t(key, values))}
-      style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}
     >
       <View style={{ flexShrink: 0 }}>
         <Icon name="CornerDownRight" size={12} color={p.muted} />
       </View>
+      {/* The count is the point of the line, so the branches give way long before it. */}
       <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: 12, color: p.muted }}>
         {parts.map((part, i) => (
           <Text key={part.key}>
@@ -3135,10 +3143,12 @@ function BelowLine({ summary, p }: { summary: BelowSummary; p: Palette }) {
             <Text style={{ color: part.running ? p.running : p.muted, fontVariant: ["tabular-nums"] }}>{t(part.key, { n: part.n })}</Text>
           </Text>
         ))}
-        {branches.map((label, i) => (
-          <Text key={`b${i}`}>{i > 0 || parts.length > 0 ? " · " : ""}{label}</Text>
-        ))}
       </Text>
+      {branches.length ? (
+        <Text numberOfLines={1} style={{ flexShrink: 100, minWidth: 0, maxWidth: 80, fontSize: 12, color: p.muted }}>
+          {`${parts.length ? "· " : ""}${branches.join(" · ")}`}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -3190,14 +3200,17 @@ function RowDetails({ actions, children }: { actions: ReactNode; children: React
 }
 
 /** A row's single meta line under its title. Pass only items that will draw something, in order of
- * importance: the first keeps its width longest. Nothing to show draws nothing. */
+ * importance: the first keeps its width longest, except that the count of rows below gives way last
+ * (it is short, and cut off it says nothing). Nothing to show draws nothing. */
 function MetaLine({ items }: { items: readonly ReactNode[] }) {
   const shown = items.filter(item => item !== null && item !== undefined && item !== false);
   if (!shown.length) return null;
+  const isBelow = (item: ReactNode) => (item as { type?: unknown }).type === BelowLine;
+  const besideBelow = shown.some(isBelow);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm, minWidth: 0, overflow: "hidden" }}>
       {shown.map((item, i) => (
-        <View key={i} style={{ flexDirection: "row", alignItems: "center", minWidth: 0, flexShrink: i + 1, overflow: "hidden" }}>{item}</View>
+        <View key={i} style={{ flexDirection: "row", alignItems: "center", minWidth: besideBelow && !isBelow(item) ? BESIDE_BELOW.minWidth : 0, flexShrink: isBelow(item) ? BESIDE_BELOW.belowShrink : i + 1, overflow: "hidden" }}>{item}</View>
       ))}
     </View>
   );

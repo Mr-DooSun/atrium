@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { projectAddPosition, type PopupAnchor } from "./project-add-position";
+import { DISABLED_OPACITY, TYPE } from "./tokens";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
@@ -572,6 +573,7 @@ export function SessionMenu({
   onManageTeam,
   onCreateTeam,
   onArchive,
+  archiveBlocked,
   archiveTeamKind,
   onDelete,
   p,
@@ -589,6 +591,8 @@ export function SessionMenu({
   onManageTeam?: () => void;
   onCreateTeam?: () => void;
   onArchive?: () => void;
+  /** Why archiving has to wait: the entry stays, dimmed, and says so. */
+  archiveBlocked?: string;
   archiveTeamKind?: "close" | "member";
   onDelete?: () => void;
   p: Palette;
@@ -597,6 +601,7 @@ export function SessionMenu({
   const { t: teamT } = useTranslation(teamText);
   const { width, height } = useWindowDimensions();
   const [measuredHeight, setMeasuredHeight] = useState(240);
+  const archiveLabel = archiveTeamKind ? teamT(archiveTeamKind === "close" ? "archiveTeam" : "archiveSession") : t("archive");
   const item = (icon: string, label: string, onPress: () => void, danger = false) => (
     <Pressable
       accessibilityRole="button"
@@ -639,7 +644,16 @@ export function SessionMenu({
         {onOpenInPanes ? item("PanelRightOpen", t("openInPanes"), onOpenInPanes) : null}
         {onRename ? item("Pencil", t("rename"), onRename) : null}
         {onGroup ? item("MessagesSquare", t("addToGroup"), onGroup) : null}
-        {onArchive ? item("Archive", archiveTeamKind ? teamT(archiveTeamKind === "close" ? "archiveTeam" : "archiveSession") : t("archive"), onArchive) : null}
+        {onArchive ? item("Archive", archiveLabel, onArchive) : archiveBlocked ? (
+          <View accessible accessibilityRole="button" accessibilityState={{ disabled: true }} accessibilityLabel={`${archiveLabel}. ${archiveBlocked}`}
+            style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 8 }}>
+            <View style={{ opacity: DISABLED_OPACITY }}><Icon name="Archive" size={16} color={p.foreground} /></View>
+            <View style={{ flexShrink: 1, gap: 2 }}>
+              <Text style={{ color: p.foreground, fontSize: 13, opacity: DISABLED_OPACITY }}>{archiveLabel}</Text>
+              <Text style={{ ...TYPE.meta, color: p.muted }}>{archiveBlocked}</Text>
+            </View>
+          </View>
+        ) : null}
         {onDelete ? <View style={{ borderTopWidth: 1, borderTopColor: p.guide, paddingTop: 4 }}>{item("Trash2", t("deleteSession"), onDelete, true)}</View> : null}
         </View>
       </View>

@@ -124,6 +124,18 @@ test("team close archives through lifecycle only, including a detached member; d
   assert.equal(h.state.tree().confirming, false);
 });
 
+test("the team dialog names the sessions whose background work ends, and only those", async () => {
+  const row = (id: string, title: string | null, count: number) => ({ ref: { hostId, id, key: `${hostId}:${id}` }, id, hostId, workspaceId: workspace.id, title, status: "idle", labels: {}, backgroundWork: { count } });
+  const agents = [row(agent.id, "Lead", 0), row("ci", "CI", 2), row("elsewhere", "Not in the team", 1)];
+  const h = harness({ plan: { ...close, agentIds: [agent.id, "ci"] }, agents });
+  await h.begin();
+  assert.deepEqual(plain(h.state.tree().backgroundLeft), ["CI · archiveWaitBackground"]);
+  assert.equal(h.state.tree().confirmHidden, false, "it does not hold the archive back");
+  const single = harness({ agents });
+  await single.begin();
+  assert.deepEqual(plain(single.state.tree().backgroundLeft), [], "an ordinary archive is refused by the host instead");
+});
+
 test("archiving one member requires its actual terminal state, without closing the team or archiving its worktree", async () => {
   const h = harness({ target: { kind: "agent", ref: { ...agent, id: "detached-member" }, emptied: target.emptied }, plan: member,
     execute: () => ({ status: "completed", team: { status: "active", members: [{ id: "member-session", status: "archived" }], previousLeaders: [], planner: null } }) });

@@ -10,6 +10,7 @@ import { hasTeamOwnershipHint } from "../shared/team/archive-rpc";
 import type { Bucket } from "./look";
 import { agentBucket, isAgentTurnActive, URGENT, workspaceBucket } from "./marks";
 import { OwnHostContext } from "./own-host";
+import { backgroundCount } from "./subagent-rows-logic";
 
 export interface AgentFact {
   ref: AgentRef;
@@ -21,6 +22,8 @@ export interface AgentFact {
   background: boolean;
   /** Its labels say a team owns it. */
   team: boolean;
+  /** Background tasks it has left (`background` is about the session itself). */
+  tasks: number;
 }
 export interface WorkspaceFact {
   ref: WorkspaceRef;
@@ -39,9 +42,9 @@ export interface SessionFacts {
 
 // The hooks hand out refs only; the facts travel in the group keys, so a list changes (and the facts
 // are read again) exactly when one of them does, not on every sign of life of a session.
-type AgentKey = [string, string | null, Bucket, boolean, boolean, boolean];
+type AgentKey = [string, string | null, Bucket, boolean, boolean, boolean, number];
 export const agentFactKey = (a: PluginAgentSnapshot): string =>
-  JSON.stringify([a.workspaceId, a.title, agentBucket(a), isAgentTurnActive(a.status), !!a.background, hasTeamOwnershipHint(a)] satisfies AgentKey);
+  JSON.stringify([a.workspaceId, a.title, agentBucket(a), isAgentTurnActive(a.status), !!a.background, hasTeamOwnershipHint(a), backgroundCount(a)] satisfies AgentKey);
 type WorkspaceKey = [string | null, Bucket, boolean, boolean, boolean];
 export const workspaceFactKey = (w: PluginWorkspaceSnapshot): string =>
   JSON.stringify([w.project?.key ?? null, workspaceBucket(w.indicator), !!w.background || !!w.archivingAt, w.kind === "worktree", hasTeamOwnershipHint(w)] satisfies WorkspaceKey);
@@ -50,8 +53,8 @@ type Groups<Ref> = readonly { key: string; items: readonly Ref[] }[];
 export function sessionFacts(agentGroups: Groups<AgentRef>, workspaceGroups: Groups<WorkspaceRef>): SessionFacts {
   const agents = new Map<string, AgentFact>();
   for (const { key, items } of agentGroups) {
-    const [workspaceId, title, bucket, active, background, team] = JSON.parse(key) as AgentKey;
-    for (const ref of items) agents.set(ref.key, { ref, workspaceId, title, bucket, active, background, team });
+    const [workspaceId, title, bucket, active, background, team, tasks] = JSON.parse(key) as AgentKey;
+    for (const ref of items) agents.set(ref.key, { ref, workspaceId, title, bucket, active, background, team, tasks });
   }
   const workspaces = new Map<string, WorkspaceFact>();
   for (const { key, items } of workspaceGroups) {
