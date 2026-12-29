@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-29
+
 ### Added
 
 - Atrium removes Cargo `target` folders over 10 GB that nothing has used for two hours, from the worktrees it made for teams and from the temporary folders of teams at work. It stays with a file at its top or beside the programs of a profile that Cargo did not make, and with any file in its `tmp` or `package`; folders deeper down, such as `deps`, are not searched for files of your own. It also stays while a process, a build in its workspace or a session at work in that worktree uses it, or one of those programs is run, when Git tracks a part of it or a link leads to it, and when deleting it would free almost nothing. Your own checkout is never cleaned. `ATRIUM_CARGO_TARGET_LIMIT_GB` changes the limit or, with `off`, switches this off. The Agent Teams list shows what was removed and why a large target stays.
@@ -899,7 +901,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.0
 [0.53.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.53.0
 [0.52.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.52.0
 [0.51.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.51.0
