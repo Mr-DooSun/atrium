@@ -43,9 +43,9 @@ const ExternalRecordSchema = z.looseObject({
   /** stopped: every session was seen at rest after it. */
   cancel: z.looseObject({ at: time, stopped: z.boolean() }).nullable(),
   close: z.looseObject({ at: time, reportId: z.string().nullable() }).nullable(),
-  /** Messages by the caller's ID. attempt changes the ID Paseo sees after a refused one. */
   /** Reports so far. Two reports may read the same, and only the later one is about all of the work. */
   reports: z.number().int().nonnegative().default(0),
+  /** Messages by the caller's ID. attempt changes the ID Paseo sees after a refused one. */
   messages: z.array(z.looseObject({ id: TeamIdSchema, digest, state: z.enum(["sending", "accepted"]), attempt: z.number().int().nonnegative() })),
 });
 export type ExternalRecord = z.infer<typeof ExternalRecordSchema>;

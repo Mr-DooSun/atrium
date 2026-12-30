@@ -109,9 +109,6 @@ function namedTeamBranch(hostId: string, teamId: string, title: string, length: 
   return "atrium-team/" + teamBranchSlug(title) + "-" + plannedTeamWorkspaceId(hostId, teamId).slice(4, 4 + length);
 }
 
-/** Names may change after the planner starts. Validate the reservation suffix, not the current
- * title, and retain the exact recorded branch when checking its workspace/Git runtime. A name
- * alone is never proof of ownership. */
 /** What Paseo last said about a team workspace whose making was cut off, say by a daemon that was
  * killed. It keeps the first request under its key and the workspace ID with it, so no later request
  * can make that workspace. unknown: Paseo does not know how the first one ended and never will.
@@ -131,6 +128,9 @@ export async function noteWorkspaceInterruption<T>(hostId: string, teamId: strin
   }
 }
 
+/** Names may change after the planner starts. Validate the reservation suffix, not the current
+ * title, and retain the exact recorded branch when checking its workspace/Git runtime. A name
+ * alone is never proof of ownership. */
 export function matchesPlannedTeamBranch(hostId: string, teamId: string, branch: string): boolean {
   if (branch === plannedTeamBranch(hostId, teamId)) return true;
   const match = /^atrium-team\/([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9a-f]+)$/.exec(branch);
