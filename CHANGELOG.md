@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Other programs on the same computer can run agent teams: create one, read its status, message its lead, cancel it and close it. Teams of a program you allowed start and close without your approval; teams made by people are approved as before. It is off until you turn it on and add a program under Settings → Plugins → Atrium → External programs. Adding one shows a token once, and Paseo notifies you whenever a token is issued. **These agents run without anyone watching, by default in the mode that asks for no permission, in any project and with any AI profile**, so add only programs you trust. The token tells programs apart; it does not stop a process that can already reach the Paseo daemon. A program can have five open teams, sees only its own, can close a team only after its lead reported completion or after cancelling it, and never while a session works. Conversations and unmerged worktrees stay. How to call it: [docs/external-team-api.md](docs/external-team-api.md) (Korean).
+
 ## [0.55.0] - 2026-12-30
 
 ### Added
