@@ -16,7 +16,7 @@ export const TeamOperationErrorCodeSchema = z.enum([
   "delegation-denied", "worktree-denied", "invalid-hierarchy", "depth-limit", "concurrent-limit",
   "total-limit", "member-unavailable", "role-has-member", "request-conflict", "not-current-leader", "role-in-use",
   "invalid-assignee", "task-not-found", "task-edit-denied", "drop-reason-required", "tasks-remaining",
-  "task-limit", "reserved-message-id", "message-id-used",
+  "task-limit", "reserved-message-id", "message-id-used", "message-unconfirmed",
   "questions-closed", "questions-pending", "already-answered", "invalid-answer",
 ]);
 export type TeamOperationErrorCode = z.infer<typeof TeamOperationErrorCodeSchema>;
@@ -56,6 +56,14 @@ export const teamSessionCommand = defineRpc({
 export const sendTeamMessage = defineRpc({
   name: "team.message.send",
   input: z.strictObject({ ...scope, sessionId: TeamIdSchema, message: z.string().trim().min(1), messageId: TeamIdSchema, expectedRevision: revision.optional() }),
+  output: TeamOperationResultSchema,
+});
+/** The user looked at the conversation and gives up waiting for this message. Nothing is sent again.
+ * messageId and digest name the exact reservation, so no team revision is needed: another one that
+ * took its place meanwhile is refused. */
+export const releaseTeamMessage = defineRpc({
+  name: "team.message.release",
+  input: z.strictObject({ ...scope, sessionId: TeamIdSchema, messageId: TeamIdSchema, digest: z.string().regex(/^[0-9a-f]{64}$/) }),
   output: TeamOperationResultSchema,
 });
 export const refreshTeam = defineRpc({

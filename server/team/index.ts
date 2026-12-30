@@ -8,7 +8,7 @@ import { cloneTeam, createTeam, getTeam, listTeams, previewTeamOrigin, saveTeamD
 import { MAX_TEAM_ORIGIN_CONTEXT, type TeamCollection, type TeamRecord } from "../../shared/team/model";
 import { ownHostId } from "../core/host-id";
 import { createTeamStore, teamStorePath, TeamStoreError } from "./store";
-import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, auditArchive, repairArchive, refreshTeam, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
+import { approveTeam, inspectTeamClosure, inspectTeamWorktrees, cleanTeamWorktree, deleteTeamRecord, sweepWorkspaces, auditArchive, repairArchive, refreshTeam, releaseTeamMessage, sendTeamMessage, startTeamPlanner, teamCommand, teamSessionCommand, updateTeamComposition, type TeamOperationResult } from "../../shared/team/operations-rpc";
 import { createTeamOperations, operationFailure, serializeTeamOperation, TeamOperationError, sessionEntries } from "./operations";
 import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessions";
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
@@ -18,7 +18,7 @@ import { registerTeamAgentTools } from "./tools";
 import { withClientRecords } from "./client-records";
 import { planningSender, teamChangeSender } from "./feeds";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
-import { completedTurnContainsMessage } from "./turn-message";
+import { completedTurnContainsMessage, findTeamMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
 import { hostContext, remoteCleanupOverrides, resolveTeamHost, type TeamHost } from "./team-host";
 import { createRemoteTeamWatcher } from "./remote-watch";
@@ -204,6 +204,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
     validateScope: (projectId, workspaceId) => validateTeamScope(context, projectId, workspaceId),
     inlineGoalImages: host.remote,
     confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(context.paseo, hostId, target, turnId, messageId),
+    findMessage: (target, message) => findTeamMessage(context.paseo, plannedAgentId(hostId, target.teamId, target.sessionId), message),
   }) };
 }
 
@@ -397,6 +398,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
     perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command, expectedRevision)));
   server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId, expectedRevision }, context) =>
     perform(hostId, context, operations => operations.send(id, sessionId, message, messageId, expectedRevision)));
+  server.handle(releaseTeamMessage, ({ hostId, id, sessionId, messageId, digest }, context) =>
+    perform(hostId, context, operations => operations.releaseMessage(id, sessionId, { id: messageId, digest })));
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
   async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {

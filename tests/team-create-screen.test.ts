@@ -714,6 +714,18 @@ test("proposal progress follows persisted planner status and exposes retry when 
   assert.match(h.calls[0].input.message, /team_propose/);
 });
 
+test("a planner message whose delivery is unconfirmed shows the notice and holds the start", () => {
+  const pendingMessage = { id: "lost", digest: "a".repeat(64), acknowledged: false };
+  const empty = planned({ ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } });
+  const h = setup({ ...empty, planner: { ...empty.planner!, pendingMessage } });
+  assert.ok(h.el("UnconfirmedMessages", () => true));
+  assert.ok(h.el("Note", props => props.children === "proposalUnconfirmedHint"));
+  const proposed = planned();
+  assert.equal(setup(proposed).action("startTeam").disabled, false);
+  const held = setup({ ...proposed, planner: { ...proposed.planner!, pendingMessage } });
+  assert.equal(held.action("startTeam").disabled, true);
+});
+
 test("live proposal fills the editor and enables review without a manual refresh", () => {
   const empty = { ...draft(), composition: { ...composition, roles: [], leaderInstructions: "" } };
   const pending = planned(empty);

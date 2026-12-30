@@ -209,6 +209,24 @@ test("an uncertain send keeps its reservation and the resend is the same message
   assert.equal(f.sent[0].messageId, held.id);
 });
 
+test("releasing an answer whose delivery is unknown leaves it undelivered, and it can be resent", async t => {
+  const f = await asked(t);
+  f.failSend(new TeamSdkError("sdk-failed"));
+  assert.deepEqual(await f.operations.answerPlanner(teamId, f.round.id, { kind: "answer", answers }), failed("sdk-failed"));
+  let team = saved(await f.operations.refreshTeam(teamId));
+  const held = team.planner!.pendingMessage!;
+  assert.deepEqual([team.planner!.status, held.acknowledged], ["idle", false]);
+  team = saved(await f.operations.releaseMessage(teamId, f.plannerId, held));
+  assert.equal(team.planner!.pendingMessage, null);
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.ok(undeliveredRound(team.planning), "nobody said that the answer arrived");
+  assert.equal(f.sent.length, 0, "nothing is sent by itself");
+  f.failSend(null);
+  team = saved(await f.operations.answerPlanner(teamId, f.round.id, { kind: "resend" }));
+  assert.equal(undeliveredRound(team.planning), undefined);
+  assert.deepEqual(f.sent.map(({ messageId }) => messageId), [held.id]);
+});
+
 test("an uncertain answer that did arrive is settled by the planner's own proposal", async t => {
   const f = await asked(t);
   f.failSend(new TeamSdkError("sdk-failed"));
@@ -357,6 +375,11 @@ test("no team RPC or subscription lets `planning` or a `launchPrompt` out with a
     "team.command": () => ({ ...stale, command: "cancel" }),
     "team.session.command": () => ({ ...stale, sessionId: "planner", command: "stop" }),
     "team.message.send": () => ({ ...stale, sessionId: "planner", message: "x", messageId: "x" }),
+    "team.message.release": async () => {
+      const digest = "a".repeat(64);
+      await store.mutate("draft", null, team => ({ ...team, planner: { ...team.planner!, status: "idle", pendingMessage: { id: "held", digest, acknowledged: false } } }));
+      return { ...at, sessionId: "planner", messageId: "held", digest };
+    },
     "team.refresh": () => at,
     "team.worktree.clean": () => ({ ...stale, worktreeId: "none" }),
     "team.record.delete": () => stale,

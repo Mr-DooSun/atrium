@@ -485,10 +485,23 @@ export function teamsInWorkspace(teams: readonly TeamRecord[], hostId: string, w
   return teams.filter((team) => team.hostId === hostId && team.workspaceId === workspaceId);
 }
 
-/** A queued request does not use capacity until its creation is reserved. */
+/** At rest, yet a message to it is still reserved: it may start working at any moment. */
+function awaitsMessage(session: Pick<TeamSession | TeamMember, "status" | "pendingMessage">): boolean {
+  return !!session.pendingMessage && (session.status === "idle" || session.status === "failed");
+}
+
+/** A message to a session at rest whose sending never got a clear answer. It may never be settled, so
+ * the user can look at the conversation and release it. An acknowledged one was taken by Paseo: its
+ * turn only has not been seen yet. */
+export function unconfirmedMessage(session: Pick<TeamSession | TeamMember, "status" | "pendingMessage">): TeamSession["pendingMessage"] {
+  return awaitsMessage(session) && !session.pendingMessage!.acknowledged ? session.pendingMessage : null;
+}
+
+/** A queued request does not use capacity until its creation is reserved. A member at rest keeps its
+ * slot while a message to it is reserved. */
 export function countsTowardConcurrentLimit(member: TeamMember): boolean {
   return member.status === "creating" || member.status === "creation-failed" || member.status === "running"
-    || member.status === "blocked" || member.status === "missing";
+    || member.status === "blocked" || member.status === "missing" || awaitsMessage(member);
 }
 
 /** Creation failures keep the reservation until reconciled, to prevent duplicate launches on retry. */
@@ -547,7 +560,8 @@ export function evaluateMemberCreation(
 
 /** A member that still holds its single-staffed role: queued, being created (including a failed
  * creation that is retried under the same reservation), running, blocked or idle. A failed, missing
- * or ended member frees the role so a replacement can be requested. */
+ * or ended member frees the role so a replacement can be requested, unless a message that may still
+ * arrive could set the failed one to work again. */
 const ROLE_HOLDING_STATUSES: ReadonlySet<TeamMember["status"]> = new Set(["queued", "creating", "creation-failed", "running", "blocked", "idle"]);
 
 type RoleHoldingTeam = Pick<TeamRecord, "members"> & { leader: Pick<TeamSession, "agentId"> | null };
@@ -576,7 +590,7 @@ export function isRoleHelper(team: Pick<TeamRecord, "members">, member: Pick<Tea
 
 /** Members of a role that still hold it, oldest first. */
 export function roleHolders(team: RoleHoldingTeam, roleId: string): TeamMember[] {
-  return team.members.filter(member => member.roleId === roleId && ROLE_HOLDING_STATUSES.has(member.status)
+  return team.members.filter(member => member.roleId === roleId && (ROLE_HOLDING_STATUSES.has(member.status) || awaitsMessage(member))
     && !orphanedReservation(team, member) && !isRoleHelper(team, member));
 }
 

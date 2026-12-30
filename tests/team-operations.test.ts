@@ -538,7 +538,7 @@ test("idle stop cannot release an unstarted send; an authoritative running stop 
   f.delaySendObservation(true);
   team = saved(await f.operations.send(teamId, "one", "Continue", "message-one"));
   assert.equal(team.members[0].pendingMessage?.acknowledged, true);
-  assert.deepEqual(await f.operations.send(teamId, "one", "Different", "message-two"), { status: "error", code: "request-conflict" });
+  assert.deepEqual(await f.operations.send(teamId, "one", "Different", "message-two"), { status: "error", code: "message-unconfirmed" });
   assert.deepEqual(await f.operations.sessionCommand(teamId, "one", "stop"), { status: "error", code: "cli-failed" });
   team = await f.read();
   assert.ok(team.members[0].pendingMessage);

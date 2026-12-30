@@ -18,9 +18,10 @@ import { findManagementTeam, sessionControlAvailability, teamControlAvailability
 import { openTeamScreen } from "./open-bus";
 import { TEAM_SESSION_STATUS, TEAM_WORKTREE_STATUS, teamStatusLabel, isTeamGenerating } from "./status";
 import { teamText } from "./strings";
-import { completionActivity } from "../../shared/team/view";
+import { completionActivity, teamDisplayState } from "../../shared/team/view";
 import { StatusRing } from "../marks";
 import { TeamBackgroundWork } from "./background-work";
+import { UnconfirmedMessages } from "./unconfirmed-message";
 import { useTeamRecords } from "./use-team-records";
 import { DETAILS_PANEL_GAP, DETAILS_PANEL_MIN_SCREEN, DETAILS_PANEL_WIDTH, roleSessionEntries, sessionTone, teamGraph } from "./dashboard-logic";
 import { SessionAi, SessionStatus, TeamMap, type MapSelection } from "./dashboard";
@@ -375,7 +376,7 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
   };
   const mainAction = !!(controls.close && (completion || team.status === "closing")) || !!controls.resume || startFailed;
   const longGoal = team.composition.goal.length > 100 || team.composition.goal.includes("\n");
-  const titleColor = startFailed ? p.danger : finishing === "running" ? p.running : finishing === "blocked" ? p.warning : team.status === "active" || completion ? p.success :
+  const titleColor = startFailed ? p.danger : finishing === "running" ? p.running : finishing === "blocked" || teamDisplayState(team) === "unconfirmed" ? p.warning : team.status === "active" || completion ? p.success :
     team.status === "paused" ? p.warning : team.status === "starting" || team.status === "closing" || isTeamGenerating(team) ? p.running : p.muted;
   const inspecting = confirm === null && (selectedSession !== undefined || selectedRole !== undefined);
   const sessionTitle = (entry: TeamSessionEntry) => entry.kind === "member"
@@ -494,7 +495,8 @@ export function TeamManagementView({ team, p, navigation, disabled = false, onRe
       {team.status === "closing" && <View style={{ backgroundColor: p.hover, borderColor: p.guide, borderWidth: 1, borderRadius: RADIUS.lg, padding: SPACE.md, gap: 8 }}>
         <TeamClosureProgress key={team.hostId + ":" + team.id} team={team} p={p} disabled={locked} onRecord={onRecord} />
       </View>}
-      {finishing && <Note p={p}>{t("completionStillWorking")}</Note>}
+      <UnconfirmedMessages team={team} p={p} navigation={navigation} disabled={locked} run={run} />
+      {finishing && <Note p={p}>{t(finishing === "unconfirmed" ? "completionUnconfirmed" : "completionStillWorking")}</Note>}
       {team.completionReport !== null && <View style={{ marginTop: SPACE.sm, borderLeftWidth: 3, borderColor: p.success, backgroundColor: p.hover, borderRadius: RADIUS.lg, padding: SPACE.md }}>
         <Detail label={t("completionReport")} value={team.completionReport} p={p} />
       </View>}

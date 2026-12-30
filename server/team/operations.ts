@@ -17,6 +17,7 @@ import { isModeUnselected } from "../../shared/team/ai-compat";
 import { answersFit, describeRound, hasProposal, openRound, questionRoundsLeft, roundMessageId, undeliveredRound, MAX_ROUND_QUESTIONS,
   type TeamQuestionInput, type TeamQuestionRound } from "../../shared/team/planning";
 import type { PlannerReply } from "../../shared/team/planning-rpc";
+import type { MessageFate } from "./turn-message";
 import {
   createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
   type TeamSessionObservation, type TeamSessionTarget, type TeamWorktreeTarget,
@@ -130,6 +131,11 @@ function worktreeTarget(team: TeamRecord, worktree: TeamWorktree): TeamWorktreeT
 function observed(session: Session, observation: TeamSessionObservation): Session {
   return { ...session, ...observation };
 }
+
+const atRest = ({ status }: TeamSessionObservation) => status === "idle" || status === "failed";
+
+const isUnacknowledged = ({ pendingMessage: held }: Session, message: { id: string; digest: string }) =>
+  !!held && !held.acknowledged && held.id === message.id && held.digest === message.digest;
 
 function setSession(team: TeamRecord, replacement: Session): TeamRecord {
   if (!("roleId" in replacement)) {
@@ -289,6 +295,8 @@ export function createTeamOperations(deps: {
   validateScope(projectId: string, workspaceId: string | null): Promise<void>;
   readProviderCatalog(team: TeamRecord): Promise<CatalogProvider[]>;
   confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
+  /** What the session's own history says about a message whose sending got no clear answer. */
+  findMessage?: (target: TeamSessionTarget, message: { id: string; digest: string }) => Promise<MessageFate | null>;
   finalizeClosure?: (teamId: string) => Promise<TeamRecord>;
   /** A draft was cancelled. Must return at once: the reply does not wait for cleanup. */
   afterCancel?: (teamId: string) => void;
@@ -360,12 +368,42 @@ export function createTeamOperations(deps: {
     // (including one triggered by an earlier turn.after) must keep its capacity reservation.
     // A completed hook can settle a fast turn only when its authoritative timeline has this
     // exact message ID. Otherwise require observed active execution after acknowledgement.
-    if (session.pendingMessage && actual.status !== "archived" &&
-        (!session.pendingMessage.acknowledged || !["running", "blocked"].includes(actual.status))) {
+    if (session.pendingMessage && !session.pendingMessage.acknowledged && actual.status !== "archived")
+      return reconcileUnconfirmed(team, kind, session, session.pendingMessage, actual, forArchive);
+    if (session.pendingMessage && !["archived", "running", "blocked"].includes(actual.status)) {
       if (!await completedMessage(target(team, kind, session), completedTurnIds, session.pendingMessage.id)) return team;
     }
     if (!session.pendingMessage && actual.status === session.status && actual.agentId === session.agentId && actual.workspaceId === session.workspaceId) return team;
     return save(team, current => settleRound(setSession(current, { ...observed(session, actual), pendingMessage: null }), session.pendingMessage?.id));
+  }
+
+  /** A send that got no clear answer, or was refused by a version that kept its reservation. A
+   * session at work says nothing about it. One at rest is settled only by what its history shows about
+   * this very message; anything else keeps the reservation, next to the session's real status. */
+  async function reconcileUnconfirmed(team: TeamRecord, kind: SessionKind, session: Session, pending: NonNullable<Session["pendingMessage"]>,
+    actual: TeamSessionObservation, forArchive: boolean): Promise<TeamRecord> {
+    const keep = (seen: TeamSessionObservation) => seen.status === session.status && seen.agentId === session.agentId && seen.workspaceId === session.workspaceId
+      ? team : save(team, current => setSession(current, observed(session, seen)));
+    if (!atRest(actual) || !deps.findMessage) return keep(actual);
+    const fate = await deps.findMessage(target(team, kind, session), pending).catch(() => null);
+    if (!fate) return keep(actual);
+    // Reading takes time. The status saved with the release is the one after it.
+    const latest = await adapter.reconcileSession(target(team, kind, session), forArchive);
+    if (!latest) return keep(actual);
+    team = await freeMessage(team, session.id, pending, latest, fate === "delivered");
+    if (fate === "refused")
+      console.warn(`[atrium] team: message was not delivered: team ${team.id}, session ${session.id}, message ${pending.id}`);
+    return team;
+  }
+
+  /** Drops exactly this unacknowledged reservation. delivered: the message is known to have arrived. */
+  function freeMessage(team: TeamRecord, sessionId: string, message: { id: string; digest: string }, seen: TeamSessionObservation, delivered: boolean): Promise<TeamRecord> {
+    return save(team, current => {
+      const held = sessionEntries(current).find(candidate => candidate.session.id === sessionId)?.session;
+      if (!held || !isUnacknowledged(held, message)) return refuse("request-conflict");
+      const next = setSession(current, { ...observed(held, seen), pendingMessage: null });
+      return delivered ? settleRound(next, message.id) : next;
+    });
   }
 
   /** Whether one of the finished turns took this message. A turn that cannot be read fails the check
@@ -444,7 +482,8 @@ export function createTeamOperations(deps: {
     }
     // The SDK stop adapter treats an idle snapshot as a no-op. A pending send may not have
     // started yet, so such a no-op does not establish that the reserved request is cancelled.
-    if (session.pendingMessage && (actual.status === "idle" || actual.status === "failed")) return team;
+    // Its history can: then nothing is left to stop.
+    if (session.pendingMessage && atRest(actual)) return session.pendingMessage.acknowledged ? team : reconcileOne(team, kind, session);
     const result = actual.status === "archived" || actual.status === "idle" ? actual : await adapter.stop(target(team, kind, session));
     const stopped = result.status === "idle" || result.status === "archived" || result.status === "failed";
     return save(team, current => setSession(current, { ...observed(session, result), ...(stopped ? { pendingMessage: null } : {}) }));
@@ -986,8 +1025,8 @@ export function createTeamOperations(deps: {
     } else if (!["idle", "running", "blocked", "failed"].includes(session.status)) return refuse("session-unavailable");
     if (entry.kind === "planner") message += goalImageContext(team);
     const digest = createHash("sha256").update(message).digest("hex");
-    if (session.pendingMessage && (session.pendingMessage.id !== messageId || session.pendingMessage.digest !== digest))
-      return refuse("request-conflict");
+    if (session.pendingMessage && session.pendingMessage.id !== messageId) return refuse("message-unconfirmed");
+    if (session.pendingMessage && session.pendingMessage.digest !== digest) return refuse("message-id-used");
     // Reserve a running slot before calling the SDK; a later observation reconciles an uncertain send.
     team = await save(team, current => setSession(current, { ...(stamp ? stamp(session) : session), status: "running", pendingMessage: { id: messageId, digest, acknowledged: false } }));
     try { await adapter.send(target(team, entry.kind, session), message, { messageId, ...(sourceAgentId ? { sourceAgentId } : {}) }); }
@@ -1009,8 +1048,7 @@ export function createTeamOperations(deps: {
   async function releaseRefused(team: TeamRecord, kind: SessionKind, before: Session, message: { id: string; digest: string }): Promise<void> {
     const current = await store.get(team.id);
     const reserved = current && sessionEntries(current).find(candidate => candidate.session.id === before.id)?.session;
-    const pending = reserved?.pendingMessage;
-    if (!current || !reserved || !pending || pending.id !== message.id || pending.digest !== message.digest || pending.acknowledged) return;
+    if (!current || !reserved || !isUnacknowledged(reserved, message)) return;
     const freed = { ...reserved, status: reserved.status === "running" ? before.status : reserved.status, pendingMessage: null } as Session;
     const released = await save(current, latest => setSession(latest, freed));
     // A planner's round may still wait for its answer, which reconciling without a message would settle.
@@ -1024,6 +1062,29 @@ export function createTeamOperations(deps: {
       if (team.status === "completion-pending" && team.leader?.id === sessionId)
         team = await save(team, current => ({ ...current, status: "active", completionReport: null }));
       return deliver(team, sessionId, message, messageId);
+    });
+  }
+
+  /** The user gives up waiting for a message Atrium cannot settle by itself. Only for a session that is
+   * at rest right now, and only for the reservation the user was shown. Nothing is sent again, and a
+   * planner's answer stays marked as not delivered. */
+  function releaseMessage(id: string, sessionId: string, message: { id: string; digest: string }): OperationResult {
+    return operation(id, null, async team => {
+      if (["closing", "closed", "cancelled"].includes(team.status)) return refuse("invalid-state");
+      const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
+      if (!entry || !isUnacknowledged(entry.session, message)) return refuse("request-conflict");
+      const actual = await adapter.reconcileSession(target(team, entry.kind, entry.session));
+      if (!actual) return refuse("agent-unavailable");
+      if (!atRest(actual)) {
+        // At work after all: show that, and leave the reservation.
+        if (actual.status !== entry.session.status) await save(team, current => setSession(current, observed(entry.session, actual)));
+        return refuse("session-unavailable");
+      }
+      team = await freeMessage(team, sessionId, message, actual, false);
+      if (team.status !== "active") return team;
+      // The slot it held may be what a queued member waits for. The release itself is done.
+      try { return await refresh(team); }
+      catch { return (await store.get(id)) ?? team; }
     });
   }
 
@@ -1289,5 +1350,5 @@ export function createTeamOperations(deps: {
     });
   }
 
-  return { startPlanner, approve, updateComposition, command, sessionCommand, send, rebriefCompactions, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, addTask, updateTask, readTasks, completion, askUser, answerPlanner };
+  return { startPlanner, approve, updateComposition, command, sessionCommand, send, releaseMessage, rebriefCompactions, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, addTask, updateTask, readTasks, completion, askUser, answerPlanner };
 }

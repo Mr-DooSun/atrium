@@ -17,8 +17,9 @@ export function isTeamGenerating(team: TeamRecord): boolean {
 /** The planner's stored questions wait for the user; no session is blocked meanwhile. */
 export const plannerAsks = (team: TeamRecord): boolean => proposalState(team) === "proposalQuestions";
 
-export function teamStatusLabel(team: TeamRecord): (typeof TEAM_STATUS)[TeamStatus] | "statusGenerating" | "statusWorking" | "statusAwaitingReply" | "statusStartFailed" {
+export function teamStatusLabel(team: TeamRecord): (typeof TEAM_STATUS)[TeamStatus] | "statusGenerating" | "statusWorking" | "statusAwaitingReply" | "statusStartFailed" | "statusUnconfirmed" {
   const activity = completionActivity(team);
+  if (teamDisplayState(team) === "unconfirmed" || proposalState(team) === "proposalUnconfirmed") return "statusUnconfirmed";
   if (activity) return activity === "running" ? "statusWorking" : "statusAwaitingReply";
   if (teamStartFailed(team)) return "statusStartFailed";
   if (plannerAsks(team)) return "statusAwaitingReply";
@@ -38,7 +39,7 @@ export const TEAM_WORKTREE_STATUS = {
 /** Aggregate observed activity, distinct from the persisted lifecycle status. */
 export const TEAM_DISPLAY_STATUS = {
   draft: "statusDraft", running: "sessionRunning", waiting: "waitingRole", idle: "sessionIdle",
-  blocked: "sessionBlocked", error: "sessionFailed", paused: "statusPaused",
+  blocked: "sessionBlocked", unconfirmed: "statusUnconfirmed", error: "sessionFailed", paused: "statusPaused",
   "completion-pending": "statusCompletionPending", closing: "statusClosing",
   closed: "statusClosed", cancelled: "statusCancelled",
 } as const satisfies Record<import("../../shared/team/view").TeamDisplayState, string>;
@@ -50,6 +51,7 @@ export const TEAM_DISPLAY_STATUS = {
 export const TEAM_ACTIVITY = {
   reply: { label: "statusAwaitingReply", tone: "warning" },
   approval: { label: "statusAwaitingApproval", tone: "warning" },
+  unconfirmed: { label: "statusUnconfirmed", tone: "warning" },
   error: { label: "sessionFailed", tone: "danger" },
   generating: { label: "statusGenerating", tone: "running" },
   working: { label: "statusWorking", tone: "running" },
@@ -65,6 +67,7 @@ const CREATION_STATUS = {
   launching: { label: "statusStarting", activity: "generating" },
   reply: { label: "statusAwaitingReply", activity: "reply" },
   approval: { label: "statusAwaitingApproval", activity: "approval" },
+  unconfirmed: { label: "statusUnconfirmed", activity: "unconfirmed" },
   failed: { label: "sessionCreationFailed", activity: "error" },
   checking: { label: "proposalChecking", activity: null },
   missingProposal: { label: "proposalMissing", activity: null },
@@ -85,6 +88,7 @@ export function teamCreationStatus(team: TeamRecord): TeamCreationStatus | null 
     case "proposalAnalyzing": return CREATION_STATUS.planning;
     case "proposalBlocked":
     case "proposalQuestions": return CREATION_STATUS.reply;
+    case "proposalUnconfirmed": return CREATION_STATUS.unconfirmed;
     case "proposalChecking": return CREATION_STATUS.checking;
     case "proposalReady": return CREATION_STATUS.approval;
     case "proposalFailed": return CREATION_STATUS.failed;
@@ -98,6 +102,7 @@ export function teamActivity(team: TeamRecord): TeamActivity | null {
   if (creation) return creation.activity;
   switch (teamDisplayState(team)) {
     case "blocked": return "reply";
+    case "unconfirmed": return "unconfirmed";
     case "error": return "error";
     case "completion-pending": return "done";
     case "running": return "working";

@@ -11,6 +11,8 @@ import { OwnHostContext } from "./own-host";
 import { agentsOnHost, teamOwned, useFactsStore, useSessionFacts } from "./session-facts";
 import { archiveDescendants, checkRemoteArchive, checkRemoteEmptied, checkRemoteEmptyWorktree, remotePlanIds, type RemoteArchivePlan } from "./team/remote-archive";
 import { getReadyTeamRoute } from "./team/host-routes";
+import type { TeamRecord } from "../shared/team/model";
+import { onlyUnconfirmed } from "../shared/team/view";
 import { previewTeamArchive, executeTeamArchive, type TeamArchivePlan as ArchivePlan } from "../shared/team/archive-rpc";
 const archiveBlockText = {
   "foreign-descendants": "archiveBlockedDescendants", "shared-workspace": "archiveBlockedShared",
@@ -416,6 +418,7 @@ export function ArchiveModal({
   labels,
   error,
   confirmHidden,
+  team,
   ...content
 }: {
   state: ArchiveState;
@@ -428,6 +431,9 @@ export function ArchiveModal({
   confirmHidden?: boolean;
   /** Overrides for dialogs other than archive, such as removing a project. */
   labels?: { heading: string; icon: string; confirm: string; pending: string; cancel: string };
+  /** The team the row belongs to. The check says only "busy"; its record tells work from a message
+   * whose delivery is unconfirmed. */
+  team?: TeamRecord;
 } & ({ warning: ReactNode } | { target: ArchiveTarget; descendants: number })) {
   const { t } = useTranslation(sidebarText);
   const { t: tt } = useTranslation(teamText);
@@ -445,7 +451,7 @@ export function ArchiveModal({
     warning = tt("archiveDescendantsConsent", { n: extras.length });
   } else if (state.plan?.blockedReason) {
     const reason = state.plan.blockedReason;
-    warning = reason === "busy" ? tt("archiveBlockedBusy") : reason === "unavailable" ? t("workspaceBarCheckFailed")
+    warning = reason === "busy" ? tt(team && team.id === teamPlan?.teamId && onlyUnconfirmed(team, teamPlan.sessionId) ? "archiveBlockedUnconfirmed" : "archiveBlockedBusy") : reason === "unavailable" ? t("workspaceBarCheckFailed")
       : tt("archiveUnavailable") + " · " + tt(archiveBlockText[reason]);
   } else if (teamPlan) {
     warning = tt(teamPlan.kind === "close" ? "archiveTeamHint" : "archiveMemberHint", { n: teamPlan.agentIds.length + (teamPlan.extraAgentIds?.length ?? 0) });

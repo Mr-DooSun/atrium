@@ -327,7 +327,10 @@ test("a draft whose planner is still starting or designing shows as generating",
   assert.equal(status.teamStatusLabel(draft), "statusDraft");
   assert.equal(status.teamStatusLabel(planner("creating")), "statusGenerating");
   assert.equal(status.teamStatusLabel(planner("running")), "statusGenerating");
-  assert.equal(status.teamStatusLabel(planner("idle", { pendingMessage: { id: "m", message: "x", createdAt: now } })), "statusGenerating");
+  const pendingMessage = { id: "m", digest: "a".repeat(64), acknowledged: true };
+  assert.equal(status.teamStatusLabel(planner("idle", { pendingMessage })), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("running", { pendingMessage: { ...pendingMessage, acknowledged: false } })), "statusGenerating");
+  assert.equal(status.teamStatusLabel(planner("idle", { pendingMessage: { ...pendingMessage, acknowledged: false } })), "statusUnconfirmed");
   assert.equal(status.teamStatusLabel(planner("idle")), "statusDraft");
   assert.equal(status.teamStatusLabel(planner("blocked")), "statusDraft");
   assert.equal(status.teamStatusLabel(fixture("act", "p1", "active")), "statusActive");

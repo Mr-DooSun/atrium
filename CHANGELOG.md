@@ -8,6 +8,16 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- When Atrium cannot tell whether a message to a team session arrived, the team screen says so, names the session and the message, and offers **Release** after you checked the conversation. Releasing asks for confirmation, works only while the session is at rest, and sends nothing again. A message still waiting in Paseo's queue can arrive later even so.
+
+### Fixed
+
+- A team no longer stays "working" for good because of a message that Paseo refused or whose sending got no clear answer, including teams an earlier version left that way. Atrium looks for that very message in the session's conversation: if it arrived, or if its ID was already used for another text and Paseo therefore refused it, the session is free again, and the team can be approved and archived. A message that was refused is noted in the plugin log, without its text. If the conversation shows neither, nothing is guessed: the team shows "Check delivery" instead of "working", and approval and archiving wait until you release the message.
+- `team_message` tells its sender when an earlier message to the same session is still unconfirmed (`message-unconfirmed`) and to repeat the message later under the same ID, instead of a general `request-conflict`. The same ID with another text is answered with `message-id-used` in that case too.
+- A message that was never confirmed to a session that no longer exists does not keep its team from being archived.
+
 ## [0.54.1] - 2026-12-30
 
 ### Fixed
