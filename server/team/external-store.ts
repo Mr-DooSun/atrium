@@ -33,8 +33,10 @@ const ExternalRecordSchema = z.looseObject({
   digest,
   profiles: z.array(ExternalProfileSchema),
   acceptedAt: time,
+  projectId: z.string().min(1),
+  name: z.string().min(1),
   /** What to make the team from, until its record exists. */
-  pending: z.looseObject({ projectId: z.string().min(1), composition: TeamCompositionSchema }).nullable(),
+  pending: TeamCompositionSchema.nullable(),
   /** Cancelled before a team record existed. */
   endedAt: time.nullable(),
   startProblem: z.looseObject({ code: z.string(), retryable: z.boolean() }).nullable(),
