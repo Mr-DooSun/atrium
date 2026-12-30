@@ -48,7 +48,7 @@ const ExternalRecordSchema = z.looseObject({
 });
 export type ExternalRecord = z.infer<typeof ExternalRecordSchema>;
 
-const root = () => {
+export const root = () => {
   const home = process.env.PASEO_HOME;
   if (!home) throw new ExternalStoreError();
   return join(home, "atrium", "external");
@@ -57,7 +57,7 @@ const programsFile = () => join(root(), "programs.json");
 const recordFile = (teamId: string) => join(root(), "teams", TeamIdSchema.parse(teamId) + ".json");
 
 /** Null when there is no such file. */
-async function read<T>(file: string, schema: z.ZodType<T>): Promise<T | null> {
+export async function read<T>(file: string, schema: z.ZodType<T>): Promise<T | null> {
   try { return schema.parse(JSON.parse(await readFile(file, "utf8"))); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -65,7 +65,7 @@ async function read<T>(file: string, schema: z.ZodType<T>): Promise<T | null> {
   }
 }
 
-async function write<T>(file: string, schema: z.ZodType<T>, value: T): Promise<void> {
+export async function write<T>(file: string, schema: z.ZodType<T>, value: T): Promise<void> {
   const temp = file + "." + randomUUID() + ".tmp";
   try {
     const text = JSON.stringify(schema.parse(value));

@@ -339,6 +339,19 @@ export function teamSessionStatus(agent: Pick<AgentSnapshot, "status" | "archive
   return "idle";
 }
 
+/** Paseo 0.23 added this call; the types this plugin builds with are older. */
+interface SwitchableHandle {
+  switchProvider(options: { provider: string; model?: string; modeId?: string; thinkingOptionId?: string }): Promise<unknown>;
+}
+function switchable(handle: object): SwitchableHandle | null {
+  return typeof (handle as Partial<SwitchableHandle>).switchProvider === "function" ? handle as SwitchableHandle : null;
+}
+/** Whether this Paseo lets a plugin move a session to another profile. Asks nothing of the daemon. */
+export function canSwitchProfile(paseo: Paseo): boolean {
+  try { return switchable(paseo.agents.ref("00000000-0000-4000-8000-000000000000")) !== null; }
+  catch { return false; }
+}
+
 /** A host without Atrium that this plugin drives through its daemon connection. Its sessions get no
  * plugin tools or hooks, its files and Git are out of reach, and Paseo offers no stop command
  * there, so the adapter works in the project folder and appends how to call the team tools. */
@@ -372,6 +385,8 @@ const defaultDependencies: AdapterDependencies = {
  * team_message and the session message RPC refuse IDs with this prefix (operations.ts). */
 export const REBRIEF_MESSAGE_PREFIX = "compaction-rebrief-";
 export const STOP_MESSAGE_PREFIX = "atrium-team-stop-";
+/** What Atrium sends by itself after a usage limit (limit-runner.ts). */
+export const LIMIT_MESSAGE_PREFIX = "limit-continue-";
 /** What an interrupted remote session reads instead of Paseo's stop command. */
 export const REMOTE_STOP_MESSAGE = "[Atrium team] The user paused this team. Stop working now: do not run more commands or start new work, and end your turn with a one-line note of where you stopped.";
 
@@ -582,6 +597,19 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return { providerId: found.snapshot.provider, modelId: found.snapshot.model ?? null };
   }
 
+  /** Moves a resting session to another profile without a message, where Paseo offers that (0.23 and
+   * later); its next message carries the history over. Paseo refuses while a turn runs. */
+  async function switchProfile(target: TeamSessionTarget, ai: AiSelection): Promise<void> {
+    const found = await requireSession(target);
+    if (found.observation.status === "archived") refuse("agent-unavailable");
+    if (isModeUnselected(ai)) refuse("mode-required");
+    const handle = switchable(found.handle);
+    if (!handle || ai.modelId === null) return refuse("sdk-failed");
+    // What is left out goes back to the new profile's default, the execution mode included.
+    await sdk(() => handle.switchProvider({ provider: ai.providerId, model: ai.modelId!,
+      ...(ai.modeId === null ? {} : { modeId: ai.modeId }), ...(ai.thinkingOptionId === null ? {} : { thinkingOptionId: ai.thinkingOptionId }) }));
+  }
+
   async function createSession(target: TeamSessionCreate): Promise<TeamSessionObservation> {
     // Crash recovery finds the original resource by its preallocated ID, without sending
     // the initial prompt again. An ambiguous SDK error leaves the reservation for reconciliation.
@@ -777,5 +805,5 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     return observed.observation;
   }
 
-  return { ensureTeamWorkspace, createSession, reconcileSession, readSessionAi, createWorktree, reconcileWorktree, send, archive, stop };
+  return { ensureTeamWorkspace, createSession, reconcileSession, readSessionAi, switchProfile, createWorktree, reconcileWorktree, send, archive, stop };
 }

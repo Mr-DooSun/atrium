@@ -5,7 +5,7 @@ import { formatTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import {
   evaluateMemberCreation, evaluateMemberRun, isRoleHelper, liveSingleRoleMember, orphanedReservation, proposedPermissions, roleHolders, roleStaffing, roleSubwork, teamMemberCounts,
   type ProposedTeamRole, type TeamComposition, type TeamMember, type TeamRecord, type TeamRole, type TeamSession, type TeamTask, type TeamWorktree,
-  leaderAiSource, isLeaderUnchosen, TEAM_NAME_MAX, MAX_TEAM_TASKS, MAX_TASK_NOTES,
+  leaderAiSource, isLeaderUnchosen, TEAM_NAME_MAX, MAX_TEAM_TASKS, MAX_TASK_NOTES, type AiSelection,
 } from "../../shared/team/model";
 import type { TeamOperationErrorCode, TeamOperationResult } from "../../shared/team/operations-rpc";
 import { type TeamStore, TeamStoreError } from "./store";
@@ -19,7 +19,7 @@ import { answersFit, describeRound, hasProposal, openRound, questionRoundsLeft, 
 import type { PlannerReply } from "../../shared/team/planning-rpc";
 import type { MessageFate } from "./turn-message";
 import {
-  createTeamSessionAdapter, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
+  createTeamSessionAdapter, LIMIT_MESSAGE_PREFIX, plannedAgentId, plannedWorktreeWorkspaceId, TeamSdkError,
   type TeamSessionObservation, type TeamSessionTarget, type TeamWorktreeTarget,
 } from "./sessions";
 
@@ -287,6 +287,9 @@ function requireLaunchable(composition: TeamComposition): void {
 function sameSelection(previous: TeamComposition["leaderAi"], next: TeamComposition["leaderAi"]): boolean {
   return previous.providerId === next.providerId && sameSettings(previous, next);
 }
+
+/** IDs of messages Atrium sends by itself; what such a message means must not be borrowed. */
+const isReservedId = (messageId: string) => [REBRIEF_MESSAGE_PREFIX, LIMIT_MESSAGE_PREFIX].some(prefix => messageId.startsWith(prefix));
 
 export function createTeamOperations(deps: {
   hostId: string;
@@ -1059,9 +1062,38 @@ export function createTeamOperations(deps: {
     if (kind !== "planner") await reconcileOne(released, kind, freed);
   }
 
+  /** After a usage limit (limit-runner.ts). `still` looks again under the team's lock, as the last thing
+   * before Paseo is asked: a user who paused the team, wrote to the session or moved it goes first. */
+  function switchLimited(id: string, sessionId: string, ai: AiSelection, still: () => Promise<boolean>): OperationResult {
+    return operation(id, null, async team => {
+      const entry = limitedEntry(team, sessionId);
+      if (!adapter.switchProfile || !await still()) return refuse("request-conflict");
+      await adapter.switchProfile(target(team, entry.kind, entry.session), ai);
+      return reconcileOne(team, entry.kind, entry.session);
+    });
+  }
+
+  function continueLimited(id: string, sessionId: string, message: string, messageId: string, still: () => Promise<boolean>): OperationResult {
+    return operation(id, null, async team => {
+      const entry = limitedEntry(team, sessionId);
+      if (!await still()) return refuse("request-conflict");
+      if (team.status === "active") return deliver(team, sessionId, message, messageId);
+      // The lead ran into the limit in its first turn. The team becomes active once the start goes on.
+      await adapter.send(target(team, entry.kind, entry.session), message, { messageId });
+      return reconcileOne(team, entry.kind, entry.session);
+    });
+  }
+
+  function limitedEntry(team: TeamRecord, sessionId: string) {
+    const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
+    if (!entry?.session.agentId || entry.kind === "planner" || (entry.kind === "leader" && team.leader?.id !== sessionId)) return refuse("session-unavailable");
+    if (team.status !== "active" && !(team.status === "starting" && entry.kind === "leader")) return refuse("invalid-state");
+    return entry;
+  }
+
   function send(id: string, sessionId: string, message: string, messageId: string, expectedRevision?: number): OperationResult {
     return operation(id, expectedRevision ?? null, async team => {
-      if (messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) return refuse("reserved-message-id");
+      if (isReservedId(messageId)) return refuse("reserved-message-id");
       // The user writing to the lead of a reported team asks for more work: the team is active again.
       if (team.status === "completion-pending" && team.leader?.id === sessionId)
         team = await save(team, current => ({ ...current, status: "active", completionReport: null }));
@@ -1173,7 +1205,7 @@ export function createTeamOperations(deps: {
       team = await reopenReported(team, actor);
       if (actor.kind === "planner" || team.status !== "active" || recipientId === actor.sessionId) return refuse("invalid-state");
       // Re-brief message IDs mark turns that must not re-brief again; a team message cannot borrow one.
-      if (messageId.startsWith(REBRIEF_MESSAGE_PREFIX)) return refuse("reserved-message-id");
+      if (isReservedId(messageId)) return refuse("reserved-message-id");
       team = (await authenticate(team, actor)).team;
       return deliver(team, recipientId, message, messageId, actor);
     });
@@ -1369,5 +1401,5 @@ export function createTeamOperations(deps: {
     });
   }
 
-  return { startPlanner, approve, updateComposition, command, sessionCommand, send, releaseMessage, rebriefCompactions, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, addTask, updateTask, readTasks, completion, askUser, answerPlanner };
+  return { startPlanner, approve, updateComposition, command, sessionCommand, send, releaseMessage, rebriefCompactions, refreshTeam, roster, actualAi, providerCatalog, propose, requestMember, communicate, addTask, updateTask, readTasks, completion, askUser, answerPlanner, switchLimited, continueLimited };
 }

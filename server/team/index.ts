@@ -14,6 +14,8 @@ import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessio
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { briefingNote } from "./briefing";
+import { externalTeamPolicy } from "./external-policy";
+import { createLimitRunner, registerLimits } from "./limit-runner";
 import { registerTeamAgentTools } from "./tools";
 import { registerExternalPrograms } from "./external-programs";
 import { registerExternalTeams } from "./external";
@@ -224,6 +226,19 @@ export function registerTeam(pluginServer: PluginServerContext) {
     async () => (await (await openTeamTemp())?.cargo(team.hostId).removed({ teamId: team.id }) ?? [])
       // Old news after a day: whoever needed it has built it again.
       .filter(item => Date.now() - Date.parse(item.at) < 24 * 60 * 60_000).map(item => item.path)));
+  const limits = createLimitRunner({
+    hostId: ownHostId,
+    team: context => teamOperationsFor(context as PluginHandlerContext),
+    policy: externalTeamPolicy,
+    async catalog({ paseo }, team) {
+      const workspace = await paseo.workspaces.ref(team.workspaceId!).refresh();
+      if (!workspace?.workspaceDirectory) throw new TeamSdkError("workspace-unavailable");
+      return readProviderCatalog(paseo, workspace.workspaceDirectory);
+    },
+    usage: cachedProviderUsage,
+    continueStart: async () => false,
+  });
+  const removeLimits = registerLimits(pluginServer, limits);
   const watcher = createRemoteTeamWatcher({
     teams: async hostId => (await storeFor(hostId).list()).teams,
     paseo: async hostId => {
@@ -543,6 +558,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
     } catch (error) { return failure(error); }
   });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
+    limits.wake(context);
     try {
       const collection = await (await teamStoreFor(context, hostId)).list();
       reconcileInBackground(context, hostId);
@@ -668,7 +684,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
   return () => {
     removeDiskHook(); disk.stop(); reclaim.stop(); external.stop();
     if (diskTimer) clearInterval(diskTimer);
-    removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
+    removeSweepHook(); queue.stop(); removeHooks(); removeLimits(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;
     remoteContexts.clear();
     closeTeamTemp();
