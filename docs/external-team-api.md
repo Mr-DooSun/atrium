@@ -1,6 +1,6 @@
 # 외부 프로그램용 에이전트 팀 계약 (버전 1)
 
-상태: **초안 (2026-12-30). 아직 구현되지 않았다.** 확정되면 이 줄을 바꾼다.
+상태: **확정 (버전 1, 2026-12-30), 구현 중.** 9절의 한도 전환과 재개는 다음 PR에서 구현한다. 그전까지 `external.info`의 `features`는 빈 배열이고 상태의 `limit`은 항상 `null`이다.
 
 같은 컴퓨터의 외부 프로그램이 Atrium 에이전트 팀을 만들고, 상태를 읽고, 리드에게 메시지를 보내고, 취소하고, 닫는 방법이다. 이 문서만 보고 부르는 쪽을 구현할 수 있어야 한다. 여기 없는 Atrium의 다른 RPC(`team.*` 등)는 내부용이며 예고 없이 바뀐다.
 
@@ -35,7 +35,7 @@ create → status 반복 → (state = completion-pending) → 보고 확인 → 
 
 ## 2. 연결과 켜진 판 찾기
 
-새 서버나 포트는 없다. Paseo 데몬의 WebSocket에 붙어 플러그인 RPC를 부른다. 확인한 조합은 Node.js와 `@getpaseo/client` 0.22.4, Paseo 0.22.4다. `DaemonClient`는 이 패키지의 `internal` 경로에 있으므로 버전을 고정해서 쓴다.
+새 서버나 포트는 없다. Paseo 데몬의 WebSocket에 붙어 플러그인 RPC를 부른다. 확인한 조합은 Node.js와 `@getpaseo/client` 0.22.4, Paseo 0.22.4다. Paseo 0.23의 출시 노트에 따르면 암호 등으로 보호된 데몬에서 플러그인 RPC를 부르려면 연결에 `daemon.manage` 권한이 필요하다. `DaemonClient`는 이 패키지의 `internal` 경로에 있으므로 버전을 고정해서 쓴다.
 
 ```js
 import { randomUUID } from "node:crypto";
@@ -68,6 +68,14 @@ async function findAtrium(client, token) {
 }
 ```
 
+찾은 뒤에는 `info`를 보고 정한다.
+
+| `info` | 할 일 |
+|---|---|
+| `enabled`가 `false` | 사용자가 기능을 켜지 않았다. 사용자에게 Atrium 설정에서 켜 달라고 알리고 멈춘다 |
+| `enabled`가 `true`, `program`이 `null` | 토큰이 없거나 틀렸거나 지워졌다. 사용자에게 토큰을 다시 받아 달라고 알리고 멈춘다. 같은 토큰으로 되풀이하지 않는다 |
+| `program`이 있음 | 계속한다. `program.name`은 사용자가 붙인 이름이다 |
+
 - 연결할 때마다 한 번 찾고, `invokePluginRpc`가 예외를 던지면 다시 찾는다. 사용자가 도중에 다른 판으로 바꿀 수 있다. 두 판은 같은 데이터를 쓰므로 바뀐 뒤에도 같은 `requestId`로 이어진다.
 - 두 판이 모두 답하면 멈추고 사용자에게 알린다. 함께 켜 두는 것은 지원하는 구성이 아니고, 순서를 지키는 잠금도 판마다 따로다.
 - 모르는 메서드, 꺼진 플러그인, 끊긴 연결은 응답이 아니라 **예외**로 온다. 예외 문장은 Paseo가 정하므로 내용으로 분기하지 않는다.
@@ -83,7 +91,7 @@ async function findAtrium(client, token) {
 
 - `external.info`를 뺀 모든 요청에 `token`을 넣는다.
 - 토큰은 요청 본문으로만 보낸다. 명령줄 인자, 로그, 저장소에 남기지 말고 사용자만 읽을 수 있는 곳에 둔다.
-- 사용자가 프로그램을 지우거나 기능을 끄면 다음 요청부터 거절된다. 이미 도는 팀은 멈추지 않으며, 사용자가 Atrium 화면에서 다룬다.
+- 사용자가 프로그램을 지우거나 기능을 끄면 다음 요청부터 거절된다. 이미 접수한 시작·취소·닫기는 끝까지 하고, 도는 팀은 멈추지 않는다. 그 뒤로는 사용자가 Atrium 화면에서 다룬다. 한도 전환과 한도 뒤의 자동 재개는 허용을 거둔 순간부터 하지 않는다.
 - 토큰을 다시 발급하면 이전 토큰은 바로 무효가 되고, 그 프로그램이 만든 팀은 그대로 이어진다. 프로그램을 지웠다가 다시 추가하면 새 프로그램이며 이전 팀을 볼 수 없다.
 - 프로그램이 추가되거나 토큰이 다시 발급되면 Paseo 알림을 보낸다.
 
@@ -104,9 +112,9 @@ async function findAtrium(client, token) {
 | 못 막는다 | 그런 프로세스가 설정 화면이 쓰는 RPC를 직접 불러 **스스로 프로그램을 추가하고 토큰을 받는 것**. 알림으로 드러날 뿐이다 |
 | 못 막는다 | 같은 사용자 권한의 프로세스가 토큰을 읽거나 Atrium의 파일을 고치는 것 |
 
-Paseo는 플러그인에 RPC를 넘길 때 부른 쪽의 정보를 주지 않는다. `clientId`와 `clientType`도 부르는 쪽이 정하는 값이다. 그래서 Atrium은 화면에서 온 호출과 다른 프로세스의 호출을 구별할 수 없다. 데몬에 아무나 붙지 못하게 하려면 Paseo의 데몬 암호를 쓴다. 암호는 연결 전체에 걸리며 외부 프로그램도 알아야 한다.
+Paseo 0.22.4는 플러그인에 RPC를 넘길 때 부른 쪽의 정보를 주지 않는다. `clientId`와 `clientType`도 부르는 쪽이 정하는 값이다. Paseo 0.23은 RPC 처리기에 `account`와 `origin`을 주지만, 암호 없는 데몬에서 외부 스크립트가 훅에 남긴 값은 모두 소유자(`owner`)였다(RPC 처리기에서는 확인하지 않음). 그래서 두 버전 모두 토큰이 필요하고, Atrium은 화면에서 온 호출과 다른 프로세스의 호출을 구별할 수 없다. 데몬에 아무나 붙지 못하게 하려면 Paseo의 데몬 암호를 쓴다. 암호는 연결 전체에 걸리며 외부 프로그램도 알아야 한다.
 
-허용한 프로그램은 이 컴퓨터에서 **사람이 지켜보지 않는 에이전트를 실행할 수 있다.** 설정 화면은 추가하기 전에 이 점을 알린다.
+허용한 프로그램은 이 컴퓨터에서 **사람이 지켜보지 않는 에이전트를 실행할 수 있다.** `mode`를 비우면 권한을 묻지 않고 실행하는 모드로 시작한다. 설정 화면은 추가하기 전에 이 점을 분명히 알린다.
 
 ## 4. 공통 규칙
 
@@ -158,12 +166,17 @@ type Failure = {
   versions: number[];              // 예: [1]
   enabled: boolean;                // 사용자가 기능을 켰는가
   program: { name: string } | null; // 토큰이 맞으면 그 프로그램. 토큰이 없거나 틀리면 null
-  features: string[];              // 예: ["profile-switch"]
+  features: string[];              // 예: ["limit-resume", "profile-switch"]
   hostId: string;
 }>
 ```
 
-`features`에 `profile-switch`가 있으면 한도 때 프로필을 바꾼다. 없으면 바꾸지 않고 상태로만 알린다(9절).
+| `features`의 값 | 뜻 |
+|---|---|
+| `profile-switch` | 한도 때 다음 프로필로 바꾼다. 연결된 Paseo가 지원할 때만 있다 (0.23.0 이상) |
+| `limit-resume` | 한도가 풀린 뒤 스스로 이어 간다 |
+
+Paseo를 올리면 값이 늘 수 있으므로 연결할 때마다 다시 읽는다.
 
 ## 6. `external.v1.team.create`
 
@@ -232,11 +245,38 @@ type Profile = {
 
 - **프로젝트**는 Paseo에 이미 등록되어 있어야 한다. `path`는 등록된 프로젝트의 루트와 같은 폴더여야 하며, 하위 폴더나 그 프로젝트의 worktree는 받지 않는다. 없으면 `project-not-found`이고 새로 등록하지 않는다. ID는 `client.listProjects()`의 `projectId`다.
 - Git 프로젝트면 프로젝트 폴더에 **지금 체크아웃된 커밋**에서 팀 전용 브랜치(`atrium-team/…`)와 worktree를 만든다. 커밋하지 않은 변경은 들어가지 않는다. Git이 아닌 폴더면 그 폴더에서 바로 일한다.
+- **크기 상한**을 넘으면 `invalid-input`이다. 글자 수는 JavaScript 문자열의 `length`다.
+
+| 필드 | 상한 |
+|---|---|
+| `name`, `roles[].name` | 200자. 공백만으로는 안 된다 |
+| `goal` | 50,000자. 공백만으로는 안 된다 |
+| `lead.instructions`, `roles[].instructions` | 각 20,000자 |
+| `roles` | 20개. `id` 중복은 안 된다 |
+| `profiles` | 1~20개. `id` 중복은 안 된다 |
+| `ai`와 `profiles`의 `model`, `reasoning`, `mode` | 각 200자 |
+| `project.id`, `project.path` | 4,096자 |
+| `members.concurrent` | 0~20의 정수 |
+| `members.total` | 0~100의 정수 |
+| `members.delegationDepth` | 1~5의 정수 |
+| 입력 전체 | UTF-8 JSON으로 1 MiB |
+
+  Paseo의 전송 한계(로컬 WebSocket 메시지 100 MiB)는 이보다 훨씬 크다. 목표는 리드와 모든 팀원의 첫 지시에 들어가므로 상한보다 짧을수록 좋다. 긴 자료는 저장소의 파일로 두고 위치를 적는다.
 - `lead.ai.profile`과 모든 `roles[].ai.profile`은 `profiles`에 있어야 한다. 없으면 `invalid-input`이다.
 - `mode`를 비우면 프로필이 제공하는 "묻지 않고 실행" 모드를 쓴다. 그런 모드가 없으면 프로필의 기본 모드를 쓰며, 이때는 권한을 묻느라 팀이 멈출 수 있다.
-- 프로그램마다 끝나지 않은 팀은 **최대 5개**다(확정 전). 넘으면 `team-limit`이며 팀을 만들지 않는다. 있는 `requestId`를 다시 부르는 것은 세지 않는다.
+- 프로그램마다 끝나지 않은 팀은 **최대 5개**다. 넘으면 `team-limit`이며 팀을 만들지 않는다. 있는 `requestId`를 다시 부르는 것은 세지 않는다.
 - `created`는 이 호출이 팀을 새로 접수했으면 `true`, 이미 있던 팀이면 `false`다. 부르는 쪽의 동작은 어느 쪽이든 같다.
 - 팀 시작은 응답 뒤에 이어진다. 처음 응답의 `state`는 보통 `starting`이다.
+
+### 검사 순서
+
+1. 토큰
+2. 입력의 형식과 크기
+3. 이미 있는 `requestId`인가. 있으면 아래 표대로 답하고 끝낸다
+4. 새 요청일 때만: 프로젝트, 프로필과 모델, 팀 수 상한
+
+- 있는 팀을 다시 부를 때는 그사이 프로필이 꺼졌거나 상한에 닿았어도 그 팀을 돌려준다.
+- 1~4에서 거절된 `create`는 `requestId`를 쓴 것으로 치지 않는다. 고쳐서 같은 ID로 다시 보낼 수 있다.
 
 ### 같은 요청 ID로 다시 부르기
 
@@ -297,6 +337,7 @@ type Team = {
 - `completion-pending`은 되돌아갈 수 있다. 사용자나 부르는 쪽이 리드에게 말을 걸거나 리드가 일을 더 시작하면 `active`가 되고 `report`는 `null`이 된다.
 - 사용자가 화면에서 직접 닫으면 부르는 쪽이 `close`하지 않아도 `closed`가 된다. `outcome`은 완료 보고를 받아들여 닫았으면 `completed`, 취소를 거쳤으면 `cancelled`, 보고 없이 끝냈으면 `ended-by-user`다.
 - `starting`에서 멈춰 있으면 `startProblem`을 본다. `retryable`이면 `create`를 그대로 다시 보내 이어 가고, 아니면 `cancel`한다. 코드는 11절의 것을 쓴다.
+- 리드가 첫 턴부터 사용 한도에 걸리면 `state`는 `starting`에 머물고, `limit`에 값이 있으며 `startProblem`은 `null`이다. 취소하지 말고 기다린다. 한도가 풀리거나 프로필이 바뀌면 시작을 이어 간다.
 
 ### `tasks` (장부 요약)
 
@@ -390,7 +431,7 @@ type Session = {
 - `unconfirmed`는 전달됐는지 아직 모른다는 뜻이다. 같은 요청을 5초 이상 뒤에 다시 보내 확인한다. 새 `messageId`로 보내면 같은 지시가 두 번 갈 수 있다.
 - 리드가 일하는 중이면 하던 일에 끼어들어 전달된다.
 - `completion-pending`에서 보내면 보고가 취소되고 `active`로 돌아간다.
-- `starting`이면 `not-ready`, `paused`면 `team-paused`, 취소했거나 닫는 중이거나 닫혔으면 `team-ended`다.
+- `limit.state`가 `switching`이나 `waiting`이면 `limit-waiting`이다. 그 밖에 `starting`이면 `not-ready`, `paused`면 `team-paused`, 취소했거나 닫는 중이거나 닫혔으면 `team-ended`다.
 
 ### `external.v1.team.cancel`
 
@@ -446,16 +487,18 @@ type Session = {
 
 ## 9. 사용 한도와 프로필
 
-세션이 사용 한도에 걸리면 `profiles`의 순서대로 다음 프로필로 이어 가는 것이 목표다. 할 수 있는 범위는 **조사 중**이며 그 결과로 이 절을 확정한다. 필드의 자리는 아래와 같다.
+> 이 절은 확정된 계약이지만 **다음 PR에서 구현한다.** 그전까지 `features`는 비어 있고 `limit`은 항상 `null`이다. 한도에 걸린 세션은 `failed`나 `idle`로 보이고, 리드가 첫 턴부터 걸리면 `startProblem`으로 보인다.
+
+세션이 사용 한도에 걸리면 `profiles`의 순서대로 다음 프로필로 바꿔 이어 간다. 바꿀 수 없으면 풀리는 시각까지 기다렸다가 이어 간다.
 
 ```ts
 type Limit = {
   state: "switching" | "waiting" | "needs-person";
-  resetsAt: string | null;         // 가장 먼저 풀리는 시각. 모르면 null
+  resetsAt: string | null;         // 이어 갈 수 있는 가장 이른 시각. 모르면 null
   sessions: {
     sessionId: string;
     profile: string;               // 한도에 걸린 프로필
-    reason: "all-profiles-limited" | "no-allowed-profile" | "switch-unsupported" | "switch-failed" | null;
+    reason: "all-profiles-limited" | "no-allowed-profile" | "switch-unsupported" | "switch-failed" | "reset-unknown" | null;
     resetsAt: string | null;
   }[];
 };
@@ -464,13 +507,30 @@ type Limit = {
 | `limit.state` | 뜻 | 부르는 쪽 |
 |---|---|---|
 | `switching` | 다음 프로필로 옮기는 중 | 계속 읽는다 |
-| `waiting` | 쓸 수 있는 프로필이 모두 한도다. `resetsAt`에 이어 간다 | 그때까지 기다린다. 메시지로 재촉하지 않는다 |
+| `waiting` | 풀리기를 기다린다. `resetsAt`에 스스로 이어 간다 | 그때까지 기다린다. 메시지로 재촉하지 않는다 |
 | `needs-person` | Atrium이 스스로 이어 갈 수 없다 | 사용자에게 알린다 |
 
+| `reason` | 뜻 |
+|---|---|
+| `all-profiles-limited` | 허용한 프로필이 모두 한도다 |
+| `no-allowed-profile` | 옮겨 갈 다른 프로필이 없다. 하나만 허용했거나, 나머지가 꺼져 있거나 맞는 실행 모드가 없다 |
+| `switch-unsupported` | 연결된 Paseo가 프로필 바꾸기를 지원하지 않는다 |
+| `switch-failed` | 바꾸려 했지만 실패했다 |
+| `reset-unknown` | 풀리는 시각을 알 수 없다. 항상 `needs-person`이다 |
+
 - 한도에 걸린 세션이 없으면 `limit`은 `null`이다. 여러 세션이 걸렸으면 `state`는 `needs-person`, `waiting`, `switching` 순으로 앞선 것이다.
-- `profiles`에 없는 프로필로는 절대 바꾸지 않는다.
-- `features`에 `profile-switch`가 없는 Atrium은 바꾸지 않는다. 한도를 알아챌 수 있으면 `needs-person`과 `switch-unsupported`로 알리고, 알아채지 못하면 세션이 `failed`나 `idle`로 보인다.
-- 한도로 기다리는 중에도 `cancel`할 수 있다. 취소하면 풀린 뒤에도 이어 가지 않는다. 이때 온 `message`는 `limit-waiting`으로 거절한다.
+- `profiles`에 없는 프로필로는 절대 바꾸지 않는다. 새 프로필에 맞는 실행 모드가 없으면 그 프로필은 건너뛴다.
+- `waiting`의 `resetsAt`은 허용한 프로필 가운데 가장 먼저 풀리는 시각이다.
+- 바꾸기를 지원하지 않는 Paseo에서는 `waiting`과 `switch-unsupported`이며, `resetsAt` 뒤에 **같은 프로필로** 이어 간다.
+- 한도로 기다리는 중에도 `cancel`할 수 있다. 취소하면 풀린 뒤에도 이어 가지 않는다. `switching`이나 `waiting`일 때 온 `message`는 `limit-waiting`으로 거절한다.
+- 한도에 걸린 뒤 **사용자가 손으로** 프로필을 바꾸거나 메시지를 보냈으면 Atrium은 그 세션에 손대지 않는다.
+- 사용자가 허용을 거두면 바꾸기와 재개를 하지 않는다(3절).
+
+프로필을 바꿀 때 알아 둘 것:
+
+- 세션 ID와 Paseo의 대화 기록은 그대로다. 그러나 새 프로필의 모델은 최근 대화의 **글 사본만** 받는다(최대 80항목, 10만 자). 그보다 앞의 내용과 도구 실행의 자세한 결과는 모를 수 있다.
+- Atrium은 원래 지시를 다시 보내지 않는다. "팀 기록을 다시 읽고 이어서 하라"는 말만 새 ID로 한 번 보낸다.
+- **남는 틈**: 한도 뒤에 세션을 재개하는 다른 도구가 같은 순간에 메시지를 보내면, 이어 가라는 말이 두 번 갈 수 있다. 원래 지시가 두 번 가지는 않는다.
 
 ## 10. 저장과 복구
 
@@ -538,6 +598,7 @@ type Limit = {
 - 시작한 팀의 구성 바꾸기, 사용자가 멈춘 팀을 다시 시작하기
 - worktree 지우기, 팀 기록 지우기
 - 변경 구독, 팀 목록
+- 프로그램마다 쓸 수 있는 프로젝트와 프로필을 따로 제한하기
 - 목표에 이미지 붙이기, 다른 호스트에 팀 만들기
 
 ## 부록. 확인한 사실
