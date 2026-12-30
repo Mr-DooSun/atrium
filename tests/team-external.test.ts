@@ -141,7 +141,7 @@ async function running(w: ReturnType<typeof world>) {
 test("nothing works before the user turned it on, and then only with a good token", async () => {
   const w = world();
   refused(await w.call(CREATE, request("atrium_x")), "disabled");
-  assert.deepEqual(await w.call("external.info"), { status: "ok", versions: [1], enabled: false, program: null, features: [], hostId: "host-a" });
+  assert.deepEqual(await w.call("external.info"), { status: "ok", versions: [1], enabled: false, program: null, features: ["limit-resume"], hostId: "host-a" });
   const { token, programId } = await w.program();
   for (const bad of [undefined, null, 5, {}, { token: 5 }, request(""), request("atrium_x"), request(token.slice(0, -1)), { token: "atrium_x", nonsense: 1 }])
     refused(await w.call(CREATE, bad), "unauthorized");
