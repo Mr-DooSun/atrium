@@ -39,7 +39,7 @@ function saved(result: TeamOperationResult): TeamRecord {
   return result.team;
 }
 
-async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>) => Promise<TeamRecord>,
+async function fixture(t: TestContext, config: TeamComposition = composition, finalizeClosure?: (teamId: string, store: ReturnType<typeof createTeamStore>, force?: boolean) => Promise<TeamRecord>,
   options: { images?: DecodedGoalImage[]; origin?: TeamRecord["origin"]; workspaceId?: string; catalog?: CatalogProvider[] } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-operations-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
@@ -131,7 +131,7 @@ async function fixture(t: TestContext, config: TeamComposition = composition, fi
   } as ReturnType<typeof createTeamSessionAdapter>;
   /** The same team through another connection to its host. */
   const connect = (connection: Partial<typeof adapter> = {}) => createTeamOperations({ hostId, store, adapter: { ...adapter, ...connection },
-    ...(finalizeClosure ? { finalizeClosure: (id: string) => finalizeClosure(id, store) } : {}),
+    ...(finalizeClosure ? { finalizeClosure: (id: string, force?: boolean) => finalizeClosure(id, store, force) } : {}),
     async readProviderCatalog() {
       return options.catalog ?? projectProviderCatalog([{
         provider: ai.providerId, enabled: true, status: "ready",
@@ -538,7 +538,7 @@ test("idle stop cannot release an unstarted send; an authoritative running stop 
   f.delaySendObservation(true);
   team = saved(await f.operations.send(teamId, "one", "Continue", "message-one"));
   assert.equal(team.members[0].pendingMessage?.acknowledged, true);
-  assert.deepEqual(await f.operations.send(teamId, "one", "Different", "message-two"), { status: "error", code: "request-conflict" });
+  assert.deepEqual(await f.operations.send(teamId, "one", "Different", "message-two"), { status: "error", code: "message-unconfirmed" });
   assert.deepEqual(await f.operations.sessionCommand(teamId, "one", "stop"), { status: "error", code: "cli-failed" });
   team = await f.read();
   assert.ok(team.members[0].pendingMessage);
@@ -1153,4 +1153,17 @@ test("a request through a new connection is not refreshed through the lost one i
   assert.deepEqual(f.pending(saved(plain)), []);
   assert.deepEqual(failed, { status: "error", code: "sdk-failed" });
   assert.deepEqual(f.reads, ["lost", ...f.ids, "lost", ...f.ids]);
+});
+
+test("only a repeated request to close a closing team ends sessions that are still at work", async t => {
+  const forced: (boolean | undefined)[] = [];
+  const f = await fixture(t, composition, async (id, store, force) => { forced.push(force); return (await store.get(id))!; });
+  const team = await f.start();
+  f.idle(team.leader!.id);
+  saved(await f.operations.completion(f.actor(team, "leader"), "Done"));
+  const closing = saved(await f.operations.command(teamId, (await f.read()).revision, "close"));
+  assert.equal(closing.status, "closing");
+  saved(await f.operations.refreshTeam(teamId));
+  saved(await f.operations.command(teamId, closing.revision, "close"));
+  assert.deepEqual(forced.map(Boolean), [false, false, true]);
 });

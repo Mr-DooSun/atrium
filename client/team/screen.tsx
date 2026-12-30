@@ -26,6 +26,7 @@ import { useTeamRecords } from "./use-team-records";
 import { TEAM_STATUS } from "./status";
 import { Action, Field, Note, TeamCard, TeamSection } from "./controls";
 import { TeamManagementView } from "./management-panel";
+import { UnconfirmedMessages } from "./unconfirmed-message";
 import { detailsPanelScrollTarget } from "./management-logic";
 import { useReducedMotion } from "../reduced-motion";
 import { allUsedRolesRetained, canEditTeamConfiguration, roleInUse } from "./management-logic";
@@ -675,7 +676,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
   };
   const canSend = !!planner?.agentId && ["idle", "failed"].includes(planner.status) && !planner.pendingMessage;
   const plannerMayStart = !planner || planner.status === "creating" || planner.status === "creation-failed";
-  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && !refinementOpen && allAvailable && leaderChosen && !modeChoicePending && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
+  const canApprove = !!record && draft && !!executionPath && !dirty && !changedRemotely && !conflict && !refinementOpen && allAvailable && leaderChosen && !modeChoicePending && hasPlanner && !proposalInProgress && proposal !== "proposalBlocked" && proposal !== "proposalUnconfirmed" && Boolean(composition?.roles.length || composition?.leaderInstructions.trim());
   // The dialog represents a particular reviewed record. A live proposal or any later revision
   // requires a fresh confirmation rather than silently authorizing the newer composition.
   const confirmationCurrent = confirm !== null && record?.revision === confirm.revision &&
@@ -811,7 +812,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
   const canEditFallback = !!record && !showGoalForm && !reviewable && (proposal === "proposalMissing" || proposal === "proposalFailed");
   const showFallback = canEditFallback && manualFallback;
   const showRefinement = draft && !!record && hasPlanner && !showFallback && !questionRound;
-  const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing" || proposal === "proposalChecking");
+  const showRecovery = showPlannerStatus && (proposal === "proposalBlocked" || proposal === "proposalFailed" || proposal === "proposalMissing" || proposal === "proposalChecking" || proposal === "proposalUnconfirmed");
 
   // Asking the planner waits for local edits to be saved; reading its conversation never does.
   const showRefinementActions = showRefinement && !refinementOpen && !proposalInProgress && !dirty;
@@ -836,6 +837,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
       }}>
     {header}
     {draft && <CreationRail p={p} phase={phase} />}
+    {draft && record && <UnconfirmedMessages team={record} p={p} navigation={navigation} disabled={locked} run={perform} />}
     {showGoalForm && <>
       <View style={{ gap: 8 }}>
         <Note p={p}>{t("creationGoalHint")}</Note>
@@ -898,7 +900,7 @@ function TeamEditor({ record, draftId, unsent = null, onStartOver, onEmptied, sc
         </View>
         <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
           <Text style={{ color: p.foreground, fontSize: 16, fontWeight: "700", lineHeight: 22 }}>{t(proposal!)}</Text>
-          <Note p={p}>{t(proposalInProgress ? "creationPlanIntro" : proposal === "proposalBlocked" ? "proposalBlockedHint" : proposal === "proposalChecking" ? "proposalCheckingHint" : "proposalMissingHint")}</Note>
+          <Note p={p}>{t(proposalInProgress ? "creationPlanIntro" : proposal === "proposalBlocked" ? "proposalBlockedHint" : proposal === "proposalChecking" ? "proposalCheckingHint" : proposal === "proposalUnconfirmed" ? "proposalUnconfirmedHint" : "proposalMissingHint")}</Note>
         </View>
       </View>
       {proposalInProgress && <Note p={p}>{t("proposalProgressHint")}</Note>}

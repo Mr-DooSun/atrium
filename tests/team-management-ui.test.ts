@@ -481,3 +481,16 @@ test("a start whose lead failed is shown as failed and offers retry and ending t
   }
   assert.equal(logic.teamStartFailed({ ...team(), leader: { ...team().leader!, status: "failed" } }), false);
 });
+
+test("a completion report held up by an unconfirmed message shows the notice, not work in progress", () => {
+  const base = team();
+  const stuck: TeamRecord = { ...base, status: "completion-pending", completionReport: "Done", leader: { ...base.leader!, pendingMessage: { id: "lost", digest: "a".repeat(64), acknowledged: false } } };
+  const h = setup(stuck);
+  const notes = () => findAll(h.view.tree(), el => typeName(el) === "Note").map(el => el.props.children);
+  assert.equal(findAll(h.view.tree(), el => typeName(el) === "UnconfirmedMessages")[0]!.props.team, stuck);
+  assert.ok(notes().includes("completionUnconfirmed"));
+  assert.ok(!notes().includes("completionStillWorking"));
+  assert.equal(h.actions("confirmCompletion").length, 0);
+  h.view.update({ ...h.props, team: { ...stuck, leader: base.leader } });
+  assert.equal(h.actions("confirmCompletion").length > 0, true);
+});

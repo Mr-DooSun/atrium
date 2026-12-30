@@ -318,6 +318,8 @@ export interface TeamClosureOptions {
   paseo: Paseo;
   hostId: string;
   teamId: string;
+  /** The user asked again to close a team that is already closing: archive sessions at work too. */
+  force?: boolean;
   overrides?: Partial<CleanupDependencies>;
 }
 
@@ -498,7 +500,9 @@ export async function finalizeTeamClosure(options: TeamClosureOptions): Promise<
       const family = agentFamily([id], snapshot, hostId);
       if (family.collision || family.members.some(child => child.id !== id && !child.archivedAt)) continue;
       let actual: Awaited<ReturnType<Adapter["archive"]>>;
-      try { actual = await adapter.archive(target); } catch { continue; }
+      // Approving a completion report means that the work is done: a session at work after all is archived
+      // once it rests. Ending a team without a report archives whatever its sessions do.
+      try { actual = await adapter.archive(target, !options.force && team.completionReport !== null); } catch { continue; }
       if (actual.status !== "archived" || actual.agentId !== id || actual.workspaceId !== target.workspaceId) continue;
       await saveSession({ ...session, ...actual }); changed = true;
     }

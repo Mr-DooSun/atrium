@@ -82,6 +82,9 @@ function memberGuidance(team: TeamRecord, member: TeamMember, single: boolean): 
   return { pendingRequestId: member.id, guidance: `${prefix}Request ${member.id} has not started yet: its creation failed or is still in progress. Retry team_request_member with the same requestId and task to start it, then send work to session ${member.id} with team_message.` };
 }
 const MESSAGE_ID_USED_GUIDANCE = "This messageId was already used for another message to this session, and this one was not delivered. If it is a new message, send it with a new messageId. If you were repeating an earlier message, first check whether that one arrived.";
+/** An acknowledged one settles by itself; only the other kind can be released in the team screen. */
+const messageUnconfirmedGuidance = (acknowledged: boolean) => "An earlier message to this session is still waiting for confirmation that it arrived, so this one was not delivered. Nothing is wrong with your messageId: send this message again a little later with the same messageId and the same text." +
+  (acknowledged ? "" : " If it is still refused then, tell the user: the team screen shows the unconfirmed message, and the user can check that conversation and release it there.");
 const CONCURRENT_LIMIT_GUIDANCE = "The approved concurrency limit is reached. Retry with the same messageId after a running member finishes.";
 
 const QUEUED_GUIDANCE = "The approved concurrency limit is reached. This request starts by itself when a running member finishes; do not request it again. Continue with your own part, or end your turn if only this result is left.";
@@ -255,8 +258,12 @@ function scopedTools(expected: TeamActor, resolveOperations: ResolveOperations, 
         undefined, async (code, store, actor) => {
           if (code === "concurrent-limit") return { guidance: CONCURRENT_LIMIT_GUIDANCE };
           if (code === "message-id-used") return { guidance: MESSAGE_ID_USED_GUIDANCE };
-          if (code !== "role-has-member" && code !== "session-unavailable") return {};
+          if (code !== "role-has-member" && code !== "session-unavailable" && code !== "message-unconfirmed") return {};
           const team = await store.get(actor.teamId);
+          if (code === "message-unconfirmed") {
+            const held = team && [team.leader, ...team.previousLeaders, ...team.members].find(session => session && (session.id === input.sessionId || session.agentId === input.sessionId));
+            return { guidance: messageUnconfirmedGuidance(held?.pendingMessage?.acknowledged !== false) };
+          }
           const recipient = team?.members.find(member => member.id === input.sessionId || (member.agentId !== null && member.agentId === input.sessionId));
           if (!team || !recipient) return {};
           // A replaced or returned member of a one-member role: point at the member that holds it now.

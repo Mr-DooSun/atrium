@@ -1,7 +1,7 @@
-import { isRoleHelper, roleStaffing, type TeamMember, type TeamRecord, type TeamRole, type TeamSession } from "./model";
+import { isRoleHelper, roleStaffing, unconfirmedMessage, type TeamMember, type TeamRecord, type TeamRole, type TeamSession } from "./model";
 import type { TreeNode } from "../tree";
 
-export type TeamDisplayState = "draft" | "running" | "waiting" | "idle" | "blocked" | "error" |
+export type TeamDisplayState = "draft" | "running" | "unconfirmed" | "waiting" | "idle" | "blocked" | "error" |
   "paused" | "completion-pending" | "closing" | "closed" | "cancelled";
 
 export interface TeamAgentView {
@@ -33,14 +33,24 @@ export function waitingRoles(team: TeamRecord): WaitingRole[] {
 }
 
 /** A submitted report is not proof of quiescence. Keep its durable lifecycle, but expose
- * actual activity (including late turns and pending sends) until all team sessions settle. */
-export function completionActivity(team: TeamRecord): "running" | "blocked" | null {
+ * actual activity (including late turns and pending sends) until all team sessions settle.
+ * "unconfirmed": nothing runs, but a message to one of them may or may not have arrived. */
+export function completionActivity(team: TeamRecord): "running" | "blocked" | "unconfirmed" | null {
   if (team.status !== "completion-pending") return null;
   const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members]
     .filter(session => session !== null && !["archived", "removed", "cancelled", "queued", "missing"].includes(session.status));
   if (sessions.some(session => session?.status === "blocked")) return "blocked";
-  if (sessions.some(session => session?.pendingMessage || session?.status === "running" || session?.status === "creating")) return "running";
-  return null;
+  if (sessions.some(session => (session?.pendingMessage && !unconfirmedMessage(session)) || session?.status === "running" || session?.status === "creating")) return "running";
+  return sessions.some(session => session && unconfirmedMessage(session)) ? "unconfirmed" : null;
+}
+
+/** Whether nothing in the team (or in that one session of it) works and only the delivery of a
+ * message is unconfirmed. */
+export function onlyUnconfirmed(team: TeamRecord, sessionId: string | null = null): boolean {
+  const sessions = [team.planner, team.leader, ...team.previousLeaders, ...team.members]
+    .filter(session => session !== null && (sessionId === null || session.id === sessionId));
+  return sessions.some(session => !!session && !!unconfirmedMessage(session)) &&
+    !sessions.some(session => session && (["running", "blocked", "creating"].includes(session.status) || (session.pendingMessage && session.status !== "missing" && !unconfirmedMessage(session))));
 }
 
 function failed(session: TeamSession | TeamMember): boolean {
@@ -98,6 +108,7 @@ export function teamDisplayState(team: TeamRecord): TeamDisplayState {
   const sessions = [team.leader, ...team.members].filter(session => session !== null);
   if (sessions.some(session => session.status === "blocked")) return "blocked";
   if (team.status === "starting" || sessions.some(session => session.status === "running" || session.status === "creating")) return "running";
+  if (sessions.some(unconfirmedMessage)) return "unconfirmed";
   if (waitingRoles(team).length) return "waiting";
   return "idle";
 }

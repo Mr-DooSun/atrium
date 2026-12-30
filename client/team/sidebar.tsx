@@ -137,7 +137,7 @@ export function TeamLeaderDetails({ team, customName, checkout, extra, p }: {
   const { t } = useTranslation(teamText);
   const state = teamDisplayState(team);
   const failures = teamMemberFailures(team);
-  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
+  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" || state === "unconfirmed" ? p.warning : p.muted;
   const label = teamLeaderShowsState(team) ? t(TEAM_DISPLAY_STATUS[state]) : null;
   if (!label && !failures && !checkout && !customName && !extra) return null;
   return (
@@ -190,7 +190,7 @@ export function TeamProjectHeading({ team, open, foldable, toggleLabel, onToggle
   const { t } = useTranslation(teamText);
   const state = teamDisplayState(team);
   const failures = teamMemberFailures(team);
-  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" ? p.warning : p.muted;
+  const color = state === "error" ? p.danger : state === "running" ? p.running : state === "blocked" || state === "unconfirmed" ? p.warning : p.muted;
   return (
     <>
       {foldable ? (

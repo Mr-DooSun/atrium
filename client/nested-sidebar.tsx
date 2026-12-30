@@ -2021,7 +2021,7 @@ function ProjectTeamBlock({ value, last, ctx }: { value: ProjectTeamRows; last: 
   );
   return (
     <View>
-      <ArchiveModal state={archive} title={team.composition.name} warning={tt("archiveChecking")} danger={true} p={ctx.p} />
+      <ArchiveModal state={archive} title={team.composition.name} warning={tt("archiveChecking")} danger={true} team={team} p={ctx.p} />
       <SessionMenu anchor={menu} open={menu !== null} onClose={() => setMenu(null)} onManageTeam={manage} onCreateTeam={ctx.createTeam(team.hostId, team.projectId)} archiveTeamKind="close" onArchive={canArchive ? archive.begin : undefined} p={ctx.p} />
       <TrailContext.Provider value={{ continues: [], last }}>
         <DragTargetContext.Provider value={null}>
@@ -2835,6 +2835,7 @@ function WorkspaceRow({
       target={target}
       descendants={countDescendants(node)}
       danger={(target.kind === "workspace" && target.worktree) || target.emptied.worktrees > 0}
+      team={membership?.team}
       p={p}
     />
   ) : null;
@@ -3055,6 +3056,7 @@ function AgentRow({
       target={target}
       descendants={countDescendants(node)}
       danger={target.emptied.worktrees > 0}
+      team={membership?.team}
       p={p}
     />
   ) : null;

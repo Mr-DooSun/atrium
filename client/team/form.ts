@@ -1,5 +1,5 @@
 import { isModeUnselected, type AdjustedAiField } from "../../shared/team/ai-compat";
-import { DEFAULT_TEAM_LIMITS, NEW_ROLE_PERMISSIONS, TeamCompositionSchema, isLeaderUnchosen, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
+import { DEFAULT_TEAM_LIMITS, NEW_ROLE_PERMISSIONS, TeamCompositionSchema, isLeaderUnchosen, unconfirmedMessage, type AiSelection, type LeaderAiSource, type TeamComposition, type TeamLimits, type TeamRecord, type TeamRolePermissions, type TeamRoleStaffing } from "../../shared/team/model";
 import { newGroupId } from "../../shared/session-groups";
 import { hasProposal, openRound, roundMessageId, undeliveredRound } from "../../shared/team/planning";
 import { suggestTeamName } from "./team-name";
@@ -159,7 +159,7 @@ export function sameComposition(left: TeamComposition, right: TeamComposition): 
 }
 
 /** Proposal progress is derived from durable session state, not the editor's local busy flag. */
-export type ProposalState = "proposalStarting" | "proposalAnalyzing" | "proposalBlocked" | "proposalQuestions" | "proposalChecking" | "proposalReady" | "proposalMissing" | "proposalFailed";
+export type ProposalState = "proposalStarting" | "proposalAnalyzing" | "proposalBlocked" | "proposalQuestions" | "proposalUnconfirmed" | "proposalChecking" | "proposalReady" | "proposalMissing" | "proposalFailed";
 export function proposalState(team: (TeamRecord & { planningUnknown?: boolean }) | null): ProposalState | null {
   if (!team || team.status !== "draft") return null;
   const planner = team.planner;
@@ -175,6 +175,7 @@ export function proposalState(team: (TeamRecord & { planningUnknown?: boolean })
     const unsent = undeliveredRound(team.planning);
     if (unsent && (settled || (planner.pendingMessage?.id === roundMessageId(unsent) && !planner.pendingMessage.acknowledged))) return "proposalQuestions";
   }
+  if (unconfirmedMessage(planner)) return "proposalUnconfirmed";
   if (planner.status === "running" || planner.pendingMessage) return "proposalAnalyzing";
   if (["creation-failed", "failed", "missing", "archived", "removed", "cancelled"].includes(planner.status)) return "proposalFailed";
   if (hasProposal(team.composition)) return "proposalReady";
