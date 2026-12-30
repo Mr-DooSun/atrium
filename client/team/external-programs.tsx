@@ -56,6 +56,7 @@ export function ExternalProgramsSettings({ theme }: PluginSurfaceProps) {
 
   const locked = busy || !state;
   const wanted = name.trim();
+  const nameError = error === "extNameTaken" || error === "extTooMany" ? t(error) : null;
   const issuedName = issued && state?.programs.find(program => program.id === issued.programId)?.name;
   const addProgram = async () => {
     if (await run(() => add({ name: wanted }))) { setName(""); input.current?.replaceText(""); }
@@ -78,7 +79,7 @@ export function ExternalProgramsSettings({ theme }: PluginSurfaceProps) {
             label={t("extAllow")} hint={t("extAllowHint")} value={state?.enabled ?? false} disabled={locked}
             onValueChange={enabled => { void run(() => enable({ enabled })); }}
           />
-          {error ? <View accessibilityRole="alert"><SettingsRow label={t(error)} /></View> : null}
+          {error && !nameError ? <View accessibilityRole="alert"><SettingsRow label={t(error)} /></View> : null}
           {!state && error ? <SettingsAction label={t("extPrograms")} actionLabel={t("tempReload")} disabled={busy} onPress={() => { void run(() => read({})); }} /> : null}
         </SettingsCard>
       </SettingsSection>
@@ -97,7 +98,7 @@ export function ExternalProgramsSettings({ theme }: PluginSurfaceProps) {
 
       <SettingsSection title={t("extAdd")}>
         <SettingsCard>
-          <SettingsInput ref={input} label={t("extName")} disabled={locked} onChangeText={setName} />
+          <SettingsInput ref={input} label={t("extName")} error={nameError} disabled={locked} onChangeText={value => { setName(value); setError(null); }} />
           <SettingsAction
             label={t("extWarningTitle")} hint={t("extWarning")} actionLabel={t("extAddAction")}
             disabled={locked || !wanted || wanted.length > EXTERNAL_PROGRAM_NAME_MAX} onPress={() => { void addProgram(); }}
@@ -112,24 +113,21 @@ export function ExternalProgramsSettings({ theme }: PluginSurfaceProps) {
             {state.programs.map(program => {
               const action = asking?.id === program.id ? asking.action : null;
               const issuedAt = t("extIssued", { date: new Date(program.tokenIssuedAt).toLocaleDateString(locale) });
+              // The button that asks turns into the one that takes it back, so a double press changes nothing.
+              const press = (button: "renew" | "remove") => {
+                if (!action) setAsking({ id: program.id, action: button });
+                else if (action === button) setAsking(null);
+                else void confirm(program.id, action);
+              };
+              const text = (button: "renew" | "remove") =>
+                !action ? button === "renew" ? "extRenew" : "extRemove" : action === button ? "extKeep" : action === "renew" ? "extRenewNow" : "extRemoveNow";
               return (
                 <View key={program.id}>
                   <SettingsAction
-                    label={program.name} hint={issuedAt} actionLabel={t("extRenew")} disabled={locked}
-                    onPress={() => setAsking({ id: program.id, action: "renew" })}
+                    label={program.name} hint={action ? t(action === "renew" ? "extRenewHint" : "extRemoveHint") : issuedAt}
+                    actionLabel={t(text("renew"))} disabled={locked} onPress={() => press("renew")}
                   />
-                  {action ? (
-                    <>
-                      <SettingsAction
-                        label={program.name} hint={t(action === "renew" ? "extRenewHint" : "extRemoveHint")}
-                        actionLabel={t(action === "renew" ? "extRenewNow" : "extRemoveNow")} disabled={locked}
-                        onPress={() => { void confirm(program.id, action); }}
-                      />
-                      <SettingsAction label="" actionLabel={t("extKeep")} onPress={() => setAsking(null)} />
-                    </>
-                  ) : (
-                    <SettingsAction label="" actionLabel={t("extRemove")} disabled={locked} onPress={() => setAsking({ id: program.id, action: "remove" })} />
-                  )}
+                  <SettingsAction label="" actionLabel={t(text("remove"))} disabled={locked} onPress={() => press("remove")} />
                 </View>
               );
             })}
