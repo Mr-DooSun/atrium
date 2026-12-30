@@ -8,6 +8,12 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- With Paseo 0.23, a team on another host can be approved and sent messages again, and Atrium notices what its sessions do. Before, most requests after the first ended with an error, because Paseo 0.23 closes a request's connection once it is answered and Atrium went on using it.
+- With Paseo 0.23, a closed or cancelled team's temporary folder is cleaned up again, by itself and with the cleanup button. Before, it was kept with "Atrium couldn't check whether the folder is safe to delete."
+- With Paseo 0.23, closing a team whose sessions had been archived before removes its merged, clean worktrees, and reading the list of teams brings them up to date even where no screen is following them.
+
 ## [0.55.0] - 2026-12-30
 
 ### Added
