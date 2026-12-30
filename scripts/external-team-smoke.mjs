@@ -1,7 +1,7 @@
 // Runs docs/external-team-api.md from outside, as another program would, against isolated daemons.
 // Never pointed at an existing daemon; the AI app is a fixture, so no model is used.
 // Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|kill|refuse]
-//        PASEO_BIN picks the Paseo to test with. Without a scenario all of them run side by side.
+//        PASEO_BIN picks the Paseo to test with. Without a scenario all of them run, two at a time.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -26,12 +26,19 @@ if (!ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref) || scenario && !names.inc
 try { requireTeamTempBase(repo, ref); }
 catch (error) { console.error(error.message); process.exit(2); }
 if (!scenario) {
-  const codes = await Promise.all(names.map(name => new Promise(done => {
-    const child = spawn(process.execPath, [self, ref, name], { stdio: ["ignore", "pipe", "pipe"] });
-    let output = "";
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
-    child.on("close", code => { console.log(output.trimEnd()); done(code); });
-  })));
+  const waiting = [...names], codes = [];
+  const next = async () => {
+    for (let name; (name = waiting.shift());) {
+      codes.push(await new Promise(done => {
+        const child = spawn(process.execPath, [self, ref, name], { stdio: ["ignore", "pipe", "pipe"] });
+        let output = "";
+        for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
+        child.on("close", code => { console.log(output.trimEnd()); done(code); });
+      }));
+    }
+  };
+  // Each has a daemon of its own, so more at once only slows this computer down.
+  await Promise.all([next(), next()]);
   process.exit(codes.every(code => code === 0) ? 0 : 1);
 }
 
@@ -105,6 +112,8 @@ try {
   }
   writeFileSync(join(home, "config.json"), JSON.stringify({
     version: 1, daemon: { listen: address, mcp: { injectIntoAgents: true }, relay: { enabled: false } }, pluginsEnabled: true, agents: { providers },
+    // Paseo 0.23 fetches and unpacks speech models of up to 1 GB for every new home otherwise.
+    features: { dictation: { enabled: false }, voiceMode: { enabled: false } },
   }), { mode: 0o600 });
   const project = join(home, "sample");
   mkdirSync(project);
