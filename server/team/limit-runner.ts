@@ -50,7 +50,7 @@ export function createLimitRunner(deps: LimitDependencies) {
   const now = deps.now ?? Date.now;
   const delays = { ...DELAYS, ...deps.delays };
   let context: Context | null = null;
-  let started = false, stopped = false;
+  let started = false, stopped = false, hasOwn = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const due = new Map<string, number>();
 
@@ -194,8 +194,10 @@ export function createLimitRunner(deps: LimitDependencies) {
 
   /** Paseo 0.22 hands a plugin its connection only with an event or a request, so after a restart
    * waiting sessions are found again with the first of these. */
-  function wake(from: Context) {
-    context = from;
+  function wake(from: Context, lasting = false) {
+    // A connection given with a request can end with it or lack permissions; the plugin's own does not.
+    if (!hasOwn || lasting) context = from;
+    hasOwn ||= lasting;
     if (started || stopped) return;
     started = true;
     void sweep();
@@ -253,7 +255,7 @@ export function registerLimits(server: PluginServerContext, runner: ReturnType<t
   };
   // Paseo 0.23 gives a plugin its own connection from the start; the types this plugin builds with are older.
   const own = (server as Partial<Context>).paseo;
-  if (own) runner.wake({ paseo: own });
+  if (own) runner.wake({ paseo: own }, true);
   const from = (context: Context): Context => own ? { paseo: own } : context;
   const remove = [
     server.addHook("agent.turn.before", async ({ agent }, context) => { runner.wake(from(context)); await quietly(() => runner.turnStarted(agent)); }),

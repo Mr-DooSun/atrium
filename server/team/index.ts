@@ -18,7 +18,7 @@ import { externalTeamPolicy } from "./external-policy";
 import { createLimitRunner, registerLimits } from "./limit-runner";
 import { registerTeamAgentTools } from "./tools";
 import { registerExternalPrograms } from "./external-programs";
-import { registerExternalTeams } from "./external";
+import { continueExternalStart, registerExternalTeams } from "./external";
 import { withClientRecords } from "./client-records";
 import { planningSender, teamChangeSender } from "./feeds";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
@@ -236,7 +236,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
       return readProviderCatalog(paseo, workspace.workspaceDirectory);
     },
     usage: cachedProviderUsage,
-    continueStart: async () => false,
+    continueStart: (context, hostId, teamId) => continueExternalStart(context as PluginHandlerContext, hostId, teamId),
   });
   const removeLimits = registerLimits(pluginServer, limits);
   const watcher = createRemoteTeamWatcher({
@@ -365,7 +365,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
   }
   server.handle(executeTeamArchive, ({ plan, ...target }, context) => executeArchive(context, target, plan));
   registerExternalPrograms(pluginServer);
-  const external = registerExternalTeams(pluginServer, { operations: teamOperationsFor, archivePlan, archive: executeArchive });
+  const external = registerExternalTeams(pluginServer, { operations: teamOperationsFor, archivePlan, archive: executeArchive, wakeLimits: context => limits.wake(context) });
   async function reconcileKnownTeams(context: PluginHandlerContext, hostId: string) {
     const { store, operations } = await teamOperationsFor(context, hostId);
     for (const team of (await store.list()).teams) {

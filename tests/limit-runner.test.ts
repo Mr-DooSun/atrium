@@ -107,7 +107,7 @@ async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch
   if (!options.human) {
     await changePrograms(current => ({ result: null, next: { ...current, enabled: true, programs: current.programs.length ? current.programs
       : [{ id: programId, name: "Program", tokenHash: newToken().tokenHash, createdAt: "2026-12-30T00:00:00.000Z", tokenIssuedAt: "2026-12-30T00:00:00.000Z" }] } }));
-    await writeExternalRecord({ version: 1, teamId, hostId, programId, requestId: "request", digest: contentDigest(teamId), profiles: (options.profiles ?? ["fixture-a", "fixture-b"]).map(id => ({ id })),
+    await writeExternalRecord({ version: 1, teamId, hostId, programId, requestId: "request", projectId, name: "Team", digest: contentDigest(teamId), profiles: (options.profiles ?? ["fixture-a", "fixture-b"]).map(id => ({ id })),
       acceptedAt: "2026-12-30T00:00:00.000Z", pending: null, endedAt: null, startProblem: null, cancel: null, close: null, messages: [] });
   }
   const read = async () => (await store.get(teamId))!;
