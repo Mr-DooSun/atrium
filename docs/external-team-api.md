@@ -128,7 +128,8 @@ type Failure = {
   status: "error";
   code: string;          // 11절
   retryable: boolean;    // 같은 요청을 그대로 다시 보내면 될 수 있는가
-  fields?: string[];     // code가 "invalid-input"일 때 문제가 된 위치. 값은 싣지 않는다
+  fields?: string[];     // 문제가 된 입력의 위치. "invalid-input", "profile-unavailable",
+                         // "model-unavailable"에 있다. 값은 싣지 않는다
 };
 ```
 
@@ -444,6 +445,7 @@ type Session = {
 
 - `closing`과 `closed`를 뺀 모든 상태에서 받는다. 완료를 보고한 팀도 취소할 수 있다. 이미 취소했거나 닫힌 팀이면 바꾸지 않고 지금 상태를 돌려준다.
 - 취소를 먼저 기록하고 세션을 멈춘다. `cancelled`가 되기 전에는 아직 일하는 세션이 있을 수 있다. 멈추지 못한 세션은 다음 `status`가 다시 멈춘다.
+- 리드가 만들어지기 전에 취소하면 정리할 세션이 없으므로 바로 `closed`가 될 수 있다. 이때 `close`를 불러도 안전하다.
 - 취소는 세션을 보관하지 않는다. 정리하려면 `close`를 부른다.
 - 취소한 뒤 **사용자가 화면에서 팀을 다시 시작하면** 취소는 없던 일이 되고 `active`가 된다. 사람의 결정이 우선이다.
 
@@ -570,6 +572,7 @@ type Limit = {
 | `limit-waiting` | 예 | 사용 한도가 풀리기를 기다린다 |
 | `team-ended` | 아니오 | 취소했거나 닫는 중이거나 닫혔다 |
 | `lead-unavailable` | 아니오 | 리드 세션이 사라졌거나 실패했다. 사용자가 화면에서 바꾼다 |
+| `lead-busy` | 예 | 앞서 리드에게 간 다른 메시지의 전달을 확인하는 중이다 |
 | `message-conflict` | 아니오 | 같은 `messageId`에 다른 글 |
 | `not-finished` | 아니오 | 완료 보고도 취소도 없다 |
 | `report-changed` | 아니오 | 확인한 보고와 지금 보고가 다르다 |
