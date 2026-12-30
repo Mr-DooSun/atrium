@@ -113,18 +113,21 @@ export function ExternalProgramsSettings({ theme }: PluginSurfaceProps) {
             {state.programs.map(program => {
               const action = asking?.id === program.id ? asking.action : null;
               const issuedAt = t("extIssued", { date: new Date(program.tokenIssuedAt).toLocaleDateString(locale) });
+              // The button that asks turns into the one that takes it back, so a double press changes nothing.
+              const press = (button: "renew" | "remove") => {
+                if (!action) setAsking({ id: program.id, action: button });
+                else if (action === button) setAsking(null);
+                else void confirm(program.id, action);
+              };
+              const text = (button: "renew" | "remove") =>
+                !action ? button === "renew" ? "extRenew" : "extRemove" : action === button ? "extKeep" : action === "renew" ? "extRenewNow" : "extRemoveNow";
               return (
                 <View key={program.id}>
                   <SettingsAction
-                    label={program.name}
-                    hint={action ? t(action === "renew" ? "extRenewHint" : "extRemoveHint") : issuedAt}
-                    actionLabel={t(action === "renew" ? "extRenewNow" : action ? "extRemoveNow" : "extRenew")} disabled={locked}
-                    onPress={() => { if (action) void confirm(program.id, action); else setAsking({ id: program.id, action: "renew" }); }}
+                    label={program.name} hint={action ? t(action === "renew" ? "extRenewHint" : "extRemoveHint") : issuedAt}
+                    actionLabel={t(text("renew"))} disabled={locked} onPress={() => press("renew")}
                   />
-                  <SettingsAction
-                    label="" actionLabel={t(action ? "extKeep" : "extRemove")} disabled={locked}
-                    onPress={() => setAsking(action ? null : { id: program.id, action: "remove" })}
-                  />
+                  <SettingsAction label="" actionLabel={t(text("remove"))} disabled={locked} onPress={() => press("remove")} />
                 </View>
               );
             })}
