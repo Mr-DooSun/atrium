@@ -4,6 +4,8 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { NestedSidebar } from "./client/nested-sidebar";
 import { sidebarText } from "./client/sidebar-strings";
 import { SidebarSettings } from "./client/sidebar-settings";
+import { ExternalProgramsSettings } from "./client/team/external-programs";
+import { teamText } from "./client/team/strings";
 import { registerPanes } from "./client/panes";
 import { registerTeam } from "./client/team";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
@@ -26,6 +28,12 @@ export default function contribute(client: PluginClientContext) {
     icon: "ListTree",
     Component: SidebarSettings,
   });
+  const removeExternalPrograms = client.addSettingsScreen({
+    id: "external-programs",
+    title: teamText.message("extTitle"),
+    icon: "Plug",
+    Component: ExternalProgramsSettings,
+  });
   const removeTeam = registerTeam(client);
   const removeTeamHost = registerTeamHost(client);
   // Paseo's own sidebar rows get the worktree badge too; a toggle in its Show menu.
@@ -34,6 +42,7 @@ export default function contribute(client: PluginClientContext) {
     removeAutoSelect();
     void removeSidebar();
     void removeSidebarSettings();
+    void removeExternalPrograms();
     removePanes();
     removeTeamHost();
     removeTeam();
