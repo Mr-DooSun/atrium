@@ -231,6 +231,8 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
       await settled();
       for (let attempt = 0; attempt < 3; attempt++) {
         if ((await readExternalRecord(teamId))?.cancel) return;
+        // Approving again would put a new lead in place of one a limit stopped in its first turn.
+        if (await readLimit(record.hostId, teamId)) return;
         const result = await operations.approve(teamId, team.revision);
         if (result.status === "error") return await failStart(teamId, store, result.code);
         if (result.status !== "conflict") return;
