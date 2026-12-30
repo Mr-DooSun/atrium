@@ -461,6 +461,15 @@ test("history: only another session's message with another text proves a refusal
   }
 });
 
+for (const from of ["fromAgent", "fromUser"] as const) test(`history: a text equal to what Paseo left of a longer one is not that message: ${from}`, async () => {
+  // Copied from the history and sent under the same ID: Paseo compares it with the whole text and refuses it.
+  const cut = "x".repeat(1_000) + "…[truncated 56.1 KB]";
+  const { h, find } = look(cut);
+  h[from]("m", cut);
+  h.output(turnOf("m"));
+  assert.equal(await find(), null);
+});
+
 test("history: a missing ID, an old row and a broken read prove nothing", async () => {
   const absent = look();
   absent.h.fromAgent("another", "TEXT");

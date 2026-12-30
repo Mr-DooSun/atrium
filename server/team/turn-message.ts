@@ -57,19 +57,20 @@ const sameText = (text: string, digest: string) => createHash("sha256").update(t
 
 /** Whether this row is the message of that ID, and if so whether its text is the one looked for.
  * Paseo keeps another session's message apart from what it adds, so a different text there is a
- * different message, unless the text was cut or is a launch prompt, which sessions.ts sends with notes
- * the digest does not cover. A user's row may carry additions or lose outer spaces, so there a mismatch
- * says nothing. */
+ * different message, unless it is a launch prompt, which sessions.ts sends with notes the digest does
+ * not cover. A user's row may carry additions or lose outer spaces, so there a mismatch says nothing.
+ * Of a text that was cut nothing is known: even an equal one may be a copy of what was left. */
 function compare(item: Item, message: { id: string; digest: string }): "same" | "different" | "unclear" | null {
   if (item.type === "tool_call") {
     if (item.callId !== AGENT_MESSAGE_CALL + message.id) return null;
     const text = item.agentMessage?.event === "message" ? item.agentMessage.text : undefined;
-    if (typeof text !== "string") return "unclear";
+    if (typeof text !== "string" || text.includes(CUT_TEXT)) return "unclear";
     if (sameText(text, message.digest)) return "same";
-    return text.includes(CUT_TEXT) || splitTeamLaunchPrompt(text) ? "unclear" : "different";
+    return splitTeamLaunchPrompt(text) ? "unclear" : "different";
   }
   if (item.type !== "user_message" || (item.messageId !== message.id && item.clientMessageId !== message.id)) return null;
   const text = item.text ?? "";
+  if (text.includes(CUT_TEXT)) return "unclear";
   return sameText(text, message.digest) || sameText(text.trim(), message.digest) ? "same" : "unclear";
 }
 
