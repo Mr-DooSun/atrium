@@ -297,7 +297,8 @@ export function createTeamOperations(deps: {
   confirmCompletedMessage?: (target: TeamSessionTarget, turnId: string, messageId: string) => Promise<boolean>;
   /** What the session's own history says about a message whose sending got no clear answer. */
   findMessage?: (target: TeamSessionTarget, message: { id: string; digest: string }) => Promise<MessageFate | null>;
-  finalizeClosure?: (teamId: string) => Promise<TeamRecord>;
+  /** force: the user asked again to close a team that is already closing. */
+  finalizeClosure?: (teamId: string, force?: boolean) => Promise<TeamRecord>;
   /** A draft was cancelled. Must return at once: the reply does not wait for cleanup. */
   afterCancel?: (teamId: string) => void;
   /** Makes the team's temporary folder before its first session (`first`), or checks it again. */
@@ -387,9 +388,10 @@ export function createTeamOperations(deps: {
     if (!atRest(actual) || !deps.findMessage) return keep(actual);
     const fate = await deps.findMessage(target(team, kind, session), pending).catch(() => null);
     if (!fate) return keep(actual);
-    // Reading takes time. The status saved with the release is the one after it.
+    // Reading takes time. A session that went to work meanwhile keeps the reservation like any other at work.
     const latest = await adapter.reconcileSession(target(team, kind, session), forArchive);
-    if (!latest) return keep(actual);
+    if (!latest || latest.status === "archived") return keep(actual);
+    if (!atRest(latest)) return keep(latest);
     team = await freeMessage(team, session.id, pending, latest, fate === "delivered");
     if (fate === "refused")
       console.warn(`[atrium] team: message was not delivered: team ${team.id}, session ${session.id}, message ${pending.id}`);
@@ -1028,7 +1030,9 @@ export function createTeamOperations(deps: {
     if (session.pendingMessage && session.pendingMessage.id !== messageId) return refuse("message-unconfirmed");
     if (session.pendingMessage && session.pendingMessage.digest !== digest) return refuse("message-id-used");
     // Reserve a running slot before calling the SDK; a later observation reconciles an uncertain send.
-    team = await save(team, current => setSession(current, { ...(stamp ? stamp(session) : session), status: "running", pendingMessage: { id: messageId, digest, acknowledged: false } }));
+    // What Paseo once acknowledged stays so, however sending it again ends: it may wait in Paseo's queue.
+    const acknowledged = session.pendingMessage?.acknowledged ?? false;
+    team = await save(team, current => setSession(current, { ...(stamp ? stamp(session) : session), status: "running", pendingMessage: { id: messageId, digest, acknowledged } }));
     try { await adapter.send(target(team, entry.kind, session), message, { messageId, ...(sourceAgentId ? { sourceAgentId } : {}) }); }
     catch (error) {
       // Certain that this message will not arrive, so nothing would ever settle its reservation. One
@@ -1067,9 +1071,10 @@ export function createTeamOperations(deps: {
 
   /** The user gives up waiting for a message Atrium cannot settle by itself. Only for a session that is
    * at rest right now, and only for the reservation the user was shown. Nothing is sent again, and a
-   * planner's answer stays marked as not delivered. */
-  function releaseMessage(id: string, sessionId: string, message: { id: string; digest: string }): OperationResult {
-    return operation(id, null, async team => {
+   * planner's answer stays marked as not delivered. expectedRevision: a message sent again under the
+   * same ID makes the same reservation anew, which the user has not seen. */
+  function releaseMessage(id: string, sessionId: string, message: { id: string; digest: string }, expectedRevision: number): OperationResult {
+    return operation(id, expectedRevision, async team => {
       if (["closing", "closed", "cancelled"].includes(team.status)) return refuse("invalid-state");
       const entry = sessionEntries(team).find(candidate => candidate.session.id === sessionId);
       if (!entry || !isUnacknowledged(entry.session, message)) return refuse("request-conflict");
@@ -1288,6 +1293,18 @@ export function createTeamOperations(deps: {
     return launch(team, "leader", leader);
   }
 
+  /** The refresh before may have read histories for seconds, so a session it saw first can be at work by
+   * now. Looks at all of them at once and reads nothing else. */
+  async function requireRest(team: TeamRecord): Promise<void> {
+    const seen = await Promise.all(sessionEntries(team)
+      .filter(({ session }) => session.workspaceId && !["queued", "cancelled", "archived", "removed"].includes(session.status))
+      .map(async ({ kind, session }) => ({ session, actual: await adapter.reconcileSession(target(team, kind, session), true) })));
+    const working = seen.filter(({ actual }) => actual && actual.status !== "archived" && !atRest(actual));
+    if (!working.length) return;
+    await save(team, current => working.reduce((next, { session, actual }) => setSession(next, observed(session, actual!)), current));
+    return refuse("invalid-state");
+  }
+
   function command(id: string, expectedRevision: number, action: "cancel" | "pause" | "resume" | "close" | "replace-leader", precondition?: (team: TeamRecord) => Promise<void>): OperationResult {
     return operation(id, expectedRevision, async team => {
       await precondition?.(team);
@@ -1300,7 +1317,8 @@ export function createTeamOperations(deps: {
       }
       if (action === "replace-leader") return replaceLeader(team);
       if (action === "close") {
-        if (team.status !== "closing") {
+        const force = team.status === "closing";
+        if (!force) {
           if (!["starting", "active", "paused", "completion-pending"].includes(team.status)) return refuse("invalid-state");
           // Closing preserves all worktrees; cleanup requires a separate explicit request.
           const completed = team.status === "completion-pending";
@@ -1311,10 +1329,11 @@ export function createTeamOperations(deps: {
             // elsewhere is still this team's session; read it the way the archive will.
             team = await refresh(team, false, [], true);
             if (completionActivity(team)) return refuse("invalid-state");
+            await requireRest(team);
           }
           team = await save(team, current => ({ ...current, status: "closing", completionReport: completed ? current.completionReport : null }));
         }
-        return deps.finalizeClosure ? deps.finalizeClosure(team.id) : team;
+        return deps.finalizeClosure ? deps.finalizeClosure(team.id, force) : team;
       }
       if (action === "pause") {
         if (!["active", "completion-pending", "paused"].includes(team.status)) return refuse("invalid-state");

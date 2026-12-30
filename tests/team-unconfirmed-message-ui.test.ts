@@ -24,7 +24,7 @@ function team(leader: Partial<model.TeamSession> = {}, extra: Partial<model.Team
 const t = (key: string, values?: object) => values ? key + JSON.stringify(values) : key;
 
 function notice(record: model.TeamRecord, extra: { disabled?: boolean } = {}) {
-  const { react, mount } = createReact();
+  const { react, mount } = createReact({ runEffects: true });
   const calls: unknown[] = [], opened: unknown[] = [];
   const { UnconfirmedMessages } = loadClient<typeof import("../client/team/unconfirmed-message.tsx")>("client/team/unconfirmed-message.tsx", [], { react, modules: {
     "@getpaseo/plugin/client": { useTranslation: () => ({ t }), useRpc: (contract: { name: string }) => async (input: unknown) => { calls.push({ name: contract.name, input: plain(input) }); return { status: "error", code: "sdk-failed" }; } },
@@ -55,23 +55,45 @@ test("the notice names each session, and releasing takes a confirmation for that
   assert.deepEqual([h.modal().open, h.calls.length], [false, 0]);
   h.all("Action", "releaseMessage")[0].onPress();
   h.all("Action", "releaseMessage").at(-1)!.onPress();
-  assert.deepEqual(h.calls, [{ name: "team.message.release", input: { hostId: "host", id: "team", sessionId: "lead", messageId: "lost", digest: lost.digest } }]);
+  assert.deepEqual(h.calls, [{ name: "team.message.release", input: { hostId: "host", id: "team", sessionId: "lead", messageId: "lost", digest: lost.digest, expectedRevision: 0 } }]);
   assert.equal(h.modal().open, false);
   // A member is named by its role.
   h.update(team({}, { members: [{ ...stuck.members[0], pendingMessage: lost }] }));
   assert.ok(h.all("Note").some(note => note.children === 'unconfirmedHint{"session":"Reviewer"}'));
 });
 
-test("a confirmation left open does nothing once the message changed, settled or its session works", () => {
-  for (const [leader, extra] of [[{ pendingMessage: { ...lost, digest: "b".repeat(64) } }, {}], [{ pendingMessage: null }, {}], [{ pendingMessage: lost, status: "running" }, {}], [{ pendingMessage: lost }, { disabled: true }]] as const) {
+test("a confirmation left open closes once its message changed, settled or its session works", () => {
+  for (const leader of [{ pendingMessage: { ...lost, digest: "b".repeat(64) } }, { pendingMessage: null }, { pendingMessage: lost, status: "running" }, { pendingMessage: { ...lost, acknowledged: true } }] as const) {
     const h = notice(team({ pendingMessage: lost }));
     h.all("Action", "releaseMessage")[0].onPress();
-    h.update(team(leader), extra);
-    const confirm = h.all("Action", "releaseMessage").at(-1)!;
-    assert.equal(confirm.disabled, true);
-    confirm.onPress();
+    h.update(team(leader, { revision: 1 }));
+    assert.equal(h.modal().open, false);
+    h.all("Action", "releaseMessage").at(-1)!.onPress();
+    // The same message again is a new attempt: the dialog does not come back by itself.
+    h.update(team({ pendingMessage: lost }, { revision: 2 }));
+    assert.equal(h.modal().open, false);
     assert.equal(h.calls.length, 0);
   }
+});
+
+test("a confirmation is about the revision it was opened with", () => {
+  const h = notice(team({ pendingMessage: lost }, { revision: 3 }));
+  h.all("Action", "releaseMessage")[0].onPress();
+  // Released and sent again meanwhile, as far as this screen can tell: the host refuses revision 3.
+  h.update(team({ pendingMessage: lost }, { revision: 5 }));
+  assert.equal(h.modal().open, true);
+  const confirm = () => h.all("Action", "releaseMessage").at(-1)!.onPress();
+  confirm();
+  assert.equal(h.modal().open, false);
+  h.all("Action", "releaseMessage")[0].onPress();
+  confirm();
+  assert.deepEqual(h.calls.map(call => (call as { input: { expectedRevision: number } }).input.expectedRevision), [3, 5]);
+  // Locked while another action runs.
+  h.all("Action", "releaseMessage")[0].onPress();
+  h.update(team({ pendingMessage: lost }, { revision: 5 }), { disabled: true });
+  assert.equal(h.all("Action", "releaseMessage").at(-1)!.disabled, true);
+  confirm();
+  assert.equal(h.calls.length, 2);
 });
 
 test("no notice for a session at work, a message Paseo took, a session that is gone, or an ended team", () => {

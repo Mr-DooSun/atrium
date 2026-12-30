@@ -187,8 +187,8 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       // Usage figures are this daemon's own accounts; another host's quotas are unknown here.
       return host.remote ? catalog : attachProfileQuotas(catalog, await cachedProviderUsage());
     },
-    async finalizeClosure(teamId) {
-      const options = { store, adapter, paseo: context.paseo, hostId, teamId, ...cleanupOverrides(host) };
+    async finalizeClosure(teamId, force = false) {
+      const options = { store, adapter, paseo: context.paseo, hostId, teamId, force, ...cleanupOverrides(host) };
       const team = await finalizeTeamClosure(options);
       if (team.status !== "closed") return team;
       // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
@@ -398,8 +398,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
     perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command, expectedRevision)));
   server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId, expectedRevision }, context) =>
     perform(hostId, context, operations => operations.send(id, sessionId, message, messageId, expectedRevision)));
-  server.handle(releaseTeamMessage, ({ hostId, id, sessionId, messageId, digest }, context) =>
-    perform(hostId, context, operations => operations.releaseMessage(id, sessionId, { id: messageId, digest })));
+  server.handle(releaseTeamMessage, ({ hostId, id, sessionId, messageId, digest, expectedRevision }, context) =>
+    perform(hostId, context, operations => operations.releaseMessage(id, sessionId, { id: messageId, digest }, expectedRevision)));
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
   async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {

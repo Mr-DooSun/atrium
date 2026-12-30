@@ -292,6 +292,25 @@ test("early termination archives team sessions but retains all worktree director
   assert.equal(f.workspaceArchives.length, 0);
 });
 
+test("an approved team waits for a session at work; ending it without a report or asking again does not", async t => {
+  for (const [report, force, archives] of [[true, false, false], [true, true, true], [false, false, true]] as const) {
+    const f = fixture({ report });
+    t.after(() => f.dispose());
+    const { archive } = f.adapter;
+    let working = true;
+    // As the real adapter does: with requireIdle it refuses a session at work.
+    f.adapter.archive = async (target, requireIdle) => {
+      if (requireIdle && working && target.sessionId === "child") throw new Error("at work");
+      return archive(target);
+    };
+    const team = await finalizeTeamClosure({ ...f.options(), force });
+    assert.equal(team.status, archives ? "closed" : "closing");
+    assert.deepEqual(f.archived, archives ? ["child", "worker", "lead"] : []);
+    working = false;
+    assert.equal((await finalizeTeamClosure(f.options())).status, "closed");
+  }
+});
+
 test("foreign actual descendants stop parent archive without accidentally archiving the descendant", async t => {
   const f = fixture();
   t.after(f.dispose);

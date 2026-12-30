@@ -13,6 +13,7 @@ import { recordsForClient } from "../server/team/client-records.ts";
 import { plannedAgentId, TeamSdkError, type createTeamSessionAdapter, type TeamSessionCreate, type TeamSessionObservation, type TeamSessionTarget } from "../server/team/sessions.ts";
 import { projectProviderCatalog } from "../server/team/provider-catalog.ts";
 import { createTeamStore } from "../server/team/store.ts";
+import { findTeamMessage } from "../server/team/turn-message.ts";
 import { registerTeamAgentTools } from "../server/team/tools.ts";
 import * as archiveRpc from "../shared/team/archive-rpc.ts";
 import { DEFAULT_TEAM_LIMITS, TeamRecordSchema, type TeamComposition, type TeamRecord } from "../shared/team/model.ts";
@@ -21,6 +22,7 @@ import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
 import * as planningRpc from "../shared/team/planning-rpc.ts";
 import { MAX_QUESTION_ROUNDS, answersFit, openRound, questionRoundsLeft, undeliveredRound, type TeamQuestionInput } from "../shared/team/planning.ts";
 import * as rpc from "../shared/team/rpc.ts";
+import { history } from "./helpers/team-messages.ts";
 
 const hostId = "test-host", projectId = "project", workspaceId = "workspace", teamId = "team";
 const ai = { providerId: "example-profile", modelId: "example-model", thinkingOptionId: null, modeId: null };
@@ -39,13 +41,15 @@ const saved = (result: TeamOperationResult): TeamRecord => {
 };
 const failed = (code: string) => ({ status: "error", code });
 
-async function fixture(t: TestContext, options: { off?: boolean } = {}) {
+type FindMessage = NonNullable<Parameters<typeof createTeamOperations>[0]["findMessage"]>;
+async function fixture(t: TestContext, options: { off?: boolean; findMessage?: FindMessage } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "atrium-planner-questions-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, "teams.json");
   const agents = new Map<string, TeamSessionObservation>();
   const launched: TeamSessionCreate[] = [];
   const sent: { message: string; messageId: string }[] = [];
+  const attempts: string[] = [];
   let sendError: Error | null = null;
   let ids = 0;
   const adapter = {
@@ -57,6 +61,7 @@ async function fixture(t: TestContext, options: { off?: boolean } = {}) {
     },
     async reconcileSession(target: TeamSessionTarget) { return agents.get(target.sessionId) ?? null; },
     async send(target: TeamSessionTarget, message: string, { messageId }: { messageId: string }) {
+      attempts.push(message);
       if (sendError) throw sendError;
       sent.push({ message, messageId });
       agents.set(target.sessionId, { ...agents.get(target.sessionId)!, status: "running" });
@@ -70,7 +75,7 @@ async function fixture(t: TestContext, options: { off?: boolean } = {}) {
   /** A new store and new operations over the same file: what a restarted daemon or a reconnect has. */
   const open = () => {
     const store = createTeamStore(file, hostId);
-    return { store, operations: createTeamOperations({ hostId, store, adapter, validateScope: async () => {},
+    return { store, operations: createTeamOperations({ hostId, store, adapter, validateScope: async () => {}, ...(options.findMessage ? { findMessage: options.findMessage } : {}),
       readProviderCatalog: async () => projectProviderCatalog([{ provider: ai.providerId, enabled: true, status: "ready", models: [{ provider: ai.providerId, id: ai.modelId, label: "Example", isDefault: true }] }]),
       newId: () => "id-" + ++ids }) };
   };
@@ -84,11 +89,11 @@ async function fixture(t: TestContext, options: { off?: boolean } = {}) {
     agents.set(plannerId, { ...agents.get(plannerId)!, status });
     return saved(await operations.refreshTeam(teamId));
   };
-  return { store, operations, open, read, file, launched, sent, actor, settle, plannerId, prompt: planned.planner!.launchPrompt!,
+  return { store, operations, open, read, file, launched, sent, attempts, actor, settle, plannerId, prompt: planned.planner!.launchPrompt!,
     failSend: (error: Error | null) => { sendError = error; } };
 }
-async function asked(t: TestContext) {
-  const f = await fixture(t);
+async function asked(t: TestContext, options: { findMessage?: FindMessage } = {}) {
+  const f = await fixture(t, options);
   saved(await f.operations.askUser(f.actor, questions));
   const team = await f.settle();
   return { ...f, round: openRound(team.planning)! };
@@ -216,7 +221,7 @@ test("releasing an answer whose delivery is unknown leaves it undelivered, and i
   let team = saved(await f.operations.refreshTeam(teamId));
   const held = team.planner!.pendingMessage!;
   assert.deepEqual([team.planner!.status, held.acknowledged], ["idle", false]);
-  team = saved(await f.operations.releaseMessage(teamId, f.plannerId, held));
+  team = saved(await f.operations.releaseMessage(teamId, f.plannerId, held, team.revision));
   assert.equal(team.planner!.pendingMessage, null);
   team = saved(await f.operations.refreshTeam(teamId));
   assert.ok(undeliveredRound(team.planning), "nobody said that the answer arrived");
@@ -225,6 +230,23 @@ test("releasing an answer whose delivery is unknown leaves it undelivered, and i
   team = saved(await f.operations.answerPlanner(teamId, f.round.id, { kind: "resend" }));
   assert.equal(undeliveredRound(team.planning), undefined);
   assert.deepEqual(f.sent.map(({ messageId }) => messageId), [held.id]);
+});
+
+test("an answer whose turn the provider refused to start stays undelivered", async t => {
+  const h = history("planner-history");
+  const paseo = { agents: { ref: () => ({ timeline: { refetch: (options: never) => h.refetch(options) } }) } };
+  const f = await asked(t, { findMessage: (_target, message) => findTeamMessage(paseo as never, "planner-history", message) });
+  f.failSend(new TeamSdkError("sdk-failed"));
+  assert.deepEqual(await f.operations.answerPlanner(teamId, f.round.id, { kind: "answer", answers }), failed("sdk-failed"));
+  const held = (await f.read()).planner!.pendingMessage!;
+  h.refusedStart(held.id, f.attempts[0]);
+  h.notice();
+  h.fromUser("other", "SOMETHING ELSE");
+  h.output("turn-other");
+  const team = saved(await f.operations.refreshTeam(teamId));
+  assert.ok(h.reads.length > 0);
+  assert.deepEqual(team.planner!.pendingMessage, held);
+  assert.ok(undeliveredRound(team.planning), "it can still be sent again");
 });
 
 test("an uncertain answer that did arrive is settled by the planner's own proposal", async t => {
@@ -378,7 +400,7 @@ test("no team RPC or subscription lets `planning` or a `launchPrompt` out with a
     "team.message.release": async () => {
       const digest = "a".repeat(64);
       await store.mutate("draft", null, team => ({ ...team, planner: { ...team.planner!, status: "idle", pendingMessage: { id: "held", digest, acknowledged: false } } }));
-      return { ...at, sessionId: "planner", messageId: "held", digest };
+      return { ...at, sessionId: "planner", messageId: "held", digest, expectedRevision: (await store.get("draft"))!.revision };
     },
     "team.refresh": () => at,
     "team.worktree.clean": () => ({ ...stale, worktreeId: "none" }),

@@ -59,11 +59,11 @@ export const sendTeamMessage = defineRpc({
   output: TeamOperationResultSchema,
 });
 /** The user looked at the conversation and gives up waiting for this message. Nothing is sent again.
- * messageId and digest name the exact reservation, so no team revision is needed: another one that
- * took its place meanwhile is refused. */
+ * expectedRevision is the one the user was shown: the same message sent again meanwhile has the same ID
+ * and digest, yet it is another attempt. */
 export const releaseTeamMessage = defineRpc({
   name: "team.message.release",
-  input: z.strictObject({ ...scope, sessionId: TeamIdSchema, messageId: TeamIdSchema, digest: z.string().regex(/^[0-9a-f]{64}$/) }),
+  input: z.strictObject({ ...scope, sessionId: TeamIdSchema, messageId: TeamIdSchema, digest: z.string().regex(/^[0-9a-f]{64}$/), expectedRevision: revision }),
   output: TeamOperationResultSchema,
 });
 export const refreshTeam = defineRpc({

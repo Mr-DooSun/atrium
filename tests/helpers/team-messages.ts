@@ -26,16 +26,29 @@ export function saved(result: TeamOperationResult): TeamRecord {
 }
 
 export type Row = { item: Record<string, unknown>; timestamp: string; seqStart: number; seqEnd: number; turnId?: string };
-/** A session's history, read in pages from its end. */
+/** Which turn a row belongs to: by default the one the message of that ID started. null: none. */
+type Written = { timestamp?: string; turnId?: string | null };
+export const turnOf = (messageId: string) => "turn-" + messageId;
+/** A session's history, read in pages from its end. The rows are those Paseo 0.22.4 writes
+ * (packages/server/src/server/agent: agent-manager.ts, agent-messages/envelope.ts). */
 export function history(agentId: string) {
   const rows: Row[] = [];
   const reads: unknown[] = [];
   const state = { epoch: "epoch", fault: null as null | (() => Record<string, unknown> | Promise<Record<string, unknown>>) };
-  const add = (item: Record<string, unknown>, timestamp = new Date().toISOString()) => { rows.push({ item, timestamp, seqStart: rows.length + 1, seqEnd: rows.length + 1 }); };
+  const add = (item: Record<string, unknown>, { timestamp = new Date().toISOString(), turnId }: Written = {}) => {
+    rows.push({ item, timestamp, seqStart: rows.length + 1, seqEnd: rows.length + 1, ...(turnId ? { turnId } : {}) });
+  };
+  const fromUser = (id: string, text: string, written: Written = {}) => add({ type: "user_message", messageId: id, clientMessageId: id, text }, { turnId: turnOf(id), ...written });
+  /** A failed turn or a refused start. It has no turn, also when the turn that failed had one. */
+  const systemError = (reason: string) => add({ type: "assistant_message", text: "[System Error] " + reason });
   return { rows, reads, state, add,
-    fromAgent: (id: string, text: string, timestamp?: string) => add({ type: "tool_call", callId: "paseo-agent-message:" + id, name: "agent_message", status: "completed", agentMessage: { event: "message", sender: { id: "sender" }, text } }, timestamp),
-    fromUser: (id: string, text: string, timestamp?: string) => add({ type: "user_message", messageId: id, text }, timestamp),
-    output: () => add({ type: "assistant_message", text: "Done." }),
+    fromAgent: (id: string, text: string, written: Written = {}) => add({ type: "tool_call", callId: "paseo-agent-message:" + id, name: "agent_message", status: "completed", agentMessage: { event: "message", sender: { id: "sender" }, text }, detail: { type: "plain_text", text, icon: "bot" } }, { turnId: turnOf(id), ...written }),
+    fromUser, systemError,
+    /** The provider refused to start a turn with the user's message. Another session's leaves only the error. */
+    refusedStart(id: string, text: string) { fromUser(id, text, { turnId: null }); systemError("Failed to start turn"); },
+    /** A notice is a turn of its own while none is open. */
+    notice: (turnId = "notice") => add({ type: "notification", level: "info", message: "Plugin updated" }, { turnId }),
+    output: (turnId: string | null = null) => add({ type: "assistant_message", text: "Done." }, { turnId }),
     async refetch(options: { direction: string; limit: number; cursor?: { seq: number } }) {
       reads.push(options);
       const older = options.direction === "before" ? rows.filter(row => row.seqStart < options.cursor!.seq) : rows;
@@ -57,12 +70,16 @@ export async function fixture(t: TestContext, { remote = false, reads = false, l
   const historyOf = (id: string) => { if (!histories.has(id)) histories.set(id, history(id)); return histories.get(id)!; };
   const receipts = new Map<string, string>();
   const attempts: string[] = [], delivered: { id: string; text: string }[] = [];
+  /** Looks at a session's state and reads of its history, in order. */
+  const observed: { agentId: string; read: boolean }[] = [];
+  /** Paseo takes messages but holds them in the sessions' queues. */
+  let holding = false;
   /** What happens inside Paseo while a message is being sent. */
   let during: ((id: string) => Promise<void> | void) | null = null;
   const ref = (id: string) => ({
     id, current: () => agents.get(id) ?? null,
-    timeline: { refetch: (options: never) => historyOf(id).refetch(options) },
-    refresh: async () => agents.has(id) ? { agent: agents.get(id)!, project: null } : null,
+    timeline: { refetch: (options: never) => { observed.push({ agentId: id, read: true }); return historyOf(id).refetch(options); } },
+    refresh: async () => { observed.push({ agentId: id, read: false }); return agents.has(id) ? { agent: agents.get(id)!, project: null } : null; },
     send: async (text: string, options: { messageId: string; sourceAgentId?: string }) => {
       attempts.push(options.messageId);
       await during?.(id);
@@ -71,6 +88,8 @@ export async function fixture(t: TestContext, { remote = false, reads = false, l
       if (earlier !== undefined && earlier !== request) throw new Error(CONFLICT);
       // The same request again is accepted without a second delivery.
       if (earlier !== undefined) return;
+      // It gets a receipt and a row only when it leaves the queue.
+      if (holding) return;
       receipts.set(key, request);
       delivered.push({ id, text });
       historyOf(id)[options.sourceAgentId ? "fromAgent" : "fromUser"](options.messageId, text);
@@ -116,12 +135,15 @@ export async function fixture(t: TestContext, { remote = false, reads = false, l
   const finish = async (actor: TeamActor, messageId: string) => {
     setStatus(actor, "idle");
     turns.set("turn-" + messageId, messageId);
-    historyOf(actor.agentId).output();
+    historyOf(actor.agentId).output(turnOf(messageId));
     return saved(await operations.refreshTeam(teamId, true, { sessionId: actor.sessionId, turnId: "turn-" + messageId }));
   };
   const report = (message: string, messageId: string) => operations.communicate(dev, lead.sessionId, message, messageId);
   const context = (actor: TeamActor) => ({ id: actor.agentId, workspaceId, metadata: agents.get(actor.agentId)!.metadata });
-  return { store, operations, paseo, agents, historyOf, lead, dev, read, setStatus, finish, report, context, attempts, delivered, during: (run: typeof during) => { during = run; },
+  /** The user releases what the screen shows now, or what it showed at that revision. */
+  const release = async (sessionId: string, message: { id: string; digest: string }, revision?: number) =>
+    operations.releaseMessage(teamId, sessionId, message, revision ?? (await read()).revision);
+  return { store, operations, paseo, agents, historyOf, observed, release, hold: (value: boolean) => { holding = value; }, lead, dev, read, setStatus, finish, report, context, attempts, delivered, during: (run: typeof during) => { during = run; },
     /** The lead got REPORT ONE as "report" and finished with it. */
     async reported() { saved(await report("REPORT ONE", "report")); const done = await finish(lead, "report"); assert.equal(done.leader!.pendingMessage ?? null, null); assert.equal(done.leader!.status, "idle"); } };
 }

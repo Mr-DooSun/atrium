@@ -82,7 +82,9 @@ export function calculateTeamArchive(target: TeamArchiveTarget, teams: readonly 
     return {...plan, blockedReason: "foreign-descendants"};
   const withExtra = {...plan, extraAgentIds: extra.map(a => a.id).sort()};
   // A session that is gone takes no message any more, so one still recorded for it holds nothing back.
-  if (actual.some(busy) || extra.some(busy) || selected.some(r => !historical(r.session.status) && r.session.status !== "missing" && !!r.session.pendingMessage)) return {...withExtra, blockedReason: "busy"};
+  // The record may say "missing" of one that is back.
+  const gone = (r: typeof records[number]) => r.session.status === "missing" && !actual.some(a => a.id === r.agentId);
+  if (actual.some(busy) || extra.some(busy) || selected.some(r => !historical(r.session.status) && !gone(r) && !!r.session.pendingMessage)) return {...withExtra, blockedReason: "busy"};
   // A session nobody has written to holds no work; one that was used needs the user's consent.
   if (!target.includeDescendants && extra.some(a => a.lastUserMessageAt != null)) return {...withExtra, blockedReason: "foreign-descendants"};
   if (kind === "member" && team.status === "closing") return {...withExtra, blockedReason: "unavailable"};

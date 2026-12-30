@@ -8,7 +8,8 @@ import { registerTeamAgentTools, remoteSessionChanged } from "../server/team/too
 import * as turnMessage from "../server/team/turn-message.ts";
 import * as model from "../shared/team/model.ts";
 import { completionActivity, onlyUnconfirmed, teamDisplayState, teamListCategory } from "../shared/team/view.ts";
-import { fixture, history, hostId, saved, teamId, used, workspaceId } from "./helpers/team-messages.ts";
+import { formatTeamLaunchPrompt, withLaunchNote } from "../shared/team/launch-prompt.ts";
+import { fixture, history, hostId, saved, teamId, turnOf, used, workspaceId } from "./helpers/team-messages.ts";
 
 const DAY = 24 * 60 * 60_000;
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -88,7 +89,7 @@ for (const side of SIDES) test(`while the session really works, nothing is relea
   assert.deepEqual(await state(f, side), ["running", mark]);
   assert.equal(completionActivity(team), "running");
   assert.equal(f.historyOf(f[side].agentId).reads.length, 0, "a session at work is not even looked up");
-  assert.deepEqual(await f.operations.releaseMessage(teamId, f[side].sessionId, mark), error("session-unavailable"));
+  assert.deepEqual(await f.release(f[side].sessionId, mark), error("session-unavailable"));
   assert.deepEqual(await f.operations.command(teamId, team.revision, "close"), error("invalid-state"));
   assert.equal((await archivePlan(f)).blockedReason, "busy");
   assert.deepEqual(await state(f, side), ["running", mark]);
@@ -110,9 +111,9 @@ for (const side of SIDES) test(`a message its history does not show stays, says 
   assert.deepEqual(await f.operations.command(teamId, team.revision, "close"), error("invalid-state"));
   assert.equal((await archivePlan(f)).blockedReason, "busy");
   // Only the very message the user was shown.
-  assert.deepEqual(await f.operations.releaseMessage(teamId, f[side].sessionId, { ...mark, id: "other" }), error("request-conflict"));
-  assert.deepEqual(await f.operations.releaseMessage(teamId, f[side].sessionId, { ...mark, digest: digest("OTHER") }), error("request-conflict"));
-  team = saved(await f.operations.releaseMessage(teamId, f[side].sessionId, mark));
+  assert.deepEqual(await f.release(f[side].sessionId, { ...mark, id: "other" }), error("request-conflict"));
+  assert.deepEqual(await f.release(f[side].sessionId, { ...mark, digest: digest("OTHER") }), error("request-conflict"));
+  team = saved(await f.release(f[side].sessionId, mark));
   assert.deepEqual(await state(f, side), ["idle", null]);
   assert.equal(f.attempts.length, 0, "nothing is sent by itself");
   assert.equal((await archivePlan(f)).blockedReason, null);
@@ -124,11 +125,11 @@ test("the user cannot release a message Paseo has taken", async t => {
   const mark = await stuck(f, "lead", "taken", "TAKEN", true);
   // Not even when an older row has the same ID: this way out is for unacknowledged messages only.
   f.historyOf(f.lead.agentId).fromAgent("taken", "OTHER");
-  f.historyOf(f.lead.agentId).output();
+  f.historyOf(f.lead.agentId).output(turnOf("taken"));
   const team = saved(await f.operations.refreshTeam(teamId));
   assert.deepEqual(await state(f, "lead"), ["running", mark]);
   assert.equal(completionActivity({ ...team, status: "completion-pending" }), "running");
-  assert.deepEqual(await f.operations.releaseMessage(teamId, f.lead.sessionId, mark), error("request-conflict"));
+  assert.deepEqual(await f.release(f.lead.sessionId, mark), error("request-conflict"));
   assert.equal(f.historyOf(f.lead.agentId).reads.length, 0);
 });
 
@@ -164,14 +165,123 @@ test("a mark that changes while the history is read stays", async t => {
   assert.deepEqual((await f.read()).leader!.pendingMessage, other);
 });
 
-test("a session that starts working while its history is read is saved as working", async t => {
-  logged(t);
+for (const [name, text] of [["refused", "SECOND"], ["delivered", "FIRST"]]) test(`a session that starts working while its history is read keeps the mark of a ${name} message`, async t => {
+  const lines = logged(t);
   const f = await fixture(t, { reads: true });
   saved(await f.report("FIRST", "m"));
   await f.finish(f.lead, "m");
-  await stuck(f, "lead", "m", "SECOND");
-  f.historyOf(f.lead.agentId).state.fault = () => { f.setStatus(f.lead, "running"); return {}; };
-  assert.equal(saved(await f.operations.refreshTeam(teamId)).leader!.status, "running");
+  const mark = await stuck(f, "lead", "m", text);
+  const { state: page, reads } = f.historyOf(f.lead.agentId);
+  page.fault = () => { f.setStatus(f.lead, "running"); return {}; };
+  saved(await f.operations.refreshTeam(teamId));
+  assert.equal(reads.length, 1);
+  assert.deepEqual(await state(f, "lead"), ["running", mark]);
+  assert.deepEqual(lines, []);
+  // Settled once it rests again.
+  page.fault = null;
+  f.setStatus(f.lead, "idle");
+  saved(await f.operations.refreshTeam(teamId));
+  assert.deepEqual(await state(f, "lead"), ["idle", null]);
+});
+
+test("a message Paseo has taken stays taken when sending it again fails", async t => {
+  logged(t);
+  const f = await fixture(t, { reads: true, limits: { concurrentMembers: 1 } });
+  // In the queue of the member's session, which rests.
+  f.hold(true);
+  saved(await say(f, "dev", "WORK", "w"));
+  const mark = { id: "w", digest: digest("WORK"), acknowledged: true };
+  assert.deepEqual((await state(f, "dev"))[1], mark);
+  let team = saved(await f.operations.requestMember(f.lead, { requestId: "dev-2", roleId: "developer", task: "More", placement: { kind: "inherit" } }));
+  assert.equal(team.members[1].status, "queued");
+  const during: unknown[] = [];
+  f.during(async () => { during.push((await state(f, "dev"))[1]); throw new Error("Connection closed"); });
+  assert.deepEqual(await say(f, "dev", "WORK", "w"), error("sdk-failed"));
+  assert.deepEqual([...during, (await state(f, "dev"))[1]], [mark, mark]);
+  // So it cannot be released, and the waiting member does not start beside it.
+  assert.deepEqual(await f.release("dev", mark), error("request-conflict"));
+  team = saved(await f.operations.refreshTeam(teamId));
+  assert.deepEqual([team.members[0].pendingMessage, team.members[1].status], [mark, "queued"]);
+});
+
+test("a message the provider refused to start is not taken for delivered, whatever follows it", async t => {
+  const lines = logged(t);
+  const f = await fixture(t, { reads: true });
+  const h = f.historyOf(f.lead.agentId);
+  f.during(() => { h.refusedStart("u", "PLEASE"); throw new Error("Failed to start turn"); });
+  assert.deepEqual(await f.operations.send(teamId, f.lead.sessionId, "PLEASE", "u"), error("sdk-failed"));
+  f.during(null);
+  const mark = { id: "u", digest: digest("PLEASE"), acknowledged: false };
+  saved(await f.operations.refreshTeam(teamId));
+  assert.deepEqual(await state(f, "lead"), ["idle", mark]);
+  h.notice();
+  h.fromUser("other", "SOMETHING ELSE");
+  h.output(turnOf("other"));
+  const { length } = h.reads;
+  saved(await f.operations.refreshTeam(teamId));
+  assert.deepEqual(await state(f, "lead"), ["idle", mark]);
+  assert.equal(h.reads.length, length + 1);
+  assert.ok(!lines.some(line => line.includes("not delivered")));
+  saved(await f.release(f.lead.sessionId, mark));
+});
+
+test("a completion is not approved when a session went to work while another's history was read", async t => {
+  logged(t);
+  const f = await fixture(t, { reads: true });
+  saved(await say(f, "dev", "FIRST", "m"));
+  await f.finish(f.dev, "m");
+  await stuck(f, "dev", "m", "SECOND");
+  await reportDone(f);
+  f.historyOf(f.dev.agentId).state.fault = () => { f.setStatus(f.lead, "running"); return {}; };
+  assert.deepEqual(await f.operations.command(teamId, (await f.read()).revision, "close"), error("invalid-state"));
+  const team = await f.read();
+  assert.deepEqual([team.status, team.leader!.status, completionActivity(team)], ["completion-pending", "running", "running"]);
+  // At rest: every session is looked at again after the last history was read.
+  await stuck(f, "dev", "m", "SECOND");
+  f.historyOf(f.dev.agentId).state.fault = null;
+  f.setStatus(f.lead, "idle");
+  f.observed.length = 0;
+  assert.equal(saved(await f.operations.command(teamId, team.revision + 1, "close")).status, "closing");
+  const last = f.observed.findLastIndex(({ read }) => read);
+  assert.ok(last >= 0);
+  assert.deepEqual(new Set(f.observed.slice(last + 1).map(({ agentId }) => agentId)), new Set([f.lead.agentId, f.dev.agentId]));
+});
+
+test("a confirmation from before does not release the same message sent again since", async t => {
+  logged(t);
+  const f = await fixture(t, { reads: true });
+  const mark = await stuck(f, "lead", "r", "REPORT");
+  const { revision } = saved(await f.operations.refreshTeam(teamId));
+  saved(await f.release(f.lead.sessionId, mark, revision));
+  f.during(() => { throw new Error("Connection closed"); });
+  assert.deepEqual(await f.report("REPORT", "r"), error("sdk-failed"));
+  assert.equal(saved(await f.operations.refreshTeam(teamId)).leader!.status, "idle");
+  assert.deepEqual((await state(f, "lead"))[1], mark, "the same ID and text, yet another attempt");
+  const second = await f.release(f.lead.sessionId, mark, revision);
+  assert.equal(second.status, "conflict");
+  assert.deepEqual((await state(f, "lead"))[1], mark);
+});
+
+test("a session recorded as missing that is back keeps its message in the way of archiving", async t => {
+  const f = await fixture(t, { reads: true });
+  await stuck(f, "dev", "w", "WORK");
+  await f.store.mutate(teamId, null, team => ({ ...team, members: team.members.map(member => ({ ...member, status: "missing" as const })) }));
+  assert.equal((await archivePlan(f)).blockedReason, "busy");
+  f.agents.delete(f.dev.agentId);
+  assert.equal((await archivePlan(f)).blockedReason, null);
+});
+
+test("a message that got a guide on its way is not taken for another one", async t => {
+  const lines = logged(t);
+  const f = await fixture(t, { reads: true, remote: true });
+  const prompt = formatTeamLaunchPrompt(["Rules."], ["Do this."]);
+  saved(await say(f, "dev", prompt, "m"));
+  assert.match(f.delivered[0].text, /GUIDE$/);
+  await f.finish(f.dev, "m");
+  const mark = await stuck(f, "dev", "m", prompt);
+  saved(await f.operations.refreshTeam(teamId));
+  assert.deepEqual(await state(f, "dev"), ["idle", mark]);
+  assert.deepEqual(lines, []);
 });
 
 test("a member whose message is unconfirmed keeps its slot, and may still retry that message itself", async t => {
@@ -191,7 +301,7 @@ test("a member whose message is unconfirmed keeps its slot, and may still retry 
   const mark = await stuck(g, "dev", "w", "WORK");
   team = saved(await g.operations.requestMember(g.lead, { requestId: "dev-2", roleId: "developer", task: "More", placement: { kind: "inherit" } }));
   assert.equal(team.members[1].status, "queued");
-  team = saved(await g.operations.releaseMessage(teamId, "dev", mark));
+  team = saved(await g.release("dev", mark));
   assert.notEqual(team.members[1].status, "queued");
 });
 
@@ -231,7 +341,7 @@ test("a lead that is gone, or whose message its history settles, can be replaced
   const mark = await stuck(g, "lead", "lost", "LOST");
   assert.deepEqual(await g.operations.command(teamId, (await g.read()).revision, "pause"), error("cli-failed"));
   assert.deepEqual(await g.operations.command(teamId, (await g.read()).revision, "replace-leader"), error("cli-failed"));
-  const released = saved(await g.operations.releaseMessage(teamId, g.lead.sessionId, mark));
+  const released = saved(await g.release(g.lead.sessionId, mark));
   assert.equal(released.status, "paused");
   assert.notEqual(saved(await g.operations.command(teamId, released.revision, "replace-leader")).leader!.id, g.lead.sessionId);
 });
@@ -243,7 +353,7 @@ test("a failed single member that may still get a message keeps its role", async
   const team = saved(await f.operations.refreshTeam(teamId));
   assert.equal(team.members[0].status, "failed");
   assert.equal(model.liveSingleRoleMember(team, "developer")?.id, "dev");
-  assert.equal(model.liveSingleRoleMember(saved(await f.operations.releaseMessage(teamId, "dev", mark)), "developer"), undefined);
+  assert.equal(model.liveSingleRoleMember(saved(await f.release("dev", mark)), "developer"), undefined);
 });
 
 test("the sender learns that an earlier message is in the way and what to do, also as text", async t => {
@@ -285,14 +395,44 @@ function look(text = "TEXT", id = "m") {
   return { h, wait: (ms: number) => { now += ms; }, find: () => turnMessage.findTeamMessage(paseo as never, agentId, { id, digest: digest(text) }, () => now) };
 }
 
-test("history: the same text arrived once the session did something after it", async () => {
+test("history: the same text arrived once the session answered in the turn that took it", async () => {
+  for (const from of ["fromAgent", "fromUser"] as const) {
+    const { h, find } = look();
+    h[from]("m", "TEXT");
+    assert.equal(await find(), null, "its turn may be about to start");
+    // None of these is an answer, also when it carries the turn.
+    h.fromAgent("another", "MORE", { turnId: turnOf("m") });
+    h.notice(turnOf("m"));
+    h.add({ type: "provider_switch", fromProvider: "a", toProvider: "b", context: {} }, { turnId: turnOf("m") });
+    h.add({ type: "plugin", id: "x", pluginId: "x", kind: "x", version: 1, data: {} }, { turnId: turnOf("m") });
+    h.add({ type: "tool_call", callId: "paseo-system:x", name: "heartbeat", detail: { type: "plain_text", text: "x" } }, { turnId: turnOf("m") });
+    h.add({ type: "assistant_message", text: "[System Error] It failed" }, { turnId: turnOf("m") });
+    h.systemError("It failed");
+    h.output(turnOf("another"));
+    h.output();
+    assert.equal(await find(), null, from);
+    h.output(turnOf("m"));
+    assert.equal(await find(), "delivered", from);
+    // Read in one go as well.
+    const once = look();
+    once.h[from]("m", "TEXT");
+    once.h.add({ type: "tool_call", callId: "call-1", name: "Bash", detail: { type: "unknown" } }, { turnId: turnOf("m") });
+    once.h.notice();
+    assert.equal(await once.find(), "delivered", from);
+  }
+});
+
+test("history: a message without a turn never counts as delivered and is not read again", async () => {
   const { h, find } = look();
-  h.fromAgent("m", "TEXT");
-  assert.equal(await find(), null, "its turn may be about to start");
-  h.fromAgent("another", "MORE");
-  assert.equal(await find(), null, "another message is not an answer");
-  h.output();
-  assert.equal(await find(), "delivered");
+  for (let i = 0; i < 450; i++) h.output("before");
+  h.refusedStart("m", "TEXT");
+  assert.equal(await find(), null);
+  for (let i = 0; i < 250; i++) h.output("later");
+  const { length } = h.reads;
+  assert.equal(await find(), null);
+  assert.equal(h.reads.length, length + 2, "only what is new");
+  assert.equal(await find(), null);
+  assert.equal(h.reads.length, length + 3);
 });
 
 test("history: only another session's message with another text proves a refusal", async () => {
@@ -302,32 +442,46 @@ test("history: only another session's message with another text proves a refusal
   // A user's row may carry what Atrium or Paseo added to it.
   const user = look();
   user.h.fromUser("m", "TEXT\n\nA note that was added");
-  user.h.output();
+  user.h.output(turnOf("m"));
   assert.equal(await user.find(), null);
   const trimmed = look();
   trimmed.h.fromUser("m", "  TEXT\n");
-  trimmed.h.output();
+  trimmed.h.output(turnOf("m"));
   assert.equal(await trimmed.find(), "delivered");
   const notice = look();
   notice.h.add({ type: "tool_call", callId: "paseo-agent-message:m", name: "agent_finished", detail: { type: "plain_text", text: "OTHER" } });
   assert.equal(await notice.find(), null);
+  // So may a launch prompt from a session, on either kind of host, and Paseo cuts a long text.
+  const prompt = formatTeamLaunchPrompt(["Rules."], ["Do this."]);
+  for (const [sent, recorded] of [[prompt, prompt + "\n\nGUIDE"], [prompt, withLaunchNote(prompt, "Temporary files: here.")], ["x".repeat(40_000), "x".repeat(32_000) + "…[truncated 7.8 KB]"]]) {
+    const changed = look(sent);
+    changed.h.fromAgent("m", recorded);
+    changed.h.output(turnOf("m"));
+    assert.equal(await changed.find(), null, recorded.slice(-30));
+  }
 });
 
 test("history: a missing ID, an old row and a broken read prove nothing", async () => {
   const absent = look();
   absent.h.fromAgent("another", "TEXT");
-  absent.h.output();
+  absent.h.output(turnOf("another"));
   assert.equal(await absent.find(), null);
   for (const text of ["TEXT", "OTHER"]) {
     const old = look();
-    old.h.fromAgent("m", text, ago(13 * DAY + 60_000));
-    old.h.output();
+    old.h.fromAgent("m", text, { timestamp: ago(13 * DAY + 60_000) });
+    old.h.output(turnOf("m"));
     assert.equal(await old.find(), null, "Paseo may have forgotten the ID since");
     const recent = look();
-    recent.h.fromAgent("m", text, ago(12 * DAY));
-    recent.h.output();
+    recent.h.fromAgent("m", text, { timestamp: ago(12 * DAY) });
+    recent.h.output(turnOf("m"));
     assert.notEqual(await recent.find(), null);
   }
+  const late = look();
+  late.h.fromAgent("m", "TEXT");
+  assert.equal(await late.find(), null);
+  late.h.output(turnOf("m"));
+  late.wait(14 * DAY);
+  assert.equal(await late.find(), null, "the row found earlier is too old by now");
   for (const fault of [{ gap: true }, { staleCursor: true }, { error: "broken" }, { agentId: "foreign" }]) {
     const { h, find } = look();
     h.fromAgent("m", "OTHER");
@@ -347,6 +501,15 @@ test("history: a long one is read once, and only what is new after that", async 
   for (let i = 0; i < 250; i++) h.output();
   assert.equal(await find(), "refused");
   assert.equal(h.reads.length, 8);
+  // The answer may come many pages after the message, over several looks.
+  const slow = look();
+  slow.h.fromAgent("m", "TEXT");
+  assert.equal(await slow.find(), null);
+  for (let i = 0; i < 300; i++) slow.h.notice();
+  assert.equal(await slow.find(), null);
+  slow.h.output(turnOf("m"));
+  assert.equal(await slow.find(), "delivered");
+  assert.equal(slow.h.reads.length, 4);
   // Rewritten history: what was read before says nothing about it.
   const again = look();
   for (let i = 0; i < 300; i++) again.h.output();
@@ -392,6 +555,6 @@ test("the user's release does not wait for a history that cannot be read", async
   f.historyOf(f.lead.agentId).state.fault = () => { throw new Error("Connection closed"); };
   assert.deepEqual([saved(await f.operations.refreshTeam(teamId)).leader!.status, (await f.read()).leader!.pendingMessage], ["idle", mark]);
   const { length } = f.historyOf(f.lead.agentId).reads;
-  assert.equal(saved(await f.operations.releaseMessage(teamId, f.lead.sessionId, mark)).leader!.pendingMessage, null);
+  assert.equal(saved(await f.release(f.lead.sessionId, mark)).leader!.pendingMessage, null);
   assert.equal(f.historyOf(f.lead.agentId).reads.length, length);
 });
