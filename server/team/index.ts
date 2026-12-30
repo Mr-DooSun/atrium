@@ -14,6 +14,7 @@ import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessio
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { briefingNote } from "./briefing";
+import { clearLimits } from "./external-limits";
 import { externalTeamPolicy } from "./external-policy";
 import { createLimitRunner, registerLimits } from "./limit-runner";
 import { registerTeamAgentTools } from "./tools";
@@ -195,6 +196,8 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       const options = { store, adapter, paseo: context.paseo, hostId, teamId, force, ...cleanupOverrides(host) };
       const team = await finalizeTeamClosure(options);
       if (team.status !== "closed") return team;
+      // However it was closed: a session of a closed team is never continued.
+      if (!host.remote) await clearLimits(hostId, teamId).catch(() => {});
       // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
       // listing them. Paseo takes seconds to archive each worktree, and the team is already
       // closed, so the reply does not wait: the cleanup queues behind this operation under the

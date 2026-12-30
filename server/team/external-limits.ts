@@ -2,7 +2,7 @@
 // limit-runner.ts notices the limits and acts on them.
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { ExternalLimit } from "../../shared/team/external-rpc";
-import { externalLimit } from "./limit-plan";
+import { externalLimit, isHeld } from "./limit-plan";
 import { deleteLimitFile, readLimitFile } from "./limit-store";
 import { canSwitchProfile } from "./sessions";
 
@@ -11,6 +11,12 @@ import { canSwitchProfile } from "./sessions";
 export async function readLimit(hostId: string, teamId: string): Promise<ExternalLimit | null> {
   const file = await readLimitFile(teamId);
   return file && file.hostId === hostId ? externalLimit(file) : null;
+}
+
+/** Whether this very session waits for a limit or is being moved, so a message would start it too early. */
+export async function limitHolds(hostId: string, teamId: string, sessionId: string): Promise<boolean> {
+  const file = await readLimitFile(teamId);
+  return !!file && file.hostId === hostId && isHeld(file, sessionId);
 }
 
 /** Called before the sessions of a team are stopped or archived: nothing may continue them later. */

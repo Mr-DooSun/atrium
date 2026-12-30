@@ -46,6 +46,8 @@ const MAX_UNCLEAR = 14;
 /** Refusals that mean this session's work went on elsewhere or cannot go on at all. */
 const OVER = ["role-has-member", "session-unavailable", "member-unavailable", "agent-unavailable"];
 
+const hasEnded = (team: TeamRecord) => team.status === "closed" || team.status === "cancelled";
+
 export function createLimitRunner(deps: LimitDependencies) {
   const now = deps.now ?? Date.now;
   const delays = { ...DELAYS, ...deps.delays };
@@ -84,13 +86,15 @@ export function createLimitRunner(deps: LimitDependencies) {
 
   async function lookAtTeam(context: Context, teamId: string): Promise<number | null> {
     const file = await readLimitFile(teamId);
-    if (!file?.sessions.length) return null;
+    if (!file) return null;
     const hostId = await deps.hostId(context.paseo);
     if (!hostId) throw new Error("host-unavailable");
     if (file.hostId !== hostId) return null;
     const policy = await deps.policy(file.hostId, teamId);
     const { store } = await deps.team(context);
-    if (!policy || !await store.get(teamId)) { await deleteLimitFile(teamId); return null; }
+    const team = await store.get(teamId);
+    if (!policy || !team || hasEnded(team)) { await deleteLimitFile(teamId); return null; }
+    if (!file.sessions.length) return null;
     // Paused, or no longer allowed: what is recorded stays, in case the user lets the team go on.
     if (!policy.automatic) return now() + delays.sweep;
     let next: number | null = null;
@@ -218,6 +222,7 @@ export function createLimitRunner(deps: LimitDependencies) {
     const found = await verifiedSession(agent, store);
     if (!found || (found.team.leader?.id !== found.session.id && !found.team.members.some(member => member.id === found.session.id))) return;
     const { team, session } = found;
+    if (hasEnded(team)) return;
     const policy = await deps.policy(team.hostId, team.id);
     if (!policy) return;
     const at = new Date(now());

@@ -13,7 +13,9 @@ test("the notices of Claude and Codex are limits, with the time they renew", () 
   const codex = stop("You’ve hit your usage limit. Visit the settings page to purchase more credits or try again at Dec 31st, 2026 1:36 AM.", "usageLimitExceeded");
   assert.equal(codex?.resetsAt, new Date(2026, 11, 31, 1, 36).toISOString());
   assert.deepEqual(stop("You're out of extra usage · resets 10pm (UTC)"), { resetsAt: "2026-12-30T22:00:00.000Z" });
-  assert.deepEqual(stop("This request would exceed your account's rate limit. Please try again later.", "rate_limit"), { resetsAt: null });
+  for (const message of ["You've hit your limit", "You've hit your session limit · resets 10pm (UTC)", "You've reached your Opus limit.", "You've reached your Fable limit for this week.", "You've hit your Sonnet 5.6 limit",
+    "You’ve hit your usage limit for gpt-example. Switch to another model now", "You've hit your org's monthly usage limit", "You've hit your 5-hour limit", "Usage limit reached", "5-hour limit reached ∙ resets 3pm", "Opus weekly limit reached · resets 3pm",
+    "API Error: Claude usage limit has been reached."]) assert.ok(stop(message), message);
   assert.deepEqual(stop("", "usageLimitExceeded"), { resetsAt: null });
 });
 
@@ -28,6 +30,12 @@ test("stops that do not renew by themselves, or in seconds, are not limits", () 
     ["Usage limit reached", "insufficient_quota"],
     ["prompt is too long: 210000 tokens"], ["Your input exceeds the context window", "context_length_exceeded"],
     ["Overloaded"], ["API Error: 500"], ["Not logged in"], [""],
+    // Many things have a limit. Only the words of a usage limit count, and doubt means no.
+    ["You've reached your context limit"], ["You've hit your conversation length limit"], ["You've reached your message size limit"], ["You've hit your file upload limit."],
+    ["You've hit your daily file upload limit · resets 3pm"], ["You've hit your rate limit. Please try again in 20s.", "rate_limit"], ["You've reached your weekly message limit"], ["You've hit your daily limit"],
+    ["You've hit your limit of 20 files"], ["You've hit your limit for file uploads"], ["You've reached your limit on attachments"], ["You've hit your session limit of 5 sessions"], ["You've hit your concurrent session limit"],
+    ["Daily limit exceeded"], ["Daily limit exceeded for uploads"], ["Concurrent session limit reached"], ["Session limit reached"], ["Memory usage limit reached"], ["Disk usage limit exceeded"], ["Weekly export limit reached"],
+    ["Context limit reached"], ["Rate limit reached. Please try again in 20s."], ["This request would exceed your account's rate limit. Please try again later.", "rate_limit"], ["You've reached your workspace credit limit"],
     ["You've hit your limit " + "x".repeat(2_100)],
   ] as [string, string?][]) assert.equal(stop(message, code), null, message.slice(0, 60));
 });
@@ -43,6 +51,14 @@ test("a reset time is read in the forms providers use", () => {
   assert.equal(at("resets 12am (UTC)"), "2026-12-31T00:00:00.000Z");
   assert.equal(at("resets 11:55am (UTC)"), "2026-12-30T11:55:00.000Z", "just renewed, not tomorrow");
   assert.equal(at("resets 11am (UTC)"), "2026-12-31T11:00:00.000Z");
+  // Just after midnight and New Year, late yesterday is minutes ago.
+  assert.equal(at("resets 11:58pm (UTC)", new Date("2026-12-31T00:03:00Z")), "2026-12-30T23:58:00.000Z");
+  assert.equal(at("resets 11:58pm (Asia/Seoul)", new Date("2026-12-30T15:03:00Z")), "2026-12-30T14:58:00.000Z");
+  assert.equal(at("resets 11:30pm (UTC)", new Date("2026-12-31T00:03:00Z")), "2026-12-31T23:30:00.000Z");
+  assert.equal(at("resets Dec 31 at 11:58pm (UTC)", new Date("2027-01-01T00:03:00Z")), "2026-12-31T23:58:00.000Z");
+  assert.equal(at("resets Dec 31 at 11:58pm (Asia/Seoul)", new Date("2026-12-31T15:03:00Z")), "2026-12-31T14:58:00.000Z");
+  assert.equal(at("resets Jan 1 at 12:10am (Asia/Seoul)", new Date("2026-12-31T14:30:00Z")), "2026-12-31T15:10:00.000Z");
+  assert.equal(at("resets Jan 2, 3pm (UTC)"), "2027-01-02T15:00:00.000Z");
   // The clocks change in between: 08:00 in New York is 12:00 UTC from 14 March 2027 on.
   assert.equal(at("resets 8am (America/New_York)", new Date("2027-03-13T14:00:00Z")), "2027-03-14T12:00:00.000Z");
   assert.equal(at("5-hour limit resets 3pm (UTC). Weekly limit resets 3pm (UTC)."), "2026-12-30T15:00:00.000Z");

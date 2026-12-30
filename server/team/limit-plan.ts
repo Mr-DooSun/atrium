@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ExternalLimit, ExternalProfile } from "../../shared/team/external-rpc";
-import { adaptThinking, isModeUnselected, teamDefaultModeId } from "../../shared/team/ai-compat";
+import { adaptThinking, isModeUnselected } from "../../shared/team/ai-compat";
 import { AiSelectionSchema, TeamIdSchema, type AiSelection } from "../../shared/team/model";
 import { adaptCatalogSelection, type CatalogProvider } from "./provider-catalog";
 import { LIMIT_MESSAGE_PREFIX } from "./sessions";
@@ -26,6 +26,8 @@ export const LimitedSessionSchema = z.looseObject({
   reason: z.enum(["all-profiles-limited", "no-allowed-profile", "switch-unsupported", "switch-failed", "reset-unknown"]).nullable(),
   resumeAt: time.nullable(),
   target: AiSelectionSchema.nullable(),
+  /** Profiles this session was stopped on, this one included, since one of its turns last finished. */
+  stoppedOn: z.array(z.string()),
   /** Profiles that refused the switch after this stop. */
   refused: z.array(z.string()),
   /** Looks that could not tell whether the session is still as the limit left it. */
@@ -65,12 +67,14 @@ export function recordStop(file: LimitFile, stop: { sessionId: string; turnId: s
   const before = file.sessions.find(session => session.sessionId === stop.sessionId);
   if (before?.turnId === stop.turnId) return file;
   const observedAt = stop.at.toISOString();
-  // Just past the stated reset is fine once. When this profile already stopped the team before and still
-  // names a time that is over, going on would only run into the limit again and again.
-  const resetsAt = file.profiles[stop.profile] && stop.resetsAt && Date.parse(stop.resetsAt) <= stop.at.getTime() ? null : stop.resetsAt;
+  // Just past the stated reset is fine once for each session: several can stop together at that moment.
+  // When this session already stopped on this profile and is still told a time that is over, going on
+  // would only run into the limit again and again.
+  const stoppedOn = before?.stoppedOn ?? [];
+  const resetsAt = stoppedOn.includes(stop.profile) && stop.resetsAt && Date.parse(stop.resetsAt) <= stop.at.getTime() ? null : stop.resetsAt;
   const next = withSession(file, {
     sessionId: stop.sessionId, turnId: stop.turnId, profile: stop.profile, observedAt, resetsAt, step: "found",
-    reason: null, resumeAt: null, target: null, refused: [], unclear: 0,
+    reason: null, resumeAt: null, target: null, stoppedOn: [...new Set([...stoppedOn, stop.profile])], refused: [], unclear: 0,
   });
   return { ...next, profiles: { ...next.profiles, [stop.profile]: { observedAt, resetsAt } } };
 }
@@ -97,7 +101,7 @@ export function settingsOn(catalog: readonly CatalogProvider[], profile: Externa
     : kept.modelId !== null ? entry.id === kept.modelId : entry.isDefault);
   if (!model) return null;
   const thinking = profile.reasoning ?? kept.thinkingOptionId;
-  const modeId = profile.mode ?? modeOn(catalog, provider, kept, running);
+  const modeId = profile.mode ?? modeOn(provider, kept, running);
   if (modeId === undefined || (modeId !== null && !provider.modes.some(mode => mode.id === modeId))) return null;
   return {
     providerId: profile.id, modelId: model.id,
@@ -106,14 +110,11 @@ export function settingsOn(catalog: readonly CatalogProvider[], profile: Externa
   };
 }
 
-/** undefined: no mode of this profile is known to match, and one is never guessed. */
-function modeOn(catalog: readonly CatalogProvider[], provider: CatalogProvider, kept: AiSelection, running: AiSelection): string | null | undefined {
-  if (kept.modeId !== null) return isModeUnselected(kept) ? undefined : kept.modeId;
-  const ids = provider.modes.map(mode => mode.id);
-  if (!ids.length) return null;
-  const before = catalog.find(entry => entry.id === running.providerId)?.modes.map(mode => mode.id);
-  const same = before && before.length === ids.length && before.every(id => ids.includes(id));
-  return teamDefaultModeId(ids) ?? (same ? provider.defaultModeId ?? undefined : undefined);
+/** undefined: no mode of this profile is known to match, and one is never guessed. A session whose own
+ * mode is unknown may be one that asks first, so it is not moved to one that does not. */
+function modeOn(provider: CatalogProvider, kept: AiSelection, running: AiSelection): string | null | undefined {
+  if (!provider.modes.length) return null;
+  return running.modeId === null || kept.modeId === null || isModeUnselected(kept) ? undefined : kept.modeId;
 }
 
 type Decision = Pick<LimitedSession, "step" | "reason" | "resumeAt" | "target">;
@@ -160,6 +161,10 @@ export function continueMessage(switched: boolean): string {
 const STATE = { found: "switching", switch: "switching", wait: "waiting", person: "needs-person" } as const;
 const stateOf = (session: LimitedSession): ExternalLimit["state"] | null =>
   session.step === "sent" ? null : session.step === "send" ? session.target ? "switching" : "waiting" : STATE[session.step];
+
+/** Whether Atrium itself will go on with this session, so that nobody else should start it. */
+export const isHeld = (file: LimitFile, sessionId: string): boolean =>
+  file.sessions.some(session => session.sessionId === sessionId && ["switching", "waiting"].includes(stateOf(session) ?? ""));
 
 /** As docs/external-team-api.md (section 9) shows it to other programs. */
 export function externalLimit(file: LimitFile): ExternalLimit | null {

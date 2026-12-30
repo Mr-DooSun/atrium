@@ -10,12 +10,23 @@ export interface LimitStop {
 /** Codes that only ever mean an account's usage limit. */
 const LIMIT_CODES = new Set(["usagelimitexceeded", "usage_limit_exceeded", "usage_limit_reached"]);
 
+const HAVE = String.raw`\byou['’]?ve (?:hit|reached) your `;
+const OWNER = String.raw`(?:(?:org(?:anization)?['’]s|account['’]s|claude|codex) )?`;
+/** What only a plan's usage limit is named after: its windows and Claude's models. */
+const WINDOW = String.raw`(?:(?:5-hour|five-hour|session|weekly|opus|sonnet|haiku|fable)(?: \d+(?:\.\d+)?)? )`;
+/** The sentence ends here. "Your limit of …" and "your limit for …" are about something else. */
+const ENDS = String.raw`limit(?= for this week\b|\s*(?:$|[.,;!|·∙•–—-]|\(?resets?\b))`;
+
+/** The wordings Claude and Codex use for a plan's usage limit. Much else has a "limit" (context, messages,
+ * files, requests a minute), so one is only taken for a usage limit when its words say so. */
 const LIMIT_TEXTS = [
-  // "your limit", "your weekly limit", "your 5-hour usage limit"
-  /\byou['’]?ve (?:hit|reached) your (?:[\w.'’-]+ ){0,4}limit\b/i,
-  /\b(?:usage|session|weekly|daily|5-hour|five-hour) limit (?:has been )?(?:reached|exceeded|hit)\b/i,
-  /\bexceed your account['’]?s rate limit\b/i,
-  /\bout of extra usage\b/i,
+  new RegExp(`${HAVE}${OWNER}${WINDOW}{0,3}${ENDS}`, "i"),
+  // "usage limit for <model>" too.
+  new RegExp(String.raw`${HAVE}${OWNER}(?:(?:daily|monthly) |${WINDOW}{0,2})usage limit\b`, "i"),
+  // Not "memory usage limit reached".
+  /(?:^|[.:!·|]\s*|\b(?:claude(?: ai| code)?|codex|your|5-hour|five-hour|session|daily|weekly|monthly) )usage limit (?:has been |was )?(?:reached|exceeded)\b/i,
+  new RegExp(String.raw`(?:^|[.:!·|]\s*|\b(?:claude|your|opus|sonnet|haiku|fable) )(?:5-hour|five-hour|weekly) limit reached\b`, "i"),
+  /\byou['’]?re out of extra usage\b/i,
 ];
 
 /** Stops that also use a limit's code or words, but do not renew at a time or are over in seconds. */
@@ -83,8 +94,9 @@ function statedTime(text: string, now: Date): Date | null {
     const [, month, day, year, hour, minute, half, zone] = dated;
     const at = (y: number) => zoned({ year: y, month: MONTHS.indexOf(month!.toLowerCase()) + 1, day: Number(day) }, hour!, minute, half, zone);
     if (year) return at(Number(year));
-    const thisYear = at(now.getFullYear());
-    return thisYear && thisYear.getTime() < now.getTime() - DAY ? at(now.getFullYear() + 1) : thisYear;
+    // Around New Year the time can belong to the year before or after.
+    const thisYear = now.getUTCFullYear();
+    return firstSince(now.getTime() - DAY, [thisYear - 1, thisYear, thisYear + 1].map(at));
   }
   const clock = TIME.exec(text);
   if (!clock) return null;
@@ -95,10 +107,11 @@ function statedTime(text: string, now: Date): Date | null {
     const date = new Date(Date.UTC(today.year, today.month - 1, today.day + days));
     return zoned({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() }, hour!, minute, half, zone);
   };
-  const first = at(0);
-  return first && first.getTime() < now.getTime() - JUST_PAST ? at(1) : first;
+  // Shortly after midnight, a time late in the evening is yesterday's: it has just renewed.
+  return firstSince(now.getTime() - JUST_PAST, [-1, 0, 1].map(at));
 }
 
+const firstSince = (earliest: number, times: (Date | null)[]) => times.find(time => time && time.getTime() >= earliest) ?? null;
 const valid = (date: Date) => Number.isFinite(date.getTime()) ? date : null;
 type Parts = { year: number; month: number; day: number; hour: number; minute: number };
 

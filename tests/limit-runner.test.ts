@@ -292,6 +292,23 @@ test("nothing happens after a cancel, a close, a pause or a withdrawn permission
   }
 });
 
+test("the file of a team the user closed on the screen goes away", async t => {
+  for (const waiting of [true, false]) {
+    const f = await fixture(t, { canSwitch: !waiting }), lead = await f.leader();
+    f.limited.set("fixture-a", f.resets(1));
+    await f.endTurn(lead); await f.look();
+    // Not waiting: only what is known about the profiles is left.
+    if (!waiting) await f.endTurn(lead);
+    assert.equal((await readLimitFile(f.teamId))?.sessions.length, waiting ? 1 : 0);
+    const archive = <S extends { status: string } | null>(session: S) => session && { ...session, status: "archived" as const, pendingMessage: null };
+    await f.store.mutate(f.teamId, (await f.read()).revision, current => ({ ...current, status: "closing" }));
+    await f.store.mutate(f.teamId, (await f.read()).revision, current => ({ ...current, status: "closed", planner: archive(current.planner), leader: archive(current.leader) }));
+    f.restart();
+    f.clock.now += 2 * HOUR; await f.look();
+    assert.deepEqual([await readLimitFile(f.teamId), continues(f).length], [null, waiting ? 0 : 1]);
+  }
+});
+
 test("a team a person made is untouched", async t => {
   const f = await fixture(t, { human: true }), lead = await f.leader();
   f.limited.set("fixture-a", f.resets(1));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advanceSession, continueMessage, continueMessageId, decide, emptyLimits, externalLimit, LimitFileSchema, recordFinished, recordStop, settingsOn, type LimitFile } from "../server/team/limit-plan.ts";
+import { advanceSession, continueMessage, continueMessageId, decide, emptyLimits, externalLimit, isHeld, LimitFileSchema, recordFinished, recordStop, settingsOn, type LimitFile } from "../server/team/limit-plan.ts";
 import type { CatalogProvider } from "../server/team/provider-catalog.ts";
 import type { AiSelection } from "../shared/team/model.ts";
 
@@ -34,7 +34,11 @@ test("settings of an allowed profile win, and a mode is never guessed", () => {
   assert.deepEqual(settingsOn(catalog, { id: "claude-second", model: "claude-opus-5-6", reasoning: "low", mode: "acceptEdits" }, running),
     { providerId: "claude-second", modelId: "claude-opus-5-6", thinkingOptionId: "low", modeId: "acceptEdits" });
   assert.deepEqual(settingsOn(catalog, { id: "plain" }, { ...running, modeId: null, thinkingOptionId: null }), { providerId: "plain", modelId: "echo", thinkingOptionId: "medium", modeId: null });
-  assert.equal(settingsOn(catalog, { id: "claude-second" }, { ...running, modeId: null })?.modeId, "bypassPermissions");
+  assert.equal(settingsOn(catalog, { id: "claude-second" }, { ...running, modeId: null }), null, "an unknown mode is not widened to one that never asks");
+  assert.equal(settingsOn(catalog, { id: "claude-second", mode: "acceptEdits" }, { ...running, modeId: null })?.modeId, "acceptEdits");
+  // A model the profile does not have gives way to its default one, unless the caller named one.
+  assert.equal(settingsOn(catalog, { id: "claude-second" }, { ...running, modelId: "claude-gone-1" })?.modelId, "claude-opus-5-6");
+  assert.equal(settingsOn(catalog, { id: "claude-second", model: "claude-haiku-5-5" }, { ...running, modelId: "claude-gone-1" })?.modelId, "claude-haiku-5-5");
   assert.equal(settingsOn(catalog, { id: "asks" }, running), null, "no mode that runs unattended");
   assert.equal(settingsOn(catalog, { id: "codex-work" }, { ...running, modeId: "acceptEdits" }), null, "another provider's mode");
   assert.equal(settingsOn(catalog, { id: "claude-second", mode: "gone" }, running), null);
@@ -83,6 +87,28 @@ test("one turn is one stop, a finished turn clears its profile, and a stale time
   assert.equal(other.sessions[0]!.resetsAt, iso(3), "another profile's time is new");
   assert.deepEqual(recordFinished(first, "lead", "claude"), start());
   assert.ok(LimitFileSchema.safeParse(first).success);
+});
+
+test("sessions that stop together just past the reset all go on, each of them once", () => {
+  const past = iso(-0.05), ids = ["a", "b", "c"];
+  let file = ids.reduce((file, id) => stopped(file, "claude", past, id), start());
+  assert.deepEqual(file.sessions.map(session => session.resetsAt), [past, past, past]);
+  for (const session of file.sessions) assert.equal(decide(file, session, { now: hours(0.1), canSwitch: false, profiles: [{ id: "claude" }], catalog, running }).step, "send");
+  file = ids.reduce((file, id) => stopped(file, "claude", past, id, "again-" + id), file);
+  assert.deepEqual(file.sessions.map(session => session.resetsAt), [null, null, null], "the same story again is not believed");
+  // Nor is it after a stop on another profile in between.
+  file = stopped(stopped(start(), "claude", past), "claude-second", past);
+  assert.equal(file.sessions[0]!.resetsAt, past);
+  file = stopped(file, "claude", past, "lead", "back");
+  assert.deepEqual([file.sessions[0]!.resetsAt, file.sessions[0]!.stoppedOn], [null, ["claude", "claude-second"]]);
+  assert.equal(stopped(recordFinished(file, "lead", "claude"), "claude", past, "lead", "later").sessions[0]!.resetsAt, past, "a finished turn starts anew");
+});
+
+test("only the session that waits or moves is held", () => {
+  const base = stopped(stopped(start(), "claude", iso(3), "lead"), "claude", iso(3), "member");
+  const at = (step: LimitFile["sessions"][number]["step"]) => ({ ...base, sessions: base.sessions.map(session => session.sessionId === "member" ? { ...session, step } : session).filter(session => session.sessionId === "member") });
+  for (const step of ["found", "switch", "wait", "send"] as const) assert.deepEqual([isHeld(at(step), "member"), isHeld(at(step), "lead")], [true, false], step);
+  for (const step of ["person", "sent"] as const) assert.equal(isHeld(at(step), "member"), false, step);
 });
 
 test("a change that lost against another one is refused", () => {
