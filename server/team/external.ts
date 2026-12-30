@@ -23,6 +23,7 @@ import {
   contentDigest, ExternalStoreError, externalTeamId, listExternalRecords, programOf, readExternalRecord, readPrograms,
   serializeExternal, updateExternalRecord, writeExternalRecord, type ExternalProgram, type ExternalRecord,
 } from "./external-store";
+import { lasting } from "./lasting";
 import { externalState, externalTeamView, leadIdle, readLiveSessions, reportId, teamRests, teamWorks, worksOnClose, type LiveSessions } from "./external-view";
 import type { createTeamOperations } from "./operations";
 import { readProviderCatalog, validateCatalogSelection, withCatalogDefaultMode, type CatalogProvider } from "./provider-catalog";
@@ -176,12 +177,6 @@ export function continueExternalStart(context: Context, hostId: string, teamId: 
 export function registerExternalTeams(server: PluginServerContext, deps: ExternalDependencies) {
   type Run = { retryStart: boolean; result: Promise<ExternalErrorCode | null> };
   const waiting = new Map<string, Run>();
-  /** For what may go on after its request was answered. Since 0.23 Paseo closes a request's own
-   * connection with the answer and gives the plugin one of its own; 0.22 has a single one for all. */
-  const lasting = (context: Context): Context => {
-    const { paseo } = server as Partial<Pick<Context, "paseo">>;
-    return paseo ? { ...context, paseo } : context;
-  };
 
   /** Carries out what was accepted for this team. A request made before a run starts is part of that
    * run. Resolves to why a close was turned down, if it was. */

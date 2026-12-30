@@ -9,6 +9,7 @@ import { after, beforeEach, test } from "node:test";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { registerExternalTeams } from "../server/team/external.ts";
 import { registerExternalPrograms } from "../server/team/external-programs.ts";
+import { keepOwnPaseo } from "../server/team/lasting.ts";
 import { noteWorkspaceInterruption } from "../server/team/sessions.ts";
 import { countExternalReport, externalTeamId, listExternalRecords, serializeExternal } from "../server/team/external-store.ts";
 import { MAX_EXTERNAL_INPUT_BYTES, MAX_OPEN_EXTERNAL_TEAMS, EXTERNAL_ERRORS } from "../shared/team/external-rpc.ts";
@@ -436,11 +437,12 @@ test("a first request that may still be under way is waited for", async () => {
   assert.equal((await w.call(STATUS, { token, requestId: "r-1" })).team.state, "active");
 });
 
-test("work that outlasts its request uses the plugin's own connection where Paseo gives it one", async () => {
+test("work that outlasts its request uses the plugin's own connection where Paseo gives it one", async t => {
   const w = world();
   const { token } = await w.program();
   const own = { ...w.context.paseo };
   w.server.paseo = own;
+  t.after(keepOwnPaseo(w.server));
   const used: unknown[] = [];
   const later = registerExternalTeams(w.server, {
     operations: async (context: Any) => { used.push(context.paseo); return { store: { get: async () => null, list: async () => ({ teams: [] }), create: async () => ({ status: "not-found" }) }, operations: {} } as never; },
