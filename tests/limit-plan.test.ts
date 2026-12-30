@@ -78,7 +78,9 @@ test("one turn is one stop, a finished turn clears its profile, and a stale time
   const first = stopped(start(), "claude", iso(3));
   assert.equal(stopped(first, "claude", iso(9)), first);
   const again = recordStop(first, { sessionId: "lead", turnId: "turn-2", profile: "claude", resetsAt: iso(3), at: hours(3.2) });
-  assert.deepEqual([again.sessions.length, again.sessions[0]!.stops, again.sessions[0]!.resetsAt], [1, 2, null]);
+  assert.deepEqual([again.sessions.length, again.sessions[0]!.resetsAt], [1, null]);
+  const other = recordStop(first, { sessionId: "lead", turnId: "turn-2", profile: "claude-second", resetsAt: iso(3), at: hours(3.05) });
+  assert.equal(other.sessions[0]!.resetsAt, iso(3), "another profile's time is new");
   assert.deepEqual(recordFinished(first, "lead", "claude"), start());
   assert.ok(LimitFileSchema.safeParse(first).success);
 });

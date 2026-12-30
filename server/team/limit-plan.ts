@@ -28,8 +28,6 @@ export const LimitedSessionSchema = z.looseObject({
   target: AiSelectionSchema.nullable(),
   /** Profiles that refused the switch after this stop. */
   refused: z.array(z.string()),
-  /** Stops in a row without one finished turn in between. */
-  stops: z.number().int().positive(),
   /** Looks that could not tell whether the session is still as the limit left it. */
   unclear: z.number().int().nonnegative(),
 });
@@ -67,12 +65,12 @@ export function recordStop(file: LimitFile, stop: { sessionId: string; turnId: s
   const before = file.sessions.find(session => session.sessionId === stop.sessionId);
   if (before?.turnId === stop.turnId) return file;
   const observedAt = stop.at.toISOString();
-  const stops = (before?.stops ?? 0) + 1;
-  // Going on after the stated reset ran into the limit again: that time cannot be trusted twice.
-  const resetsAt = stops > 1 && stop.resetsAt && Date.parse(stop.resetsAt) <= stop.at.getTime() ? null : stop.resetsAt;
+  // Just past the stated reset is fine once. When this profile already stopped the team before and still
+  // names a time that is over, going on would only run into the limit again and again.
+  const resetsAt = file.profiles[stop.profile] && stop.resetsAt && Date.parse(stop.resetsAt) <= stop.at.getTime() ? null : stop.resetsAt;
   const next = withSession(file, {
     sessionId: stop.sessionId, turnId: stop.turnId, profile: stop.profile, observedAt, resetsAt, step: "found",
-    reason: null, resumeAt: null, target: null, refused: [], stops, unclear: 0,
+    reason: null, resumeAt: null, target: null, refused: [], unclear: 0,
   });
   return { ...next, profiles: { ...next.profiles, [stop.profile]: { observedAt, resetsAt } } };
 }
