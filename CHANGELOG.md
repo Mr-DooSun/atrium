@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Teams made by an allowed program on this computer go on after a usage limit. With Paseo 0.23 or later a stopped session moves to the next profile the program listed and keeps its session, team tools and worktree; it never moves to a profile outside that list. With earlier versions, or when all listed profiles are used up, it waits for the reset and then goes on. The original instruction is not sent again, only one message to read the team briefing and the ledger. The wait survives a restart and ends with a cancel, a pause or when the program is no longer allowed. `external.info` names what works as `limit-resume` and `profile-switch`, and the team status reports the wait in `limit`. Teams you make yourself behave as before.
+
 ## [0.55.0] - 2026-12-30
 
 ### Added

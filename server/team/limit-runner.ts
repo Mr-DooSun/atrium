@@ -76,15 +76,18 @@ export function createLimitRunner(deps: LimitDependencies) {
       if (stopped || !context) return;
       let next: number | null;
       try { next = await lookAtTeam(context, teamId); }
-      // Whatever cannot be read is not acted on, and is looked at again.
-      catch { next = now() + delays.sweep; }
+      // Whatever cannot be read is not acted on, and is looked at again. So is a daemon still starting.
+      catch { next = now() + delays.retryMax; }
       if (next !== null) schedule(teamId, Math.min(next, due.get(teamId) ?? Infinity));
     });
   }
 
   async function lookAtTeam(context: Context, teamId: string): Promise<number | null> {
     const file = await readLimitFile(teamId);
-    if (!file?.sessions.length || file.hostId !== await deps.hostId(context.paseo)) return null;
+    if (!file?.sessions.length) return null;
+    const hostId = await deps.hostId(context.paseo);
+    if (!hostId) throw new Error("host-unavailable");
+    if (file.hostId !== hostId) return null;
     const policy = await deps.policy(file.hostId, teamId);
     const { store } = await deps.team(context);
     if (!policy || !await store.get(teamId)) { await deleteLimitFile(teamId); return null; }
