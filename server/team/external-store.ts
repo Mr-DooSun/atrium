@@ -44,6 +44,8 @@ const ExternalRecordSchema = z.looseObject({
   cancel: z.looseObject({ at: time, stopped: z.boolean() }).nullable(),
   close: z.looseObject({ at: time, reportId: z.string().nullable() }).nullable(),
   /** Messages by the caller's ID. attempt changes the ID Paseo sees after a refused one. */
+  /** Reports so far. Two reports may read the same, and only the later one is about all of the work. */
+  reports: z.number().int().nonnegative().default(0),
   messages: z.array(z.looseObject({ id: TeamIdSchema, digest, state: z.enum(["sending", "accepted"]), attempt: z.number().int().nonnegative() })),
 });
 export type ExternalRecord = z.infer<typeof ExternalRecordSchema>;
@@ -134,6 +136,22 @@ export async function readExternalRecord(teamId: string): Promise<ExternalRecord
 export async function writeExternalRecord(record: ExternalRecord): Promise<ExternalRecord> {
   await write(recordFile(record.teamId), ExternalRecordSchema, record);
   return record;
+}
+/** Changes what is stored about a team, always from its latest state. Null when nothing is. */
+export function updateExternalRecord(teamId: string, change: (record: ExternalRecord) => ExternalRecord): Promise<ExternalRecord | null> {
+  return serializeExternal("record:" + teamId, async () => {
+    const record = await readExternalRecord(teamId);
+    if (!record) return null;
+    const next = change(record);
+    return next === record ? record : writeExternalRecord(next);
+  });
+}
+/** Called right before a report is saved, so an ID the program read earlier never stands for a new one.
+ * The lead's report does not wait for a file that cannot be written: that team is refused anyway. */
+export async function countExternalReport(teamId: string): Promise<void> {
+  if (!/^ext-[0-9a-f]{32}$/.test(teamId)) return;
+  await updateExternalRecord(teamId, record => ({ ...record, reports: record.reports + 1 }))
+    .catch(() => console.warn("[atrium] external team: could not count a report"));
 }
 /** Every record that can be read; a damaged one belongs to nobody that can be named. */
 export async function listExternalRecords(): Promise<ExternalRecord[]> {

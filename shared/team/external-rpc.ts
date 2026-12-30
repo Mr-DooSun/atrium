@@ -66,7 +66,7 @@ export const EXTERNAL_ERRORS = {
   "team-limit": true, "not-ready": true, "team-paused": true, "limit-waiting": true, "team-ended": false,
   "lead-unavailable": false, "lead-busy": true, "message-conflict": false, "not-finished": false, "report-changed": false,
   "sessions-working": true, "other-sessions": false, "record-lost": false, "storage-error": false,
-  "workspace-failed": true, "host-unavailable": true, "internal": true,
+  "workspace-failed": true, "start-interrupted": false, "host-unavailable": true, "internal": true,
 } as const satisfies Record<string, boolean>;
 export type ExternalErrorCode = keyof typeof EXTERNAL_ERRORS;
 export type ExternalFailure = { status: "error"; code: ExternalErrorCode; retryable: boolean; fields?: string[] };

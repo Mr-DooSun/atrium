@@ -9,7 +9,8 @@ import { after, beforeEach, test } from "node:test";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { registerExternalTeams } from "../server/team/external.ts";
 import { registerExternalPrograms } from "../server/team/external-programs.ts";
-import { externalTeamId, listExternalRecords, serializeExternal } from "../server/team/external-store.ts";
+import { noteWorkspaceInterruption } from "../server/team/sessions.ts";
+import { countExternalReport, externalTeamId, listExternalRecords, serializeExternal } from "../server/team/external-store.ts";
 import { MAX_EXTERNAL_INPUT_BYTES, MAX_OPEN_EXTERNAL_TEAMS, EXTERNAL_ERRORS } from "../shared/team/external-rpc.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -66,7 +67,7 @@ function world() {
   const store = {
     async get(id: string) { return teams.get(id) ?? null; },
     async list() { return { teams: [...teams.values()] }; },
-    async create({ id, projectId, composition }: Any) {
+    async create({ id, projectId, composition }: Any): Promise<Any> {
       calls.push("create");
       const at = new Date().toISOString();
       const team = { id, hostId: "host-a", projectId, workspaceId: null, composition, status: "draft", planner: null, leader: null, previousLeaders: [], members: [], worktrees: [], tasks: [], completionReport: null, createdAt: at, updatedAt: at, revision: 0 };
@@ -108,7 +109,7 @@ function world() {
   let external = load();
   const call = (name: string, input: unknown = {}) => handlers.get(name)!(input, context);
   return {
-    teams, agents, calls, notices, script, save, server, context, call,
+    teams, agents, calls, store, notices, script, save, server, context, call,
     /** What a restart of the plugin leaves: the files and the teams. */
     reload() { external.stop(); external = load(); return external; },
     external: () => external,
@@ -208,6 +209,8 @@ test("input is refused by its place, never by its content", async () => {
   assert.deepEqual(await fields({ profiles: [{ id: "claude" }, { id: "claude" }, { id: "codex-work" }] }), ["profiles[1].id"]);
   assert.deepEqual(await fields({ profiles: [{ id: "claude" }] }), ["roles[0].ai.profile"]);
   assert.deepEqual(await fields({ members: { concurrent: 1e9, total: 2 } }), ["members.concurrent"]);
+  assert.deepEqual(await fields({ project: { path: "sample" } }), ["project.path"]);
+  assert.deepEqual(await fields({ project: { path: "../" + root.split("/").at(-1) } }), ["project.path"]);
   assert.deepEqual(await fields({ goal: "x".repeat(MAX_EXTERNAL_INPUT_BYTES) }), []);
   assert.deepEqual(await fields({ profiles: [{ id: "claude" }, { id: "codex-work" }, { id: "gone" }] }, "profile-unavailable"), ["profiles[2]"]);
   assert.deepEqual(await fields({ lead: { ai: { profile: "claude", model: "SENTINEL" } } }, "model-unavailable"), ["lead.ai"]);
@@ -237,6 +240,48 @@ test("only so many teams of one program are open at once; ended ones do not coun
   assert.equal((await w.call(CREATE, request(token, "r-0"))).created, false);
   w.save(id("r-0"), { status: "closed", closedAt: new Date().toISOString() });
   assert.equal((await w.call(CREATE, request(token, "one-more"))).created, true);
+});
+
+test("a team that starts while the open ones are counted is not missed", async () => {
+  const w = world();
+  const { token } = await w.program();
+  for (let n = 0; n < MAX_OPEN_EXTERNAL_TEAMS - 1; n++) await w.call(CREATE, request(token, "r-" + n));
+  await settle();
+  // The last place is taken by a request that is still being started.
+  let go = () => {};
+  const gate = new Promise<void>(resolve => { go = resolve; });
+  const { create, list } = w.store;
+  w.store.create = async input => { await gate; return create(input); };
+  await w.call(CREATE, request(token, "last"));
+  w.store.list = async () => {
+    const seen = await list();
+    w.store.list = list;
+    go();
+    await settle();
+    return seen;
+  };
+  refused(await w.call(CREATE, request(token, "one-more")), "team-limit");
+});
+
+test("a report with the same words after more work is another report", async () => {
+  const w = world();
+  const { team, on } = await running(w);
+  const report = async () => {
+    await countExternalReport(team);
+    w.save(team, { status: "completion-pending", completionReport: "All done" });
+    return (await w.call(STATUS, on())).team.report.id;
+  };
+  const first = await report();
+  assert.equal((await w.call(STATUS, on())).team.report.id, first);
+  w.reload();
+  assert.equal((await w.call(STATUS, on())).team.report.id, first, "neither reading nor a restart changes it");
+  w.save(team, { status: "active", completionReport: null });
+  const second = await report();
+  assert.notEqual(second, first);
+  refused(await w.call(CLOSE, on({ reportId: first })), "report-changed");
+  assert.equal((await w.call(CLOSE, on({ reportId: second }))).team.outcome, "completed");
+  await countExternalReport("by-a-person");
+  assert.equal((await readdir(join(files(), "teams"))).length, 1, "a person's team gets no file");
 });
 
 test("closing needs the report the caller read and sessions at rest", async () => {
@@ -285,6 +330,28 @@ test("a cancelled team counts as stopped only once nothing works, and then may b
   assert.equal((await w.call(CLOSE, on())).team.outcome, "cancelled");
 });
 
+test("a session a person woke in a cancelled team holds the close, and cancelling again stops it", async () => {
+  const w = world();
+  const { team, on } = await running(w);
+  await w.call(CANCEL, on());
+  await settle();
+  const agent = w.agents.get("agent-" + team);
+  agent.status = "running";
+  const busy = (await w.call(STATUS, on())).team;
+  assert.equal(busy.state, "cancelled");
+  assert.deepEqual(busy.close, { ready: false, blockedBy: ["sessions-working"] });
+  refused(await w.call(CLOSE, on()), "sessions-working");
+  w.script.pause = (id: string) => { agent.status = "idle"; return { status: "saved", team: w.teams.get(id) }; };
+  assert.equal((await w.call(CANCEL, on())).team.state, "cancelling");
+  await settle();
+  assert.deepEqual((await w.call(STATUS, on())).team.close, { ready: true, blockedBy: [] });
+  const pauses = w.calls.filter(call => call === "pause").length;
+  await w.call(CANCEL, on());
+  await settle();
+  assert.equal(w.calls.filter(call => call === "pause").length, pauses, "nothing left to stop");
+  assert.equal((await w.call(CLOSE, on())).team.outcome, "cancelled");
+});
+
 test("a person who goes on with a cancelled team takes it back", async () => {
   const w = world();
   const { team, on } = await running(w);
@@ -327,6 +394,43 @@ test("a failed start is told, tried again only on request, and says nothing abou
   assert.equal(JSON.stringify(failed).includes(SECRET), false);
   assert.equal(w.calls.filter(call => call === "approve").length, 1, "reading the status starts nothing");
   w.script.approve = null;
+  await w.call(CREATE, request(token));
+  await settle();
+  assert.equal((await w.call(STATUS, { token, requestId: "r-1" })).team.state, "active");
+});
+
+test("a start Paseo can never finish is told as final and can be cancelled", async () => {
+  const w = world();
+  const { token, id } = await w.program();
+  const lost = (id: string) => noteWorkspaceInterruption("host-a", id, async () => { throw new Error("workspace_request_outcome_unknown"); })
+    .catch(() => ({ status: "error", code: "sdk-failed" }));
+  w.script.approve = lost;
+  await w.call(CREATE, request(token));
+  await settle();
+  const seen = (await w.call(STATUS, { token, requestId: "r-1" })).team;
+  assert.deepEqual([seen.state, seen.startProblem], ["starting", { code: "start-interrupted", retryable: false }]);
+  // Any other failure of the same call stays one worth a retry.
+  w.script.approve = (id: string) => noteWorkspaceInterruption("host-a", id, async () => { throw new Error("socket closed"); })
+    .catch(() => ({ status: "error", code: "sdk-failed" }));
+  await w.call(CREATE, request(token));
+  await settle();
+  assert.deepEqual((await w.call(STATUS, { token, requestId: "r-1" })).team.startProblem, { code: "host-unavailable", retryable: true });
+  await w.call(CANCEL, { token, requestId: "r-1" });
+  await settle();
+  const ended = (await w.call(STATUS, { token, requestId: "r-1" })).team;
+  assert.deepEqual([ended.state, ended.outcome], ["closed", "cancelled"]);
+  assert.equal(w.teams.get(id("r-1")).status, "cancelled");
+  w.script.approve = null;
+  assert.equal((await w.call(CREATE, request(token, "r-2"))).created, true);
+});
+
+test("a first request that may still be under way is waited for", async () => {
+  const w = world();
+  const { token } = await w.program();
+  w.script.approve = (id: string) => {
+    w.script.approve = null;
+    return noteWorkspaceInterruption("host-a", id, async () => { throw new Error("workspace_request_key_conflict"); }).catch(() => ({ status: "error", code: "sdk-failed" }));
+  };
   await w.call(CREATE, request(token));
   await settle();
   assert.equal((await w.call(STATUS, { token, requestId: "r-1" })).team.state, "active");

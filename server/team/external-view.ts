@@ -51,9 +51,13 @@ export function teamRests(team: TeamRecord, sessions: LiveSessions): boolean {
   return !unended(team).some(entry => entry.session.agentId && ["running", "blocked"].includes(statusOf(entry, sessions)));
 }
 
-export function reportId(team: TeamRecord): string | null {
+/** What keeps a team that may otherwise be closed from being closed now. */
+export const worksOnClose = (record: ExternalRecord, team: TeamRecord, sessions: LiveSessions): boolean =>
+  record.cancel ? !teamRests(team, sessions) : teamWorks(team, sessions);
+
+export function reportId(record: ExternalRecord, team: TeamRecord): string | null {
   if (team.completionReport === null) return null;
-  return "report-" + createHash("sha256").update(JSON.stringify([team.id, team.completionReport])).digest("hex").slice(0, 32);
+  return "report-" + createHash("sha256").update(JSON.stringify([team.id, record.reports, team.completionReport])).digest("hex").slice(0, 32);
 }
 
 export function externalState(record: ExternalRecord, team: TeamRecord | null): ExternalTeamState {
@@ -126,7 +130,7 @@ export function externalTeamView({ record, team, sessions, projectPath, workspac
   const closable = state === "completion-pending" || state === "cancelled";
   const blockedBy: ExternalErrorCode[] = [];
   if (closable) {
-    if (state === "completion-pending" && team && teamWorks(team, sessions)) blockedBy.push("sessions-working");
+    if (team && worksOnClose(record, team, sessions)) blockedBy.push("sessions-working");
     if (otherSessions) blockedBy.push("other-sessions");
   } else if (state !== "closing" && state !== "closed") blockedBy.push("not-finished");
 
@@ -141,7 +145,7 @@ export function externalTeamView({ record, team, sessions, projectPath, workspac
   }
 
   const problem = record.startProblem;
-  const report = team && reportId(team);
+  const report = team && reportId(record, team);
   return {
     requestId: record.requestId,
     teamId: record.teamId,

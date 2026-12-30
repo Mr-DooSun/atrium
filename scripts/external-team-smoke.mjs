@@ -1,9 +1,9 @@
 // Runs docs/external-team-api.md from outside, as another program would, against isolated daemons.
 // Never pointed at an existing daemon; the AI app is a fixture, so no model is used.
-// Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|refuse]
+// Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|kill|refuse]
 //        PASEO_BIN picks the Paseo to test with. Without a scenario all of them run side by side.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,9 +18,9 @@ import { requireTeamTempBase } from "./lib/team-temp-base.mjs";
 const self = fileURLToPath(import.meta.url);
 const repo = resolve(self, "../..");
 const [ref, scenario] = process.argv.slice(2);
-const names = ["main", "cancel", "restart", "refuse"];
+const names = ["main", "cancel", "restart", "kill", "refuse"];
 if (!ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref) || scenario && !names.includes(scenario)) {
-  console.error("Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|refuse]");
+  console.error("Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|kill|refuse]");
   process.exit(2);
 }
 try { requireTeamTempBase(repo, ref); }
@@ -80,9 +80,13 @@ async function connect() {
   await client.connect();
   hostId = (await client.listHosts()).self.serverId;
 }
-async function restart() {
+const daemonPid = () => Number(spawnSync("lsof", ["-nP", "-iTCP:" + port, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).stdout.trim().split("\n")[0]);
+async function restart(kill = false) {
   await client.close().catch(() => {});
-  daemon("stop");
+  if (kill) {
+    await delay(800);
+    try { daemon("stop"); } catch { /* It is gone already. */ }
+  } else daemon("stop");
   daemon("start");
   await connect();
   await until("the plugin runs after a daemon restart", () => client.listPlugins(),
@@ -169,10 +173,15 @@ try {
     await team.message("m-4", "fixture complete");
     const reported = await until("the report arrives and the team may be closed", team.status, answer => state("completion-pending")(answer) && answer.team.close.ready);
 
+    await team.message("m-5", "fixture complete");
+    const second = await until("a second report with the same words has its own ID", team.status,
+      answer => state("completion-pending")(answer) && answer.team.close.ready && answer.team.report.id !== reported.team.report.id);
+    refused("the first report's ID closes nothing", await team.close(reported.team.report.id), "report-changed");
+
     await restart();
     const again = await team.status();
-    check("state, report and members survive the restart", state("completion-pending")(again) && again.team.report.id === reported.team.report.id &&
-      again.team.sessions.length === reported.team.sessions.length, again);
+    check("state, report and members survive the restart", state("completion-pending")(again) && again.team.report.id === second.team.report.id &&
+      again.team.sessions.length === second.team.sessions.length, again);
     check("a message accepted before the restart is still known", (await team.message("m-4", "fixture complete")).delivery === "already-accepted");
     refused("a report the caller has not read is not closed", await team.close("report-" + "0".repeat(32)), "report-changed");
     const leadAgent = await agentOf(again.team.teamId);
@@ -225,6 +234,39 @@ try {
     await cut.cancel();
     await restart();
     await until("a cancel that was cut off is finished", cut.status, state("cancelled"));
+  }
+
+  if (scenario === "kill") {
+    await rpc("external.programs.enable", { enabled: true });
+    // The first look at the profiles takes seconds; after it a start reaches Git at once.
+    await as(token, "warm").create({ lead: { ai: { profile: "fixture-a", model: "none" } } });
+    const folders = () => { try { return readdirSync(join(project, ".git/worktrees")); } catch { return []; } };
+    const interrupted = answer => answer.team?.startProblem?.code === "start-interrupted";
+    const cut = async (ids, wait) => {
+      const pid = daemonPid();
+      for (const id of ids) { as(token, id).create().catch(() => {}); await delay(120); }
+      for (const end = Date.now() + 5_000; !wait() && Date.now() < end;) await delay(1);
+      process.kill(pid, "SIGKILL");
+      await restart(true);
+      for (const id of ids) {
+        const team = as(token, id);
+        await team.create();
+        const seen = await until(`"${id}", killed while it started, runs or says that it never will`, team.status, answer => resting(answer) || interrupted(answer), 60_000);
+        if (!interrupted(seen)) continue;
+        const left = folders().length;
+        check("which is final", seen.team.state === "starting" && seen.team.startProblem.retryable === false, seen.team);
+        await team.cancel();
+        const ended = await until("cancelling ends it", team.status, state("closed"));
+        check("as cancelled", ended.team.outcome === "cancelled", ended.team);
+        console.log(`     worktrees in the repository before and after the cancel: ${left}, ${folders().length}`);
+        await as(token, id + "-again").create();
+        await until("a new request ID works", as(token, id + "-again").status, resting);
+      }
+    };
+    await cut(["early"], () => folders().length > 0);
+    await cut(["a", "b", "c"], () => true);
+    const teams = await allTeams();
+    check("no request made two teams", new Set(teams.map(team => team.composition.name)).size === teams.length, teams.map(team => team.composition.name));
   }
 
   if (scenario === "refuse") {

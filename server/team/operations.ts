@@ -301,6 +301,8 @@ export function createTeamOperations(deps: {
   finalizeClosure?: (teamId: string, force?: boolean) => Promise<TeamRecord>;
   /** A draft was cancelled. Must return at once: the reply does not wait for cleanup. */
   afterCancel?: (teamId: string) => void;
+  /** The lead's report is about to be saved. */
+  beforeReport?: (teamId: string) => Promise<void>;
   /** Makes the team's temporary folder before its first session (`first`), or checks it again. */
   prepareTempFolder?: (teamId: string, first: boolean) => Promise<unknown>;
   /** Another host cannot open this daemon's image files, so every launch carries the images. */
@@ -1244,6 +1246,7 @@ export function createTeamOperations(deps: {
       team = (await authenticate(team, actor)).team;
       const remainingTasks = team.tasks.filter(task => task.status !== "done" && task.status !== "dropped");
       if (remainingTasks.length) throw new TasksRemainingError(remainingTaskSummary(remainingTasks));
+      await deps.beforeReport?.(team.id);
       return save(team, current => ({ ...current, status: "completion-pending", completionReport: report.trim() }));
     });
   }

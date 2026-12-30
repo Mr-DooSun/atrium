@@ -256,7 +256,7 @@ type Profile = {
 | `roles` | 20개. `id` 중복은 안 된다 |
 | `profiles` | 1~20개. `id` 중복은 안 된다 |
 | `ai`와 `profiles`의 `model`, `reasoning`, `mode` | 각 200자 |
-| `project.id`, `project.path` | 4,096자 |
+| `project.id`, `project.path` | 각 4,096자. `path`는 **절대 경로**만 된다. 상대 경로와 `~`는 `invalid-input`이다 |
 | `members.concurrent` | 0~20의 정수 |
 | `members.total` | 0~100의 정수 |
 | `members.delegationDepth` | 1~5의 정수 |
@@ -290,6 +290,7 @@ type Profile = {
 
 - "내용"은 `token`을 뺀 입력 전체다. 객체의 키 순서는 상관없고 배열의 순서는 상관있다. 생략한 필드와 기본값을 적은 필드는 **다른 내용**이다. 처음 보낸 입력을 저장해 두었다가 그대로 다시 보낸다.
 - 만드는 도중 연결이 끊기거나 Atrium·데몬이 다시 시작해도 팀은 하나다. 팀 ID를 프로그램과 `requestId`로 정하고, 팀을 만들기 전에 요청을 먼저 기록하기 때문이다. 끊긴 시작은 다음 `create`나 `status`가 이어 간다.
+- 예외가 하나 있다. 팀의 작업 폴더를 만드는 바로 그 순간에 데몬이 강제로 죽으면 Paseo가 결과를 알 수 없게 되어, 그 팀은 끝내 시작할 수 없다. `startProblem`이 `start-interrupted`(`retryable: false`)로 알린다. **`cancel`한 뒤 새 `requestId`로 다시 만든다.** Atrium은 짐작으로 두 번째 폴더를 만들지 않는다. 저장소에 `atrium-team/…` 브랜치 하나와, 때에 따라 그 브랜치의 worktree 폴더가 남을 수 있다. 에이전트가 시작되기 전이라 그 안에 작업은 없다. Atrium이 자동으로 지우지 않으므로 필요 없으면 사용자가 Git으로 지운다.
 
 ## 7. `external.v1.team.status`
 
@@ -336,8 +337,9 @@ type Team = {
 
 - **세션이 쉰다고 완료가 아니다.** `completion-pending`만 완료 보고다.
 - `completion-pending`은 되돌아갈 수 있다. 사용자나 부르는 쪽이 리드에게 말을 걸거나 리드가 일을 더 시작하면 `active`가 되고 `report`는 `null`이 된다.
+- `report.id`는 보고할 때마다 새로 정해진다. 글이 앞의 보고와 똑같아도 다르며, 다시 읽거나 데몬이 다시 시작해도 바뀌지 않는다.
 - 사용자가 화면에서 직접 닫으면 부르는 쪽이 `close`하지 않아도 `closed`가 된다. `outcome`은 완료 보고를 받아들여 닫았으면 `completed`, 취소를 거쳤으면 `cancelled`, 보고 없이 끝냈으면 `ended-by-user`다.
-- `starting`에서 멈춰 있으면 `startProblem`을 본다. `retryable`이면 `create`를 그대로 다시 보내 이어 가고, 아니면 `cancel`한다. 코드는 11절의 것을 쓴다.
+- `starting`에서 멈춰 있으면 `startProblem`을 본다. `retryable`이면 `create`를 그대로 다시 보내 이어 가고, 아니면 `cancel`한 뒤 고쳐서 새 `requestId`로 만든다. `start-interrupted`는 내용을 고칠 필요 없이 새 `requestId`면 된다. 코드는 11절의 것을 쓴다.
 - 리드가 첫 턴부터 사용 한도에 걸리면 `state`는 `starting`에 머물고, `limit`에 값이 있으며 `startProblem`은 `null`이다. 취소하지 말고 기다린다. 한도가 풀리거나 프로필이 바뀌면 시작을 이어 간다.
 
 ### `tasks` (장부 요약)
@@ -403,7 +405,7 @@ type Session = {
 
 ### `close`
 
-`ready`가 `true`면 지금 `close`가 받아들여질 상태다. `blockedBy`는 `close`가 돌려줄 오류 코드들이다. 읽은 뒤에 바뀔 수 있으므로 `close`의 응답이 최종이다.
+`ready`가 `true`면 지금 `close`가 받아들여질 상태다. `cancelled`라도 사용자가 화면에서 세션에 다시 일을 시켰으면 `ready`는 `false`이고 `blockedBy`에 `sessions-working`이 있다. 끝나기를 기다리거나 `cancel`을 다시 불러 멈춘다. `blockedBy`는 `close`가 돌려줄 오류 코드들이다. 읽은 뒤에 바뀔 수 있으므로 `close`의 응답이 최종이다.
 
 ### 얼마나 자주 읽나
 
@@ -432,7 +434,7 @@ type Session = {
 - `unconfirmed`는 전달됐는지 아직 모른다는 뜻이다. 같은 요청을 5초 이상 뒤에 다시 보내 확인한다. 새 `messageId`로 보내면 같은 지시가 두 번 갈 수 있다.
 - 리드가 일하는 중이면 하던 일에 끼어들어 전달된다.
 - `completion-pending`에서 보내면 보고가 취소되고 `active`로 돌아간다.
-- `limit.state`가 `switching`이나 `waiting`이면 `limit-waiting`이다. 그 밖에 `starting`이면 `not-ready`, `paused`면 `team-paused`, 취소했거나 닫는 중이거나 닫혔으면 `team-ended`다.
+- **리드 자신이** 사용 한도로 `switching`이나 `waiting`이면 `limit-waiting`이다. 팀원만 기다리는 중이면 리드에게 그대로 전달한다. 그 밖에 `starting`이면 `not-ready`, `paused`면 `team-paused`, 취소했거나 닫는 중이거나 닫혔으면 `team-ended`다.
 
 ### `external.v1.team.cancel`
 
@@ -443,7 +445,7 @@ type Session = {
 출력: Ok<{ team: Team }>
 ```
 
-- `closing`과 `closed`를 뺀 모든 상태에서 받는다. 완료를 보고한 팀도 취소할 수 있다. 이미 취소했거나 닫힌 팀이면 바꾸지 않고 지금 상태를 돌려준다.
+- `closing`과 `closed`를 뺀 모든 상태에서 받는다. 완료를 보고한 팀도 취소할 수 있다. 이미 취소했거나 닫힌 팀이면 바꾸지 않고 지금 상태를 돌려준다. 다만 취소한 팀에서 다시 일하는 세션이 있으면 `cancel`이 그 세션을 또 멈추고, 그동안 `state`는 `cancelling`이다.
 - 취소를 먼저 기록하고 세션을 멈춘다. `cancelled`가 되기 전에는 아직 일하는 세션이 있을 수 있다. 멈추지 못한 세션은 다음 `status`가 다시 멈춘다.
 - 리드가 만들어지기 전에 취소하면 정리할 세션이 없으므로 바로 `closed`가 될 수 있다. 이때 `close`를 불러도 안전하다.
 - 취소는 세션을 보관하지 않는다. 정리하려면 `close`를 부른다.
@@ -524,7 +526,7 @@ type Limit = {
 - `profiles`에 없는 프로필로는 절대 바꾸지 않는다. 새 프로필에 맞는 실행 모드가 없으면 그 프로필은 건너뛴다.
 - `waiting`의 `resetsAt`은 허용한 프로필 가운데 가장 먼저 풀리는 시각이다.
 - 바꾸기를 지원하지 않는 Paseo에서는 `waiting`과 `switch-unsupported`이며, `resetsAt` 뒤에 **같은 프로필로** 이어 간다.
-- 한도로 기다리는 중에도 `cancel`할 수 있다. 취소하면 풀린 뒤에도 이어 가지 않는다. `switching`이나 `waiting`일 때 온 `message`는 `limit-waiting`으로 거절한다.
+- 한도로 기다리는 중에도 `cancel`할 수 있다. 취소하면 풀린 뒤에도 이어 가지 않는다. 리드 자신이 `switching`이나 `waiting`일 때 온 `message`만 `limit-waiting`으로 거절한다.
 - 한도에 걸린 뒤 **사용자가 손으로** 프로필을 바꾸거나 메시지를 보냈으면 Atrium은 그 세션에 손대지 않는다.
 - 사용자가 허용을 거두면 바꾸기와 재개를 하지 않는다(3절).
 
@@ -569,7 +571,7 @@ type Limit = {
 | `team-limit` | 예 | 이 프로그램의 끝나지 않은 팀이 상한에 닿았다 |
 | `not-ready` | 예 | 아직 시작 중이다 |
 | `team-paused` | 예 | 사용자가 멈췄다. 다시 시작해야 받는다 |
-| `limit-waiting` | 예 | 사용 한도가 풀리기를 기다린다 |
+| `limit-waiting` | 예 | 리드 세션이 사용 한도가 풀리거나 프로필이 바뀌기를 기다린다 |
 | `team-ended` | 아니오 | 취소했거나 닫는 중이거나 닫혔다 |
 | `lead-unavailable` | 아니오 | 리드 세션이 사라졌거나 실패했다. 사용자가 화면에서 바꾼다 |
 | `lead-busy` | 예 | 앞서 리드에게 간 다른 메시지의 전달을 확인하는 중이다 |
@@ -581,6 +583,7 @@ type Limit = {
 | `record-lost` | 아니오 | 외부 팀 정보 파일이 없어졌다 |
 | `storage-error` | 아니오 | 저장된 파일을 읽거나 쓸 수 없다 |
 | `workspace-failed` | 예 | 팀의 worktree를 만들거나 확인하지 못했다 |
+| `start-interrupted` | 아니오 | 작업 폴더를 만드는 중에 끊겨 이 팀은 시작할 수 없다. `cancel`한 뒤 새 `requestId`로 만든다(6절). `startProblem`에만 나온다 |
 | `host-unavailable` | 예 | Paseo가 지금 답하지 못한다 |
 | `internal` | 예 | 그 밖의 실패. 자세한 내용은 Atrium 플러그인 로그에만 남는다 |
 

@@ -10,6 +10,10 @@ export async function readLimit(_hostId: string, _teamId: string): Promise<Exter
   return null;
 }
 
+/** Whether this very session waits for its limit or is being moved to another profile, so that a message
+ * would only meet the limit again. */
+export async function limitHolds(_hostId: string, _teamId: string, _sessionId: string): Promise<boolean> { return false; }
+
 /** Called before the sessions of a team are stopped or archived: nothing may continue them later. */
 export async function clearLimits(_hostId: string, _teamId: string): Promise<void> {}
 

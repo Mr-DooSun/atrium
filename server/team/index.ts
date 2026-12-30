@@ -17,6 +17,7 @@ import { briefingNote } from "./briefing";
 import { registerTeamAgentTools } from "./tools";
 import { registerExternalPrograms } from "./external-programs";
 import { registerExternalTeams } from "./external";
+import { countExternalReport } from "./external-store";
 import { withClientRecords } from "./client-records";
 import { planningSender, teamChangeSender } from "./feeds";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
@@ -179,6 +180,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
     // Another host's files are out of reach, so its teams get no folder and no path of this one.
     ...(host.remote ? {} : { prepareTempFolder: async (teamId: string, first: boolean) => (await openTeamTemp())?.folders.ensure(hostId, teamId, first) }),
     afterCancel: cleanTempLater,
+    beforeReport: countExternalReport,
     async readProviderCatalog(team) {
       await validateTeamScope(context, team.projectId, team.workspaceId);
       if (!team.workspaceId) throw new TeamSdkError("workspace-unavailable");
