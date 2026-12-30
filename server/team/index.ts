@@ -20,6 +20,7 @@ import { planningSender, teamChangeSender } from "./feeds";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
 import { completedTurnContainsMessage, findTeamMessage } from "./turn-message";
 import { createSweepQueue, sweepEmptyWorkspaces } from "./workspace-sweep";
+import { keepOwnPaseo, lasting } from "./lasting";
 import { hostContext, remoteCleanupOverrides, resolveTeamHost, type TeamHost } from "./team-host";
 import { createRemoteTeamWatcher } from "./remote-watch";
 import { remoteSessionChanged, remoteTeamGuide } from "./tools";
@@ -58,7 +59,7 @@ async function onHost(context: PluginHandlerContext, hostId: string) {
 const cleanupOverrides = (host: TeamHost) => host.remote ? { overrides: remoteCleanupOverrides(host.hostId) } : {};
 
 // Hooks fire only for this daemon's agents; remote teams are polled instead. The poll for a host
-// starts with the first team operation for it and reuses that request's daemon connection.
+// starts with the first team operation for it, on a connection that outlives that request.
 let remoteWatcher: ReturnType<typeof createRemoteTeamWatcher> | null = null;
 const remoteContexts = new Map<string, PluginHandlerContext>();
 
@@ -149,6 +150,13 @@ function failure(error: unknown): { status: "error"; code: TeamRpcErrorCode } {
   return { status: "error", code: error instanceof TeamStoreError ? error.code : "invalid-team" };
 }
 
+async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {
+  const { host } = await onHost(context, hostId);
+  const store = storeFor(host.hostId);
+  const adapter = createTeamSessionAdapter(host.paseo, hostId, host.remote ? { getOwnHostId: async () => hostId } : {});
+  return { store, adapter, paseo: host.paseo, hostId, teamId, ...cleanupOverrides(host) };
+}
+
 export async function teamOperationsFor(context: PluginHandlerContext, expectedHostId?: string, requireIdleArchive = false) {
   const host = await resolveTeamHost(context, expectedHostId);
   const hostId = host.hostId;
@@ -163,14 +171,14 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
     },
   } : { tempFolder: async teamId => (await openTeamTemp())?.folders.live(hostId, teamId) ?? null });
   if (host.remote && remoteWatcher) {
-    remoteContexts.set(hostId, local);
+    remoteContexts.set(hostId, lasting(local));
     remoteWatcher.watch(hostId);
   }
   const adapter = requireIdleArchive ? { ...rawAdapter, archive: (target: Parameters<typeof rawAdapter.archive>[0]) => rawAdapter.archive(target, true) } : rawAdapter;
   // Runs later and on its own; neither closing nor cancelling waits for it.
   const cleanTempLater = (teamId: string) => {
     if (host.remote) return;
-    void openTeamTemp().then(temp => temp?.cleaner.schedule({ store, adapter: rawAdapter, paseo: context.paseo, hostId, teamId })).catch(() => {});
+    void openTeamTemp().then(async temp => temp?.cleaner.schedule(await cleanupOptions(lasting(local), hostId, teamId))).catch(() => {});
   };
   return { store, operations: createTeamOperations({
     hostId, store, adapter,
@@ -194,10 +202,9 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
       // listing them. Paseo takes seconds to archive each worktree, and the team is already
       // closed, so the reply does not wait: the cleanup queues behind this operation under the
-      // same team lock and the record stream reports the deleted worktrees. `context.paseo` is
-      // the plugin process's API, not a per-request one, so it stays usable after the reply.
-      // A failed sweep leaves them for the team directory's cleanup.
-      void serializeTeamOperation(hostId, teamId, () => cleanMergedWorktrees(options)).catch(() => {});
+      // same team lock and the record stream reports the deleted worktrees. This request's own
+      // connection can be gone by then. A failed sweep leaves them for the team directory's cleanup.
+      void serializeTeamOperation(hostId, teamId, async () => cleanMergedWorktrees(await cleanupOptions(lasting(local), hostId, teamId))).catch(() => {});
       cleanTempLater(teamId);
       return team;
     },
@@ -209,6 +216,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
 }
 
 export function registerTeam(pluginServer: PluginServerContext) {
+  const forgetOwnPaseo = keepOwnPaseo(pluginServer);
   const server = withClientRecords(pluginServer);
   async function perform(hostId: string, context: PluginHandlerContext, operation: (operations: ReturnType<typeof createTeamOperations>) => Promise<TeamOperationResult>): Promise<TeamOperationResult> {
     try { return await operation((await teamOperationsFor(context, hostId)).operations); }
@@ -357,8 +365,9 @@ export function registerTeam(pluginServer: PluginServerContext) {
     }
     await cleanLeftTempFolders(context, hostId).catch(() => {});
   }
+  /** The cleaner works, and tries again, long after whoever asked for it got an answer. */
   async function tempOptions(context: PluginHandlerContext, hostId: string) {
-    const { store, adapter, paseo } = await cleanupOptions(context, hostId, "");
+    const { store, adapter, paseo } = await cleanupOptions(lasting(context), hostId, "");
     return (teamId: string) => ({ store, adapter, paseo, hostId, teamId });
   }
   /** Folders of ended teams that are still there, such as after a restart. Starts at most. */
@@ -372,7 +381,8 @@ export function registerTeam(pluginServer: PluginServerContext) {
    * asks Paseo about every session and waits for that team's lock, which takes seconds on a busy
    * host. Changes reach the client through the record stream. The sidebar and an open screen ask
    * together, so there is one run per host, and requests during it share one more run after it. */
-  function reconcileInBackground(context: PluginHandlerContext, hostId: string) {
+  function reconcileInBackground(request: PluginHandlerContext, hostId: string) {
+    const context = lasting(request);
     const running = reconciling.get(hostId);
     if (running) { running.again = context; return; }
     const run: { again: PluginHandlerContext | null } = { again: context };
@@ -402,12 +412,6 @@ export function registerTeam(pluginServer: PluginServerContext) {
     perform(hostId, context, operations => operations.releaseMessage(id, sessionId, { id: messageId, digest }, expectedRevision)));
   server.handle(refreshTeam, ({ hostId, id }, context) =>
     perform(hostId, context, operations => operations.refreshTeam(id)));
-  async function cleanupOptions(context: PluginHandlerContext, hostId: string, teamId: string) {
-    const { host } = await onHost(context, hostId);
-    const store = storeFor(host.hostId);
-    const adapter = createTeamSessionAdapter(host.paseo, hostId, host.remote ? { getOwnHostId: async () => hostId } : {});
-    return { store, adapter, paseo: host.paseo, hostId, teamId, ...cleanupOverrides(host) };
-  }
   server.handle(inspectTeamClosure, async ({ hostId, id }, context) => {
     try {
       const options = await cleanupOptions(context, hostId, id);
@@ -657,5 +661,6 @@ export function registerTeam(pluginServer: PluginServerContext) {
     remoteContexts.clear();
     closeTeamTemp();
     for (const run of reconciling.values()) run.again = null;
+    forgetOwnPaseo();
   };
 }
