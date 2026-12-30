@@ -1,12 +1,12 @@
-// What Atrium keeps about other programs that may run teams, and about the teams they made
+// What Atrium keeps about other programs: whether they may run teams, and the teams they made
 // (docs/external-team-api.md). Never in the team record: its strict schema makes an older Atrium
-// refuse every team of the host over one unknown field. One file for the programs and one per team,
+// refuse every team of the host over one unknown field. One file for the setting and one per team,
 // so a damaged file stops one team only. A damaged file is never written over.
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { ExternalProfileSchema } from "../../shared/team/external-rpc";
+import { ExternalProfileSchema, ExternalProgramSchema } from "../../shared/team/external-rpc";
 import { TeamCompositionSchema, TeamIdSchema } from "../../shared/team/model";
 
 export class ExternalStoreError extends Error {
@@ -16,20 +16,15 @@ export class ExternalStoreError extends Error {
 const time = z.iso.datetime();
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 // Loose: a field a later version adds survives a write by this one.
-const ProgramSchema = z.looseObject({
-  id: TeamIdSchema, name: z.string().min(1), tokenHash: digest, createdAt: time, tokenIssuedAt: time,
-});
-const ProgramsSchema = z.looseObject({ version: z.literal(1), enabled: z.boolean(), programs: z.array(ProgramSchema) });
-export type ExternalProgram = z.infer<typeof ProgramSchema>;
-export type ExternalPrograms = z.infer<typeof ProgramsSchema>;
+const SettingsSchema = z.looseObject({ version: z.literal(1), enabled: z.boolean() });
 
 const ExternalRecordSchema = z.looseObject({
   version: z.literal(1),
   teamId: TeamIdSchema,
   hostId: z.string().min(1),
-  programId: TeamIdSchema,
+  program: ExternalProgramSchema,
   requestId: TeamIdSchema,
-  /** Of the whole request but its token, so the same ID with other content is refused. */
+  /** Of the whole request, so the same ID with other content is refused. */
   digest,
   profiles: z.array(ExternalProfileSchema),
   acceptedAt: time,
@@ -55,7 +50,7 @@ const root = () => {
   if (!home) throw new ExternalStoreError();
   return join(home, "atrium", "external");
 };
-const programsFile = () => join(root(), "programs.json");
+const settingsFile = () => join(root(), "settings.json");
 const recordFile = (teamId: string) => join(root(), "teams", TeamIdSchema.parse(teamId) + ".json");
 
 /** Null when there is no such file. */
@@ -92,31 +87,24 @@ export function serializeExternal<T>(key: string, work: () => Promise<T>): Promi
   return next;
 }
 
-export async function readPrograms(): Promise<ExternalPrograms> {
-  return await read(programsFile(), ProgramsSchema) ?? { version: 1, enabled: false, programs: [] };
-}
-export function changePrograms<T>(change: (current: ExternalPrograms) => { next: ExternalPrograms; result: T }): Promise<T> {
-  return serializeExternal("programs", async () => {
-    const { next, result } = change(await readPrograms());
-    await write(programsFile(), ProgramsSchema, next);
-    return result;
+type Settings = z.infer<typeof SettingsSchema>;
+const readSettings = async (): Promise<Settings> => await read(settingsFile(), SettingsSchema) ?? { version: 1, enabled: false };
+/** Off until the user turned it on. Throws when the file cannot be read. */
+export const externalProgramsAllowed = async (): Promise<boolean> => (await readSettings()).enabled;
+/** Whether this changed anything. */
+export function allowExternalPrograms(enabled: boolean): Promise<boolean> {
+  return serializeExternal("settings", async () => {
+    const current = await readSettings();
+    if (current.enabled === enabled) return false;
+    await write(settingsFile(), SettingsSchema, { ...current, enabled });
+    return true;
   });
 }
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-/** 256 random bits, so a plain hash is enough to keep. */
-export function newToken(): { token: string; tokenHash: string } {
-  const token = "atrium_" + randomBytes(32).toString("base64url");
-  return { token, tokenHash: sha256(token) };
-}
-export function programOf(programs: ExternalPrograms, token: string): ExternalProgram | null {
-  const hash = Buffer.from(sha256(token), "hex");
-  return programs.programs.find(program => timingSafeEqual(Buffer.from(program.tokenHash, "hex"), hash)) ?? null;
-}
-
-/** The same program and request always name the same team, also when a file was lost in between. */
-export function externalTeamId(hostId: string, programId: string, requestId: string): string {
-  return "ext-" + sha256(JSON.stringify(["atrium-external-team", 1, hostId, programId, requestId])).slice(0, 32);
+/** The same program name and request always name the same team, also when a file was lost in between. */
+export function externalTeamId(hostId: string, program: string, requestId: string): string {
+  return "ext-" + sha256(JSON.stringify(["atrium-external-team", 1, hostId, program, requestId])).slice(0, 32);
 }
 
 function canonical(value: unknown): unknown {

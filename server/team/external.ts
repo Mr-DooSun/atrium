@@ -1,5 +1,5 @@
-// Teams run by other programs on this computer: docs/external-team-api.md. A program is told apart by
-// the token the user gave it; Paseo says nothing about who calls. What takes long is only accepted by
+// Teams run by other programs on this computer: docs/external-team-api.md. A program is told apart
+// by the name it gives itself; Paseo says nothing about who calls. What takes long is only accepted by
 // a request (`pending`, `cancel` and `close` of the stored record) and carried out by `advance`, one
 // run per team at a time. Whoever asks next continues what a restart cut off.
 import { createHash } from "node:crypto";
@@ -20,8 +20,8 @@ import type { AiSelection, TeamComposition, TeamRecord } from "../../shared/team
 import { ownHostId } from "../core/host-id";
 import { clearLimits, limitFeatures, limitHolds, readLimit } from "./external-limits";
 import {
-  contentDigest, ExternalStoreError, externalTeamId, listExternalRecords, programOf, readExternalRecord, readPrograms,
-  serializeExternal, updateExternalRecord, writeExternalRecord, type ExternalProgram, type ExternalRecord,
+  contentDigest, ExternalStoreError, externalProgramsAllowed, externalTeamId, listExternalRecords, readExternalRecord,
+  serializeExternal, updateExternalRecord, writeExternalRecord, type ExternalRecord,
 } from "./external-store";
 import { lasting } from "./lasting";
 import { externalState, externalTeamView, leadIdle, readLiveSessions, reportId, teamRests, teamWorks, worksOnClose, type LiveSessions } from "./external-view";
@@ -348,29 +348,23 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
     return externalTeamView({ record, team, sessions, projectPath, workspace, limit, leadText, otherSessions });
   }
 
-  type Caller = { program: ExternalProgram; hostId: string; context: Context };
+  type Caller = { hostId: string; context: Context };
   const hostOf = async (context: Context): Promise<string> => await ownHostId(context.paseo) ?? refuse("host-unavailable");
-  function tokenOf(input: unknown): string {
-    const token = input && typeof input === "object" ? (input as { token?: unknown }).token : undefined;
-    return typeof token === "string" ? token : "";
-  }
   function handle<S extends z.ZodType>(contract: typeof externalTeamCreate, schema: S, run: (input: z.output<S>, caller: Caller) => Promise<object>): void {
     server.handle(contract, async (input, context) => {
       try {
-        // Nothing else is said to a caller whose token is not good.
-        const programs = await readPrograms();
-        if (!programs.enabled) refuse("disabled");
-        const program = programOf(programs, tokenOf(input)) ?? refuse("unauthorized");
+        // While it is off, nothing else is looked at or told.
+        if (!await externalProgramsAllowed()) refuse("disabled");
         if (Buffer.byteLength(JSON.stringify(input), "utf8") > MAX_EXTERNAL_INPUT_BYTES) refuse("invalid-input", []);
         const parsed = schema.safeParse(input);
         if (!parsed.success) return failure(new Refusal("invalid-input", invalidFields(parsed.error)));
-        return { status: "ok", ...await run(parsed.data, { program, context, hostId: await hostOf(context) }) };
+        return { status: "ok", ...await run(parsed.data, { context, hostId: await hostOf(context) }) };
       } catch (error) { return failure(error); }
     });
   }
-  /** The request's own team. One this program did not make does not exist for it. */
-  async function own({ program, hostId, context }: Caller, requestId: string): Promise<ExternalRecord> {
-    const teamId = externalTeamId(hostId, program.id, requestId);
+  /** The request's own team. One made under another name or by a person does not exist for it. */
+  async function own({ hostId, context }: Caller, { program, requestId }: { program: string; requestId: string }): Promise<ExternalRecord> {
+    const teamId = externalTeamId(hostId, program, requestId);
     const record = await readExternalRecord(teamId);
     if (record) return record;
     const { store } = await deps.operations(lasting(context), hostId);
@@ -381,24 +375,22 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
     try {
       const parsed = ExternalInfoInputSchema.safeParse(input ?? {});
       if (!parsed.success) return failure(new Refusal("invalid-input", invalidFields(parsed.error)));
-      const programs = await readPrograms();
-      const program = parsed.data.token ? programOf(programs, parsed.data.token) : null;
       return {
-        status: "ok", versions: [...EXTERNAL_CONTRACT_VERSIONS], enabled: programs.enabled, program: program && { name: program.name },
+        status: "ok", versions: [...EXTERNAL_CONTRACT_VERSIONS], enabled: await externalProgramsAllowed(),
         features: limitFeatures(context.paseo), hostId: await hostOf(context),
       } satisfies ExternalInfo;
     } catch (error) { return failure(error); }
   });
 
   handle(externalTeamCreate, ExternalCreateInputSchema, async (input, caller) => {
-    const { program, hostId, context } = caller;
+    const { hostId, context } = caller;
+    const { program } = input;
     // A relative one would be looked up from wherever the daemon was started.
     if ("path" in input.project && !isAbsolute(input.project.path)) refuse("invalid-input", ["project.path"]);
-    const { token: _token, ...content } = input;
-    const digest = contentDigest(content);
-    const teamId = externalTeamId(hostId, program.id, input.requestId);
+    const digest = contentDigest(input);
+    const teamId = externalTeamId(hostId, program, input.requestId);
     // One at a time per program, so that two requests cannot both take the last place.
-    const { record, created } = await serializeExternal("create:" + program.id, async () => {
+    const { record, created } = await serializeExternal("create:" + program, async () => {
       const existing = await readExternalRecord(teamId);
       if (existing) return existing.digest === digest ? { record: existing, created: false } : refuse("request-conflict");
       const { store } = await deps.operations(lasting(context), hostId);
@@ -408,12 +400,12 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
       // The records first: a team that starts in between is then still counted by what it is made from.
       const records = await listExternalRecords();
       const { teams } = await store.list();
-      const open = records.filter(other => other.programId === program.id && other.hostId === hostId && !other.endedAt &&
+      const open = records.filter(other => other.program === program && other.hostId === hostId && !other.endedAt &&
         (other.pending || teams.some(team => team.id === other.teamId && !["closed", "cancelled"].includes(team.status))));
       if (open.length >= MAX_OPEN_EXTERNAL_TEAMS) refuse("team-limit");
       // Stored before the team is made: whatever cuts this off, the same request finds it again.
       const made = await writeExternalRecord({
-        version: 1, teamId, hostId, programId: program.id, requestId: input.requestId, digest, profiles: input.profiles, acceptedAt: now(),
+        version: 1, teamId, hostId, program, requestId: input.requestId, digest, profiles: input.profiles, acceptedAt: now(),
         projectId: project.projectId, name: composition.name, pending: composition,
         endedAt: null, startProblem: null, cancel: null, close: null, reports: 0, messages: [],
       });
@@ -425,14 +417,14 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
   });
 
   handle(externalTeamStatus, ExternalTeamInputSchema, async (input, caller) => {
-    const record = await own(caller, input.requestId);
+    const record = await own(caller, input);
     const team = await view(caller.context, record);
     if (["starting", "cancelling", "closing"].includes(team.state)) void advance(caller.context, caller.hostId, record.teamId).catch(() => {});
     return { team };
   });
 
   handle(externalTeamCancel, ExternalTeamInputSchema, async (input, caller) => {
-    const accepted = await own(caller, input.requestId);
+    const accepted = await own(caller, input);
     const { teamId } = accepted;
     const before = await view(caller.context, accepted);
     // A session a person set to work in a cancelled team is stopped by cancelling again.
@@ -445,30 +437,30 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
 
   handle(externalTeamClose, ExternalCloseInputSchema, async (input, caller) => {
     const { context, hostId } = caller;
-    const accepted = await own(caller, input.requestId);
+    const accepted = await own(caller, input);
     const { teamId } = accepted;
     const before = await view(context, accepted);
     if (before.state === "closed") return { team: before };
     if (before.state !== "closing") {
       const wanted = input.reportId ?? null;
       const { store } = await deps.operations(lasting(context), hostId);
-      const refused = closeRefusal(await own(caller, input.requestId), await store.get(teamId), wanted) ?? before.close.blockedBy[0];
+      const refused = closeRefusal(await own(caller, input), await store.get(teamId), wanted) ?? before.close.blockedBy[0];
       if (refused) refuse(refused);
       await update(teamId, current => ({ ...current, close: { at: now(), reportId: wanted } }));
     }
     const refused = await within(advance(context, hostId, teamId), 5_000, null);
     if (refused) refuse(refused);
-    return { team: await view(context, await own(caller, input.requestId)) };
+    return { team: await view(context, await own(caller, input)) };
   });
 
   handle(externalTeamMessage, ExternalMessageInputSchema, async (input, caller) => {
     const { context, hostId } = caller;
-    const { teamId } = await own(caller, input.requestId);
+    const { teamId } = await own(caller, input);
     // A slow send goes on by itself; the same request finds out how it ended.
     const sending = serializeExternal("message:" + teamId, () => deliver(lasting(context), hostId, teamId, input.messageId, input.text));
     sending.catch(() => {});
     const delivery = await within(sending, 12_000, "unconfirmed" as const);
-    return { delivery, team: await view(context, await own(caller, input.requestId)) };
+    return { delivery, team: await view(context, await own(caller, input)) };
   });
 
   async function deliver(context: Context, hostId: string, teamId: string, messageId: string, text: string): Promise<"accepted" | "already-accepted" | "unconfirmed"> {
