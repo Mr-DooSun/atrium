@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-30
+
 ### Added
 
 - When Atrium cannot tell whether a message to a team session arrived, the team screen says so, names the session and the message, and offers **Release** after you checked the conversation. Releasing asks for confirmation, works only while the session is at rest, and sends nothing again. If the team changed since the confirmation was opened, it has to be confirmed again. A message still waiting in Paseo's queue can arrive later even so.
@@ -918,7 +920,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.54.1...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.55.0...HEAD
+[0.55.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.55.0
 [0.54.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.1
 [0.54.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.0
 [0.53.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.53.0
