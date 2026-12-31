@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { clearLimits, limitFeatures, readLimit } from "../server/team/external-limits.ts";
 import { externalTeamPolicy } from "../server/team/external-policy.ts";
-import { allowExternalPrograms, contentDigest, readExternalRecord, writeExternalRecord } from "../server/team/external-store.ts";
+import { allowExternalPrograms, contentDigest, readExternalRecord, serializeExternal, writeExternalRecord } from "../server/team/external-store.ts";
 import { continueMessageId } from "../server/team/limit-plan.ts";
-import { createLimitRunner, type LimitDependencies } from "../server/team/limit-runner.ts";
+import { createLimitRunner, DELAYS, type LimitDependencies } from "../server/team/limit-runner.ts";
 import { readLimitFile } from "../server/team/limit-store.ts";
 import { createTeamOperations } from "../server/team/operations.ts";
 import type { CatalogProvider } from "../server/team/provider-catalog.ts";
@@ -33,7 +33,7 @@ type Agent = { id: string; sessionId: string; provider: string; mode: string; st
 const saved = (result: TeamOperationResult): TeamRecord => { assert.ok(result.status === "saved", JSON.stringify(result)); return result.team; };
 
 /** A team on a small stand-in for Paseo's daemon: sessions with a history, and profiles that are out of quota. */
-async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch?: boolean; human?: boolean; starting?: boolean; delays?: LimitDependencies["delays"] } = {}) {
+async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch?: boolean; human?: boolean; starting?: boolean; concurrentMembers?: number; delays?: LimitDependencies["delays"] } = {}) {
   await mkdir(join(isolatedHome, "atrium"), { recursive: true });
   const teamId = "ext-" + randomUUID().replaceAll("-", "");
   const store = createTeamStore(teamStorePath(isolatedHome, hostId), hostId);
@@ -101,8 +101,8 @@ async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch
   let runner = make();
 
   await store.create({ id: teamId, projectId, workspaceId, composition: {
-    name: "Team", goal: "Fix the sample.", plannerAi: ai("fixture-a"), leaderAi: ai("fixture-a"), leaderAiSource: "user", leaderInstructions: "", limits: { ...DEFAULT_TEAM_LIMITS },
-    roles: [{ id: "build", name: "Build", instructions: "Build it.", ai: ai("fixture-a"), permissions: { canDelegate: false, canCreateWorktree: false }, staffing: "single" }],
+    name: "Team", goal: "Fix the sample.", plannerAi: ai("fixture-a"), leaderAi: ai("fixture-a"), leaderAiSource: "user", leaderInstructions: "", limits: { ...DEFAULT_TEAM_LIMITS, concurrentMembers: options.concurrentMembers ?? DEFAULT_TEAM_LIMITS.concurrentMembers },
+    roles: ["build", "check"].map(id => ({ id, name: id, instructions: `Do the ${id}.`, ai: ai("fixture-a"), permissions: { canDelegate: false, canCreateWorktree: false }, staffing: "single" as const })),
   } });
   if (!options.human) {
     await allowExternalPrograms(true);
@@ -168,6 +168,45 @@ test("a limited member goes on the same way, under the same session", async t =>
   await f.endTurn(member.id);
   const after = await f.read();
   assert.deepEqual([after.members.length, after.members[0]!.agentId, after.members[0]!.status, after.leader!.id], [1, member.agentId, "idle", lead]);
+});
+
+test("a member whose place was taken meanwhile waits for a free one and goes on once", async t => {
+  for (const canSwitch of [true, false]) await t.test(canSwitch ? "after a switch" : "after the reset", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const f = await fixture(t, { canSwitch, concurrentMembers: 1, delays: DELAYS }), lead = await f.leader();
+    /** Only the runner's own timers make it look. Waits until such a look is over. */
+    const pass = async (ms: number) => { f.clock.now += ms; t.mock.timers.tick(ms); await serializeExternal("limit-run:" + f.teamId, async () => {}); };
+    const actor = { teamId: f.teamId, sessionId: lead, agentId: f.bySession(lead).id, kind: "leader" as const };
+    const ask = async (roleId: string) => saved(await f.operations.requestMember(actor, { requestId: roleId, roleId, task: `The ${roleId} task.`, placement: { kind: "team" } })).members.at(-1)!;
+    const first = await ask("build"), second = await ask("check");
+    assert.deepEqual([first.status, second.status], ["running", "queued"]);
+    await f.endTurn(lead);
+    f.limited.set("fixture-a", f.resets(1));
+    await f.endTurn(first.id);
+    assert.equal(f.bySession(second.id).status, "running", "the queued member took the place");
+    await pass(DELAYS.settle);
+    if (!canSwitch) await pass(HOUR + DELAYS.retryMax);
+
+    // Longer than looks that say nothing are repeated: a full team is no reason to give up.
+    for (let minute = 0; minute < 20; minute++) await pass(DELAYS.retryMax);
+    const held = (await readLimitFile(f.teamId))!.sessions[0]!;
+    assert.deepEqual([held.sessionId, held.step, held.unclear, (await f.limit())?.state], [first.id, "send", 0, canSwitch ? "switching" : "waiting"]);
+    assert.deepEqual([f.calls.switches.length, f.calls.sent], [canSwitch ? 1 : 0, []], "nothing is sent while the team is full");
+    const waiting = (await f.read()).members[0]!;
+    assert.deepEqual([waiting.status, waiting.pendingMessage ?? null, f.bySession(second.id).status], [canSwitch ? "idle" : "failed", null, "running"]);
+
+    await f.endTurn(second.id, { kind: "completed" });
+    assert.deepEqual(f.calls.sent, []);
+    await pass(DELAYS.retryMax);
+    assert.deepEqual(f.calls.sent.map(entry => [entry.sessionId, entry.messageId]), [[first.id, continueMessageId(held)]]);
+    assert.equal(f.bySession(first.id).provider, canSwitch ? "fixture-b" : "fixture-a");
+    await f.endTurn(first.id, { kind: "completed" });
+    assert.equal(await f.limit(), null);
+    for (let minute = 0; minute < 20; minute++) await pass(DELAYS.retryMax);
+    assert.equal(f.calls.sent.length, 1, "nothing is sent again");
+    const told = f.bySession(first.id).rows.flatMap(row => row.item.type === "user_message" ? row.item.text! : []);
+    assert.deepEqual([told.length, told.filter(text => text.includes("The build task.")).length], [2, 1], "its task came once, with the launch");
+  });
 });
 
 test("a profile outside the list is never used", async t => {
