@@ -79,7 +79,7 @@ function invalidFields(error: z.ZodError): string[] {
     path.map((part, index) => typeof part === "number" ? `[${part}]` : (index ? "." : "") + String(part)).join("");
   const fields = error.issues.flatMap(issue => issue.code === "unrecognized_keys"
     ? issue.keys.map(key => place([...issue.path, key])) : [place(issue.path)]);
-  return [...new Set(fields)].slice(0, 20).map(field => field.slice(0, 200));
+  return [...new Set(fields)].filter(Boolean).slice(0, 20).map(field => field.slice(0, 200));
 }
 
 const now = () => new Date().toISOString();
@@ -351,10 +351,11 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
   type Caller = { hostId: string; context: Context };
   const hostOf = async (context: Context): Promise<string> => await ownHostId(context.paseo) ?? refuse("host-unavailable");
   function handle<S extends z.ZodType>(contract: typeof externalTeamCreate, schema: S, run: (input: z.output<S>, caller: Caller) => Promise<object>): void {
-    server.handle(contract, async (input, context) => {
+    server.handle(contract, async (sent, context) => {
       try {
         // While it is off, nothing else is looked at or told.
         if (!await externalProgramsAllowed()) refuse("disabled");
+        const input = sent ?? {};
         if (Buffer.byteLength(JSON.stringify(input), "utf8") > MAX_EXTERNAL_INPUT_BYTES) refuse("invalid-input", []);
         const parsed = schema.safeParse(input);
         if (!parsed.success) return failure(new Refusal("invalid-input", invalidFields(parsed.error)));

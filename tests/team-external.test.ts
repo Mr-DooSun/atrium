@@ -108,7 +108,8 @@ function world() {
     } as never);
   };
   let external = load();
-  const call = (name: string, input: unknown = {}) => handlers.get(name)!(input, context);
+  /** An undefined that is given goes through as it is, as Paseo hands on a request without input. */
+  const call = (name: string, ...sent: [input?: unknown]) => handlers.get(name)!(sent.length ? sent[0] : {}, context);
   return {
     teams, agents, calls, store, notices, script, save, server, context, call,
     /** What a restart of the plugin leaves: the files and the teams. */
@@ -171,6 +172,22 @@ test("a program gives a plain name; the token of an earlier draft is named as th
   assert.deepEqual((await w.call("external.info", { token: "SENTINEL" })).fields, ["token"]);
   assert.equal(w.teams.size, 0);
   for (const program of ["a", "a-1", "a".repeat(60)]) assert.equal((await w.call(CREATE, request(program))).created, true);
+});
+
+test("a request without an input object is wrong input, not a failure to try again", async () => {
+  const w = world();
+  const inputs = [undefined, null, [], [request("sample")], "", "SENTINEL", 5];
+  const methods = [CREATE, STATUS, MESSAGE, CANCEL, CLOSE];
+  for (const method of methods) for (const input of inputs) refused(await w.call(method, input), "disabled");
+  await w.allow();
+  for (const method of methods) for (const input of inputs) {
+    const answer = await w.call(method, input);
+    refused(answer, "invalid-input");
+    // Nothing sent is an empty request; anything else that is no object has no place to name.
+    if (input === undefined || input === null) assert.ok(["program", "requestId"].every(field => answer.fields.includes(field)), JSON.stringify(answer));
+    else assert.deepEqual(answer.fields, []);
+  }
+  assert.equal(w.teams.size, 0);
 });
 
 test("the user hears when it is turned on, not when nothing changed or it is turned off", async () => {
