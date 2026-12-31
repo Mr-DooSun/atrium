@@ -498,6 +498,13 @@ const en = {
   tempLoadFailed: "Couldn't read the temporary folders of ended teams.",
   tempReload: "Read again",
   tempBlocksDelete: "This team's temporary folder is still there. Clean it up before deleting the record.",
+  extTitle: "External programs",
+  extAllow: "Let other programs run agent teams",
+  extAllowHint: "Any program on this computer that can reach Paseo can then create, start and close teams of its own without your approval. Teams made by people are approved as before.",
+  extWarningTitle: "These agents work without anyone watching",
+  extWarning: "Unless the program asks for another mode, their agents don't ask for permission. They can work in any of your projects and with any AI profile set up here. Turn this on only if you trust the programs on this computer.",
+  extStorage: "This setting can't be read or saved. While it can't be read, Atrium refuses every program. If this doesn't pass, check atrium/external/settings.json in the Paseo folder.",
+  extFailed: "Atrium didn't answer. Try again.",
 };
 
 const ko: typeof en = {
@@ -997,6 +1004,13 @@ const ko: typeof en = {
   tempLoadFailed: "종료한 팀의 임시 폴더를 읽지 못했습니다.",
   tempReload: "다시 읽기",
   tempBlocksDelete: "이 팀의 임시 폴더가 남아 있습니다. 폴더를 먼저 정리한 뒤 기록을 삭제하세요.",
+  extTitle: "외부 프로그램",
+  extAllow: "다른 프로그램이 에이전트 팀을 돌리게 하기",
+  extAllowHint: "켜면 Paseo에 연결할 수 있는 이 컴퓨터의 모든 프로그램이 승인 없이 자기 팀을 만들고 시작하고 닫을 수 있습니다. 사람이 만든 팀은 지금처럼 승인을 받습니다.",
+  extWarningTitle: "이 에이전트들은 지켜보는 사람 없이 일합니다",
+  extWarning: "프로그램이 다른 모드를 정하지 않으면 에이전트는 권한을 묻지 않고 실행합니다. 모든 프로젝트와 여기 설정된 모든 AI 프로필을 쓸 수 있습니다. 이 컴퓨터의 프로그램을 믿을 때만 켜세요.",
+  extStorage: "이 설정을 읽거나 저장할 수 없습니다. 읽을 수 없는 동안에는 모든 프로그램을 거절합니다. 계속되면 Paseo 폴더의 atrium/external/settings.json을 확인하세요.",
+  extFailed: "Atrium이 응답하지 않았습니다. 다시 시도하세요.",
 };
 
 const ja: typeof en = {
@@ -1496,6 +1510,13 @@ const ja: typeof en = {
   tempLoadFailed: "終了したチームの一時フォルダーを読み込めませんでした。",
   tempReload: "再読み込み",
   tempBlocksDelete: "このチームの一時フォルダーが残っています。記録を削除する前に片付けてください。",
+  extTitle: "外部プログラム",
+  extAllow: "他のプログラムにエージェントチームの実行を許可",
+  extAllowHint: "オンにすると、Paseo に接続できるこのコンピューターのすべてのプログラムが、承認なしで自分のチームを作成、開始、終了できます。人が作ったチームはこれまでどおり承認が必要です。",
+  extWarningTitle: "これらのエージェントは誰も見ていない状態で作業します",
+  extWarning: "プログラムが別のモードを指定しない限り、エージェントは許可を求めずに実行します。すべてのプロジェクトと、ここで設定されたすべての AI プロファイルを使えます。このコンピューターのプログラムを信頼できる場合だけオンにしてください。",
+  extStorage: "この設定を読み書きできません。読み込めない間は、すべてのプログラムを拒否します。続く場合は Paseo フォルダーの atrium/external/settings.json を確認してください。",
+  extFailed: "Atrium が応答しませんでした。もう一度お試しください。",
 };
 
 const zhCN: typeof en = {
@@ -1995,6 +2016,13 @@ const zhCN: typeof en = {
   tempLoadFailed: "无法读取已结束团队的临时文件夹。",
   tempReload: "重新读取",
   tempBlocksDelete: "此团队的临时文件夹仍在。删除记录前请先清理。",
+  extTitle: "外部程序",
+  extAllow: "允许其他程序运行智能体团队",
+  extAllowHint: "开启后，这台电脑上任何能连接 Paseo 的程序都可以创建、启动和关闭自己的团队，无需你批准。由人创建的团队仍需照常批准。",
+  extWarningTitle: "这些智能体在无人看管的情况下工作",
+  extWarning: "除非程序指定其他模式，否则智能体不会请求权限。它们可以使用你的任何项目和此处设置的任何 AI 配置。只有在信任这台电脑上的程序时才开启。",
+  extStorage: "无法读取或保存此设置。无法读取期间，Atrium 会拒绝所有程序。如果持续出现，请检查 Paseo 文件夹中的 atrium/external/settings.json。",
+  extFailed: "Atrium 没有响应。请重试。",
 };
 
 const es: typeof en = {
@@ -2494,6 +2522,13 @@ const es: typeof en = {
   tempLoadFailed: "No se pudieron leer las carpetas temporales de los equipos finalizados.",
   tempReload: "Volver a leer",
   tempBlocksDelete: "La carpeta temporal de este equipo sigue ahí. Límpiala antes de eliminar el registro.",
+  extTitle: "Programas externos",
+  extAllow: "Permitir que otros programas ejecuten equipos de agentes",
+  extAllowHint: "Al activarlo, cualquier programa de este equipo que pueda conectarse a Paseo podrá crear, iniciar y cerrar sus propios equipos sin tu aprobación. Los equipos creados por personas se aprueban como antes.",
+  extWarningTitle: "Estos agentes trabajan sin que nadie los vigile",
+  extWarning: "Salvo que el programa indique otro modo, sus agentes no piden permiso. Pueden trabajar en cualquiera de tus proyectos y con cualquier perfil de IA configurado aquí. Actívalo solo si confías en los programas de este equipo.",
+  extStorage: "No se puede leer ni guardar este ajuste. Mientras no se pueda leer, Atrium rechaza todos los programas. Si continúa, revisa atrium/external/settings.json en la carpeta de Paseo.",
+  extFailed: "Atrium no respondió. Inténtalo de nuevo.",
 };
 
 const fr: typeof en = {
@@ -2993,6 +3028,13 @@ const fr: typeof en = {
   tempLoadFailed: "Impossible de lire les dossiers temporaires des équipes terminées.",
   tempReload: "Relire",
   tempBlocksDelete: "Le dossier temporaire de cette équipe est toujours là. Nettoyez-le avant de supprimer le registre.",
+  extTitle: "Programmes externes",
+  extAllow: "Autoriser d’autres programmes à lancer des équipes d’agents",
+  extAllowHint: "Une fois activé, tout programme de cet ordinateur capable de joindre Paseo peut créer, démarrer et fermer ses propres équipes sans votre approbation. Les équipes créées par des personnes sont approuvées comme avant.",
+  extWarningTitle: "Ces agents travaillent sans surveillance",
+  extWarning: "Sauf si le programme choisit un autre mode, ses agents ne demandent pas d’autorisation. Ils peuvent travailler dans tous vos projets et avec tous les profils d’IA configurés ici. N’activez ceci que si vous faites confiance aux programmes de cet ordinateur.",
+  extStorage: "Ce réglage ne peut être ni lu ni enregistré. Tant qu’il est illisible, Atrium refuse tous les programmes. Si cela persiste, vérifiez atrium/external/settings.json dans le dossier Paseo.",
+  extFailed: "Atrium n’a pas répondu. Réessayez.",
 };
 
 const ptBR: typeof en = {
@@ -3492,6 +3534,13 @@ const ptBR: typeof en = {
   tempLoadFailed: "Não foi possível ler as pastas temporárias das equipes encerradas.",
   tempReload: "Ler novamente",
   tempBlocksDelete: "A pasta temporária desta equipe continua lá. Limpe-a antes de excluir o registro.",
+  extTitle: "Programas externos",
+  extAllow: "Permitir que outros programas executem equipes de agentes",
+  extAllowHint: "Ao ativar, qualquer programa deste computador que consiga se conectar ao Paseo pode criar, iniciar e fechar as próprias equipes sem a sua aprovação. Equipes criadas por pessoas continuam sendo aprovadas como antes.",
+  extWarningTitle: "Esses agentes trabalham sem ninguém observando",
+  extWarning: "A menos que o programa defina outro modo, os agentes não pedem permissão. Eles podem trabalhar em qualquer projeto seu e com qualquer perfil de IA configurado aqui. Ative apenas se você confia nos programas deste computador.",
+  extStorage: "Não é possível ler nem salvar esta configuração. Enquanto não puder ser lida, o Atrium recusa todos os programas. Se continuar, verifique atrium/external/settings.json na pasta do Paseo.",
+  extFailed: "O Atrium não respondeu. Tente de novo.",
 };
 
 const ru: typeof en = {
@@ -3991,6 +4040,13 @@ const ru: typeof en = {
   tempLoadFailed: "Не удалось прочитать временные папки завершённых команд.",
   tempReload: "Прочитать снова",
   tempBlocksDelete: "Временная папка этой команды ещё на месте. Очистите её перед удалением записи.",
+  extTitle: "Внешние программы",
+  extAllow: "Разрешить другим программам запускать команды агентов",
+  extAllowHint: "Если включить, любая программа на этом компьютере, которая может подключиться к Paseo, сможет создавать, запускать и закрывать свои команды без вашего одобрения. Команды, созданные людьми, одобряются как прежде.",
+  extWarningTitle: "Эти агенты работают без присмотра",
+  extWarning: "Если программа не задаст другой режим, её агенты не спрашивают разрешений. Они могут работать в любом вашем проекте и с любым настроенным здесь профилем ИИ. Включайте, только если доверяете программам на этом компьютере.",
+  extStorage: "Эту настройку не удаётся прочитать или сохранить. Пока её нельзя прочитать, Atrium отклоняет все программы. Если это не проходит, проверьте atrium/external/settings.json в папке Paseo.",
+  extFailed: "Atrium не ответил. Повторите попытку.",
 };
 
 const ar: typeof en = {
@@ -4490,6 +4546,13 @@ const ar: typeof en = {
   tempLoadFailed: "تعذّرت قراءة المجلدات المؤقتة للفرق المنتهية.",
   tempReload: "قراءة مجددًا",
   tempBlocksDelete: "المجلد المؤقت لهذا الفريق ما زال موجودًا. نظّفه قبل حذف السجل.",
+  extTitle: "البرامج الخارجية",
+  extAllow: "السماح لبرامج أخرى بتشغيل فرق الوكلاء",
+  extAllowHint: "عند التفعيل، يمكن لأي برنامج على هذا الحاسوب يستطيع الاتصال بـ Paseo إنشاء فرقه وبدؤها وإغلاقها دون موافقتك. أما الفرق التي ينشئها الأشخاص فتبقى موافقتها كما كانت.",
+  extWarningTitle: "يعمل هؤلاء الوكلاء دون أن يراقبهم أحد",
+  extWarning: "ما لم يحدد البرنامج وضعًا آخر، لا يطلب وكلاؤه الإذن. ويمكنهم العمل في أي من مشاريعك وبأي ملف ذكاء اصطناعي مُعدّ هنا. لا تفعّل هذا إلا إذا كنت تثق بالبرامج على هذا الحاسوب.",
+  extStorage: "تتعذّر قراءة هذا الإعداد أو حفظه. وما دامت قراءته متعذّرة، يرفض Atrium كل البرامج. إذا استمر ذلك فافحص atrium/external/settings.json في مجلد Paseo.",
+  extFailed: "لم يستجب Atrium. حاول مرة أخرى.",
 };
 
 /** Request phrasing stripped from a goal before it becomes a suggested team name. Matching data,

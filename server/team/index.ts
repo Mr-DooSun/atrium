@@ -15,7 +15,10 @@ import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { briefingNote } from "./briefing";
 import { registerTeamAgentTools } from "./tools";
+import { registerExternalPrograms } from "./external-programs";
+import { registerExternalTeams } from "./external";
 import { withClientRecords } from "./client-records";
+import { countExternalReport } from "./external-store";
 import { planningSender, teamChangeSender } from "./feeds";
 import { answerTeamPlanner, teamPlanningSnapshots } from "../../shared/team/planning-rpc";
 import { completedTurnContainsMessage, findTeamMessage } from "./turn-message";
@@ -185,6 +188,7 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
     // Another host's files are out of reach, so its teams get no folder and no path of this one.
     ...(host.remote ? {} : { prepareTempFolder: async (teamId: string, first: boolean) => (await openTeamTemp())?.folders.ensure(hostId, teamId, first) }),
     afterCancel: cleanTempLater,
+    beforeReport: countExternalReport,
     async readProviderCatalog(team) {
       await validateTeamScope(context, team.projectId, team.workspaceId);
       if (!team.workspaceId) throw new TeamSdkError("workspace-unavailable");
@@ -316,7 +320,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
       await handle.archive();
     }
   }
-  server.handle(executeTeamArchive, async ({ plan, ...target }, context) => {
+  async function executeArchive(context: PluginHandlerContext, target: TeamArchiveTarget, plan: TeamArchivePlan) {
     try {
       const latest = await archivePlan(context, target);
       if (latest.blockedReason) return { status: "error" as const, code: latest.blockedReason };
@@ -353,7 +357,10 @@ export function registerTeam(pluginServer: PluginServerContext) {
         [...result.team.members, ...result.team.previousLeaders].some(session => session.id === latest.sessionId && session.status === "archived");
       return { status: done ? "completed" as const : "pending" as const, team: result.team };
     } catch (error) { return failure(error); }
-  });
+  }
+  server.handle(executeTeamArchive, ({ plan, ...target }, context) => executeArchive(context, target, plan));
+  registerExternalPrograms(pluginServer);
+  const external = registerExternalTeams(pluginServer, { operations: teamOperationsFor, archivePlan, archive: executeArchive });
   async function reconcileKnownTeams(context: PluginHandlerContext, hostId: string) {
     const { store, operations } = await teamOperationsFor(context, hostId);
     for (const team of (await store.list()).teams) {
@@ -364,6 +371,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
       }
     }
     await cleanLeftTempFolders(context, hostId).catch(() => {});
+    await external.resume(context, hostId).catch(() => {});
   }
   /** The cleaner works, and tries again, long after whoever asked for it got an answer. */
   async function tempOptions(context: PluginHandlerContext, hostId: string) {
@@ -403,7 +411,11 @@ export function registerTeam(pluginServer: PluginServerContext) {
   server.handle(updateTeamComposition, ({ hostId, id, expectedRevision, composition }, context) =>
     perform(hostId, context, operations => operations.updateComposition(id, expectedRevision, composition)));
   server.handle(teamCommand, ({ hostId, id, expectedRevision, command }, context) =>
-    perform(hostId, context, operations => operations.command(id, expectedRevision, command)));
+    perform(hostId, context, async operations => {
+      const result = await operations.command(id, expectedRevision, command);
+      if (result.status === "saved" && (command === "resume" || command === "replace-leader")) await external.takenUp(id).catch(() => {});
+      return result;
+    }));
   server.handle(teamSessionCommand, ({ hostId, id, sessionId, command, expectedRevision }, context) =>
     perform(hostId, context, operations => operations.sessionCommand(id, sessionId, command, expectedRevision)));
   server.handle(sendTeamMessage, ({ hostId, id, sessionId, message, messageId, expectedRevision }, context) =>
@@ -515,7 +527,13 @@ export function registerTeam(pluginServer: PluginServerContext) {
     const options = cargoOptions({ paseo, hostId, store: storeFor(hostId), adapter: createTeamSessionAdapter(paseo, hostId) }, temp.folders);
     await temp.cleaner.exclusive(hostId, () => temp.cargo(hostId).check(options));
   });
-  const removeDiskHook = server.addHook("agent.turn.before", async (_event, context) => { void watchDisk(context); reclaim.start(context); });
+  let externalResumed = false;
+  const removeDiskHook = server.addHook("agent.turn.before", async (_event, context) => {
+    void watchDisk(context); reclaim.start(context);
+    if (externalResumed) return;
+    externalResumed = true;
+    void ownHostId(context.paseo).then(hostId => hostId ? external.resume(context, hostId) : undefined).catch(() => {});
+  });
   server.handle(readTeamDiskUsage, async ({ hostId }, context) => {
     try {
       const host = await resolveTeamHost(context, hostId);
@@ -654,7 +672,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
     await queue.add(agent.workspaceId, context as PluginHandlerContext);
   });
   return () => {
-    removeDiskHook(); disk.stop(); reclaim.stop();
+    removeDiskHook(); disk.stop(); reclaim.stop(); external.stop();
     if (diskTimer) clearInterval(diskTimer);
     removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;

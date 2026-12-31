@@ -35,6 +35,8 @@ function loadEntry(warnings: unknown[][] = []) {
       "./client/sidebar-strings": { sidebarText: message },
       "./client/panes": panes,
       "./client/team": team,
+      "./client/team/strings": { teamText: message },
+      "./client/team/external-programs": { ExternalProgramsSettings: () => null },
       "./client/worktree-badge-item": badge,
       "./client/sidebar-auto-select": { registerSidebarAutoSelect: () => () => {} },
     },
@@ -62,7 +64,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     loadEntry()(client);
     const idsOf = (method: string) => contributions.filter((c) => c.method === method).map((c) => c.value).sort();
     assert.deepEqual(idsOf("addSidebarView"), ["atrium"]);
-    assert.deepEqual(idsOf("addSettingsScreen"), ["sidebar"]);
+    assert.deepEqual(idsOf("addSettingsScreen"), ["external-programs", "sidebar"]);
     assert.deepEqual(idsOf("addScreen"), ["panes", "team-create", "team-directory"]);
     assert.deepEqual(idsOf("addAgentPanel"), ["team-management"]);
     assert.deepEqual(idsOf("addWorkspacePanel"), ["agent-team"]);
@@ -118,7 +120,7 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const kinds = new Set(contributions.map((c) => c.method));
     for (const kept of ["addSidebarView", "addSettingsScreen", "addScreen", "addSidebarHeaderItem", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 11, "the sidebar, settings, panes and team contributions are all there");
+    assert.equal(contributions.length, 12, "the sidebar, settings, panes and team contributions are all there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });
