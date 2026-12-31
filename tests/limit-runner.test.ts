@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { clearLimits, limitFeatures, readLimit } from "../server/team/external-limits.ts";
 import { externalTeamPolicy } from "../server/team/external-policy.ts";
-import { changePrograms, contentDigest, newToken, readExternalRecord, writeExternalRecord } from "../server/team/external-store.ts";
+import { allowExternalPrograms, contentDigest, readExternalRecord, writeExternalRecord } from "../server/team/external-store.ts";
 import { continueMessageId } from "../server/team/limit-plan.ts";
 import { createLimitRunner, type LimitDependencies } from "../server/team/limit-runner.ts";
 import { readLimitFile } from "../server/team/limit-store.ts";
@@ -19,7 +19,7 @@ import { completedTurnContainsMessage } from "../server/team/turn-message.ts";
 import { DEFAULT_TEAM_LIMITS, type AiSelection, type TeamRecord } from "../shared/team/model.ts";
 import type { TeamOperationResult } from "../shared/team/operations-rpc.ts";
 
-const hostId = "limit-host", projectId = "project", workspaceId = "workspace", programId = "program";
+const hostId = "limit-host", projectId = "project", workspaceId = "workspace", program = "sample";
 const ai = (providerId: string): AiSelection => ({ providerId, modelId: "echo", thinkingOptionId: null, modeId: "full-access" });
 const catalog: CatalogProvider[] = ["fixture-a", "fixture-b", "fixture-c", "fixture-x"].map(id => ({
   id, label: id, defaultModeId: "auto", modes: [{ id: "auto", label: "Auto" }, { id: "full-access", label: "Full" }],
@@ -105,10 +105,9 @@ async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch
     roles: [{ id: "build", name: "Build", instructions: "Build it.", ai: ai("fixture-a"), permissions: { canDelegate: false, canCreateWorktree: false }, staffing: "single" }],
   } });
   if (!options.human) {
-    await changePrograms(current => ({ result: null, next: { ...current, enabled: true, programs: current.programs.length ? current.programs
-      : [{ id: programId, name: "Program", tokenHash: newToken().tokenHash, createdAt: "2026-12-30T00:00:00.000Z", tokenIssuedAt: "2026-12-30T00:00:00.000Z" }] } }));
-    await writeExternalRecord({ version: 1, teamId, hostId, programId, requestId: "request", projectId, name: "Team", digest: contentDigest(teamId), profiles: (options.profiles ?? ["fixture-a", "fixture-b"]).map(id => ({ id })),
-      acceptedAt: "2026-12-30T00:00:00.000Z", pending: null, endedAt: null, startProblem: null, cancel: null, close: null, messages: [] });
+    await allowExternalPrograms(true);
+    await writeExternalRecord({ version: 1, teamId, hostId, program, requestId: "request", projectId, name: "Team", digest: contentDigest(teamId), profiles: (options.profiles ?? ["fixture-a", "fixture-b"]).map(id => ({ id })),
+      acceptedAt: "2026-12-30T00:00:00.000Z", pending: null, endedAt: null, startProblem: null, cancel: null, close: null, messages: [], reports: 0 });
   }
   const read = async () => (await store.get(teamId))!;
   /** Ends the running turn, as the profile's quota has it, and tells Atrium like Paseo's hooks do. */
@@ -271,8 +270,7 @@ test("nothing happens after a cancel, a close, a pause or a withdrawn permission
     cancel: async f => writeExternalRecord({ ...(await readExternalRecord(f.teamId))!, cancel: { at: "2026-12-30T12:00:00.000Z", stopped: false } }),
     close: async f => writeExternalRecord({ ...(await readExternalRecord(f.teamId))!, close: { at: "2026-12-30T12:00:00.000Z", reportId: null } }),
     pause: async f => f.operations.command(f.teamId, (await f.read()).revision, "pause"),
-    off: () => changePrograms(current => ({ result: null, next: { ...current, enabled: false } })),
-    removed: () => changePrograms(current => ({ result: null, next: { ...current, programs: [] } })),
+    off: () => allowExternalPrograms(false),
   };
   for (const [name, stop] of Object.entries(ways)) for (const waiting of [false, true]) {
     const f = await fixture(t, { canSwitch: !waiting }), lead = await f.leader();

@@ -1,9 +1,9 @@
 // Runs docs/external-team-api.md from outside, as another program would, against isolated daemons.
 // Never pointed at an existing daemon; the AI app is a fixture, so no model is used.
-// Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|refuse]
-//        PASEO_BIN picks the Paseo to test with. Without a scenario all of them run side by side.
+// Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|kill|refuse]
+//        PASEO_BIN picks the Paseo to test with. Without a scenario all of them run, two at a time.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,20 +18,27 @@ import { requireTeamTempBase } from "./lib/team-temp-base.mjs";
 const self = fileURLToPath(import.meta.url);
 const repo = resolve(self, "../..");
 const [ref, scenario] = process.argv.slice(2);
-const names = ["main", "cancel", "restart", "refuse"];
+const names = ["main", "cancel", "restart", "kill", "refuse"];
 if (!ref || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref) || scenario && !names.includes(scenario)) {
-  console.error("Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|refuse]");
+  console.error("Usage: node scripts/external-team-smoke.mjs <local-git-ref> [main|cancel|restart|kill|refuse]");
   process.exit(2);
 }
 try { requireTeamTempBase(repo, ref); }
 catch (error) { console.error(error.message); process.exit(2); }
 if (!scenario) {
-  const codes = await Promise.all(names.map(name => new Promise(done => {
-    const child = spawn(process.execPath, [self, ref, name], { stdio: ["ignore", "pipe", "pipe"] });
-    let output = "";
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
-    child.on("close", code => { console.log(output.trimEnd()); done(code); });
-  })));
+  const waiting = [...names], codes = [];
+  const next = async () => {
+    for (let name; (name = waiting.shift());) {
+      codes.push(await new Promise(done => {
+        const child = spawn(process.execPath, [self, ref, name], { stdio: ["ignore", "pipe", "pipe"] });
+        let output = "";
+        for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
+        child.on("close", code => { console.log(output.trimEnd()); done(code); });
+      }));
+    }
+  };
+  // Each has a daemon of its own, so more at once only slows this computer down.
+  await Promise.all([next(), next()]);
   process.exit(codes.every(code => code === 0) ? 0 : 1);
 }
 
@@ -80,9 +87,13 @@ async function connect() {
   await client.connect();
   hostId = (await client.listHosts()).self.serverId;
 }
-async function restart() {
+const daemonPid = () => Number(spawnSync("lsof", ["-nP", "-iTCP:" + port, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).stdout.trim().split("\n")[0]);
+async function restart(kill = false) {
   await client.close().catch(() => {});
-  daemon("stop");
+  if (kill) {
+    await delay(800);
+    try { daemon("stop"); } catch { /* It is gone already. */ }
+  } else daemon("stop");
   daemon("start");
   await connect();
   await until("the plugin runs after a daemon restart", () => client.listPlugins(),
@@ -101,6 +112,8 @@ try {
   }
   writeFileSync(join(home, "config.json"), JSON.stringify({
     version: 1, daemon: { listen: address, mcp: { injectIntoAgents: true }, relay: { enabled: false } }, pluginsEnabled: true, agents: { providers },
+    // Paseo 0.23 fetches and unpacks speech models of up to 1 GB for every new home otherwise.
+    features: { dictation: { enabled: false }, voiceMode: { enabled: false } },
   }), { mode: 0o600 });
   const project = join(home, "sample");
   mkdirSync(project);
@@ -115,17 +128,17 @@ try {
   await client.addProject(project);
 
   // What the settings screen does.
-  const addProgram = async name => (await rpc("external.programs.add", { name })).token;
-  const token = await addProgram("Sample program");
-  const as = (secret, requestId) => ({
-    create: (change = {}) => rpc("external.v1.team.create", request(secret, requestId, change)),
-    status: () => rpc("external.v1.team.status", { token: secret, requestId }),
-    message: (messageId, text) => rpc("external.v1.team.message", { token: secret, requestId, messageId, text }),
-    cancel: () => rpc("external.v1.team.cancel", { token: secret, requestId }),
-    close: reportId => rpc("external.v1.team.close", { token: secret, requestId, ...(reportId ? { reportId } : {}) }),
+  const allow = enabled => rpc("external.programs.enable", { enabled });
+  const mine = "sample-program";
+  const as = (program, requestId) => ({
+    create: (change = {}) => rpc("external.v1.team.create", request(program, requestId, change)),
+    status: () => rpc("external.v1.team.status", { program, requestId }),
+    message: (messageId, text) => rpc("external.v1.team.message", { program, requestId, messageId, text }),
+    cancel: () => rpc("external.v1.team.cancel", { program, requestId }),
+    close: reportId => rpc("external.v1.team.close", { program, requestId, ...(reportId ? { reportId } : {}) }),
   });
-  const request = (secret, requestId, change) => ({
-    token: secret, requestId, name: "Sample " + requestId, project: { path: project }, goal: "Say ok",
+  const request = (program, requestId, change) => ({
+    program, requestId, name: "Sample " + requestId, project: { path: project }, goal: "Say ok",
     lead: { ai: { profile: "fixture-a", model: "echo" } },
     roles: [{ id: "reviewer", name: "Reviewer", instructions: "Review", ai: { profile: "fixture-b", model: "echo" } }],
     members: { concurrent: 1, total: 2 }, profiles: [{ id: "fixture-a" }, { id: "fixture-b", model: "echo" }], ...change,
@@ -138,11 +151,12 @@ try {
   const refused = (what, answer, code) => check(what, answer.status === "error" && answer.code === code, answer);
 
   if (scenario === "main") {
-    refused("a request is refused while the feature is off", await as(token, "first").create(), "disabled");
-    await rpc("external.programs.enable", { enabled: true });
-    const info = await rpc("external.info", { token });
-    check("external.info names the version and the program", info.versions.includes(1) && info.enabled && info.program.name === "Sample program", info);
-    const team = as(token, "first");
+    check("external.info tells that it is off", (await rpc("external.info", {})).enabled === false);
+    refused("a request is refused while the feature is off", await as(mine, "first").create(), "disabled");
+    await allow(true);
+    const info = await rpc("external.info", {});
+    check("external.info names the version and that it is on", info.versions.includes(1) && info.enabled === true, info);
+    const team = as(mine, "first");
     const both = await Promise.all([team.create(), team.create()]);
     check("the same request sent twice at once makes one team", both.every(answer => answer.status === "ok") &&
       both.filter(answer => answer.created).length === 1 && (await allTeams()).length <= 1, both);
@@ -169,10 +183,15 @@ try {
     await team.message("m-4", "fixture complete");
     const reported = await until("the report arrives and the team may be closed", team.status, answer => state("completion-pending")(answer) && answer.team.close.ready);
 
+    await team.message("m-5", "fixture complete");
+    const second = await until("a second report with the same words has its own ID", team.status,
+      answer => state("completion-pending")(answer) && answer.team.close.ready && answer.team.report.id !== reported.team.report.id);
+    refused("the first report's ID closes nothing", await team.close(reported.team.report.id), "report-changed");
+
     await restart();
     const again = await team.status();
-    check("state, report and members survive the restart", state("completion-pending")(again) && again.team.report.id === reported.team.report.id &&
-      again.team.sessions.length === reported.team.sessions.length, again);
+    check("state, report and members survive the restart", state("completion-pending")(again) && again.team.report.id === second.team.report.id &&
+      again.team.sessions.length === second.team.sessions.length, again);
     check("a message accepted before the restart is still known", (await team.message("m-4", "fixture complete")).delivery === "already-accepted");
     refused("a report the caller has not read is not closed", await team.close("report-" + "0".repeat(32)), "report-changed");
     const leadAgent = await agentOf(again.team.teamId);
@@ -187,8 +206,8 @@ try {
   }
 
   if (scenario === "cancel") {
-    await rpc("external.programs.enable", { enabled: true });
-    const working = as(token, "working"), early = as(token, "early");
+    await allow(true);
+    const working = as(mine, "working"), early = as(mine, "early");
     await working.create();
     await until("a team runs", working.status, resting);
     await working.message("m-1", "fixture ui running");
@@ -212,8 +231,8 @@ try {
   }
 
   if (scenario === "restart") {
-    await rpc("external.programs.enable", { enabled: true });
-    const cut = as(token, "cut");
+    await allow(true);
+    const cut = as(mine, "cut");
     await cut.create();
     await restart();
     const resumed = await cut.create();
@@ -227,24 +246,58 @@ try {
     await until("a cancel that was cut off is finished", cut.status, state("cancelled"));
   }
 
+  if (scenario === "kill") {
+    await allow(true);
+    // The first look at the profiles takes seconds; after it a start reaches Git at once.
+    await as(mine, "warm").create({ lead: { ai: { profile: "fixture-a", model: "none" } } });
+    const folders = () => { try { return readdirSync(join(project, ".git/worktrees")); } catch { return []; } };
+    const interrupted = answer => answer.team?.startProblem?.code === "start-interrupted";
+    const cut = async (ids, wait) => {
+      const pid = daemonPid();
+      for (const id of ids) { as(mine, id).create().catch(() => {}); await delay(120); }
+      for (const end = Date.now() + 5_000; !wait() && Date.now() < end;) await delay(1);
+      process.kill(pid, "SIGKILL");
+      await restart(true);
+      for (const id of ids) {
+        const team = as(mine, id);
+        await team.create();
+        const seen = await until(`"${id}", killed while it started, runs or says that it never will`, team.status, answer => resting(answer) || interrupted(answer), 60_000);
+        if (!interrupted(seen)) continue;
+        const left = folders().length;
+        check("which is final", seen.team.state === "starting" && seen.team.startProblem.retryable === false, seen.team);
+        await team.cancel();
+        const ended = await until("cancelling ends it", team.status, state("closed"));
+        check("as cancelled", ended.team.outcome === "cancelled", ended.team);
+        console.log(`     worktrees in the repository before and after the cancel: ${left}, ${folders().length}`);
+        await as(mine, id + "-again").create();
+        await until("a new request ID works", as(mine, id + "-again").status, resting);
+      }
+    };
+    await cut(["early"], () => folders().length > 0);
+    await cut(["a", "b", "c"], () => true);
+    const teams = await allTeams();
+    check("no request made two teams", new Set(teams.map(team => team.composition.name)).size === teams.length, teams.map(team => team.composition.name));
+  }
+
   if (scenario === "refuse") {
-    await rpc("external.programs.enable", { enabled: true });
-    const other = await addProgram("Other program");
-    const mine = as(token, "mine");
-    refused("a request without a good token is refused", await as("atrium_wrong", "mine").create(), "unauthorized");
-    refused("the token is checked before the content", await rpc("external.v1.team.create", { nonsense: true }), "unauthorized");
-    const wrong = await mine.create({ surprise: 1, members: { concurrent: 1, total: -1 } });
+    await allow(true);
+    const team = as(mine, "mine"), other = as("other-program", "mine");
+    const unnamed = await rpc("external.v1.team.create", { token: "atrium_old", requestId: "mine" });
+    check("a request without a program name is told so", unnamed.code === "invalid-input" && ["program", "token"].every(field => unnamed.fields.includes(field)), unnamed);
+    const misnamed = await as("Sample Program", "mine").create();
+    check("a name of another form is told so", misnamed.code === "invalid-input" && misnamed.fields.join() === "program", misnamed);
+    const wrong = await team.create({ surprise: 1, members: { concurrent: 1, total: -1 } });
     check("wrong input is named by its place", wrong.code === "invalid-input" && wrong.fields.includes("surprise") && wrong.fields.includes("members.total"), wrong);
-    const profile = await mine.create({ profiles: [{ id: "fixture-a" }, { id: "fixture-b" }, { id: "no-such-profile" }] });
+    const profile = await team.create({ profiles: [{ id: "fixture-a" }, { id: "fixture-b" }, { id: "no-such-profile" }] });
     check("a missing profile is named by its place", profile.code === "profile-unavailable" && profile.fields[0] === "profiles[2]", profile);
-    refused("an unknown project is refused", await mine.create({ project: { path: join(home, "nowhere") } }), "project-not-found");
+    refused("an unknown project is refused", await team.create({ project: { path: join(home, "nowhere") } }), "project-not-found");
     check("no refused request left a team", (await allTeams()).length === 0);
 
-    check("the ID of a refused request is still free", (await mine.create()).created === true);
-    refused("another program does not see the team", await as(other, "mine").status(), "not-found");
-    refused("nor cancels it", await as(other, "mine").cancel(), "not-found");
-    refused("nor closes it", await as(other, "mine").close(), "not-found");
-    check("the same ID of another program is another team", (await as(other, "mine").create()).created === true);
+    check("the ID of a refused request is still free", (await team.create()).created === true);
+    refused("another name does not see the team", await other.status(), "not-found");
+    refused("nor cancels it", await other.cancel(), "not-found");
+    refused("nor closes it", await other.close(), "not-found");
+    check("the same ID under another name is another team", (await other.create()).created === true);
 
     const [found] = (await client.listProjects()).projects;
     const ai = { providerId: "fixture-a", modelId: "echo", thinkingOptionId: null, modeId: null };
@@ -252,17 +305,17 @@ try {
       name: "By a person", goal: "Say ok", plannerAi: ai, leaderAi: ai, leaderInstructions: "", roles: [], limits: { concurrentMembers: 1, totalMembers: 1, delegationDepth: 1 },
     } });
     check("a team made by a person waits for approval as before", human.team.status === "draft", human);
-    refused("no program sees it", await as(token, "by-a-person").status(), "not-found");
+    refused("no program sees it", await as(mine, "by-a-person").status(), "not-found");
 
-    await until("the team runs", mine.status, resting);
-    const renewed = await rpc("external.programs.renew", { id: (await rpc("external.programs.read", {})).programs.find(program => program.name === "Sample program").id });
-    refused("a replaced token stops working", await mine.status(), "unauthorized");
-    check("the new one reaches the same team", state("active")(await as(renewed.token, "mine").status()));
-    for (const id of ["two", "three", "four", "five"]) check(`team "${id}" is accepted`, (await as(renewed.token, id).create()).created === true);
-    refused("a sixth open team is refused", await as(renewed.token, "six").create(), "team-limit");
-    await rpc("external.programs.remove", { id: renewed.programId });
-    refused("a removed program is refused", await as(renewed.token, "mine").status(), "unauthorized");
+    await until("the team runs", team.status, resting);
+    for (const id of ["two", "three", "four", "five"]) check(`team "${id}" is accepted`, (await as(mine, id).create()).created === true);
+    refused("a sixth open team is refused", await as(mine, "six").create(), "team-limit");
+    await allow(false);
+    refused("once it is off again every request is refused", await team.status(), "disabled");
+    refused("before anything else is looked at", await rpc("external.v1.team.create", { nonsense: true }), "disabled");
     check("its teams stay for the user", (await allTeams()).find(team => team.id !== "by-a-person" && team.composition.name === "Sample mine")?.status === "active");
+    await allow(true);
+    check("and the program finds them when it is on again", state("active")(await team.status()));
     check("the person's team was never started", (await allTeams()).find(team => team.id === "by-a-person").status === "draft");
   }
   console.log(`PASS ${scenario}: ${passed} checks`);

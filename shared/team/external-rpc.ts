@@ -5,7 +5,7 @@ import { z } from "zod";
 import { TeamIdSchema } from "./model";
 
 export const EXTERNAL_CONTRACT_VERSIONS = [1] as const;
-/** Teams of one program that have not ended yet. */
+/** Teams under one program name that have not ended yet: it stops a mistake, not a program that changes its name. */
 export const MAX_OPEN_EXTERNAL_TEAMS = 5;
 export const MAX_EXTERNAL_INPUT_BYTES = 1024 * 1024;
 export const MAX_EXTERNAL_MESSAGE = 100_000;
@@ -15,7 +15,8 @@ const name = z.string().max(200).refine(value => value.trim().length > 0);
 const instructions = z.string().max(20_000);
 const option = z.string().max(200).refine(value => value.trim().length > 0).optional();
 const profileId = z.string().max(200).regex(/^[a-z][a-z0-9-]*$/);
-const token = z.string().max(200);
+/** What a program calls itself. It keeps the teams of several programs apart and proves nothing. */
+export const ExternalProgramSchema = z.string().max(60).regex(/^[a-z][a-z0-9-]*$/);
 
 const AiSchema = z.strictObject({ profile: profileId, model: option, reasoning: option, mode: option });
 export type ExternalAi = z.infer<typeof AiSchema>;
@@ -23,8 +24,8 @@ export type ExternalAi = z.infer<typeof AiSchema>;
 export const ExternalProfileSchema = z.strictObject({ id: profileId, model: option, reasoning: option, mode: option });
 export type ExternalProfile = z.infer<typeof ExternalProfileSchema>;
 
-const target = { token, requestId: TeamIdSchema };
-export const ExternalInfoInputSchema = z.strictObject({ token: token.optional() });
+const target = { program: ExternalProgramSchema, requestId: TeamIdSchema };
+export const ExternalInfoInputSchema = z.strictObject({});
 export const ExternalCreateInputSchema = z.strictObject({
   ...target,
   project: z.union([z.strictObject({ id: z.string().min(1).max(4096) }), z.strictObject({ path: z.string().min(1).max(4096) })]),
@@ -61,12 +62,12 @@ export const ExternalCloseInputSchema = z.strictObject({ ...target, reportId: z.
 
 /** Whether the same request may work when it is sent again unchanged. */
 export const EXTERNAL_ERRORS = {
-  "disabled": false, "unauthorized": false, "invalid-input": false, "not-found": false, "request-conflict": false,
+  "disabled": false, "invalid-input": false, "not-found": false, "request-conflict": false,
   "team-removed": false, "project-not-found": false, "profile-unavailable": false, "model-unavailable": false,
   "team-limit": true, "not-ready": true, "team-paused": true, "limit-waiting": true, "team-ended": false,
   "lead-unavailable": false, "lead-busy": true, "message-conflict": false, "not-finished": false, "report-changed": false,
   "sessions-working": true, "other-sessions": false, "record-lost": false, "storage-error": false,
-  "workspace-failed": true, "host-unavailable": true, "internal": true,
+  "workspace-failed": true, "start-interrupted": false, "host-unavailable": true, "internal": true,
 } as const satisfies Record<string, boolean>;
 export type ExternalErrorCode = keyof typeof EXTERNAL_ERRORS;
 export type ExternalFailure = { status: "error"; code: ExternalErrorCode; retryable: boolean; fields?: string[] };
@@ -108,7 +109,7 @@ export type ExternalTeam = {
   close: { ready: boolean; blockedBy: ExternalErrorCode[] };
 };
 export type ExternalInfo = {
-  status: "ok"; versions: number[]; enabled: boolean; program: { name: string } | null; features: string[]; hostId: string;
+  status: "ok"; versions: number[]; enabled: boolean; features: string[]; hostId: string;
 };
 
 // Paseo reports a refused input as the validator's own text. These take anything, and the handler

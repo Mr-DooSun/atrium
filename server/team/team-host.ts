@@ -18,7 +18,9 @@ export interface TeamHost {
 /** Only HostLister and hosts.client are used here, so tests can pass a small fake. */
 type HostConnector = Pick<Paseo, "hosts">;
 
-const remotes = new Map<string, Promise<Paseo>>();
+/** By the connection they were opened through: Paseo 0.23 closes what a request opened when it has replied
+ * (lasting.ts), so another request must not be handed it, nor lose its own when that one fails. */
+let remotes = new WeakMap<HostConnector, Map<string, Promise<Paseo>>>();
 
 /** The host must still be a host of this daemon, enabled and online, every time it is used: the
  * user can disable or remove it in Paseo while a connection to it is cached. */
@@ -42,15 +44,17 @@ async function connect(local: HostConnector, hostId: string): Promise<Paseo> {
   return api;
 }
 
-/** A connection is kept for the process (Paseo owns its lifetime) and dropped if opening failed. */
+/** A connection is kept as long as the one it was opened through (Paseo owns its lifetime) and dropped if opening failed. */
 async function remoteApi(local: HostConnector, hostId: string): Promise<Paseo> {
+  let opened = remotes.get(local);
+  if (!opened) remotes.set(local, opened = new Map());
   try { await checkRegistered(local, hostId); }
-  catch (error) { remotes.delete(hostId); throw error; }
-  let pending = remotes.get(hostId);
+  catch (error) { opened.delete(hostId); throw error; }
+  let pending = opened.get(hostId);
   if (!pending) {
-    pending = connect(local, hostId);
-    remotes.set(hostId, pending);
-    pending.catch(() => { if (remotes.get(hostId) === pending) remotes.delete(hostId); });
+    const opening = pending = connect(local, hostId);
+    opened.set(hostId, opening);
+    opening.catch(() => { if (opened.get(hostId) === opening) opened.delete(hostId); });
   }
   return pending;
 }
@@ -87,5 +91,5 @@ export function remoteCleanupOverrides(hostId: string) {
 
 /** For tests: forget opened connections. */
 export function clearTeamHosts(): void {
-  remotes.clear();
+  remotes = new WeakMap();
 }

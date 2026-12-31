@@ -109,6 +109,25 @@ function namedTeamBranch(hostId: string, teamId: string, title: string, length: 
   return "atrium-team/" + teamBranchSlug(title) + "-" + plannedTeamWorkspaceId(hostId, teamId).slice(4, 4 + length);
 }
 
+/** What Paseo last said about a team workspace whose making was cut off, say by a daemon that was
+ * killed. It keeps the first request under its key and the workspace ID with it, so no later request
+ * can make that workspace. unknown: Paseo does not know how the first one ended and never will.
+ * conflict: a first request with other content exists (the branch name or the project's commit has
+ * changed since); it may still be under way. */
+const interruptions = new Map<string, "unknown" | "conflict">();
+export const teamWorkspaceInterruption = (hostId: string, teamId: string) => interruptions.get(hostId + "\0" + teamId) ?? null;
+export async function noteWorkspaceInterruption<T>(hostId: string, teamId: string, create: () => Promise<T>): Promise<T> {
+  const key = hostId + "\0" + teamId;
+  interruptions.delete(key);
+  try { return await create(); }
+  catch (error) {
+    const reason = error instanceof Error ? error.message : "";
+    if (reason === "workspace_request_outcome_unknown") interruptions.set(key, "unknown");
+    if (reason === "workspace_request_key_conflict") interruptions.set(key, "conflict");
+    throw error;
+  }
+}
+
 /** Names may change after the planner starts. Validate the reservation suffix, not the current
  * title, and retain the exact recorded branch when checking its workspace/Git runtime. A name
  * alone is never proof of ownership. */
@@ -519,7 +538,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
     // The branch name depends on existing refs, so a retry after an ambiguous create may choose a
     // longer suffix while the idempotent create returns the first workspace. verify() accepts any
     // branch carrying this team's reservation suffix and checks it is the worktree's own checkout.
-    const created = await sdk(() => paseo.workspaces.create({
+    const created = await sdk(() => noteWorkspaceInterruption(hostId, target.teamId, () => paseo.workspaces.create({
       workspaceId: id,
       idempotencyKey: "atrium-team-workspace-" + hash(hostId, target.teamId, "workspace", target.teamId),
       title: target.title,
@@ -528,7 +547,7 @@ export function createTeamSessionAdapter(paseo: Paseo, hostId: string, overrides
         refName: baseRef, baseBranch: baseRef, branchName: branch, worktreeSlug: slug,
       } : { kind: "directory", projectId: target.projectId, path: project.projectRootPath },
       metadata: { [teamWorkspaceMetadataKey]: expected },
-    }));
+    })));
     if (created.id !== id) refuse("ownership-mismatch");
     const snapshot = await sdk(() => created.refresh());
     if (!snapshot) refuse("sdk-failed");
