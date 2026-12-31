@@ -364,7 +364,7 @@ export function registerTeamAgentTools(server: PluginServerContext, resolveOpera
 }
 
 /** The team session an observed agent is, checked against its reservation, or null. */
-async function verifiedSession(agent: ObservedAgent, store: TeamStore) {
+export async function verifiedSession(agent: ObservedAgent, store: TeamStore) {
   if (!agent.metadata["atrium.team.session"]) return null;
   const parsed = identity.safeParse(agent.metadata["atrium.team.session"]);
   if (!parsed.success) return null;

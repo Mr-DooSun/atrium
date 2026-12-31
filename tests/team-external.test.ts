@@ -12,6 +12,7 @@ import { registerExternalPrograms } from "../server/team/external-programs.ts";
 import { keepOwnPaseo } from "../server/team/lasting.ts";
 import { noteWorkspaceInterruption } from "../server/team/sessions.ts";
 import { countExternalReport, externalTeamId, listExternalRecords, readExternalRecord, serializeExternal } from "../server/team/external-store.ts";
+import { changeLimitFile } from "../server/team/limit-store.ts";
 import { MAX_EXTERNAL_INPUT_BYTES, MAX_OPEN_EXTERNAL_TEAMS, EXTERNAL_ERRORS } from "../shared/team/external-rpc.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -144,7 +145,7 @@ test("nothing works before the user turned it on, whatever is asked", async () =
   const w = world();
   for (const input of [undefined, null, 5, {}, { nonsense: 1 }, request("sample")]) refused(await w.call(CREATE, input), "disabled");
   for (const method of [STATUS, MESSAGE, CANCEL, CLOSE]) refused(await w.call(method, { program: "sample", requestId: "r-1" }), "disabled");
-  const info = { status: "ok", versions: [1], enabled: false, features: [], hostId: "host-a" };
+  const info = { status: "ok", versions: [1], enabled: false, features: ["limit-resume"], hostId: "host-a" };
   for (const input of [undefined, {}]) assert.deepEqual(await w.call("external.info", input), info);
   assert.deepEqual(await w.call("external.programs.read"), { status: "ready", enabled: false });
   const { program } = await w.allow();
@@ -567,6 +568,27 @@ test("a message Paseo never took leaves its ID free", async () => {
   refused(await w.call(MESSAGE, on({ messageId: "m-1", text: "hello" })), "lead-busy");
   w.script.send = null;
   assert.equal((await w.call(MESSAGE, on({ messageId: "m-1", text: "better" }))).delivery, "accepted");
+});
+
+test("only a lead that waits for its own limit refuses a message", async () => {
+  const w = world();
+  const { team, on } = await running(w);
+  const at = "2026-12-30T12:00:00.000Z";
+  const limited = (sessionId: string, step: "wait" | "switch" | "person" | "sent") => changeLimitFile("host-a", team, file => ({ ...file, sessions: [{
+    sessionId, turnId: "turn", profile: "claude", observedAt: at, resetsAt: null, step, reason: null, resumeAt: null, target: null, stoppedOn: ["claude"], refused: [], unclear: 0 }] }));
+  let count = 0;
+  const send = () => w.call(MESSAGE, on({ messageId: "m-" + ++count, text: "hello" }));
+  for (const step of ["wait", "switch"] as const) {
+    await limited("lead", step);
+    refused(await send(), "limit-waiting");
+    await limited("member-1", step);
+    assert.equal((await send()).delivery, "accepted", "the lead can work while a member waits");
+  }
+  // Nobody continues these by itself, or it was continued already.
+  for (const step of ["person", "sent"] as const) {
+    await limited("lead", step);
+    assert.equal((await send()).delivery, "accepted", step);
+  }
 });
 
 test("questions of a session and a lead that stopped without a report wait for a person", async () => {

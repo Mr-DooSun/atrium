@@ -4,7 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Activity } from "./briefing-log";
 import { splitTeamLaunchPrompt } from "../../shared/team/launch-prompt";
 import { CALL_RESULTS_PREFIX } from "./remote-protocol";
-import { REBRIEF_MESSAGE_PREFIX, STOP_MESSAGE_PREFIX } from "./sessions";
+import { LIMIT_MESSAGE_PREFIX, REBRIEF_MESSAGE_PREFIX, STOP_MESSAGE_PREFIX } from "./sessions";
 
 type Paseo = PluginHandlerContext["paseo"];
 
@@ -34,7 +34,7 @@ type Item = { type: string; name?: string; mcp?: { tool?: string }; text?: strin
 /** Atrium's own messages: they repeat what the briefing says or answer a tool call. */
 function isOperational(ids: readonly (string | undefined)[], text: string, ownIds: readonly string[]): boolean {
   return splitTeamLaunchPrompt(text) !== null || text.startsWith("<paseo-system") ||
-    ids.some(id => !!id && (ownIds.includes(id) || [REBRIEF_MESSAGE_PREFIX, CALL_RESULTS_PREFIX, STOP_MESSAGE_PREFIX].some(prefix => id.startsWith(prefix))));
+    ids.some(id => !!id && (ownIds.includes(id) || [REBRIEF_MESSAGE_PREFIX, CALL_RESULTS_PREFIX, STOP_MESSAGE_PREFIX, LIMIT_MESSAGE_PREFIX].some(prefix => id.startsWith(prefix))));
 }
 
 /** A tool call that is the session's own work: not a message, a team tool or the search for one. */

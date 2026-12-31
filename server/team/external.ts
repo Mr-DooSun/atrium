@@ -38,6 +38,8 @@ export interface ExternalDependencies {
   operations(context: Context, hostId: string): Promise<{ store: TeamStore; operations: Operations }>;
   archivePlan(context: Context, target: TeamArchiveTarget): Promise<TeamArchivePlan>;
   archive(context: Context, target: TeamArchiveTarget, plan: TeamArchivePlan): Promise<{ status: string; code?: string }>;
+  /** A program asked for something, so Paseo can be reached: go on with what waits for a usage limit. */
+  wakeLimits?(context: PluginHandlerContext): void;
 }
 
 class Refusal extends Error {
@@ -355,6 +357,7 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
       try {
         // While it is off, nothing else is looked at or told.
         if (!await externalProgramsAllowed()) refuse("disabled");
+        deps.wakeLimits?.(context);
         const input = sent ?? {};
         if (Buffer.byteLength(JSON.stringify(input), "utf8") > MAX_EXTERNAL_INPUT_BYTES) refuse("invalid-input", []);
         const parsed = schema.safeParse(input);

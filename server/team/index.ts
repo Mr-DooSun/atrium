@@ -14,9 +14,12 @@ import { createTeamSessionAdapter, plannedAgentId, TeamSdkError } from "./sessio
 import { attachProfileQuotas, readProviderCatalog } from "./provider-catalog";
 import { cachedProviderUsage } from "./provider-usage";
 import { briefingNote } from "./briefing";
+import { clearLimits } from "./external-limits";
+import { externalTeamPolicy } from "./external-policy";
+import { createLimitRunner, registerLimits } from "./limit-runner";
 import { registerTeamAgentTools } from "./tools";
 import { registerExternalPrograms } from "./external-programs";
-import { registerExternalTeams } from "./external";
+import { continueExternalStart, registerExternalTeams } from "./external";
 import { withClientRecords } from "./client-records";
 import { countExternalReport } from "./external-store";
 import { planningSender, teamChangeSender } from "./feeds";
@@ -203,6 +206,8 @@ export async function teamOperationsFor(context: PluginHandlerContext, expectedH
       const options = { store, adapter, paseo: context.paseo, hostId, teamId, force, ...cleanupOverrides(host) };
       const team = await finalizeTeamClosure(options);
       if (team.status !== "closed") return team;
+      // However it was closed: a session of a closed team is never continued.
+      if (!host.remote) await clearLimits(hostId, teamId).catch(() => {});
       // Merged, clean worktrees go with the team; Paseo's own sidebar would otherwise keep
       // listing them. Paseo takes seconds to archive each worktree, and the team is already
       // closed, so the reply does not wait: the cleanup queues behind this operation under the
@@ -234,6 +239,19 @@ export function registerTeam(pluginServer: PluginServerContext) {
     async () => (await (await openTeamTemp())?.cargo(team.hostId).removed({ teamId: team.id }) ?? [])
       // Old news after a day: whoever needed it has built it again.
       .filter(item => Date.now() - Date.parse(item.at) < 24 * 60 * 60_000).map(item => item.path)));
+  const limits = createLimitRunner({
+    hostId: ownHostId,
+    team: context => teamOperationsFor(context as PluginHandlerContext),
+    policy: externalTeamPolicy,
+    async catalog({ paseo }, team) {
+      const workspace = await paseo.workspaces.ref(team.workspaceId!).refresh();
+      if (!workspace?.workspaceDirectory) throw new TeamSdkError("workspace-unavailable");
+      return readProviderCatalog(paseo, workspace.workspaceDirectory);
+    },
+    usage: cachedProviderUsage,
+    continueStart: (context, hostId, teamId) => continueExternalStart(context as PluginHandlerContext, hostId, teamId),
+  });
+  const removeLimits = registerLimits(pluginServer, limits);
   const watcher = createRemoteTeamWatcher({
     teams: async hostId => (await storeFor(hostId).list()).teams,
     paseo: async hostId => {
@@ -360,7 +378,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
   }
   server.handle(executeTeamArchive, ({ plan, ...target }, context) => executeArchive(context, target, plan));
   registerExternalPrograms(pluginServer);
-  const external = registerExternalTeams(pluginServer, { operations: teamOperationsFor, archivePlan, archive: executeArchive });
+  const external = registerExternalTeams(pluginServer, { operations: teamOperationsFor, archivePlan, archive: executeArchive, wakeLimits: context => limits.wake(context) });
   async function reconcileKnownTeams(context: PluginHandlerContext, hostId: string) {
     const { store, operations } = await teamOperationsFor(context, hostId);
     for (const team of (await store.list()).teams) {
@@ -549,6 +567,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
     } catch (error) { return failure(error); }
   });
   server.handle(listTeams, async ({ hostId }, context): Promise<TeamListResult> => {
+    limits.wake(context);
     try {
       const collection = await (await teamStoreFor(context, hostId)).list();
       reconcileInBackground(context, hostId);
@@ -674,7 +693,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
   return () => {
     removeDiskHook(); disk.stop(); reclaim.stop(); external.stop();
     if (diskTimer) clearInterval(diskTimer);
-    removeSweepHook(); queue.stop(); removeHooks(); watcher.stop();
+    removeSweepHook(); queue.stop(); removeHooks(); removeLimits(); watcher.stop();
     if (remoteWatcher === watcher) remoteWatcher = null;
     remoteContexts.clear();
     closeTeamTemp();
