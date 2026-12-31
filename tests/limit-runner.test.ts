@@ -196,7 +196,7 @@ test("a member whose place was taken meanwhile waits for a free one and goes on 
     assert.deepEqual([waiting.status, waiting.pendingMessage ?? null, f.bySession(second.id).status], [canSwitch ? "idle" : "failed", null, "running"]);
 
     await f.endTurn(second.id, { kind: "completed" });
-    assert.deepEqual(f.calls.sent, []);
+    assert.deepEqual([...f.calls.sent], []);
     await pass(DELAYS.retryMax);
     assert.deepEqual(f.calls.sent.map(entry => [entry.sessionId, entry.messageId]), [[first.id, continueMessageId(held)]]);
     assert.equal(f.bySession(first.id).provider, canSwitch ? "fixture-b" : "fixture-a");
