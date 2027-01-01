@@ -8,6 +8,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- A team made by another program on this computer no longer stays stopped after a usage limit whose reset time nobody knows. Atrium tries it again an hour after the last limit, then after 2 and 4 hours, then every 5 hours, and starts at an hour again once a turn finished on that profile. Each try is one message to go on; the original instruction is not sent again. A reset time that becomes known, or another listed profile that renews first, is used instead. The count and the next time survive a restart. Nothing is tried after a cancel, during a pause, while the switch is off, or once you or another tool went on with the session. Until then the team status still reports `needs-person` with `reset-unknown`, as in 0.56.0.
+
 ## [0.56.0] - 2027-01-01
 
 ### Added

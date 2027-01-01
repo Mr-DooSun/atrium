@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advanceSession, continueMessage, continueMessageId, decide, emptyLimits, externalLimit, isHeld, LimitFileSchema, recordFinished, recordStop, settingsOn, type LimitFile } from "../server/team/limit-plan.ts";
+import { advanceSession, continueMessage, continueMessageId, decide, emptyLimits, externalLimit, isHeld, LimitFileSchema, nextLook, recordFinished, recordStop, settingsOn, type LimitFile } from "../server/team/limit-plan.ts";
 import type { CatalogProvider } from "../server/team/provider-catalog.ts";
 import type { AiSelection } from "../shared/team/model.ts";
 
@@ -24,7 +24,7 @@ const plan = (file: LimitFile, profiles: string[], options: { now?: Date; canSwi
 
 test("the next allowed profile takes over with model, reasoning and mode all named", () => {
   assert.deepEqual(plan(stopped(start(), "claude", iso(3)), ["claude", "claude-second", "codex-work"]),
-    { step: "switch", reason: null, resumeAt: null, target: { ...running, providerId: "claude-second" } });
+    { step: "switch", reason: null, resumeAt: null, target: { ...running, providerId: "claude-second" }, retryAt: null });
   // The order is the caller's, from the front, not from where the session stands.
   assert.equal(plan(stopped(start(), "codex-work", iso(3)), ["claude", "claude-second", "codex-work"]).target?.providerId, "claude");
 });
@@ -50,31 +50,95 @@ test("with every profile limited it waits for the first to renew", () => {
   let file = stopped(stopped(start(), "claude-second", iso(1), "other"), "claude", iso(3));
   file = { ...file, sessions: [...file.sessions].reverse() };
   const profiles = ["claude", "claude-second"];
-  assert.deepEqual(plan(file, profiles), { step: "wait", reason: "all-profiles-limited", resumeAt: iso(1), target: null });
+  assert.deepEqual(plan(file, profiles), { step: "wait", reason: "all-profiles-limited", resumeAt: iso(1), target: null, retryAt: null });
   assert.equal(plan(file, profiles, { now: hours(1) }).step, "wait", "not on the very minute");
   assert.equal(plan(file, profiles, { now: hours(1.1) }).target?.providerId, "claude-second");
   assert.equal(plan(file, profiles, { now: hours(3.1) }).step, "send", "its own profile keeps the whole context");
   // One without a known time does not hide the other's.
   file = stopped(stopped(start(), "claude", null), "claude-second", iso(2), "other");
-  assert.deepEqual(plan(file, profiles), { step: "wait", reason: "all-profiles-limited", resumeAt: iso(2), target: null });
-  assert.deepEqual(plan(stopped(stopped(start(), "claude", null), "claude-second", null, "other"), profiles), { step: "person", reason: "reset-unknown", resumeAt: null, target: null });
+  assert.deepEqual(plan(file, profiles), { step: "wait", reason: "all-profiles-limited", resumeAt: iso(2), target: null, retryAt: iso(1) });
+  assert.deepEqual(plan(stopped(stopped(start(), "claude", null), "claude-second", null, "other"), profiles), { step: "person", reason: "reset-unknown", resumeAt: null, target: null, retryAt: iso(1) });
 });
 
 test("without another profile, or without switching, it waits on the same one", () => {
   const file = stopped(start(), "claude", iso(3));
   for (const profiles of [["claude"], ["claude", "asks"], ["claude", "missing"]])
-    assert.deepEqual(plan(file, profiles), { step: "wait", reason: "no-allowed-profile", resumeAt: iso(3), target: null });
+    assert.deepEqual(plan(file, profiles), { step: "wait", reason: "no-allowed-profile", resumeAt: iso(3), target: null, retryAt: null });
   const unsupported = { canSwitch: false };
-  assert.deepEqual(plan(file, ["claude", "claude-second"], unsupported), { step: "wait", reason: "switch-unsupported", resumeAt: iso(3), target: null });
+  assert.deepEqual(plan(file, ["claude", "claude-second"], unsupported), { step: "wait", reason: "switch-unsupported", resumeAt: iso(3), target: null, retryAt: null });
   assert.equal(plan(file, ["claude", "claude-second"], { ...unsupported, now: hours(3.1) }).step, "send");
-  assert.deepEqual(plan(stopped(start(), "claude", null), ["claude", "claude-second"], unsupported), { step: "person", reason: "reset-unknown", resumeAt: null, target: null });
+  assert.deepEqual(plan(stopped(start(), "claude", null), ["claude", "claude-second"], unsupported), { step: "person", reason: "reset-unknown", resumeAt: null, target: null, retryAt: iso(1) });
+});
+
+test("without a known time it is tried after 1, 2 and 4 hours and then every 5, until a turn finishes there", () => {
+  const alone = { canSwitch: false };
+  let file = stopped(start(), "claude", null), last = 0;
+  for (const [index, pause] of [1, 2, 4, 5, 5, 5].entries()) {
+    assert.deepEqual(plan(file, ["claude"], { ...alone, now: hours(last + pause - 0.01) }), { step: "person", reason: "reset-unknown", resumeAt: null, target: null, retryAt: iso(last + pause) });
+    last += pause;
+    assert.deepEqual(plan(file, ["claude"], { ...alone, now: hours(last) }), { step: "send", reason: null, resumeAt: null, target: null, retryAt: null });
+    file = recordStop(file, { sessionId: "lead", turnId: "try-" + index, profile: "claude", resetsAt: null, at: hours(last) });
+  }
+  file = recordStop(recordFinished(file, "lead", "claude"), { sessionId: "lead", turnId: "later", profile: "claude", resetsAt: null, at: hours(last) });
+  assert.equal(plan(file, ["claude"], { ...alone, now: hours(last) }).retryAt, iso(last + 1), "from the start again");
+});
+
+test("stops that are the same try count once, and the pause runs from the last of them", () => {
+  const stop = (file: LimitFile, sessionId: string, hour: number, resetsAt: string | null = null) => recordStop(file, { sessionId, turnId: `${sessionId}-${hour}`, profile: "claude", resetsAt, at: hours(hour) });
+  const next = (file: LimitFile, hour: number) => decide(file, file.sessions[0]!, { now: hours(hour), canSwitch: false, profiles: [{ id: "claude" }], catalog, running }).retryAt;
+  // Two sessions stop together, are tried together and stop again.
+  let file = stop(stop(start(), "lead", 0), "member", 0.1);
+  assert.equal(next(file, 0.1), iso(1.1));
+  file = stop(stop(file, "lead", 1.1), "member", 1.2);
+  assert.equal(next(file, 1.2), iso(3.2));
+  // Somebody who wrote to the session too early makes it wait, but not longer each time.
+  for (const hour of [1.5, 1.7, 2]) file = stop(file, "lead", hour);
+  assert.equal(next(file, 2), iso(4));
+  // A known time in between does not make the tries start over; only a finished turn does.
+  file = stop(file, "lead", 4, iso(6));
+  assert.equal(next(file, 4), null);
+  assert.equal(next(stop(file, "lead", 6.1), 6.1), iso(6.1 + 5));
+});
+
+test("a known time goes first, and a try goes where nothing is known for sure", () => {
+  const profiles = ["claude", "claude-second"];
+  // Moved on from "claude" without a time; much later the other one is limited too.
+  const moved = (resetsAt: string | null, hour: number) => recordStop(stopped(start(), "claude", null), { sessionId: "lead", turnId: "second", profile: "claude-second", resetsAt, at: hours(hour) });
+  const there = { ...running, providerId: "claude-second" };
+  assert.deepEqual(plan(moved(iso(80), 72), profiles, { now: hours(72), running: there }), { step: "switch", reason: null, resumeAt: null, target: running, retryAt: null });
+  assert.deepEqual(plan(moved(iso(0.8), 0.5), profiles, { now: hours(0.5), running: there }), { step: "wait", reason: "all-profiles-limited", resumeAt: iso(0.8), target: null, retryAt: iso(1) });
+  assert.equal(plan(moved(iso(0.8), 0.5), profiles, { now: hours(0.9), running: there }).step, "send", "the known one renewed first");
+  assert.equal(plan(moved(iso(3), 0.5), profiles, { now: hours(1), running: there }).target?.providerId, "claude", "the other is tried before the known time");
+  // Both only to try: its own first, then the other.
+  assert.equal(plan(moved(null, 0), profiles, { now: hours(1), running: there }).step, "send");
+  assert.equal(plan(recordStop(moved(null, 0), { sessionId: "lead", turnId: "third", profile: "claude-second", resetsAt: null, at: hours(1) }), profiles, { now: hours(1), running: there }).target?.providerId, "claude");
+  // A third one with room for sure goes before any try.
+  assert.equal(plan(moved(null, 0), [...profiles, "codex-work"], { now: hours(1), running: there }).target?.providerId, "codex-work");
+  // What another session was told about the same profile since then counts for this one too.
+  const told = recordStop(stopped(start(), "claude", null), { sessionId: "other", turnId: "x", profile: "claude", resetsAt: iso(4), at: hours(0.5) });
+  assert.deepEqual(plan(told, ["claude"]), { step: "wait", reason: "no-allowed-profile", resumeAt: iso(4), target: null, retryAt: null });
+  // The next look is at whichever comes first, and a reset is given its minute.
+  const look = (times: { resumeAt: string | null; retryAt?: string | null }) => nextLook({ ...told.sessions[0]!, step: times.resumeAt ? "wait" : "person", ...times });
+  assert.deepEqual([look({ resumeAt: iso(4), retryAt: iso(1) }), look({ resumeAt: iso(1), retryAt: iso(4) }), look({ resumeAt: null, retryAt: iso(1) }), look({ resumeAt: null })],
+    [hours(1).getTime(), hours(1).getTime() + 60_000, hours(1).getTime(), null]);
+  const old = recordStop(stopped(start(), "claude", null), { sessionId: "other", turnId: "x", profile: "claude", resetsAt: iso(-0.1), at: hours(0) });
+  assert.equal(plan(old, ["claude"]).retryAt, iso(1), "a time that was over when it stopped is not believed");
+});
+
+test("files of 0.56.0 are read, and what is new in them stays out of its way", () => {
+  const file = stopped(start(), "claude", null);
+  const { tries: _, ...known } = file.profiles.claude!;
+  const before = LimitFileSchema.parse({ ...file, sessions: [{ ...file.sessions[0]!, step: "person", reason: "reset-unknown" }], profiles: { claude: known } });
+  assert.equal(plan(before, ["claude"], { now: hours(0.5) }).retryAt, iso(1));
+  assert.equal(plan(before, ["claude"], { now: hours(1) }).step, "send");
+  assert.equal(recordStop(before, { sessionId: "lead", turnId: "two", profile: "claude", resetsAt: null, at: hours(1) }).profiles.claude!.tries, 2);
 });
 
 test("a profile that refused the switch is left out", () => {
   const file = stopped(start(), "claude", iso(3));
   const refused = (names: string[], from = file) => ({ ...from, sessions: [{ ...from.sessions[0]!, refused: names }] });
   assert.equal(plan(refused(["claude-second"]), ["claude", "claude-second", "codex-work"]).target?.providerId, "codex-work");
-  assert.deepEqual(plan(refused(["claude-second"]), ["claude", "claude-second"]), { step: "wait", reason: "switch-failed", resumeAt: iso(3), target: null });
+  assert.deepEqual(plan(refused(["claude-second"]), ["claude", "claude-second"]), { step: "wait", reason: "switch-failed", resumeAt: iso(3), target: null, retryAt: null });
   assert.equal(plan(refused(["claude-second"], stopped(start(), "claude", null)), ["claude", "claude-second"]).reason, "switch-failed");
 });
 

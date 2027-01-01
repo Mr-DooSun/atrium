@@ -12,8 +12,8 @@ const time = z.iso.datetime();
 /**
  * One session a limit stopped. The step is saved before it is carried out, so a restart in the middle
  * finds what was being done and checks with Paseo how far it got.
- * found: nothing decided yet. switch: moving to `target`. wait: until `resumeAt`. person: Atrium cannot
- * go on by itself. send: the word to go on is on its way. sent: it arrived, and its turn has yet to end.
+ * found: nothing decided yet. switch: moving to `target`. wait: until `resumeAt`. person: nobody knows when
+ * it can go on, so Atrium only tries at `retryAt`, or not at all without one. send: the word to go on is on its way. sent: it arrived, and its turn has yet to end.
  */
 export const LimitedSessionSchema = z.looseObject({
   sessionId: TeamIdSchema,
@@ -26,6 +26,8 @@ export const LimitedSessionSchema = z.looseObject({
   reason: z.enum(["all-profiles-limited", "no-allowed-profile", "switch-unsupported", "switch-failed", "reset-unknown"]).nullable(),
   resumeAt: time.nullable(),
   target: AiSelectionSchema.nullable(),
+  /** When a profile without a known time is tried next. Files of 0.56.0 do not have it. */
+  retryAt: time.nullish(),
   /** Profiles this session was stopped on, this one included, since one of its turns last finished. */
   stoppedOn: z.array(z.string()),
   /** Profiles that refused the switch after this stop. */
@@ -40,18 +42,23 @@ export const LimitFileSchema = z.looseObject({
   hostId: z.string().min(1),
   teamId: TeamIdSchema,
   sessions: z.array(LimitedSessionSchema),
-  /** Every profile a session of this team was stopped on, until one of its turns finishes there. */
-  profiles: z.record(z.string(), z.looseObject({ observedAt: time, resetsAt: time.nullable() })),
+  /** Every profile a session of this team was stopped on, until one of its turns finishes there. `tries`
+   * counts how often going on there ended in another stop; files of 0.56.0 do not have it. */
+  profiles: z.record(z.string(), z.looseObject({ observedAt: time, resetsAt: time.nullable(), tries: z.number().int().positive().optional() })),
 });
 export type LimitFile = z.infer<typeof LimitFileSchema>;
+type ProfileLimit = LimitFile["profiles"][string];
 
 /** Providers round the time they give, so nothing is sent on the very minute. */
 export const RESET_MARGIN_MS = 60_000;
 const dueAt = (resetsAt: string) => Date.parse(resetsAt) + RESET_MARGIN_MS;
-const isLimited = (file: LimitFile, profile: string, now: number) => {
-  const limit = file.profiles[profile];
-  return !!limit && (limit.resetsAt === null || now < dueAt(limit.resetsAt));
-};
+
+/** How long after its last stop a profile without a known time is tried again; the last one repeats. */
+export const RETRY_HOURS = [1, 2, 4, 5] as const;
+const retryAt = (limit: ProfileLimit) =>
+  Date.parse(limit.observedAt) + RETRY_HOURS[Math.min(limit.tries ?? 1, RETRY_HOURS.length) - 1]! * 3_600_000;
+/** From when on the profile may be used: for sure with a known time, otherwise only to try. */
+const opensAt = (limit: ProfileLimit) => limit.resetsAt === null ? retryAt(limit) : dueAt(limit.resetsAt);
 
 export function emptyLimits(hostId: string, teamId: string): LimitFile {
   return { version: 1, hostId, teamId, sessions: [], profiles: {} };
@@ -76,7 +83,10 @@ export function recordStop(file: LimitFile, stop: { sessionId: string; turnId: s
     sessionId: stop.sessionId, turnId: stop.turnId, profile: stop.profile, observedAt, resetsAt, step: "found",
     reason: null, resumeAt: null, target: null, stoppedOn: [...new Set([...stoppedOn, stop.profile])], refused: [], unclear: 0,
   });
-  return { ...next, profiles: { ...next.profiles, [stop.profile]: { observedAt, resetsAt } } };
+  // Sessions that stop together, or one that somebody woke too early, are the same try.
+  const known = file.profiles[stop.profile];
+  const tries = known ? Math.max(1, (known.tries ?? (known.resetsAt === null ? 1 : 0)) + (stop.at.getTime() >= opensAt(known) ? 1 : 0)) : 1;
+  return { ...next, profiles: { ...next.profiles, [stop.profile]: { observedAt, resetsAt, ...(resetsAt === null || known?.tries ? { tries } : {}) } } };
 }
 
 /** A finished turn shows that its profile has room again. */
@@ -117,32 +127,52 @@ function modeOn(provider: CatalogProvider, kept: AiSelection, running: AiSelecti
   return running.modeId === null || kept.modeId === null || isModeUnselected(kept) ? undefined : kept.modeId;
 }
 
-type Decision = Pick<LimitedSession, "step" | "reason" | "resumeAt" | "target">;
+type Decision = Pick<LimitedSession, "step" | "reason" | "resumeAt" | "target"> & { retryAt: string | null };
+
+/** What is known about the profile the session stopped on. Another session may have been told since. */
+function ownLimit(file: LimitFile, session: LimitedSession): ProfileLimit {
+  const { observedAt, resetsAt } = session, known = file.profiles[session.profile];
+  if (resetsAt !== null || !known) return { observedAt, resetsAt };
+  // A time that was over when this session stopped is the one it was not to believe.
+  return known.resetsAt !== null && Date.parse(known.resetsAt) <= Date.parse(observedAt) ? { ...known, observedAt, resetsAt: null } : known;
+}
 
 export function decide(file: LimitFile, session: LimitedSession, input: {
   now: Date; canSwitch: boolean; profiles: readonly ExternalProfile[]; catalog: readonly CatalogProvider[]; running: AiSelection;
 }): Decision {
   const now = input.now.getTime();
+  const own = ownLimit(file, session), ownOpen = now >= opensAt(own);
   // Its own profile first: the session keeps its whole context there.
-  if (session.resetsAt && now >= dueAt(session.resetsAt)) return { step: "send", reason: session.reason, resumeAt: session.resumeAt, target: null };
-  const wait = (reason: LimitedSession["reason"], times: (string | null)[]): Decision => {
-    const known = times.filter(time => time !== null).sort((a, b) => Date.parse(a) - Date.parse(b));
-    return known.length ? { step: "wait", reason, resumeAt: known[0]!, target: null }
-      : { step: "person", reason: reason === "switch-failed" ? reason : "reset-unknown", resumeAt: null, target: null };
+  if (own.resetsAt && ownOpen) return { step: "send", reason: session.reason, resumeAt: session.resumeAt, target: null, retryAt: null };
+  const tryOwn: Decision = { step: "send", reason: null, resumeAt: null, target: null, retryAt: null };
+  const moveTo = (target: AiSelection): Decision => ({ step: "switch", reason: null, resumeAt: null, target, retryAt: null });
+  const wait = (reason: LimitedSession["reason"], limits: ProfileLimit[]): Decision => {
+    const known = limits.flatMap(limit => limit.resetsAt ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
+    const tries = limits.filter(limit => limit.resetsAt === null).map(retryAt);
+    const next = tries.length ? new Date(Math.min(...tries)).toISOString() : null;
+    return known.length ? { step: "wait", reason, resumeAt: known[0]!, target: null, retryAt: next }
+      : { step: "person", reason: reason === "switch-failed" ? reason : "reset-unknown", resumeAt: null, target: null, retryAt: next };
   };
-  if (!input.canSwitch) return wait("switch-unsupported", [session.resetsAt]);
+  if (!input.canSwitch) return ownOpen ? tryOwn : wait("switch-unsupported", [own]);
   const usable = input.profiles.filter(profile => profile.id !== session.profile && !session.refused.includes(profile.id))
     .flatMap(profile => settingsOn(input.catalog, profile, input.running) ?? []);
-  const free = usable.find(target => !isLimited(file, target.providerId, now));
-  if (free) return { step: "switch", reason: null, resumeAt: null, target: free };
+  const limitOf = (target: AiSelection) => file.profiles[target.providerId];
+  const open = usable.filter(target => { const limit = limitOf(target); return !limit || now >= opensAt(limit); });
+  // One that has room for sure goes before one that is only tried.
+  const free = open.find(target => limitOf(target)?.resetsAt !== null);
+  if (free) return moveTo(free);
+  if (ownOpen) return tryOwn;
+  if (open[0]) return moveTo(open[0]);
   return wait(usable.length ? "all-profiles-limited" : session.refused.length ? "switch-failed" : "no-allowed-profile",
-    [session.resetsAt, ...usable.map(target => file.profiles[target.providerId]?.resetsAt ?? null)]);
+    [own, ...usable.flatMap(target => limitOf(target) ?? [])]);
 }
 
 /** When this session needs another look; null when only somebody else can change anything. */
 export function nextLook(session: LimitedSession): number | null {
   if (session.step === "sent") return null;
-  return session.step === "wait" && session.resumeAt ? dueAt(session.resumeAt) : 0;
+  if (session.step !== "wait" && session.step !== "person") return 0;
+  const times = [...(session.resumeAt ? [dueAt(session.resumeAt)] : []), ...(session.retryAt ? [Date.parse(session.retryAt)] : [])];
+  return times.length ? Math.min(...times) : null;
 }
 
 /** Stable per session and stopped turn: sending it again after a restart is the same message. */

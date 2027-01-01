@@ -42,7 +42,8 @@ async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch
   const clock = { now: Date.parse("2026-12-30T12:00:00Z") };
   const events: string[] = [];
   const calls = { switches: [] as AiSelection[], sent: [] as { sessionId: string; messageId: string; message: string }[], started: 0 };
-  const faults = { switch: null as (() => void) | null, send: null as (() => void) | null, beforeLook: null as (() => unknown) | null };
+  const faults = { switch: null as (() => void) | null, send: null as (() => void) | null, beforeLook: null as (() => unknown) | null, catalog: null as (() => void) | null };
+  const reports = { current: null as unknown };
   let canSwitch = options.canSwitch ?? true, turns = 0, ids = 0;
   const say = (agent: Agent, message: string, messageId: string, teammate = false) => {
     if (agent.rows.some(row => row.item.messageId === messageId)) return;
@@ -88,7 +89,7 @@ async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch
   const operations = createTeamOperations({ hostId, store, adapter, async validateScope() {}, async readProviderCatalog() { return catalog; }, newId: () => `s${++ids}`,
     confirmCompletedMessage: (target, turnId, messageId) => completedTurnContainsMessage(paseo, hostId, target, turnId, messageId) });
   const dependencies: LimitDependencies = {
-    hostId: async () => hostId, team: async () => ({ store, operations }), policy: externalTeamPolicy, catalog: async () => catalog, usage: async () => null,
+    hostId: async () => hostId, team: async () => ({ store, operations }), policy: externalTeamPolicy, catalog: async () => { faults.catalog?.(); return catalog; }, usage: async () => reports.current,
     async continueStart() {
       calls.started++;
       if (await readLimit(hostId, teamId)) return false;
@@ -126,7 +127,7 @@ async function fixture(t: TestContext, options: { profiles?: string[]; canSwitch
       metadata: { "atrium.team.session": { version: 1, hostId, teamId, projectId, sessionId, kind: role } } } as never, turnId, outcome }, { paseo });
   };
   if (!options.starting) { saved(await operations.approve(teamId, 0)); }
-  return { teamId, store, operations, agents, limited, clock, calls, faults, events, bySession, endTurn, read, say,
+  return { teamId, store, operations, agents, limited, clock, calls, faults, reports, events, bySession, endTurn, read, say,
     leader: async () => (await read()).leader!.id,
     limit: () => readLimit(hostId, teamId), look: () => runner.run(teamId),
     resets: (hours: number) => ` · resets at ${new Date(clock.now + hours * HOUR).toISOString()}`,
@@ -261,9 +262,145 @@ test("without switching it waits and goes on at the same profile; without a time
   await f.endTurn(lead); await f.look();
   limit = await f.limit();
   assert.deepEqual([limit?.state, limit?.sessions[0]?.reason, limit?.resetsAt], ["needs-person", "reset-unknown", null]);
-  f.clock.now += 100 * HOUR; await f.look();
+  f.clock.now += 0.9 * HOUR; await f.look();
   assert.equal(continues(f).length, 1);
   assert.deepEqual(f.calls.switches, []);
+});
+
+const limitNow = async (f: Fixture) => { const limit = await f.limit(); return limit && [limit.state, limit.sessions[0]!.reason, limit.resetsAt]; };
+const UNKNOWN = ["needs-person", "reset-unknown", null];
+const user = (f: Fixture, sessionId: string) => f.bySession(sessionId).rows.flatMap(row => row.item.type === "user_message" ? [row.item] : []);
+
+test("a limit without a known time is tried after 1, 2, 4 and then every 5 hours, each time once, also across restarts", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await fixture(t, { canSwitch: false, delays: DELAYS }), lead = await f.leader();
+  const over = () => serializeExternal("limit-run:" + f.teamId, async () => {});
+  /** Only the runner's own timers make it look, as often as it wants to. */
+  const pass = async (ms: number) => { for (let left = ms; left > 0; left -= DELAYS.sweep) { const step = Math.min(left, DELAYS.sweep); f.clock.now += step; t.mock.timers.tick(step); await over(); } };
+  const launch = user(f, lead)[0]!.text!;
+  f.limited.set("fixture-a", "");
+  await f.endTurn(lead); await pass(DELAYS.settle);
+  for (const [index, hours] of [1, 2, 4, 5, 5].entries()) {
+    assert.deepEqual(await limitNow(f), UNKNOWN);
+    await pass(hours * HOUR - 2 * DELAYS.settle);
+    assert.equal(continues(f).length, index, `not before ${hours} h`);
+    assert.deepEqual(await limitNow(f), UNKNOWN);
+    if (index % 2) {
+      const before = await readLimitFile(f.teamId);
+      let looked = false; f.faults.beforeLook = () => { looked = true; };
+      f.restart();
+      for (let count = 0; !looked && count < 500; count++) { await new Promise(resolve => setImmediate(resolve)); await pass(1); }
+      f.faults.beforeLook = null;
+      assert.ok(looked, "it looks again after a restart");
+      assert.deepEqual(await readLimitFile(f.teamId), before, "the count and the next time stay");
+      assert.equal(continues(f).length, index, "a restart alone is no reason to try");
+    }
+    await pass(DELAYS.settle + DELAYS.retry);
+    assert.equal(continues(f).length, index + 1, `after ${hours} h`);
+    assert.equal(await f.limit(), null, "it works");
+    await pass(DELAYS.sweep);
+    assert.equal(continues(f).length, index + 1, "once");
+    await f.endTurn(lead); await pass(DELAYS.settle);
+  }
+  assert.equal(new Set(continues(f).map(entry => entry.messageId)).size, 5);
+  // This time there is room. The next limit starts with an hour again.
+  await pass(5 * HOUR + DELAYS.retry); f.limited.clear();
+  assert.equal(continues(f).length, 6);
+  await f.endTurn(lead);
+  assert.equal(await readLimitFile(f.teamId), null);
+  f.say(f.bySession(lead), "More work.", "more"); f.limited.set("fixture-a", "");
+  await f.endTurn(lead); await pass(HOUR + DELAYS.settle + DELAYS.retry);
+  assert.equal(continues(f).length, 7);
+  assert.equal(user(f, lead).filter(item => item.text === launch).length, 1, "the first instruction came once");
+});
+
+test("a profile left without a known time is tried again when the next one is limited", async t => {
+  const f = await fixture(t), lead = await f.leader();
+  f.limited.set("fixture-a", "");
+  await f.endTurn(lead); await f.look();
+  assert.equal(f.bySession(lead).provider, "fixture-b");
+  f.clock.now += 72 * HOUR; f.limited.set("fixture-b", f.resets(4));
+  await f.endTurn(lead); await f.look();
+  assert.deepEqual([f.bySession(lead).provider, continues(f).length], ["fixture-a", 2]);
+  // Still limited: now the known time counts, and the next try comes before it.
+  await f.endTurn(lead); await f.look();
+  const known = new Date(f.clock.now + 4 * HOUR).toISOString();
+  assert.deepEqual(await limitNow(f), ["waiting", "all-profiles-limited", known]);
+  f.clock.now += 1.9 * HOUR; await f.look();
+  assert.equal(continues(f).length, 2);
+  f.clock.now += 0.1 * HOUR; await f.look();
+  assert.deepEqual([f.bySession(lead).provider, continues(f).length], ["fixture-a", 3]);
+  // The next try there is 4 hours away, so the other one renews first.
+  await f.endTurn(lead); await f.look();
+  assert.deepEqual(await limitNow(f), ["waiting", "all-profiles-limited", known]);
+  f.clock.now += 2.1 * HOUR; f.limited.delete("fixture-b"); await f.look();
+  assert.deepEqual([f.bySession(lead).provider, continues(f).length], ["fixture-b", 4]);
+});
+
+test("a time the usage reports come to know replaces the tries", async t => {
+  const report = (id: string, resetsAt: string) => ({ sourceId: id, account: { label: id }, report: { status: "available", windows: [{ id: "weekly", remainingPct: 0, resetsAt }] } });
+  const f = await fixture(t, { canSwitch: false }), lead = await f.leader();
+  f.limited.set("fixture-a", "");
+  await f.endTurn(lead); await f.look();
+  assert.deepEqual(await limitNow(f), UNKNOWN);
+  const known = new Date(f.clock.now + 6 * HOUR).toISOString();
+  f.reports.current = [report("fixture-a", known)];
+  f.clock.now += 0.5 * HOUR; await f.look();
+  assert.deepEqual(await limitNow(f), ["waiting", "switch-unsupported", known]);
+  f.clock.now += 5.5 * HOUR; await f.look();
+  assert.equal(continues(f).length, 0, "no try before the known time");
+  f.clock.now += 0.1 * HOUR; await f.look();
+  assert.equal(continues(f).length, 1);
+
+  // The same for a profile it moved away from, and no failing question to Paseo ends the wait.
+  const g = await fixture(t), other = await g.leader();
+  g.limited.set("fixture-a", ""); g.limited.set("fixture-b", "");
+  await g.endTurn(other); await g.look(); await g.endTurn(other); await g.look();
+  assert.deepEqual(await limitNow(g), UNKNOWN);
+  const first = new Date(g.clock.now + 0.5 * HOUR).toISOString();
+  g.reports.current = [report("fixture-a", first)];
+  g.clock.now += 0.2 * HOUR; await g.look();
+  assert.deepEqual(await limitNow(g), ["waiting", "all-profiles-limited", first]);
+  g.faults.catalog = () => { throw new Error("gone"); };
+  for (let count = 0; count < 20; count++) await g.look();
+  assert.deepEqual(await limitNow(g), ["waiting", "all-profiles-limited", first]);
+  g.faults.catalog = null; g.clock.now += 0.4 * HOUR; await g.look();
+  assert.deepEqual([g.bySession(other).provider, continues(g).length], ["fixture-a", 2]);
+
+  // Waiting for one known time, it still hears of an earlier one.
+  const h = await fixture(t), third = await h.leader();
+  h.limited.set("fixture-a", "");
+  await h.endTurn(third); await h.look(); h.limited.set("fixture-b", h.resets(0.9));
+  await h.endTurn(third); await h.look();
+  assert.deepEqual(await limitNow(h), ["waiting", "all-profiles-limited", new Date(h.clock.now + 0.9 * HOUR).toISOString()]);
+  const sooner = new Date(h.clock.now + 0.5 * HOUR).toISOString();
+  h.reports.current = [report("fixture-a", sooner)];
+  h.clock.now += 0.1 * HOUR; await h.look();
+  assert.deepEqual(await limitNow(h), ["waiting", "all-profiles-limited", sooner]);
+});
+
+test("nobody tries a session somebody else went on with, and a file of 0.56.0 is gone on with", async t => {
+  for (const teammate of [false, true]) {
+    const f = await fixture(t, { canSwitch: false }), lead = await f.leader();
+    f.limited.set("fixture-a", "");
+    await f.endTurn(lead); await f.look();
+    f.say(f.bySession(lead), "Continue.", "from-another-tool", teammate);
+    f.clock.now += 2 * HOUR; await f.look();
+    assert.deepEqual([continues(f), await f.limit()], [[], null]);
+  }
+  const f = await fixture(t, { canSwitch: false }), lead = await f.leader();
+  f.limited.set("fixture-a", "");
+  await f.endTurn(lead); await f.look();
+  const path = join(isolatedHome, "atrium", "external", "limits", f.teamId + ".json");
+  const file = JSON.parse(readFileSync(path, "utf8"));
+  delete file.sessions[0].retryAt; delete file.profiles["fixture-a"].tries;
+  await writeFile(path, JSON.stringify(file));
+  f.restart(); f.clock.now += 0.9 * HOUR; await f.look();
+  assert.deepEqual([continues(f).length, await limitNow(f)], [0, UNKNOWN]);
+  f.clock.now += 0.1 * HOUR; await f.look();
+  assert.equal(continues(f).length, 1);
+  await f.endTurn(lead);
+  assert.equal((await readLimitFile(f.teamId))!.profiles["fixture-a"]!.tries, 2);
 });
 
 test("a session somebody else resumed first is left alone", async t => {
@@ -311,11 +448,11 @@ test("nothing happens after a cancel, a close, a pause or a withdrawn permission
     pause: async f => f.operations.command(f.teamId, (await f.read()).revision, "pause"),
     off: () => allowExternalPrograms(false),
   };
-  for (const [name, stop] of Object.entries(ways)) for (const waiting of [false, true]) {
+  for (const [name, stop] of Object.entries(ways)) for (const waiting of [null, "waiting", "needs-person"]) {
     const f = await fixture(t, { canSwitch: !waiting }), lead = await f.leader();
-    f.limited.set("fixture-a", f.resets(1));
+    f.limited.set("fixture-a", waiting === "needs-person" ? "" : f.resets(1));
     await f.endTurn(lead);
-    if (waiting) { await f.look(); assert.equal((await f.limit())?.state, "waiting"); }
+    if (waiting) { await f.look(); assert.equal((await f.limit())?.state, waiting); }
     await stop(f);
     f.clock.now += 2 * HOUR; f.limited.clear();
     await f.look();

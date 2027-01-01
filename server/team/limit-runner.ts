@@ -1,5 +1,6 @@
 // Continues the sessions of teams other programs made after a usage limit: on the next allowed profile
-// where Paseo can move a session, otherwise on the same one once the limit renews. Teams a person made
+// where Paseo can move a session, otherwise on the same one once the limit renews. Where nobody says when
+// that is, it is tried after an hour and then less and less often. Teams a person made
 // have no policy (external-policy.ts) and are never touched. What to do is decided in limit-plan.ts.
 //
 // Every step is saved before it is taken, and right before Paseo is asked, under the team's lock, the
@@ -9,7 +10,7 @@ import type { TeamRecord } from "../../shared/team/model";
 import type { ExternalTeamPolicy } from "./external-policy";
 import { serializeExternal } from "./external-store";
 import { readLimitStop, resetFromUsage } from "./limit-detect";
-import { advanceSession, continueMessage, continueMessageId, decide, nextLook, recordFinished, recordStop, withoutSession, type LimitedSession } from "./limit-plan";
+import { advanceSession, continueMessage, continueMessageId, decide, nextLook, recordFinished, recordStop, withoutSession, type LimitedSession, type LimitFile } from "./limit-plan";
 import { lookAtSession, type SessionLook } from "./limit-session";
 import { changeLimitFile, deleteLimitFile, listLimitedTeams, readLimitFile } from "./limit-store";
 import type { createTeamOperations } from "./operations";
@@ -121,7 +122,7 @@ export function createLimitRunner(deps: LimitDependencies) {
       const again = () => now() + Math.min(delays.retryMax, delays.retry * 2 ** Math.min(session.unclear, 10));
       const unclear = async () => {
         if (session.unclear < MAX_UNCLEAR) await put({ unclear: session.unclear + 1 });
-        else await put({ step: "person", reason: session.target ? "switch-failed" : "reset-unknown", resumeAt: null, target: null });
+        else await put({ step: "person", reason: session.target ? "switch-failed" : "reset-unknown", resumeAt: null, target: null, retryAt: null });
         return session.unclear < MAX_UNCLEAR ? again() : now() + delays.sweep;
       };
 
@@ -170,31 +171,41 @@ export function createLimitRunner(deps: LimitDependencies) {
       }
 
       // found, wait or person
-      if (session.step === "wait" && now() < nextLook(session)!) return Math.min(nextLook(session)!, now() + delays.sweep);
-      if (session.step === "person" && session.reason !== "reset-unknown") return now() + delays.sweep;
+      // While a time is missing, each look asks again whether the usage reports have it by now.
+      if (session.step === "wait" && !session.retryAt && now() < nextLook(session)!) return Math.min(nextLook(session)!, now() + delays.sweep);
+      if (session.step === "person" && session.reason !== "reset-unknown" && !session.retryAt) return now() + delays.sweep;
       const policy = await deps.policy(hostId, teamId);
       if (!policy?.automatic) return now() + delays.sweep;
       let catalog: CatalogProvider[] = [];
       if (canSwitch || !session.resetsAt) {
         try { catalog = await deps.catalog(context, team); }
-        catch { if (canSwitch) return unclear(); }
-      }
-      let known = file, current = session;
-      if (!session.resetsAt) {
-        const label = catalog.find(provider => provider.id === session.profile)?.label ?? session.profile;
-        const resetsAt = resetFromUsage(await deps.usage().catch(() => null), { id: session.profile, label }, new Date(now()));
-        if (resetsAt) {
-          current = { ...session, resetsAt };
-          known = { ...file, profiles: { ...file.profiles, [session.profile]: { observedAt: session.observedAt, resetsAt } } };
+        catch {
+          const due = nextLook(session) ?? 0;
+          // Only asked ahead of time: what it waits for stands.
+          if (canSwitch) return due > now() ? Math.min(due, now() + delays.sweep) : unclear();
         }
       }
-      const decision = decide(known, current, { now: new Date(now()), canSwitch, profiles: policy.profiles, catalog, running: look.running });
+      let current = session;
+      const learned: LimitFile["profiles"] = {};
+      const unknown = [...(session.resetsAt ? [] : [session.profile]),
+        ...(canSwitch ? policy.profiles.map(profile => profile.id).filter(id => id !== session.profile && file.profiles[id]?.resetsAt === null) : [])];
+      const reports = unknown.length ? await deps.usage().catch(() => null) : null;
+      for (const id of unknown) {
+        const resetsAt = resetFromUsage(reports, { id, label: catalog.find(provider => provider.id === id)?.label ?? id }, new Date(now()));
+        if (!resetsAt) continue;
+        learned[id] = { ...(file.profiles[id] ?? { observedAt: session.observedAt }), resetsAt };
+        if (id === session.profile) current = { ...session, resetsAt };
+      }
+      if (current.resetsAt && !file.profiles[session.profile]) learned[session.profile] = { observedAt: session.observedAt, resetsAt: current.resetsAt };
+      const decision = decide({ ...file, profiles: { ...file.profiles, ...learned } }, current, { now: new Date(now()), canSwitch, profiles: policy.profiles, catalog, running: look.running });
       await changeLimitFile(hostId, teamId, latest => {
         const next = advanceSession(latest, session, { ...current, unclear: 0, ...decision });
-        return next && { ...next, profiles: { ...next.profiles, ...(current.resetsAt ? { [session.profile]: known.profiles[session.profile] ?? { observedAt: session.observedAt, resetsAt: current.resetsAt } } : {}) } };
+        // A stop or a finished turn that was recorded since knows better.
+        const still = Object.entries(learned).filter(([id]) => latest.profiles[id]?.observedAt === file.profiles[id]?.observedAt);
+        return next && { ...next, profiles: { ...next.profiles, ...Object.fromEntries(still) } };
       });
-      if (decision.step === "wait") return Math.max(now() + delays.retry, Math.min(nextLook({ ...current, ...decision })!, now() + delays.sweep));
-      if (decision.step === "person") return now() + delays.sweep;
+      if (decision.step === "wait" || decision.step === "person")
+        return Math.max(now() + delays.retry, Math.min(nextLook({ ...current, ...decision }) ?? Infinity, now() + delays.sweep));
     }
     return now() + delays.sweep;
   }
