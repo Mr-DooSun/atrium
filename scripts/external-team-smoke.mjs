@@ -240,10 +240,18 @@ try {
     await until("a start that was cut off is finished", cut.status, resting);
     check("without a second team", (await allTeams()).length === new Set((await allTeams()).map(team => team.id)).size &&
       (await allTeams()).filter(team => team.id === resumed.team.teamId).length === 1);
+    const { workspace } = (await cut.status()).team;
+    check("its branch and folder are told", /^atrium-team\/./.test(workspace?.branch ?? "") && existsSync(workspace.path), workspace);
     await cut.message("m-1", "fixture ui running");
     await cut.cancel();
     await restart();
-    await until("a cancel that was cut off is finished", cut.status, state("cancelled"));
+    // No app looks at the workspace here, and then a restarted Paseo knows nothing of its Git state.
+    const same = answer => answer.team.workspace?.branch === workspace.branch && answer.team.workspace.path === workspace.path;
+    const cancelled = await until("a cancel that was cut off is finished", cut.status, state("cancelled"));
+    check("its branch and folder are still told after the restart", same(cancelled), cancelled.team.workspace);
+    await cut.close();
+    const closed = await until("it closes", cut.status, state("closed"));
+    check("and after it closed", closed.team.workspace?.branch === workspace.branch, closed.team.workspace);
   }
 
   if (scenario === "kill") {

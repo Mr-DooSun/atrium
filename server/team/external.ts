@@ -30,6 +30,7 @@ import { readProviderCatalog, validateCatalogSelection, withCatalogDefaultMode, 
 import { TeamSdkError, teamWorkspaceInterruption } from "./sessions";
 import { TeamStoreError, type TeamStore } from "./store";
 import { findTeamMessage } from "./turn-message";
+import { workspaceBranch } from "./workspace-branch";
 
 type Context = PluginHandlerContext;
 type Operations = ReturnType<typeof createTeamOperations>;
@@ -150,7 +151,7 @@ async function primaryCheckout(context: Context, team: TeamRecord): Promise<Exte
   try { workspace = await context.paseo.workspaces.ref(team.workspaceId).refresh(); }
   catch { return null; }
   return workspace?.workspaceDirectory
-    ? { branch: workspace.gitRuntime?.currentBranch ?? null, path: workspace.workspaceDirectory, state: "present" }
+    ? { branch: await workspaceBranch(workspace), path: workspace.workspaceDirectory, state: "present" }
     : { branch: null, path: null, state: "removed" };
 }
 

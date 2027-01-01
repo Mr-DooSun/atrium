@@ -41,6 +41,7 @@ import { createTempReclaimer, type TempReclaimer } from "./temp-reclaim";
 import { cargoOptions, createReclaimWatch, withRemovedEnvironments } from "./temp-reclaim-watch";
 import { createCargoCleaner, withCargoTargets, type CargoCleaner } from "./cargo-cleaner";
 import { createTempFolders, teamTempBase, teamTempEnv, type TempFolders } from "./temp-folder";
+import { workspaceBranch } from "./workspace-branch";
 import { allAgents, allWorkspaces, finalizeTeamClosure, inspectRecordedClosure, inspectRecordedWorktrees, cleanRecordedWorktree, cleanMergedWorktrees, canDeleteRecordedTeam } from "./cleanup";
 
 /** Records for a host live on this daemon's disk under that host's ID, a host without Atrium included. */
@@ -559,7 +560,7 @@ export function registerTeam(pluginServer: PluginServerContext) {
       const { teams } = await storeFor(host.hostId).list();
       const places = await teamPlaces(teams, async team => {
         const workspace = await host.paseo.workspaces.ref(team.workspaceId!).refresh();
-        return workspace?.workspaceDirectory ? { path: workspace.workspaceDirectory, branch: workspace.gitRuntime?.currentBranch ?? null } : null;
+        return workspace?.workspaceDirectory ? { path: workspace.workspaceDirectory, branch: await workspaceBranch(workspace) } : null;
       });
       const usage = await disk.read(places);
       const cargo = (await openTeamTemp().catch(() => null))?.cargo(host.hostId);

@@ -2,11 +2,13 @@
 // outside against a real daemon by scripts/external-team-smoke.mjs.
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { clearOwnHostId } from "../server/core/host-id.ts";
+import { clearWorktreeCache } from "../server/core/worktree.ts";
 import { registerExternalTeams } from "../server/team/external.ts";
 import { registerExternalPrograms } from "../server/team/external-programs.ts";
 import { keepOwnPaseo } from "../server/team/lasting.ts";
@@ -40,7 +42,7 @@ function world() {
   const agents = new Map<string, Any>();
   const calls: string[] = [];
   const notices: Any[] = [];
-  const script: Any = { approve: null, send: null, pause: null, plan: null, archive: null, timeline: [], projectsDown: false };
+  const script: Any = { approve: null, send: null, pause: null, plan: null, archive: null, timeline: [], projectsDown: false, workspace: null };
   const save = (id: string, change: Any) => {
     const team = { ...teams.get(id), ...change };
     team.revision++;
@@ -89,7 +91,7 @@ function world() {
       refresh: async () => agents.has(id) ? { agent: agents.get(id) } : null,
       timeline: { refetch: async () => ({ agentId: id, epoch: "e", entries: script.timeline, hasOlder: false }) },
     }) },
-    workspaces: { ref: () => ({ refresh: async () => null }) },
+    workspaces: { ref: () => ({ refresh: async () => script.workspace }) },
   };
   const handlers = new Map<string, (input: unknown, context: unknown) => Promise<Any>>();
   const server: Any = {
@@ -600,6 +602,46 @@ test("questions of a session and a lead that stopped without a report wait for a
   w.agents.get("agent-" + team).pendingPermissions = [{ id: "p-1", kind: "tool", name: "Run", title: "Run it", actions: [{ label: "Allow" }], input: { path: SECRET } }];
   const { questions } = (await w.call(STATUS, on())).team;
   assert.deepEqual(questions, [{ id: "p-1", kind: "permission", sessionId: "lead", text: "Run it", options: ["Allow"] }]);
+});
+
+test("the branch comes from the folder while Paseo does not tell it, as after a restart", async t => {
+  const w = world();
+  const { team, on } = await running(w);
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
+  const repo = join(root, "repo"), plain = join(root, "plain");
+  await Promise.all([mkdir(repo), mkdir(plain)]);
+  git("init", "-b", "atrium-team/sample");
+  git("commit", "--allow-empty", "-m", "first");
+  w.save(team, { workspaceId: "ws-1" });
+  const told = async (path: string, gitRuntime?: unknown) => {
+    w.script.workspace = { id: "ws-1", workspaceDirectory: path, gitRuntime };
+    return (await w.call(STATUS, on())).team.workspace;
+  };
+  const at = (path: string, branch: string | null) => ({ branch, path, state: "present" });
+
+  assert.deepEqual(await told(repo), at(repo, "atrium-team/sample"));
+  git("switch", "-c", "atrium-team/next");
+  assert.deepEqual(await told(repo), at(repo, "atrium-team/sample"), "Git is not run for every status");
+  clearWorktreeCache();
+  assert.deepEqual(await told(repo), at(repo, "atrium-team/next"));
+  clearWorktreeCache();
+  assert.deepEqual(await told(repo, { currentBranch: "from-paseo" }), at(repo, "from-paseo"), "what Paseo says counts");
+  assert.deepEqual(await told(repo, { currentBranch: null }), at(repo, null), "also that there is no branch");
+  git("switch", "--detach");
+  assert.deepEqual(await told(repo), at(repo, null));
+  assert.deepEqual(await told(plain), at(plain, null));
+  assert.deepEqual(await told(join(root, "gone")), at(join(root, "gone"), null));
+
+  // A Git that takes its time costs the branch of this answer, not the folder.
+  git("switch", "atrium-team/next");
+  clearWorktreeCache();
+  const bin = join(root, "slow-bin"), path = process.env.PATH!;
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), `#!/bin/sh\nsleep 1.7\nPATH='${path}' exec git "$@"\n`);
+  await chmod(join(bin, "git"), 0o755);
+  process.env.PATH = bin + ":" + path;
+  t.after(() => { process.env.PATH = path; clearWorktreeCache(); });
+  assert.deepEqual(await told(repo), at(repo, null));
 });
 
 test("damaged and missing files stop only what they belong to and are never written over", async () => {
