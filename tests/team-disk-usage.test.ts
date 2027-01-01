@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { run } from "../server/core/exec.ts";
 import { createDiskUsage, MEASURE_INTERVAL_MS, outputDirectories, teamPlaces } from "../server/team/disk-usage.ts";
+import { workspaceBranch } from "../server/team/workspace-branch.ts";
 import { lowFreeLimit, readTeamDiskUsage, TeamDiskUsageSchema, type TeamDiskFolder, type TeamDiskUsage } from "../shared/team/disk-rpc.ts";
 import type { TeamRecord } from "../shared/team/model.ts";
 import { freesText, isDiskUnsupported, isLarge, keptReason, outputBytes, summarizeDisk } from "../client/team/disk-usage-logic.ts";
@@ -203,4 +204,13 @@ test("the list puts the largest output first and leaves installed packages out",
   assert.equal(summarizeDisk({ disk: null, folders: [unknown] }).total, null);
   assert.equal(isDiskUnsupported(new Error("Unknown RPC method: " + readTeamDiskUsage.name)), true);
   assert.equal(isDiskUnsupported(new Error("connection lost")), false);
+});
+
+test("a folder's label uses the branch Paseo tells and asks Git only where it tells none", async t => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "atrium-disk-branch-")));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-b", "in-the-folder", repo], { stdio: "ignore" });
+  const label = (gitRuntime?: { currentBranch?: string | null }) => workspaceBranch({ workspaceDirectory: repo, gitRuntime });
+  assert.deepEqual([await label({ currentBranch: "from-paseo" }), await label({ currentBranch: null })], ["from-paseo", null]);
+  assert.deepEqual([await label(), await label({})], ["in-the-folder", "in-the-folder"]);
 });

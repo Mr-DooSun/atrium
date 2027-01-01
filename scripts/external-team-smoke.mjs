@@ -203,6 +203,9 @@ try {
     check("closing again answers the same", state("closed")(await team.close(again.team.report.id)));
     check("the conversation stays readable", (await client.fetchAgentTimeline(leadAgent, { direction: "tail", limit: 50 })).entries.length > 0);
     check("the unmerged worktree stays", existsSync(grown.team.worktrees[0].path), closed.team.worktrees);
+    const made = grown.team.workspace;
+    const removed = await until("the team's own folder, where nothing changed, is removed", team.status, answer => answer.team?.workspace?.state === "removed");
+    check("and still named with the branch it was made with", removed.team.workspace.branch === made.branch && removed.team.workspace.path === made.path && !existsSync(made.path), removed.team.workspace);
   }
 
   if (scenario === "cancel") {
@@ -242,16 +245,20 @@ try {
       (await allTeams()).filter(team => team.id === resumed.team.teamId).length === 1);
     const { workspace } = (await cut.status()).team;
     check("its branch and folder are told", /^atrium-team\/./.test(workspace?.branch ?? "") && existsSync(workspace.path), workspace);
+    // No app looks at the folder here, so Paseo does not notice the switch, and after the restart it
+    // knows nothing of the folder's Git state at all.
+    const branch = "renamed/by-the-lead";
+    run("git", ["-C", workspace.path, "checkout", "--quiet", "-b", branch], "git checkout");
+    const same = answer => answer.team?.workspace?.branch === branch && answer.team.workspace.path === workspace.path;
+    await until("a branch switched in the folder is told", cut.status, same, 15_000);
     await cut.message("m-1", "fixture ui running");
     await cut.cancel();
     await restart();
-    // No app looks at the workspace here, and then a restarted Paseo knows nothing of its Git state.
-    const same = answer => answer.team.workspace?.branch === workspace.branch && answer.team.workspace.path === workspace.path;
     const cancelled = await until("a cancel that was cut off is finished", cut.status, state("cancelled"));
     check("its branch and folder are still told after the restart", same(cancelled), cancelled.team.workspace);
     await cut.close();
     const closed = await until("it closes", cut.status, state("closed"));
-    check("and after it closed", closed.team.workspace?.branch === workspace.branch, closed.team.workspace);
+    check("and after it closed", same(closed), closed.team.workspace);
   }
 
   if (scenario === "kill") {

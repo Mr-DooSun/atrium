@@ -7,6 +7,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { clearWorktreeCache } from "../server/core/worktree.ts";
 import { registerExternalTeams } from "../server/team/external.ts";
@@ -42,7 +43,7 @@ function world() {
   const agents = new Map<string, Any>();
   const calls: string[] = [];
   const notices: Any[] = [];
-  const script: Any = { approve: null, send: null, pause: null, plan: null, archive: null, timeline: [], projectsDown: false, workspace: null };
+  const script: Any = { approve: null, send: null, pause: null, plan: null, archive: null, timeline: [], projectsDown: false, workspace: null, workspaceDelay: 0 };
   const save = (id: string, change: Any) => {
     const team = { ...teams.get(id), ...change };
     team.revision++;
@@ -91,7 +92,7 @@ function world() {
       refresh: async () => agents.has(id) ? { agent: agents.get(id) } : null,
       timeline: { refetch: async () => ({ agentId: id, epoch: "e", entries: script.timeline, hasOlder: false }) },
     }) },
-    workspaces: { ref: () => ({ refresh: async () => script.workspace }) },
+    workspaces: { ref: () => ({ refresh: async () => { await delay(script.workspaceDelay); return script.workspace; } }) },
   };
   const handlers = new Map<string, (input: unknown, context: unknown) => Promise<Any>>();
   const server: Any = {
@@ -604,7 +605,7 @@ test("questions of a session and a lead that stopped without a report wait for a
   assert.deepEqual(questions, [{ id: "p-1", kind: "permission", sessionId: "lead", text: "Run it", options: ["Allow"] }]);
 });
 
-test("the branch comes from the folder while Paseo does not tell it, as after a restart", async t => {
+test("the branch is the one checked out in the folder, whatever Paseo remembers", async t => {
   const w = world();
   const { team, on } = await running(w);
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
@@ -613,26 +614,25 @@ test("the branch comes from the folder while Paseo does not tell it, as after a 
   git("init", "-b", "atrium-team/sample");
   git("commit", "--allow-empty", "-m", "first");
   w.save(team, { workspaceId: "ws-1" });
+  const stale = { currentBranch: "atrium-team/old" };
   const told = async (path: string, gitRuntime?: unknown) => {
     w.script.workspace = { id: "ws-1", workspaceDirectory: path, gitRuntime };
     return (await w.call(STATUS, on())).team.workspace;
   };
   const at = (path: string, branch: string | null) => ({ branch, path, state: "present" });
 
-  assert.deepEqual(await told(repo), at(repo, "atrium-team/sample"));
+  assert.deepEqual(await told(repo), at(repo, "atrium-team/sample"), "Paseo tells nothing after a restart");
   git("switch", "-c", "atrium-team/next");
   assert.deepEqual(await told(repo), at(repo, "atrium-team/sample"), "Git is not run for every status");
   clearWorktreeCache();
-  assert.deepEqual(await told(repo), at(repo, "atrium-team/next"));
-  clearWorktreeCache();
-  assert.deepEqual(await told(repo, { currentBranch: "from-paseo" }), at(repo, "from-paseo"), "what Paseo says counts");
-  assert.deepEqual(await told(repo, { currentBranch: null }), at(repo, null), "also that there is no branch");
+  assert.deepEqual(await told(repo, stale), at(repo, "atrium-team/next"), "what Paseo tells can be old");
   git("switch", "--detach");
-  assert.deepEqual(await told(repo), at(repo, null));
-  assert.deepEqual(await told(plain), at(plain, null));
-  assert.deepEqual(await told(join(root, "gone")), at(join(root, "gone"), null));
+  clearWorktreeCache();
+  assert.deepEqual(await told(repo, stale), at(repo, null));
+  assert.deepEqual(await told(plain, stale), at(plain, null));
+  assert.deepEqual(await told(join(root, "gone"), stale), at(join(root, "gone"), null));
 
-  // A Git that takes its time costs the branch of this answer, not the folder.
+  // A Git that takes its time costs the branch of this answer, not the folder, also when Paseo was slow.
   git("switch", "atrium-team/next");
   clearWorktreeCache();
   const bin = join(root, "slow-bin"), path = process.env.PATH!;
@@ -641,7 +641,18 @@ test("the branch comes from the folder while Paseo does not tell it, as after a 
   await chmod(join(bin, "git"), 0o755);
   process.env.PATH = bin + ":" + path;
   t.after(() => { process.env.PATH = path; clearWorktreeCache(); });
-  assert.deepEqual(await told(repo), at(repo, null));
+  w.script.workspaceDelay = 2_000;
+  assert.deepEqual(await told(repo, stale), at(repo, null));
+});
+
+test("a folder that is being cleaned up keeps the branch it was made with", async () => {
+  const w = world();
+  const { team, on } = await running(w);
+  const cleanup = { workspaceId: "ws-1", path: join(root, "cleaned"), branch: "atrium-team/made" };
+  for (const [status, state] of [["cleaning", "present"], ["deleted", "removed"]]) {
+    w.save(team, { workspaceId: "ws-1", primaryWorktreeCleanup: { ...cleanup, status } });
+    assert.deepEqual((await w.call(STATUS, on())).team.workspace, { branch: cleanup.branch, path: cleanup.path, state });
+  }
 });
 
 test("damaged and missing files stop only what they belong to and are never written over", async () => {

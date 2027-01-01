@@ -30,7 +30,7 @@ import { readProviderCatalog, validateCatalogSelection, withCatalogDefaultMode, 
 import { TeamSdkError, teamWorkspaceInterruption } from "./sessions";
 import { TeamStoreError, type TeamStore } from "./store";
 import { findTeamMessage } from "./turn-message";
-import { workspaceBranch } from "./workspace-branch";
+import { folderBranch } from "./workspace-branch";
 
 type Context = PluginHandlerContext;
 type Operations = ReturnType<typeof createTeamOperations>;
@@ -144,14 +144,18 @@ async function findProject(context: Context, wanted: ExternalCreateInput["projec
 }
 
 async function primaryCheckout(context: Context, team: TeamRecord): Promise<ExternalCheckout | null> {
+  // Only a folder on the branch it was made with is cleaned up, so that is the branch here, and the
+  // folder can be gone before the record says so.
   const cleaned = team.primaryWorktreeCleanup;
   if (cleaned) return { branch: cleaned.branch, path: cleaned.path, state: cleaned.status === "deleted" ? "removed" : "present" };
   if (!team.workspaceId) return null;
   let workspace;
-  try { workspace = await context.paseo.workspaces.ref(team.workspaceId).refresh(); }
+  try { workspace = await within(context.paseo.workspaces.ref(team.workspaceId).refresh(), 3_000, undefined); }
   catch { return null; }
+  if (workspace === undefined) return null;
+  // The branch has a limit of its own: one that cannot be read must not cost the folder.
   return workspace?.workspaceDirectory
-    ? { branch: await workspaceBranch(workspace), path: workspace.workspaceDirectory, state: "present" }
+    ? { branch: await folderBranch(workspace.workspaceDirectory), path: workspace.workspaceDirectory, state: "present" }
     : { branch: null, path: null, state: "removed" };
 }
 
@@ -338,7 +342,7 @@ export function registerExternalTeams(server: PluginServerContext, deps: Externa
     const [sessions, projects, workspace, limit] = await Promise.all([
       team ? within(readLiveSessions(context.paseo, team), 3_000, nobody) : nobody,
       within(context.paseo.projects.list().catch(() => null), 3_000, null),
-      team ? within(primaryCheckout(context, team), 3_000, null) : null,
+      team ? primaryCheckout(context, team) : null,
       state === "closed" ? null : readLimit(hostId, teamId),
     ]);
     const mayClose = state === "cancelled" || state === "completion-pending" && !!team && !worksOnClose(record, team, sessions);

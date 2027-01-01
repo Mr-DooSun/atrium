@@ -395,13 +395,21 @@ type Question = {
 
 ```ts
 type Checkout = {
-  branch: string | null;           // Git이 아니거나 읽지 못하면 null
+  branch: string | null;           // 아래 설명. Git이 아니거나 읽지 못하면 null
   path: string | null;
   state: "pending" | "present" | "removed";
 };
 ```
 
 `removed`는 폴더가 정리됐다는 뜻이다. 브랜치는 남아 있다.
+
+`branch`의 뜻은 자리마다 다르다.
+
+| | `branch` |
+|---|---|
+| `workspace` (`present`) | **그 폴더에 지금 체크아웃된 브랜치.** 에이전트가 브랜치를 바꾸면 따라 바뀌며, 최대 5초 늦을 수 있다. 체크아웃된 브랜치가 없거나(detached HEAD), Git이 아니거나, 제때 읽지 못하면 `null`이다. 읽지 못한 것은 다음 `status`에서 다시 나올 수 있으므로, `null`을 한 번 받았다고 브랜치가 없어진 것으로 보지 않는다 |
+| `workspace` (`removed`) | 팀을 만들 때의 브랜치. Atrium은 만들 때의 브랜치가 체크아웃된 폴더만 정리하므로, 정리할 때 체크아웃돼 있던 브랜치이기도 하다. 사용자가 작업 공간을 직접 지웠으면 `branch`와 `path`가 모두 `null`이다 |
+| `worktrees[]` | 상태와 관계없이 **만들 때의 브랜치.** 그 뒤 폴더에서 브랜치를 바꿔도 따라 바뀌지 않는다 |
 
 ### `sessions`
 
@@ -500,6 +508,7 @@ type Session = {
 | 세션의 대화 기록 | 남는다. 세션은 삭제가 아니라 보관이며 Paseo에서 열어 볼 수 있다 |
 | 브랜치와 커밋 | 남는다 |
 | 병합되지 않았거나 커밋하지 않은 변경이 있는 worktree | 폴더째 남는다 |
+| 만들 때의 브랜치가 아닌 다른 브랜치로 바꾼 worktree | 폴더째 남는다 |
 | 변경이 없고 커밋이 기준 브랜치나 원격에 있는 worktree | 닫은 뒤 폴더를 정리한다. 브랜치는 남는다. 응답보다 늦게 끝날 수 있다 |
 | 팀의 임시 폴더 | 정리한다. 안에 지켜야 할 작업이 있으면 남는다 |
 
