@@ -673,8 +673,9 @@ describe("pruneDeletedProject and project.delete", () => {
   const legacyKey = "/repo/root";
   const stored = () => JSON.parse(readFileSync(file, "utf8"));
   const save = (v: unknown) => { mk(join(isolatedHome, "atrium"), { recursive: true }); writeFileSync(file, JSON.stringify(v)); };
-  beforeEach(() => { rmSync(join(isolatedHome, "atrium"), { recursive: true, force: true }); });
-  after(() => { rmSync(join(isolatedHome, "atrium"), { recursive: true, force: true }); });
+  // Only its own file: with PASEO_HOME set, other test files run in the same home at the same time.
+  beforeEach(() => { rmSync(file, { recursive: true, force: true }); });
+  after(() => { rmSync(file, { recursive: true, force: true }); });
 
   test("removes only this host's hidden + order entry; keeps other hosts and legacy root-only keys", async () => {
     save({

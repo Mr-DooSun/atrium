@@ -148,7 +148,7 @@ test("nothing works before the user turned it on, whatever is asked", async () =
   const w = world();
   for (const input of [undefined, null, 5, {}, { nonsense: 1 }, request("sample")]) refused(await w.call(CREATE, input), "disabled");
   for (const method of [STATUS, MESSAGE, CANCEL, CLOSE]) refused(await w.call(method, { program: "sample", requestId: "r-1" }), "disabled");
-  const info = { status: "ok", versions: [1], enabled: false, features: ["limit-resume"], hostId: "host-a" };
+  const info = { status: "ok", versions: [1], enabled: false, features: ["limit-resume", "limit-retry"], hostId: "host-a" };
   for (const input of [undefined, {}]) assert.deepEqual(await w.call("external.info", input), info);
   assert.deepEqual(await w.call("external.programs.read"), { status: "ready", enabled: false });
   const { program } = await w.allow();

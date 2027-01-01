@@ -183,7 +183,7 @@ type Failure = {
 출력: Ok<{
   versions: number[];              // 예: [1]
   enabled: boolean;                // 사용자가 기능을 켰는가
-  features: string[];              // 예: ["limit-resume", "profile-switch"]
+  features: string[];              // 예: ["limit-resume", "limit-retry", "profile-switch"]
   hostId: string;
 }>
 ```
@@ -192,6 +192,7 @@ type Failure = {
 |---|---|
 | `profile-switch` | 한도 때 다음 프로필로 바꾼다. 연결된 Paseo가 지원할 때만 있다 (0.23.0 이상) |
 | `limit-resume` | 한도가 풀린 뒤 스스로 이어 간다 |
+| `limit-retry` | 풀리는 시각을 모르는 한도도 간격을 두고 스스로 다시 시도한다. 없으면 `reset-unknown`인 세션은 사람이 손대야 이어진다 |
 
 Paseo를 올리면 값이 늘 수 있으므로 연결할 때마다 다시 읽는다.
 
@@ -440,7 +441,8 @@ type Session = {
 | `starting`, `cancelling`, `closing` | 3~5초 |
 | `active`, `completion-pending`, `cancelled` | 15~30초 |
 | `questions`가 있거나 `paused` | 30~60초 |
-| `limit.state`가 `waiting` | `resetsAt`까지. 모르면 5분 |
+| `limit.state`가 `waiting` | `resetsAt`까지. `null`이면 30~60초 |
+| `limit.state`가 `needs-person` | 5분. 사람이 손대지 않아도 풀릴 수 있다(9절) |
 | `closed` | 그만 읽는다 |
 
 한 팀에 요청을 겹쳐 보내지 않는다. 예외가 나면 2초부터 60초까지 간격을 늘리며 다시 시도한다. 버전 1에는 변경을 밀어 주는 구독이 없다.
@@ -518,7 +520,7 @@ type Session = {
 
 ## 9. 사용 한도와 프로필
 
-> 이 절의 동작은 `external.info`의 `features`에 이름이 있을 때만 있다. `limit-resume`이 없으면 `limit`은 항상 `null`이고, 한도에 걸린 세션은 `failed`로 보인다.
+> 이 절의 동작은 `external.info`의 `features`에 이름이 있을 때만 있다. `limit-resume`이 없으면 `limit`은 항상 `null`이고, 한도에 걸린 세션은 `failed`로 보인다. `limit-retry`가 없으면(0.56.0) 아래의 '다시 시도'는 없고, `reset-unknown`인 세션은 사람이 손댈 때까지 멈춰 있다.
 
 세션이 사용 한도에 걸리면 `profiles`의 순서대로 다음 프로필로 바꿔 이어 간다. 바꿀 수 없으면 풀리는 시각까지 기다렸다가 이어 간다.
 
@@ -538,8 +540,8 @@ type Limit = {
 | `limit.state` | 뜻 | 부르는 쪽 |
 |---|---|---|
 | `switching` | 다음 프로필로 옮기는 중 | 계속 읽는다 |
-| `waiting` | 풀리기를 기다린다. `resetsAt`에 스스로 이어 간다 | 그때까지 기다린다. 메시지로 재촉하지 않는다 |
-| `needs-person` | Atrium이 스스로 이어 갈 수 없다 | 사용자에게 알린다 |
+| `waiting` | 풀리기를 기다린다. `resetsAt`에 스스로 이어 간다. `resetsAt`이 `null`이면 이어 가라는 말을 지금 보내려는 것이다 | 그때까지 기다린다. 메시지로 재촉하지 않는다 |
+| `needs-person` | 언제 이어 갈 수 있는지 Atrium이 모른다. 풀리는 시각을 몰라 멈춘 세션은 `limit-retry`가 있으면 간격을 두고 스스로 다시 시도한다(아래) | 사용자에게 알리고 계속 읽는다 |
 
 | `reason` | 뜻 |
 |---|---|
@@ -547,12 +549,16 @@ type Limit = {
 | `no-allowed-profile` | 옮겨 갈 다른 프로필이 없다. 하나만 허용했거나, 나머지가 꺼져 있거나 맞는 실행 모드가 없다 |
 | `switch-unsupported` | 연결된 Paseo가 프로필 바꾸기를 지원하지 않는다 |
 | `switch-failed` | 바꾸려 했지만 실패했다 |
-| `reset-unknown` | 풀리는 시각을 알 수 없다. 항상 `needs-person`이다 |
+| `reset-unknown` | 풀리는 시각을 알 수 없다. 항상 `needs-person`이고 `resetsAt`은 `null`이다 |
 
 - 한도에 걸린 세션이 없으면 `limit`은 `null`이다. 여러 세션이 걸렸으면 `state`는 `needs-person`, `waiting`, `switching` 순으로 앞선 것이다.
 - `profiles`에 없는 프로필로는 절대 바꾸지 않는다. 새 프로필에 맞는 실행 모드가 없으면 그 프로필은 건너뛴다. 지금 세션의 실행 모드를 알 수 없을 때도 `profiles`에 `mode`를 적은 프로필로만 옮긴다.
 - `waiting`의 `resetsAt`은 허용한 프로필 가운데 가장 먼저 풀리는 시각이다.
-- **풀리는 시각을 모르는 채 한도에 걸린 프로필**은, 그 팀의 세션이 거기서 턴을 하나 끝낼 때까지 계속 한도로 본다. 실제로는 이미 풀렸어도 Atrium이 스스로 다시 시도하지 않고, 시각을 아는 다른 프로필이 풀리기를 기다린다. 사용자가 세션을 그 프로필로 바꿔 턴을 끝내면 다시 쓴다.
+- **풀리는 시각을 모르는 채 한도에 걸린 프로필**은 간격을 두고 다시 시도한다(`limit-retry`).
+  - 마지막으로 한도에 걸린 때부터 **1시간** 뒤에 이어 가라는 말을 한 번 보낸다. 또 걸리면 **2시간**, **4시간** 뒤에, 그 뒤로는 **5시간**마다 다시 시도한다. 그 팀의 세션이 그 프로필에서 턴을 하나 끝내면 1시간부터 다시 센다. 횟수와 다음 시각은 데몬이 다시 시작해도 남는다.
+  - 기다리는 동안 상태는 `needs-person`, `reset-unknown`, `resetsAt: null` 그대로다. 다음에 시도할 시각은 알려 주지 않는다. 시도하면 `limit`이 `waiting`(`resetsAt`과 `reason`이 `null`)이나 `switching`을 거쳐 `null`이 되고, 또 걸리면 `switching`을 거쳐 `needs-person`으로 돌아온다. 대개 잠깐이지만, 동시에 일할 수 있는 팀원 수가 찼으면 자리가 날 때까지 `waiting`에 `resetsAt: null`로 남는다. 그래서 `null`이 한 번 보였다고 풀린 것으로 치지 말고, 사용자에게 같은 일을 시도마다 다시 알리지 않는다.
+  - 그 사이 사용량 보고에서 시각을 알게 되면 다시 시도하지 않고 그 시각을 쓴다(`waiting`). 시각을 아는 다른 프로필이 먼저 풀리면 그쪽으로 이어 간다. 반대로 `waiting`이어도, 시각을 모르는 프로필을 시도할 때가 먼저 오면 `resetsAt` 전에 시도한다.
+  - 취소한 팀과 누가 먼저 이어 간 세션에는 시도하지 않는다. 사용자가 멈춘 팀은 그동안 시도하지 않고, 다시 시작하면 이어진다. **스위치를 끄면 기다리던 것을 모두 지우므로, 다시 켜도 그 세션은 시도하지 않는다.** 사람이 이어 가야 한다.
 - 이어 가는 말은 `resetsAt`보다 **1분쯤 뒤에** 보낸다. 제공자가 시각을 반올림해 알리기 때문이다. 기다리던 프로필이 먼저 풀리면 원래 프로필이면 그대로, 다른 프로필이면 옮겨서 이어 간다.
 - 동시에 일할 수 있는 팀원 수가 찼으면 자리가 날 때까지 더 기다린다.
 - 바꾸기를 지원하지 않는 Paseo(0.23 미만)에서는 `waiting`과 `switch-unsupported`이며, `resetsAt` 뒤에 **같은 프로필로** 이어 간다.

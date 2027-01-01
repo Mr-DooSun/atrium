@@ -26,5 +26,5 @@ export async function clearLimits(_hostId: string, teamId: string): Promise<void
 
 /** For `external.info`. */
 export function limitFeatures(paseo: PluginHandlerContext["paseo"]): string[] {
-  return ["limit-resume", ...(canSwitchProfile(paseo) ? ["profile-switch"] : [])];
+  return ["limit-resume", "limit-retry", ...(canSwitchProfile(paseo) ? ["profile-switch"] : [])];
 }
