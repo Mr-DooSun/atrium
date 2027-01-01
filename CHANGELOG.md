@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-01
+
 ### Added
 
 - Other programs on the same computer can run agent teams: create one, read its status, message its lead, cancel it and close it. These teams start and close without your approval; teams made by people are approved as before. It is off until you turn on the switch under Settings → Plugins → Atrium → External programs, and Paseo notifies you when it is turned on. **These agents run without anyone watching, by default in the mode that asks for no permission, in any project and with any AI profile**, so turn it on only if you trust the programs on this computer. Atrium does not check who calls: while it is on, any process that can reach the Paseo daemon can use it. A program names itself, which keeps the teams of several programs from being mixed up by mistake; under one name there can be five open teams. A program can close a team only after its lead reported completion or after cancelling it, and never while a session works. Conversations and unmerged worktrees stay. The status names the team's folder and the branch checked out there at that moment, also after the branch was switched or Paseo restarted. How to call it: [docs/external-team-api.md](docs/external-team-api.md) (Korean).
@@ -932,7 +934,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.56.0...HEAD
+[0.56.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.56.0
 [0.55.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.55.0
 [0.54.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.1
 [0.54.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.0
