@@ -97,18 +97,22 @@ before(() => {
   failFile = join(root, "git-fail");
   staleFile = join(root, "git-stale-list");
   // ATRIUM_* names survive the module's GIT_* scrubbing. The sleep file holds a pattern: calls whose
-  // arguments contain it hang until the module's timeout kills them. While the fail file exists,
-  // every call answers "not a git repository" without starting the real Git (cheap bulk lookups).
+  // arguments contain it hang until the module's timeout kills them. A call settles that before it
+  // logs itself, so once a test has seen the call in the log it can remove the file: that call still
+  // hangs, and later ones do not. While the fail file exists, every call answers "not a git
+  // repository" without starting the real Git (cheap bulk lookups).
   // The stale file is what the next `worktree list` prints, slowly, instead of asking Git.
   writeFileSync(
     join(fakeBin, "git"),
     [
       "#!/bin/sh",
+      "hang=",
+      'if [ -f "$ATRIUM_FAKE_SLEEP" ]; then',
+      '  case "$*" in *"$(cat "$ATRIUM_FAKE_SLEEP")"*) hang=1 ;; esac',
+      "fi",
       'printf "%s\\t%s\\t%s\\t%s\\n" "$*" "${GIT_DIR-<unset>}" "${GIT_WORK_TREE-<unset>}" "${GIT_INDEX_FILE-<unset>}" >> "$ATRIUM_FAKE_LOG"',
       'if [ -f "$ATRIUM_FAKE_FAIL" ]; then echo "fatal: not a git repository" >&2; exit 128; fi',
-      'if [ -f "$ATRIUM_FAKE_SLEEP" ]; then',
-      '  case "$*" in *"$(cat "$ATRIUM_FAKE_SLEEP")"*) sleep 30 ;; esac',
-      "fi",
+      'if [ -n "$hang" ]; then sleep 30; fi',
       'case "$*" in *"worktree list"*)',
       '  if mv "$ATRIUM_FAKE_STALE" "$ATRIUM_FAKE_STALE.used" 2>/dev/null; then sleep 1; cat "$ATRIUM_FAKE_STALE.used"; exit 0; fi ;;',
       "esac",
