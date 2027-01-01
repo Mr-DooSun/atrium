@@ -8,6 +8,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.57.0] - 2027-01-01
+
 ### Changed
 
 - A team made by another program on this computer no longer stays stopped after a usage limit whose reset time nobody knows. Atrium tries it again an hour after the last limit, then after 2 and 4 hours, then every 5 hours, and starts at an hour again once a turn finished on that profile. Each try is one message to go on; the original instruction is not sent again. A reset time that becomes known, or another listed profile that renews first, is used instead. The count and the next time survive a restart. Nothing is tried after a cancel, during a pause, or once you or another tool went on with the session; turning the switch off ends the wait for good, also when it is turned on again. While it waits, the team status still reports `needs-person` with `reset-unknown`, as in 0.56.0, and `external.info` names the new behaviour as `limit-retry`. **A team that 0.56.0 left stopped for this reason can start working again by itself after the update**, at once if its last limit is more than an hour ago.
@@ -938,7 +940,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.56.0...HEAD
+[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.57.0...HEAD
+[0.57.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.57.0
 [0.56.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.56.0
 [0.55.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.55.0
 [0.54.1]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.54.1
