@@ -331,7 +331,7 @@ type Team = {
   tasks: TaskSummary;
   questions: Question[];
   report: { id: string; text: string } | null;
-  workspace: Checkout | null;      // 팀 전용 worktree. 아직 없으면 null
+  workspace: Checkout | null;      // 팀 전용 worktree. 아직 없거나 이번에 확인하지 못하면 null
   worktrees: Checkout[];           // 팀원용으로 따로 만든 worktree
   sessions: Session[];
   limit: Limit | null;
@@ -403,6 +403,8 @@ type Checkout = {
 ```
 
 `removed`는 폴더가 정리됐다는 뜻이다. 브랜치는 남아 있다.
+
+`workspace` 전체가 `null`인 것은 폴더가 없어졌다는 뜻이 아니다. 아직 만들지 않았을 때뿐 아니라, Paseo가 3초 안에 답하지 않거나 답하지 못했을 때도 `null`이다. 다음 `status`에서 다시 나올 수 있으므로, `null`을 한 번 받았다고 폴더가 없어진 것으로 보지 말고 앞서 받은 값을 그대로 둔다. Atrium이 정리했거나 사용자가 Paseo에서 작업 공간을 지웠으면 `state`가 `removed`다. 누가 폴더만 직접 지우면 `state`는 `present`로, `path`는 그대로 남고 `branch`가 `null`이 되므로, `present`라고 폴더가 반드시 있는 것은 아니다.
 
 `branch`의 뜻은 자리마다 다르다.
 
