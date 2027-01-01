@@ -100,6 +100,15 @@ test("stops that are the same try count once, and the pause runs from the last o
   assert.equal(next(stop(file, "lead", 6.1), 6.1), iso(6.1 + 5));
 });
 
+test("hearing no time does not undo a known one that is still ahead", () => {
+  const stop = (file: LimitFile, sessionId: string, hour: number, resetsAt: string | null) => recordStop(file, { sessionId, turnId: `${sessionId}-${hour}`, profile: "claude", resetsAt, at: hours(hour) });
+  const file = stop(stop(start(), "lead", 0, iso(6)), "member", 0.5, null);
+  assert.deepEqual([file.profiles.claude!.resetsAt, file.sessions[1]!.resetsAt], [iso(6), iso(6)]);
+  const decided = (hour: number) => decide(file, file.sessions[1]!, { now: hours(hour), canSwitch: false, profiles: [{ id: "claude" }], catalog, running });
+  assert.deepEqual([decided(3).step, decided(3).resumeAt, decided(3).retryAt, decided(6.1).step], ["wait", iso(6), null, "send"]);
+  assert.equal(stop(file, "member", 6.1, null).profiles.claude!.resetsAt, null, "once it is over it says nothing any more");
+});
+
 test("a known time goes first, and a try goes where nothing is known for sure", () => {
   const profiles = ["claude", "claude-second"];
   // Moved on from "claude" without a time; much later the other one is limited too.
@@ -202,5 +211,9 @@ test("the message to go on has one ID per stopped turn and repeats no instructio
   assert.equal(id, continueMessageId({ sessionId: "lead", turnId: "one" }));
   assert.notEqual(id, continueMessageId({ sessionId: "lead", turnId: "two" }));
   assert.notEqual(id, continueMessageId({ sessionId: "member", turnId: "one" }));
-  for (const switched of [true, false]) { assert.match(continueMessage(switched), /team_briefing/); assert.match(continueMessage(switched), /team_tasks/); }
+  for (const [session, why] of [[{ target: running, resetsAt: null }, /another profile/], [{ target: null, resetsAt: iso(1) }, /has renewed/], [{ target: null, resetsAt: null }, /may have by now/]] as const) {
+    const text = continueMessage(session);
+    for (const part of [why, /team_briefing/, /team_tasks/]) assert.match(text, part);
+    assert.equal(/has renewed/.test(text), session.resetsAt !== null && !session.target, "only said when it is known");
+  }
 });

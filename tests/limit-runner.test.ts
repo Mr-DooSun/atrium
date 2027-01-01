@@ -399,8 +399,22 @@ test("nobody tries a session somebody else went on with, and a file of 0.56.0 is
   assert.deepEqual([continues(f).length, await limitNow(f)], [0, UNKNOWN]);
   f.clock.now += 0.1 * HOUR; await f.look();
   assert.equal(continues(f).length, 1);
+  assert.match(continues(f)[0]!.message, /may have by now/);
   await f.endTurn(lead);
   assert.equal((await readLimitFile(f.teamId))!.profiles["fixture-a"]!.tries, 2);
+
+  // 0.56.0 was waiting for the other profile's time and knew of no try before it.
+  const g = await fixture(t), other = await g.leader();
+  g.limited.set("fixture-a", ""); g.limited.set("fixture-b", g.resets(30));
+  await g.endTurn(other); await g.look(); await g.endTurn(other); await g.look();
+  const waiting = join(isolatedHome, "atrium", "external", "limits", g.teamId + ".json"), old = JSON.parse(readFileSync(waiting, "utf8"));
+  assert.deepEqual([old.sessions[0].step, typeof old.sessions[0].retryAt], ["wait", "string"]);
+  delete old.sessions[0].retryAt; for (const profile of Object.values<{ tries?: number }>(old.profiles)) delete profile.tries;
+  await writeFile(waiting, JSON.stringify(old));
+  g.restart(); g.clock.now += 0.9 * HOUR; await g.look();
+  assert.equal(continues(g).length, 1);
+  g.clock.now += 0.1 * HOUR; await g.look();
+  assert.deepEqual([g.bySession(other).provider, continues(g).length], ["fixture-a", 2]);
 });
 
 test("a session somebody else resumed first is left alone", async t => {
@@ -582,6 +596,6 @@ test("a damaged file stops that team's handling only, and is not written over", 
 
 test("features name what this Paseo can do", () => {
   const paseo = (extra: object) => ({ agents: { ref: () => extra } }) as never;
-  assert.deepEqual(limitFeatures(paseo({})), ["limit-resume"]);
-  assert.deepEqual(limitFeatures(paseo({ switchProvider() {} })), ["limit-resume", "profile-switch"]);
+  assert.deepEqual(limitFeatures(paseo({})), ["limit-resume", "limit-retry"]);
+  assert.deepEqual(limitFeatures(paseo({ switchProvider() {} })), ["limit-resume", "limit-retry", "profile-switch"]);
 });

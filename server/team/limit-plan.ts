@@ -78,13 +78,15 @@ export function recordStop(file: LimitFile, stop: { sessionId: string; turnId: s
   // When this session already stopped on this profile and is still told a time that is over, going on
   // would only run into the limit again and again.
   const stoppedOn = before?.stoppedOn ?? [];
-  const resetsAt = stoppedOn.includes(stop.profile) && stop.resetsAt && Date.parse(stop.resetsAt) <= stop.at.getTime() ? null : stop.resetsAt;
+  const told = stoppedOn.includes(stop.profile) && stop.resetsAt && Date.parse(stop.resetsAt) <= stop.at.getTime() ? null : stop.resetsAt;
+  // Hearing no time does not undo one that is known and still ahead.
+  const known = file.profiles[stop.profile];
+  const resetsAt = told ?? (known?.resetsAt && Date.parse(known.resetsAt) > stop.at.getTime() ? known.resetsAt : null);
   const next = withSession(file, {
     sessionId: stop.sessionId, turnId: stop.turnId, profile: stop.profile, observedAt, resetsAt, step: "found",
     reason: null, resumeAt: null, target: null, stoppedOn: [...new Set([...stoppedOn, stop.profile])], refused: [], unclear: 0,
   });
   // Sessions that stop together, or one that somebody woke too early, are the same try.
-  const known = file.profiles[stop.profile];
   const tries = known ? Math.max(1, (known.tries ?? (known.resetsAt === null ? 1 : 0)) + (stop.at.getTime() >= opensAt(known) ? 1 : 0)) : 1;
   return { ...next, profiles: { ...next.profiles, [stop.profile]: { observedAt, resetsAt, ...(resetsAt === null || known?.tries ? { tries } : {}) } } };
 }
@@ -180,9 +182,11 @@ export function continueMessageId(session: Pick<LimitedSession, "sessionId" | "t
   return LIMIT_MESSAGE_PREFIX + createHash("sha256").update(JSON.stringify([session.sessionId, session.turnId])).digest("hex").slice(0, 40);
 }
 
-export function continueMessage(switched: boolean): string {
+export function continueMessage(session: Pick<LimitedSession, "target" | "resetsAt">): string {
+  const why = session.target ? "This session now runs on another profile, and only a copy of its recent texts came along."
+    : session.resetsAt ? "The limit has renewed." : "Nobody could say when the limit renews; it may have by now.";
   return [
-    `[Atrium team] A usage limit stopped your last turn before it ended. ${switched ? "This session now runs on another profile, and only a copy of its recent texts came along." : "The limit has renewed."} Go on with your work from where it stopped.`,
+    `[Atrium team] A usage limit stopped your last turn before it ended. ${why} Go on with your work from where it stopped.`,
     "First call team_briefing without input and read every page it announces: it has your full instructions and assignment. Then read the ledger with team_tasks.",
     "The last instruction in this conversation still stands and is not sent again. Check what is already done (files, commits, messages you sent) before you repeat a step.",
   ].join("\n");

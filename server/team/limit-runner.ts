@@ -159,7 +159,7 @@ export function createLimitRunner(deps: LimitDependencies) {
         continue;
       }
       if (session.step === "send") {
-        const result = await operations.continueLimited(teamId, sessionId, continueMessage(session.target !== null), continueMessageId(session), still);
+        const result = await operations.continueLimited(teamId, sessionId, continueMessage(session), continueMessageId(session), still);
         if (result.status === "saved") { await put({ step: "sent" }); continue; }
         const code = result.status === "error" ? result.code : "";
         if (OVER.includes(code)) { await drop(); return null; }
@@ -172,7 +172,8 @@ export function createLimitRunner(deps: LimitDependencies) {
 
       // found, wait or person
       // While a time is missing, each look asks again whether the usage reports have it by now.
-      if (session.step === "wait" && !session.retryAt && now() < nextLook(session)!) return Math.min(nextLook(session)!, now() + delays.sweep);
+      // A wait 0.56.0 wrote down says nothing about tries (undefined), so it is decided once more.
+      if (session.step === "wait" && session.retryAt === null && now() < nextLook(session)!) return Math.min(nextLook(session)!, now() + delays.sweep);
       if (session.step === "person" && session.reason !== "reset-unknown" && !session.retryAt) return now() + delays.sweep;
       const policy = await deps.policy(hostId, teamId);
       if (!policy?.automatic) return now() + delays.sweep;
